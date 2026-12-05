@@ -8,6 +8,12 @@ These fixes apply to applications built with a CLI whose embedded runtime and
 loader include them. Applications built earlier keep the old behaviour until
 they are rebuilt.
 
+### Fixed
+
+- `kipferl build` refuses an output path that names the input script, a bundled
+  module or an asset, including through a symbolic or hard link. `-o app.py`
+  used to replace the source with the built artifact.
+
 ### Security
 
 - Standalone applications key their cache on a SHA-256 of the complete runtime

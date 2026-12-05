@@ -604,6 +604,66 @@ fn build_replaces_an_output_symlink_without_modifying_its_target() {
 }
 
 #[test]
+fn build_refuses_to_overwrite_any_of_its_inputs() {
+    let temporary = TestDirectory::new("output alias");
+    let root = &temporary.path;
+    let sources = [
+        ("app.py", "import helper\nprint(helper.VALUE)\n"),
+        ("helper.py", "VALUE = 'module'\n"),
+        ("data/settings.txt", "asset\n"),
+    ];
+    fs::create_dir(root.join("data")).expect("create asset directory");
+    for (path, source) in sources {
+        fs::write(root.join(path), source).expect("write input");
+    }
+    std::os::unix::fs::symlink("app.py", root.join("symlinked")).expect("link input");
+    fs::hard_link(root.join("helper.py"), root.join("hardlinked")).expect("link module");
+
+    for mode in ["single", "executable", "universal"] {
+        for output in [
+            "app.py",
+            "./app.py",
+            "missing/../app.py",
+            "helper.py",
+            "data/settings.txt",
+            "symlinked",
+            "hardlinked",
+        ] {
+            let built = run(
+                &temporary,
+                &[
+                    "build", "app.py", "--asset", "data", "-o", output, "--mode", mode,
+                ],
+            );
+            assert!(!built.status.success(), "{mode} accepted {output}");
+            assert!(
+                text(&built.stderr).contains("would overwrite the build input"),
+                "{mode} {output}: {}",
+                text(&built.stderr)
+            );
+            for (path, source) in sources {
+                assert_eq!(
+                    fs::read_to_string(root.join(path)).expect("read input"),
+                    source,
+                    "{mode} {output} modified {path}"
+                );
+            }
+        }
+    }
+
+    // Rebuilding over an earlier artifact stays possible.
+    for _ in 0..2 {
+        let built = run(
+            &temporary,
+            &[
+                "build", "app.py", "--asset", "data", "-o", "app", "--mode", "single",
+            ],
+        );
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+}
+
+#[test]
 fn new_preserves_quotes_in_names_as_python_string_data() {
     let temporary = TestDirectory::new("quoted project");
     let name = "A \"\"\"quoted\"\"\" app";

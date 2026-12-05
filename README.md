@@ -475,7 +475,7 @@ kipferl build app.py -o app --full-runtime
 kipferl build app.py -o app --mode executable
 
 # Just transform the Python file
-kipferl build app.py -o app.py --mode single
+kipferl build app.py -o dist/app.py --mode single
 ```
 
 The sizes above are historical v0.6 measurements; 0.7 components and bundled

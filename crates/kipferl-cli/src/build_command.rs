@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -284,6 +284,9 @@ fn finish_build(
         Ok(bundle) => bundle,
         Err(build_error) => return error(stderr, &format!(" Build failed: {build_error}")),
     };
+    if let Err(alias) = ensure_not_input(&output_path, &bundle.inputs) {
+        return error(stderr, &format!(" Build failed: {alias}"));
+    }
     writeln!(
         stdout,
         "{GREEN}✓{RESET} Bundled {} Python modules and {} assets",
@@ -297,8 +300,8 @@ fn finish_build(
         )?;
     }
     let result = match mode {
-        Mode::Single => build_single(&bundle.python, &output_path, stdout),
-        Mode::Executable => build_executable(&bundle.python, &output_path, &output, stdout),
+        Mode::Single => build_single(&bundle, &output_path, stdout),
+        Mode::Executable => build_executable(&bundle, &output_path, &output, stdout),
         Mode::Universal => build_universal(
             &bundle,
             &output_path,
@@ -332,12 +335,13 @@ fn targets_text() -> String {
 
 pub fn help() -> String {
     format!(
-        "{BOLD}Kipferl build{RESET} - Build standalone binaries from Python scripts\n\n{DIM}USAGE:{RESET}\n    kipferl build <script.py> -o <output> [OPTIONS]\n\n{DIM}OPTIONS:{RESET}\n    -o, --output <path>    Output file path (required)\n    -m, --mode <mode>      Build mode: universal, executable, single\n                           (default: universal)\n    -t, --target <target>  Target platform for cross-compilation\n                           (default: current platform)\n    --full-runtime         Disable tree shaking for universal builds\n    --asset <path>         Bundle a project-relative file/directory (repeatable)\n    --targets              List available targets\n    -h, --help             Show this help\n\n{DIM}TARGETS:{RESET}\n    macos-aarch64          macOS on Apple Silicon\n    macos-x86_64           macOS on Intel\n    linux-x86_64           Linux on x86_64\n    linux-aarch64          Linux on ARM64\n\n{DIM}MODES:{RESET}\n    universal              Tree-shaken standalone binary, no dependencies\n    executable             Shell wrapper (requires pocketpy-kipferl)\n    single                 Transformed .py file (requires pocketpy-kipferl)\n\n{DIM}EXAMPLES:{RESET}\n    kipferl build app.py -o app\n    kipferl build app.py -o app-linux --target linux-x86_64\n    kipferl build app.py -o app-full --full-runtime\n    kipferl build app.py -o app.py --mode single\n"
+        "{BOLD}Kipferl build{RESET} - Build standalone binaries from Python scripts\n\n{DIM}USAGE:{RESET}\n    kipferl build <script.py> -o <output> [OPTIONS]\n\n{DIM}OPTIONS:{RESET}\n    -o, --output <path>    Output file path (required)\n    -m, --mode <mode>      Build mode: universal, executable, single\n                           (default: universal)\n    -t, --target <target>  Target platform for cross-compilation\n                           (default: current platform)\n    --full-runtime         Disable tree shaking for universal builds\n    --asset <path>         Bundle a project-relative file/directory (repeatable)\n    --targets              List available targets\n    -h, --help             Show this help\n\n{DIM}TARGETS:{RESET}\n    macos-aarch64          macOS on Apple Silicon\n    macos-x86_64           macOS on Intel\n    linux-x86_64           Linux on x86_64\n    linux-aarch64          Linux on ARM64\n\n{DIM}MODES:{RESET}\n    universal              Tree-shaken standalone binary, no dependencies\n    executable             Shell wrapper (requires pocketpy-kipferl)\n    single                 Transformed .py file (requires pocketpy-kipferl)\n\n{DIM}EXAMPLES:{RESET}\n    kipferl build app.py -o app\n    kipferl build app.py -o app-linux --target linux-x86_64\n    kipferl build app.py -o app-full --full-runtime\n    kipferl build app.py -o dist/app.py --mode single\n"
     )
 }
 
-fn build_single(transformed: &[u8], output: &Path, stdout: &mut dyn Write) -> io::Result<()> {
-    write_executable(output, &[transformed])?;
+fn build_single(bundle: &bundle::Bundle, output: &Path, stdout: &mut dyn Write) -> io::Result<()> {
+    let transformed = &bundle.python;
+    write_executable(output, &[transformed], &bundle.inputs)?;
     writeln!(
         stdout,
         "{GREEN}✓{RESET} Transformed Python code {DIM}({} bytes){RESET}",
@@ -350,16 +354,16 @@ fn build_single(transformed: &[u8], output: &Path, stdout: &mut dyn Write) -> io
 }
 
 fn build_executable(
-    transformed: &[u8],
+    bundle: &bundle::Bundle,
     output_path: &Path,
     output_display: &str,
     stdout: &mut dyn Write,
 ) -> io::Result<()> {
-    let encoded = base64_encode(transformed);
+    let encoded = base64_encode(&bundle.python);
     let wrapper = format!(
         "#!/bin/bash\n# Built with Kipferl - https://github.com/niklas-heer/kipferl\n# Requires pocketpy-kipferl with native modules\n\nPOCKETPY=\"pocketpy-kipferl\"\nif ! command -v \"$POCKETPY\" &> /dev/null; then\n    POCKETPY=\"pocketpy\"\n    if ! command -v \"$POCKETPY\" &> /dev/null; then\n        echo \"Error: pocketpy not found\" >&2\n        exit 1\n    fi\nfi\necho \"{encoded}\" | base64 -d | \"$POCKETPY\" /dev/stdin \"$@\"\n"
     );
-    write_executable(output_path, &[wrapper.as_bytes()])?;
+    write_executable(output_path, &[wrapper.as_bytes()], &bundle.inputs)?;
 
     writeln!(
         stdout,
@@ -448,6 +452,7 @@ fn build_universal(
     write_executable(
         output_path,
         &[loader.as_ref(), runtime.as_ref(), python, &trailer],
+        &bundle.inputs,
     )?;
 
     let total_size = [loader.len(), runtime.len(), python.len(), trailer.len()]
@@ -746,11 +751,42 @@ fn ensure_private_directory(directory: &Path) -> io::Result<()> {
     fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
 }
 
-fn write_executable(path: &Path, pieces: &[&[u8]]) -> io::Result<()> {
+// The artifact is staged beside `path` and renamed over it, so an interrupted
+// build leaves any previous artifact intact.
+fn write_executable(path: &Path, pieces: &[&[u8]], inputs: &[PathBuf]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    // Check again: creating the parent can make a path containing `..` resolve.
+    ensure_not_input(path, inputs)?;
     run_command::write_atomically(path, pieces, 0o755)
+}
+
+// Refuse an output that names a file the bundle was built from, whether by the
+// same path, a symbolic link or a hard link.
+fn ensure_not_input(output: &Path, inputs: &[PathBuf]) -> io::Result<()> {
+    let existing = match fs::metadata(output) {
+        Ok(existing) => existing,
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(failure) => return Err(failure),
+    };
+    let canonical = output.canonicalize()?;
+    for input in inputs {
+        let metadata = fs::metadata(input)?;
+        if (metadata.dev(), metadata.ino()) == (existing.dev(), existing.ino())
+            || input.canonicalize()? == canonical
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "output '{}' would overwrite the build input '{}'; choose a different -o path",
+                    output.display(),
+                    input.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

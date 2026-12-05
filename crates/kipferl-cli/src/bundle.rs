@@ -20,6 +20,8 @@ pub struct Bundle {
     pub(crate) module_count: usize,
     pub(crate) asset_count: usize,
     pub(crate) has_dependencies: bool,
+    /// Every file read into this bundle: the entry script, modules and assets.
+    pub(crate) inputs: Vec<PathBuf>,
 }
 
 struct Module {
@@ -125,7 +127,13 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
     if !development {
         collector.preflight(&entry_source, &python)?;
     }
+    let inputs = collector
+        .read_paths
+        .iter()
+        .map(|path| collector.root.join(path))
+        .collect();
     Ok(Bundle {
+        inputs,
         python: python.into_bytes(),
         analysis,
         module_count: collector.modules.len(),
