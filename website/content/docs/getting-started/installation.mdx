@@ -78,6 +78,27 @@ brew uninstall --force ucharm
 brew install niklas-heer/tap/kipferl
 ```
 
+## Arch Linux / Omarchy
+
+On x86_64, add my signed `[nheer]` pacman repository once:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/niklas-heer/arch-repo/main/scripts/install-repo.sh | bash
+```
+
+Then install Kipferl with the command for your system:
+
+```bash
+omarchy pkg add kipferl    # Omarchy
+sudo pacman -S kipferl     # Arch Linux
+```
+
+The packages and the repository database are GPG-signed (`x86_64`). See
+[niklas-heer/arch-repo](https://github.com/niklas-heer/arch-repo) for manual
+setup and key fingerprint verification.
+
+Confirm the installed version with `kipferl --version`.
+
 ## Nix flake
 
 With [Nix](https://nixos.org) flakes on Linux or Apple Silicon macOS, build and

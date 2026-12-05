@@ -386,6 +386,25 @@ The deprecated `ucharm` command alias ended in 0.7.1. Update scripts to invoke
 `kipferl`. See the [0.6 release story](https://kipferl.dev/blog/kipferl-0-6) for
 the final artifact sizes, migration outcome, and verified release evidence.
 
+### Arch Linux / Omarchy (x86_64)
+
+Add my signed `[nheer]` pacman repository once:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/niklas-heer/arch-repo/main/scripts/install-repo.sh | bash
+```
+
+Then install Kipferl with the command for your system:
+
+```bash
+omarchy pkg add kipferl    # Omarchy
+sudo pacman -S kipferl     # Arch Linux
+```
+
+The packages and the repository database are GPG-signed (`x86_64`). See
+[niklas-heer/arch-repo](https://github.com/niklas-heer/arch-repo) for manual
+setup and key fingerprint verification.
+
 ### Nix flake (Linux/Apple Silicon macOS)
 
 ```bash
