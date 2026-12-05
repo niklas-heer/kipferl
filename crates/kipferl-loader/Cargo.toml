@@ -8,7 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-md-5 = { version = "0.11.0", default-features = false }
+libc = "0.2"
+sha2 = { version = "0.11", default-features = false }
 kipferl-format = { path = "../kipferl-format" }
 
 [lints]

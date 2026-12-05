@@ -73,7 +73,7 @@ fn loader(c: &mut Criterion) {
         let mut inspect_group = c.benchmark_group("loader/inspect");
         for fixture in &fixtures {
             let file_size = u64::try_from(fixture.bytes.len()).expect("fixture length fits u64");
-            // Inspection samples bounded bytes regardless of total bundle size.
+            // Inspection hashes both complete payloads, so it grows with bundle size.
             inspect_group.bench_with_input(
                 BenchmarkId::from_parameter(file_size),
                 fixture,

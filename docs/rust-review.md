@@ -16,7 +16,7 @@ guidance. Mise remains authoritative. Nix/devenv is excluded by request.
 | atanh accepted -1 and rejected NaN; negative fractional timestamps truncated toward zero. | Correct endpoint/NaN behavior and floor timestamps; test gmtime(-0.25) before the epoch. |
 | VM metadata setters could panic or truncate lengths at the C ABI boundary. | Introduce structured ContextError and fallible set_argv/set_file. Update callers and boundary tests. |
 | Loader cache comparison used 128 KiB of local stack arrays. | Allocate bounded buffers on the heap; a regression validates a populated cache on a 64 KiB worker stack. |
-| Format/loader byte and size operations relied on manually proven indexing, casts, and arithmetic. | Use fixed-width chunks, checked ranges/conversions, and checked subtraction. Preserve golden Kipferl v1 universal format bytes/cache keys and all format error behavior. |
+| Format/loader byte and size operations relied on manually proven indexing, casts, and arithmetic. | Use fixed-width chunks, checked ranges/conversions, and checked subtraction. Preserve golden Kipferl v1 universal format bytes and all format error behavior. The cache key later moved from a sampled MD5 to a SHA-256 of both payloads. |
 
 Additional findings from clearing the full audit:
 
@@ -76,7 +76,7 @@ expectations, so the normal warning-free Clippy gate catches obsolete annotation
 | watchexec 2.7.1 | Added pinned serial check/test/build loop covering crates, PocketPy, embedded assets, and configuration. Verified repeated edits trigger serial runs. Never executes an application. |
 | cargo-generate | Evaluated, not installed: no established Rust scaffold template exists here. Kipferl already generates its Python application templates; cargo-generate targets a different workflow. Revisit if a native module/plugin template is introduced. |
 | cargo-seek 0.2.0 | Added as an optional mise task for interactive crate, feature, and MSRV inspection; installed/version-checked without adding application dependencies. |
-| Criterion 0.8.2 | Added only under loader dev-dependencies, with defaults disabled and cargo_bench_support, plotters, html_reports enabled. Benchmarks inspect bounded samples and validate full warm-cache payloads at 1 KiB and 1 MiB per payload. No Rayon or async benchmark feature. |
+| Criterion 0.8.2 | Added only under loader dev-dependencies, with defaults disabled and cargo_bench_support, plotters, html_reports enabled. Benchmarks hash complete payloads and validate full warm-cache payloads at 1 KiB and 1 MiB per payload. No Rayon or async benchmark feature. |
 | Local Git hooks | Not installed: CI and shared mise tasks enforce checks without mutating contributors' Git configuration. |
 | Nightly | Not introduced: all adopted tools, benchmarks, and checks work on pinned stable Rust. |
 | Nix/devenv/rust-overlay | Excluded as requested. |

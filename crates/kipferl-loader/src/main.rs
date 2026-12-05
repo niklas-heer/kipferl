@@ -16,7 +16,7 @@
 use std::env;
 use std::process::{Command, ExitCode};
 
-use kipferl_loader::{LoaderError, prepare_path};
+use kipferl_loader::{CacheEnvironment, LoaderError, prepare_cached};
 use std::os::unix::process::CommandExt;
 
 fn main() -> ExitCode {
@@ -31,8 +31,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), LoaderError> {
     let executable = env::current_exe()?;
-    let cache_root = env::var_os("KIPFERL_CACHE_DIR").map_or_else(env::temp_dir, Into::into);
-    let prepared = prepare_path(&executable, &cache_root)?;
+    let prepared = prepare_cached(&executable, &CacheEnvironment::from_process())?;
 
     let error = Command::new(&prepared.runtime_path)
         .arg(&prepared.python_path)

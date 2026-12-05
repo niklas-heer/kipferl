@@ -1,11 +1,14 @@
-use std::env;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use kipferl_loader::CacheEnvironment;
+use kipferl_loader::cache_dir::effective_user;
 
 use crate::embedded_runtime;
 
@@ -14,6 +17,7 @@ const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
 const RED: &str = "\x1b[31m";
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+static CACHE_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn embedded_runtime() -> io::Result<&'static [u8]> {
     embedded_runtime::full()
@@ -111,31 +115,36 @@ pub fn prepare_runtime() -> io::Result<PathBuf> {
         ));
     }
 
-    let cache_directory = cache_directory();
-    ensure_private_directory(&cache_directory)?;
-
-    let runtime_path = cache_directory.join("pocketpy-kipferl");
-    prepare_cached_file(&runtime_path, runtime, 0o755)?;
-    Ok(runtime_path)
+    cache_file("pocketpy-kipferl", runtime, 0o755)
 }
 
 pub fn prepare_transformed_script(script_path: &Path) -> io::Result<PathBuf> {
     let transformed = crate::bundle::development_source(script_path)?;
-
-    let cache_directory = cache_directory();
-    ensure_private_directory(&cache_directory)?;
-
-    let transformed_path = cache_directory.join(format!(
-        "script-{:016x}.py",
-        stable_hash(transformed.as_bytes())
-    ));
-    prepare_cached_file(&transformed_path, transformed.as_bytes(), 0o600)?;
-    Ok(transformed_path)
+    let name = format!("script-{:016x}.py", stable_hash(transformed.as_bytes()));
+    cache_file(&name, transformed.as_bytes(), 0o600)
 }
 
-fn cache_directory() -> PathBuf {
-    let cache_root = env::var_os("KIPFERL_CACHE_DIR").map_or_else(env::temp_dir, PathBuf::from);
-    cache_root.join(format!("kipferl-run-{:016x}", embedded_runtime::full_key()))
+// Store `content` in this runtime's private cache directory. The first
+// successful choice is kept so one process never spreads its files over
+// several fallback directories.
+fn cache_file(name: &str, content: &[u8], mode: u32) -> io::Result<PathBuf> {
+    let store = |directory: &Path| {
+        let path = directory.join(name);
+        prepare_cached_file(&path, content, mode)?;
+        Ok(path)
+    };
+    if let Some(directory) = CACHE_DIRECTORY.get() {
+        return store(directory);
+    }
+    let environment = CacheEnvironment::from_process();
+    let runtime_directory = format!("kipferl-run-{:016x}", embedded_runtime::full_key());
+    environment.with_parent(|parent| {
+        let directory = environment.private_directory(parent, &runtime_directory)?;
+        let path = store(&directory)?;
+        // Another thread may have chosen first; both directories are private.
+        let _ = CACHE_DIRECTORY.set(directory);
+        Ok(path)
+    })
 }
 
 /// Transform legacy imports in place: generated code occupies the same physical
@@ -345,22 +354,11 @@ fn code_without_strings(source: &str) -> io::Result<String> {
     String::from_utf8(code).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn ensure_private_directory(directory: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    builder.recursive(true).mode(0o700).create(directory)?;
-    if !fs::symlink_metadata(directory)?.file_type().is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "runtime cache path is not a directory",
-        ));
-    }
-    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
-}
-
 fn prepare_cached_file(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     let valid = match fs::symlink_metadata(path) {
         Ok(metadata) => {
             metadata.file_type().is_file()
+                && metadata.uid() == effective_user()
                 && usize::try_from(metadata.len()).ok() == Some(content.len())
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,

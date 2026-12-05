@@ -2,6 +2,25 @@
 
 All notable user-facing changes are documented here.
 
+## [Unreleased]
+
+These fixes apply to applications built with a CLI whose embedded runtime and
+loader include them. Applications built earlier keep the old behaviour until
+they are rebuilt.
+
+### Security
+
+- Standalone applications key their cache on a SHA-256 of the complete runtime
+  and program. Two applications of equal size that shared their first kilobyte
+  used to share a cache directory and could run each other's code when started
+  at the same time.
+- Standalone applications and `kipferl run` cache executables in
+  `$XDG_CACHE_HOME/kipferl` or `~/.cache/kipferl` instead of the temporary
+  directory, with a per-user temporary directory when the home directory cannot
+  be written. A cache directory owned by another user, for example one left by
+  `sudo`, is never used: a new private directory in the temporary directory
+  replaces it for that run. `KIPFERL_CACHE_DIR` still selects another location.
+
 ## [0.9.0] - 2026-11-12
 
 ### Added

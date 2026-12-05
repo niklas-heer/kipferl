@@ -33,11 +33,11 @@ fn executes_an_embedded_runtime_and_forwards_arguments_from_a_path_with_spaces()
 }
 
 #[test]
-fn executes_updated_code_when_bundles_share_a_sampled_cache_key() {
+fn executes_updated_code_when_bundles_share_their_first_kibibyte() {
     let temporary = TestDirectory::new();
     let loader = fs::read(env!("CARGO_BIN_EXE_kipferl-loader")).expect("read Rust loader");
     let runtime = b"#!/bin/sh\nexec /bin/sh \"$@\"\n";
-    // The frozen cache key sees the same first 1 KiB and equal payload sizes.
+    // Equal payload sizes and an equal first KiB once shared one cache entry.
     let prefix = format!("#{}\n", "padding".repeat(200));
     let first = temporary.path.join("first application");
     let second = temporary.path.join("second application");
@@ -69,6 +69,55 @@ fn executes_updated_code_when_bundles_share_a_sampled_cache_key() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(output.stdout, expected);
+    }
+}
+
+#[test]
+fn concurrent_colliding_applications_run_their_own_code_from_the_user_cache() {
+    let temporary = TestDirectory::new();
+    let loader = fs::read(env!("CARGO_BIN_EXE_kipferl-loader")).expect("read Rust loader");
+    let runtime = b"#!/bin/sh\nexec /bin/sh \"$@\"\n";
+    let prefix = format!("#{}\n", "padding".repeat(200));
+    let applications = ["first", "other"].map(|name| {
+        let path = temporary.path.join(name);
+        let python = format!("{prefix}printf '{name}'\n");
+        write_bundle(&path, &loader, runtime, python.as_bytes());
+        (path, name)
+    });
+    let cache_home = temporary.path.join("cache home");
+    let run = |index: usize| {
+        let (path, name) = &applications[index % 2];
+        let output = Command::new(path)
+            .env_remove("KIPFERL_CACHE_DIR")
+            .env("XDG_CACHE_HOME", &cache_home)
+            .output()
+            .expect("execute universal bundle");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, name.as_bytes());
+    };
+    std::thread::scope(|scope| {
+        for index in 0..24 {
+            let run = &run;
+            scope.spawn(move || run(index));
+        }
+    });
+
+    let parent = cache_home.join("kipferl");
+    let entries: Vec<_> = fs::read_dir(&parent)
+        .expect("read cache parent")
+        .map(|entry| entry.expect("cache entry").path())
+        .collect();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    for directory in entries.iter().chain([&parent]) {
+        let mode = fs::symlink_metadata(directory)
+            .expect("cache metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o700, "{}", directory.display());
     }
 }
 

@@ -15,30 +15,41 @@
     )
 )]
 
+pub mod cache_dir;
+
 use std::error::Error;
-use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fmt::{self, Write as _};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kipferl_format::{DecodeError, LayoutError, TRAILER_SIZE, Trailer};
-use md5::{Digest, Md5};
+use sha2::{Digest, Sha256};
 
-const HASH_SAMPLE_SIZE: u64 = 1024;
+pub use cache_dir::CacheEnvironment;
+
+const CHUNK_SIZE: u64 = 65_536;
+const PUBLISH_ATTEMPTS: u32 = 8;
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BundleMetadata {
     pub trailer: Trailer,
-    pub content_hash: [u8; 8],
+    pub content_hash: [u8; 32],
 }
 
 impl BundleMetadata {
     #[must_use]
     pub fn cache_key(self) -> String {
-        format!("{:016x}", u64::from_be_bytes(self.content_hash))
+        self.content_hash
+            .iter()
+            .fold(String::with_capacity(64), |mut key, byte| {
+                // Writing to a String cannot fail.
+                let _ = write!(key, "{byte:02x}");
+                key
+            })
     }
 }
 
@@ -95,11 +106,11 @@ impl From<LayoutError> for LoaderError {
     }
 }
 
-/// Decode and validate a bundle before sampling its payloads.
+/// Decode and validate a bundle, then hash its complete payloads.
 ///
 /// # Errors
 /// Returns a decoding/layout error for an invalid container, or an I/O error
-/// when seeking or reading its trailer and payload samples fails.
+/// when seeking or reading its trailer and payloads fails.
 pub fn inspect<R: Read + Seek>(
     reader: &mut R,
     file_size: u64,
@@ -121,107 +132,219 @@ pub fn inspect<R: Read + Seek>(
     })
 }
 
-/// Validate an executable and prepare complete cached payloads for execution.
+/// Validate an executable and prepare its payloads below `cache_parent`.
+///
+/// `cache_parent` is treated like `KIPFERL_CACHE_DIR`: it is used when this
+/// user can trust it, and replaced by a private directory otherwise.
 ///
 /// # Errors
 /// Returns a decoding/layout error for an invalid executable, or an I/O error
 /// when opening the bundle, validating the cache, or replacing payloads fails.
-pub fn prepare_path(bundle_path: &Path, cache_root: &Path) -> Result<PreparedBundle, LoaderError> {
+pub fn prepare_path(
+    bundle_path: &Path,
+    cache_parent: &Path,
+) -> Result<PreparedBundle, LoaderError> {
+    let environment = CacheEnvironment {
+        override_parent: Some(cache_parent.to_path_buf()),
+        ..CacheEnvironment::from_process()
+    };
+    prepare_cached(bundle_path, &environment)
+}
+
+/// Validate an executable and prepare its payloads in the process's cache.
+///
+/// # Errors
+/// Returns a decoding/layout error for an invalid executable, or an I/O error
+/// when opening the bundle, selecting a cache, or writing payloads fails.
+pub fn prepare_cached(
+    bundle_path: &Path,
+    environment: &CacheEnvironment,
+) -> Result<PreparedBundle, LoaderError> {
     let mut bundle = File::open(bundle_path)?;
     let file_size = bundle.metadata()?.len();
     let metadata = inspect(&mut bundle, file_size)?;
-    let cache_dir = cache_root.join(format!("kipferl-{}", metadata.cache_key()));
-    let runtime_path = cache_dir.join("m");
-    let python_path = cache_dir.join("a.py");
-
-    ensure_cache_directory(&cache_dir)?;
-    let cache_hit = cache_is_valid(&mut bundle, metadata.trailer, &runtime_path, &python_path)?;
-
-    if !cache_hit {
-        write_payload_atomically(
-            &mut bundle,
-            metadata.trailer.runtime_offset,
-            metadata.trailer.runtime_size,
-            &runtime_path,
-            0o755,
-        )?;
-        write_payload_atomically(
-            &mut bundle,
-            metadata.trailer.python_offset,
-            metadata.trailer.python_size,
-            &python_path,
-            0o600,
-        )?;
-    }
-
-    Ok(PreparedBundle {
-        cache_dir,
-        runtime_path,
-        python_path,
-        cache_hit,
-    })
+    Ok(environment.with_parent(|parent| extract(&mut bundle, metadata, parent, environment))?)
 }
 
-/// Compute the legacy cache identifier from bounded payload samples.
+/// Compute the cache identifier: SHA-256 over both complete payloads.
 ///
-/// This identifier is not an integrity check; cache reuse compares full payloads.
+/// The runtime length is hashed first so that moving bytes between the runtime
+/// and the Python payload changes the identifier.
 ///
 /// # Errors
-/// Returns an I/O error if a requested sample cannot be read completely.
+/// Returns an I/O error if a payload cannot be read completely.
 pub fn calculate_content_hash<R: Read + Seek>(
     reader: &mut R,
     trailer: Trailer,
-) -> Result<[u8; 8], io::Error> {
-    let mut hasher = Md5::new();
-    hash_sample(
+) -> Result<[u8; 32], io::Error> {
+    let mut hasher = Sha256::new();
+    hasher.update(trailer.runtime_size.to_le_bytes());
+    hash_payload(
         reader,
         trailer.runtime_offset,
         trailer.runtime_size,
         &mut hasher,
     )?;
-    hash_sample(
+    hash_payload(
         reader,
         trailer.python_offset,
         trailer.python_size,
         &mut hasher,
     )?;
-    let digest = hasher.finalize();
-    let mut short_hash = [0; 8];
-    for (destination, source) in short_hash.iter_mut().zip(digest.iter()) {
-        *destination = *source;
-    }
-    Ok(short_hash)
+    Ok(hasher.finalize().into())
 }
 
-fn hash_sample<R: Read + Seek>(
+fn hash_payload<R: Read + Seek>(
     reader: &mut R,
     offset: u64,
     size: u64,
-    hasher: &mut Md5,
+    hasher: &mut Sha256,
 ) -> Result<(), io::Error> {
     reader.seek(SeekFrom::Start(offset))?;
-    let sample_size = usize::try_from(size.min(HASH_SAMPLE_SIZE))
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "hash sample length overflow"))?;
-    let mut sample = [0; 1024];
-    let sample = sample
-        .get_mut(..sample_size)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "hash sample exceeds buffer"))?;
-    reader.read_exact(sample)?;
-    hasher.update(sample);
+    let mut buffer = vec![0; 65_536];
+    let mut remaining = size;
+    while remaining != 0 {
+        let chunk = take_chunk(&mut buffer, &mut remaining)?;
+        reader.read_exact(chunk)?;
+        hasher.update(chunk);
+    }
     Ok(())
 }
 
-fn ensure_cache_directory(path: &Path) -> Result<(), io::Error> {
-    let mut builder = DirBuilder::new();
-    builder.recursive(true).mode(0o700).create(path)?;
-    if !fs::symlink_metadata(path)?.file_type().is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "cache path is not a directory",
-        ));
+// Borrow the next at most 64 KiB of `buffer` and account for it in `remaining`.
+fn take_chunk<'a>(buffer: &'a mut [u8], remaining: &mut u64) -> Result<&'a mut [u8], io::Error> {
+    let size = (*remaining).min(CHUNK_SIZE);
+    let overflow = || io::Error::new(io::ErrorKind::InvalidInput, "payload chunk length overflow");
+    let length = usize::try_from(size).map_err(|_| overflow())?;
+    *remaining = remaining.checked_sub(size).ok_or_else(overflow)?;
+    buffer.get_mut(..length).ok_or_else(overflow)
+}
+
+// Make `parent/kipferl-<hash>` hold the bundle's payloads. A new directory is
+// filled privately and renamed into place, so other processes see either no
+// directory or a complete one.
+fn extract<R: Read + Seek>(
+    bundle: &mut R,
+    metadata: BundleMetadata,
+    parent: &Path,
+    environment: &CacheEnvironment,
+) -> Result<PreparedBundle, io::Error> {
+    let name = format!("kipferl-{}", metadata.cache_key());
+    let directory = parent.join(&name);
+    for _ in 0..PUBLISH_ATTEMPTS {
+        match fs::symlink_metadata(&directory) {
+            Ok(found) if found.is_dir() && found.uid() == environment.effective_user => {
+                return reuse(bundle, metadata.trailer, directory, &found, environment);
+            }
+            // Someone else's entry, or not a directory: leave it untouched.
+            Ok(_) => {
+                let private = environment.fresh_directory()?;
+                let directory = private.join(&name);
+                publish(bundle, metadata.trailer, &private, &directory)?;
+                return Ok(prepared(directory, false));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if publish(bundle, metadata.trailer, parent, &directory)? {
+                    return Ok(prepared(directory, false));
+                }
+                // Another process renamed its copy first; verify and use it.
+            }
+            Err(error) => return Err(error),
+        }
     }
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    Ok(())
+    Err(io::Error::other(format!(
+        "cache directory {} kept changing",
+        directory.display()
+    )))
+}
+
+fn prepared(cache_dir: PathBuf, cache_hit: bool) -> PreparedBundle {
+    PreparedBundle {
+        runtime_path: cache_dir.join("m"),
+        python_path: cache_dir.join("a.py"),
+        cache_dir,
+        cache_hit,
+    }
+}
+
+fn reuse<R: Read + Seek>(
+    bundle: &mut R,
+    trailer: Trailer,
+    directory: PathBuf,
+    found: &fs::Metadata,
+    environment: &CacheEnvironment,
+) -> Result<PreparedBundle, io::Error> {
+    if found.mode() & 0o7777 != 0o700 {
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+    }
+    let mut result = prepared(directory, false);
+    result.cache_hit = cache_is_valid(
+        bundle,
+        trailer,
+        &result.runtime_path,
+        &result.python_path,
+        environment.effective_user,
+    )?;
+    if !result.cache_hit {
+        write_payloads(bundle, trailer, &result.runtime_path, &result.python_path)?;
+    }
+    Ok(result)
+}
+
+// Returns false when `destination` appeared while the payloads were written.
+fn publish<R: Read + Seek>(
+    bundle: &mut R,
+    trailer: Trailer,
+    parent: &Path,
+    destination: &Path,
+) -> Result<bool, io::Error> {
+    let staging = StagingDirectory(cache_dir::create_private_directory(
+        parent,
+        ".kipferl-stage-",
+    )?);
+    write_payloads(
+        bundle,
+        trailer,
+        &staging.0.join("m"),
+        &staging.0.join("a.py"),
+    )?;
+    match fs::rename(&staging.0, destination) {
+        Ok(()) => Ok(true),
+        Err(_) if fs::symlink_metadata(destination).is_ok() => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+// Removes an unpublished extraction. After a successful rename the path no
+// longer exists, so there is nothing left to remove.
+struct StagingDirectory(PathBuf);
+
+impl Drop for StagingDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_payloads<R: Read + Seek>(
+    bundle: &mut R,
+    trailer: Trailer,
+    runtime_path: &Path,
+    python_path: &Path,
+) -> Result<(), io::Error> {
+    write_payload_atomically(
+        bundle,
+        trailer.runtime_offset,
+        trailer.runtime_size,
+        runtime_path,
+        0o755,
+    )?;
+    write_payload_atomically(
+        bundle,
+        trailer.python_offset,
+        trailer.python_size,
+        python_path,
+        0o600,
+    )
 }
 
 fn cache_is_valid<R: Read + Seek>(
@@ -229,13 +352,15 @@ fn cache_is_valid<R: Read + Seek>(
     trailer: Trailer,
     runtime_path: &Path,
     python_path: &Path,
+    user: u32,
 ) -> Result<bool, io::Error> {
     if !cached_file_matches(
         bundle,
         runtime_path,
         trailer.runtime_offset,
         trailer.runtime_size,
-        true,
+        0o500,
+        user,
     )? {
         return Ok(false);
     }
@@ -245,7 +370,8 @@ fn cache_is_valid<R: Read + Seek>(
         python_path,
         trailer.python_offset,
         trailer.python_size,
-        false,
+        0o400,
+        user,
     )
 }
 
@@ -254,24 +380,23 @@ fn cached_file_matches<R: Read + Seek>(
     path: &Path,
     offset: u64,
     expected_size: u64,
-    executable: bool,
+    required_permissions: u32,
+    user: u32,
 ) -> Result<bool, io::Error> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    if !metadata.is_file() || metadata.len() != expected_size {
+    if !metadata.is_file() || metadata.len() != expected_size || metadata.uid() != user {
         return Ok(false);
     }
-    let required_permissions = if executable { 0o500 } else { 0o400 };
     if metadata.permissions().mode() & required_permissions != required_permissions {
         return Ok(false);
     }
 
-    // The legacy cache key samples only the first 1 KiB of each payload.
-    // Preserve that key, but compare all bytes before trusting cached code:
-    // equal sizes and sampled hashes do not imply equal contents.
+    // The directory name only says what should be there. Compare all bytes
+    // before trusting cached code, which may be truncated or modified.
     let mut cached = match File::open(path) {
         Ok(cached) => cached,
         // Cache files are disposable. Restore unreadable files (including
@@ -293,14 +418,8 @@ fn cached_file_matches<R: Read + Seek>(
     let mut bundled_bytes = vec![0; 65_536];
     let mut cached_bytes = vec![0; 65_536];
     while remaining != 0 {
-        let chunk_size = remaining.min(65_536);
-        let length = usize::try_from(chunk_size).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "cache chunk length overflow")
-        })?;
-        let bundled = bundled_bytes.get_mut(..length).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "bundle chunk exceeds buffer")
-        })?;
-        let cached_chunk = cached_bytes.get_mut(..length).ok_or_else(|| {
+        let bundled = take_chunk(&mut bundled_bytes, &mut remaining)?;
+        let cached_chunk = cached_bytes.get_mut(..bundled.len()).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "cache chunk exceeds buffer")
         })?;
         bundle.read_exact(bundled)?;
@@ -313,9 +432,6 @@ fn cached_file_matches<R: Read + Seek>(
         if bundled != cached_chunk {
             return Ok(false);
         }
-        remaining = remaining.checked_sub(chunk_size).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "cache chunk exceeds payload")
-        })?;
     }
     let mut trailing = [0; 1];
     Ok(cached.read(&mut trailing)? == 0)
@@ -376,6 +492,37 @@ fn create_temporary_file(destination: &Path, mode: u32) -> Result<(PathBuf, File
 }
 
 #[cfg(test)]
+mod test_support {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    pub struct TestDirectory {
+        pub path: PathBuf,
+    }
+
+    impl TestDirectory {
+        pub fn new(name: &str) -> Self {
+            let counter = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "kipferl-loader-test-{}-{counter}-{name}",
+                std::process::id()
+            ));
+            fs::create_dir(&path).expect("create test directory");
+            Self { path }
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::io::Cursor;
     use std::os::unix::fs::symlink;
@@ -383,6 +530,7 @@ mod tests {
     use std::thread;
 
     use super::*;
+    use crate::test_support::TestDirectory;
 
     const RUNTIME: &[u8] = include_bytes!("../tests/fixtures/cache_runtime_v1.txt");
     const PYTHON: &[u8] = include_bytes!("../tests/fixtures/cache_python_v1.py");
@@ -410,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_metadata_and_preserves_the_zig_cache_key() {
+    fn reads_metadata_and_keys_the_cache_on_complete_payloads() {
         let bytes = bundle_bytes(b"loader-stub", RUNTIME, PYTHON);
         let mut reader = Cursor::new(&bytes);
         let metadata = inspect(
@@ -421,9 +569,12 @@ mod tests {
 
         assert_eq!(
             metadata.content_hash,
-            decode_hash(include_str!("../tests/fixtures/cache_hash_v1.hex"))
+            decode_hash(include_str!("../tests/fixtures/cache_hash_sha256.hex"))
         );
-        assert_eq!(metadata.cache_key(), "6695b943da86e0e4");
+        assert_eq!(
+            metadata.cache_key(),
+            include_str!("../tests/fixtures/cache_hash_sha256.hex").trim()
+        );
         assert_eq!(
             metadata.trailer,
             trailer_for(b"loader-stub", RUNTIME, PYTHON)
@@ -550,39 +701,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn distinguishes_bundles_with_the_same_legacy_cache_key_and_size() {
-        let temporary = TestDirectory::new("sample collision");
-        let original_path = temporary.path.join("original bundle");
-        let changed_path = temporary.path.join("changed bundle");
-        let original_python = vec![b'p'; 2048];
-        let mut changed_python = original_python.clone();
-        changed_python[2047] = b'q';
-        fs::write(
-            &original_path,
-            bundle_bytes(b"stub", RUNTIME, &original_python),
-        )
-        .expect("write original bundle");
-        fs::write(
-            &changed_path,
-            bundle_bytes(b"stub", RUNTIME, &changed_python),
-        )
-        .expect("write changed bundle");
+    // Equal sizes and an equal first KiB were enough to share a cache directory.
+    fn colliding_bundles(directory: &Path) -> [(PathBuf, Vec<u8>); 2] {
+        (*b"pq").map(|last| {
+            let mut python = vec![b'p'; 2048];
+            python[2047] = last;
+            let path = directory.join(format!("bundle {}", char::from(last)));
+            fs::write(&path, bundle_bytes(b"stub", RUNTIME, &python)).expect("write bundle");
+            (path, python)
+        })
+    }
 
-        let original = prepare_path(&original_path, &temporary.path).expect("extract original");
-        let changed = prepare_path(&changed_path, &temporary.path).expect("extract changed");
-        assert_eq!(original.cache_dir, changed.cache_dir);
-        assert!(!changed.cache_hit);
+    #[test]
+    fn separates_bundles_that_differ_only_after_the_first_kibibyte() {
+        let temporary = TestDirectory::new("sample collision");
+        let [original, changed] = colliding_bundles(&temporary.path);
+        let first = prepare_path(&original.0, &temporary.path).expect("extract original");
+        let second = prepare_path(&changed.0, &temporary.path).expect("extract changed");
+        assert_ne!(first.cache_dir, second.cache_dir);
         assert_eq!(
-            fs::read(&changed.python_path).expect("read changed Python"),
-            changed_python
+            fs::read(&first.python_path).expect("read original"),
+            original.1
         );
-        let restored = prepare_path(&original_path, &temporary.path).expect("restore original");
-        assert!(!restored.cache_hit);
         assert_eq!(
-            fs::read(&restored.python_path).expect("read original Python"),
-            original_python
+            fs::read(&second.python_path).expect("read changed"),
+            changed.1
         );
+        assert!(
+            prepare_path(&original.0, &temporary.path)
+                .expect("reuse original")
+                .cache_hit
+        );
+    }
+
+    #[test]
+    fn concurrent_colliding_bundles_each_keep_their_own_payload() {
+        for round in 0..8 {
+            let temporary = TestDirectory::new(&format!("concurrent collision {round}"));
+            let bundles = colliding_bundles(&temporary.path);
+            let cache = temporary.path.join("cache");
+            let barrier = Barrier::new(16);
+            thread::scope(|scope| {
+                for worker in 0..16 {
+                    let (bundle, python) = &bundles[worker % 2];
+                    let (cache, barrier) = (&cache, &barrier);
+                    scope.spawn(move || {
+                        barrier.wait();
+                        let prepared = prepare_path(bundle, cache).expect("prepare");
+                        assert_eq!(&fs::read(prepared.python_path).expect("Python"), python);
+                        assert_eq!(fs::read(prepared.runtime_path).expect("runtime"), RUNTIME);
+                    });
+                }
+            });
+            // Losing processes remove their staging directories.
+            assert_eq!(fs::read_dir(&cache).expect("read cache").count(), 2);
+        }
+    }
+
+    #[test]
+    fn extracts_into_private_directories_and_tightens_loose_ones() {
+        let temporary = TestDirectory::new("directory modes");
+        let bundle_path = temporary.path.join("bundle");
+        fs::write(&bundle_path, bundle_bytes(b"stub", RUNTIME, PYTHON)).expect("write bundle");
+        let first = prepare_path(&bundle_path, &temporary.path).expect("extract");
+        let mode = |path: &Path| fs::metadata(path).expect("metadata").mode() & 0o7777;
+        assert_eq!(mode(&first.cache_dir), 0o700);
+        fs::set_permissions(&first.cache_dir, fs::Permissions::from_mode(0o777)).expect("loosen");
+        let second = prepare_path(&bundle_path, &temporary.path).expect("reuse");
+        assert!(second.cache_hit);
+        assert_eq!(mode(&second.cache_dir), 0o700);
+    }
+
+    #[test]
+    fn ignores_a_cache_that_another_user_owns() {
+        let temporary = TestDirectory::new("foreign cache");
+        let bundle_path = temporary.path.join("bundle");
+        fs::write(&bundle_path, bundle_bytes(b"stub", RUNTIME, PYTHON)).expect("write bundle");
+        let cache = temporary.path.join("cache");
+        let owned = prepare_path(&bundle_path, &cache).expect("extract");
+        fs::write(&owned.python_path, b"planted").expect("modify payload");
+
+        // Seen by another effective user, as under sudo, the files are foreign.
+        let private_root = temporary.path.join("tmp");
+        fs::create_dir(&private_root).expect("create temporary directory");
+        let environment = CacheEnvironment {
+            override_parent: Some(cache),
+            temp_directory: private_root.clone(),
+            effective_user: cache_dir::effective_user().wrapping_add(1),
+            ..CacheEnvironment::from_process()
+        };
+        let other = prepare_cached(&bundle_path, &environment).expect("extract privately");
+        assert!(!other.cache_hit);
+        assert!(other.cache_dir.starts_with(&private_root));
+        assert_eq!(fs::read(&other.python_path).expect("read Python"), PYTHON);
+        assert_eq!(fs::read(&owned.python_path).expect("untouched"), b"planted");
     }
 
     #[test]
@@ -694,32 +906,32 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_symlinked_cache_directory() {
+    fn leaves_a_symlinked_cache_directory_alone() {
         let temporary = TestDirectory::new("symlink");
         let bundle_path = temporary.path.join("bundle");
-        fs::write(&bundle_path, bundle_bytes(b"stub", RUNTIME, PYTHON)).expect("write bundle");
-        let metadata = {
-            let bytes = fs::read(&bundle_path).expect("read bundle");
-            inspect(
-                &mut Cursor::new(&bytes),
-                u64::try_from(bytes.len()).expect("fixture length fits u64"),
-            )
-            .expect("inspect")
-        };
+        let bytes = bundle_bytes(b"stub", RUNTIME, PYTHON);
+        fs::write(&bundle_path, &bytes).expect("write bundle");
+        let metadata = inspect(
+            &mut Cursor::new(&bytes),
+            u64::try_from(bytes.len()).expect("fixture length fits u64"),
+        )
+        .expect("inspect");
         let destination = temporary.path.join("destination");
         fs::create_dir(&destination).expect("create destination");
-        symlink(
-            &destination,
-            temporary
-                .path
-                .join(format!("kipferl-{}", metadata.cache_key())),
-        )
-        .expect("create cache symlink");
+        let squatted = temporary
+            .path
+            .join(format!("kipferl-{}", metadata.cache_key()));
+        symlink(&destination, &squatted).expect("create cache symlink");
 
-        assert!(matches!(
-            prepare_path(&bundle_path, &temporary.path),
-            Err(LoaderError::Io(error)) if error.kind() == io::ErrorKind::InvalidData
-        ));
+        let prepared = prepare_path(&bundle_path, &temporary.path).expect("extract privately");
+        assert!(!prepared.cache_dir.starts_with(&temporary.path));
+        assert_eq!(
+            fs::read(&prepared.python_path).expect("read Python"),
+            PYTHON
+        );
+        assert_eq!(fs::read_dir(&destination).expect("read target").count(), 0);
+        fs::remove_dir_all(prepared.cache_dir.parent().expect("private parent"))
+            .expect("remove private directory");
     }
 
     fn bundle_bytes(stub: &[u8], runtime: &[u8], python: &[u8]) -> Vec<u8> {
@@ -746,10 +958,10 @@ mod tests {
             .copy_from_slice(&trailer.encode());
     }
 
-    fn decode_hash(hex: &str) -> [u8; 8] {
+    fn decode_hash(hex: &str) -> [u8; 32] {
         let hex = hex.trim().as_bytes();
-        assert_eq!(hex.len(), 16);
-        let mut hash = [0; 8];
+        assert_eq!(hex.len(), 64);
+        let mut hash = [0; 32];
         for (byte, &[high, low]) in hash.iter_mut().zip(hex.as_chunks::<2>().0) {
             *byte = hex_nibble(high) << 4 | hex_nibble(low);
         }
@@ -761,27 +973,5 @@ mod tests {
             .to_digit(16)
             .and_then(|nibble| u8::try_from(nibble).ok())
             .expect("fixture contains a hexadecimal digit")
-    }
-
-    struct TestDirectory {
-        path: PathBuf,
-    }
-
-    impl TestDirectory {
-        fn new(name: &str) -> Self {
-            let counter = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "kipferl-loader-test-{}-{counter}-{name}",
-                std::process::id()
-            ));
-            fs::create_dir(&path).expect("create test directory");
-            Self { path }
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
-        }
     }
 }

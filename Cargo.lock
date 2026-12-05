@@ -913,6 +913,7 @@ version = "0.9.0"
 dependencies = [
  "flate2",
  "kipferl-format",
+ "kipferl-loader",
  "libc",
  "notify",
  "pep508_rs",
@@ -933,7 +934,8 @@ version = "0.9.0"
 dependencies = [
  "criterion",
  "kipferl-format",
- "md-5",
+ "libc",
+ "sha2",
 ]
 
 [[package]]
