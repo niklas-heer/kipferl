@@ -4,7 +4,7 @@ description: Install pure-Python dependencies with compatibility evidence and re
 ---
 
 Kipferl can resolve and install pure-Python wheels from PyPI without pip or a
-system Python installation in **Kipferl 0.9.0**.
+system Python installation in **Kipferl 0.9.1**.
 [Install the stable release](/docs/getting-started/installation#stable-release)
 to use these commands; v0.6.0 predates the package manager.
 
@@ -78,7 +78,7 @@ checks cover version constants and the `TZif` headers of four timezone data
 files. This is evidence for loading package resources;
 it does not establish timezone conversion support or provide `zoneinfo`.
 
-With the v0.9.0 CLI and a project, install the exact version:
+With the v0.9.1 CLI and a project, install the exact version:
 
 ```bash
 kipferl deps catalog
@@ -142,6 +142,27 @@ preparing the application.
 
 Review and commit a changed lock after resolving. Do not edit wheel hashes or
 runtime identity in the lock to work around a mismatch.
+
+## Upgrade to 0.9.1
+
+Version 0.9.1 fixes security and data-loss problems in standalone applications
+and `kipferl build`. Two changes can affect existing scripts:
+
+- **`input()` raises `EOFError` when input ends.** It used to return an empty
+  string forever. A script that relied on `''` at end of input needs
+  `except EOFError`.
+- **Cross-builds in scripts and CI need `--yes`** when a target component is
+  not cached. `kipferl build` asks before downloading only on a terminal.
+
+Standalone applications now cache their executables in
+`$XDG_CACHE_HOME/kipferl` or `~/.cache/kipferl`. `KIPFERL_CACHE_DIR` still
+selects another location.
+
+The embedded runtime changed, so runtime-bound dependency locks need a refresh:
+rerun `kipferl add` for your declared requirements, review and commit the lock,
+then run your application tests. Never edit hashes to bypass a mismatch.
+Standalone applications built with earlier versions keep the old behaviour:
+rebuild and redistribute them to give them these fixes.
 
 ## Upgrade to 0.9.0
 
@@ -267,7 +288,7 @@ Update shell scripts, CI configuration, Python imports, and environment settings
 before upgrading. Native imports such as `import tui` remain available. Remove
 an old command symlink or a stale binary directory from `PATH` if it still
 selects the previous executable, and verify `kipferl --version` reports
-`v0.9.0`. Homebrew users can run `brew update` and `brew upgrade kipferl`;
+`v0.9.1`. Homebrew users can run `brew update` and `brew upgrade kipferl`;
 users of the old formula should follow the
 [replacement instructions](/docs/getting-started/installation#stable-homebrew).
 

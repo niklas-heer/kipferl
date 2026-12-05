@@ -40,19 +40,19 @@ scripts, and Kipferl ships them as single-file binaries that start quickly.
 
 ## Quickstart
 
-**[Kipferl v0.9.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.9.0)**
+**[Kipferl v0.9.1](https://github.com/niklas-heer/kipferl/releases/tag/v0.9.1)**
 brings project templates, configuration defaults, completions,
 compatibility-checked PyPI dependencies, and portable packaging with local
 modules and resources. Follow the
 [stable installation guide](https://kipferl.dev/docs/getting-started/installation#stable-release)
 for Homebrew or a platform binary with checksum verification, then try the
 workflow below. Read the [0.7 release story](https://kipferl.dev/blog/kipferl-0-7)
-for the changes and the [upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-090)
+for the changes and the [upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-091)
 before moving a project from v0.6 or the release candidate.
 
 Homebrew follows the stable release: use `brew install niklas-heer/tap/kipferl`
 or `brew update && brew upgrade kipferl`, then check `kipferl --version` reports
-`v0.9.0`. The project workflow below requires 0.7; v0.6 still supports explicit
+`v0.9.1`. The project workflow below requires 0.7; v0.6 still supports explicit
 script commands such as `kipferl dev app.py` and `kipferl build app.py -o app`.
 
 ```bash
@@ -364,16 +364,16 @@ gzip (read), zipfile (read-only), tarfile (read-only).
 
 ## Installation
 
-### Stable v0.9.0: Homebrew (macOS/Linux)
+### Stable v0.9.1: Homebrew (macOS/Linux)
 
 ```bash
 brew install niklas-heer/tap/kipferl
 ```
 
 For an existing installation, run `brew update && brew upgrade kipferl` and
-verify `kipferl --version` reports `v0.9.0`. If you added an RC directory to your
+verify `kipferl --version` reports `v0.9.1`. If you added an RC directory to your
 `PATH`, remove that entry so it does not shadow Homebrew. Read the
-[upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-090)
+[upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-091)
 for dependency-lock changes. Users with the old μcharm 0.5 formula should replace
 it once:
 
@@ -415,10 +415,10 @@ The flake builds the latest `main` from source, which may be ahead of the
 stable release. Run `nix run github:niklas-heer/kipferl -- --version` to try it
 without installing.
 
-### v0.9.0: direct download
+### v0.9.1: direct download
 
 Download the stable binary explicitly from its
-[GitHub release](https://github.com/niklas-heer/kipferl/releases/tag/v0.9.0).
+[GitHub release](https://github.com/niklas-heer/kipferl/releases/tag/v0.9.1).
 Choose the release asset for the machine running Kipferl:
 
 | Platform | Asset |
@@ -433,7 +433,7 @@ matches the filename inside the `.sha256` file. For example, on Apple Silicon:
 
 ```bash
 asset=kipferl-macos-aarch64
-release=https://github.com/niklas-heer/kipferl/releases/download/v0.9.0
+release=https://github.com/niklas-heer/kipferl/releases/download/v0.9.1
 release_dir=$(mktemp -d)
 cd "$release_dir"
 curl -fLO "$release/$asset"
@@ -467,7 +467,7 @@ kipferl build app.py -o app --mode universal
 
 # Cross-compile for another platform (downloads the target components once, with SHA-256 verification)
 kipferl build app.py -o app-linux --target linux-x86_64
-# In scripts and CI, current source builds need --yes to allow that download
+# In scripts and CI, add --yes to allow that download (0.9.1 and later)
 
 # Keep every optional capability when imports cannot be analyzed statically
 kipferl build app.py -o app --full-runtime
