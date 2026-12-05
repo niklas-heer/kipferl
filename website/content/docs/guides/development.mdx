@@ -134,6 +134,10 @@ the repository's release process to refresh and verify components before
 claiming that a distributed CLI contains them. The release workflow rebuilds
 components for all four targets before assembling release CLIs.
 
+When cross-building, only debug builds of the CLI pick up components from
+`crates/kipferl-cli/assets/`. Point a release build at them explicitly with
+`KIPFERL_RUNTIME_DIR=crates/kipferl-cli/assets`.
+
 After changing the canonical `.pyi` stubs, run `mise run stubs` and
 `mise run stubs-check`. Regenerate FFI bindings with `mise run bindings` when
 needed; it additionally requires bindgen and libclang. Never edit generated

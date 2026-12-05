@@ -38,6 +38,10 @@ const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-linux-aa
 )))]
 const EMBEDDED_LOADER: &[u8] = &[];
 
+// Components lying in a source checkout carry no checksum, so only development
+// builds of the CLI may package them.
+const SOURCE_TREE_COMPONENTS: bool = cfg!(debug_assertions);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Single,
@@ -566,17 +570,10 @@ fn component_for(
         }
     }
 
-    for source_path in [
-        current_directory
-            .join("crates/kipferl-cli/assets")
-            .join(filename),
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join(filename),
-    ] {
-        if source_path.is_file() {
-            return fs::read(source_path).map(Cow::Owned);
-        }
+    if let Some(source_path) =
+        source_tree_component(filename, current_directory, SOURCE_TREE_COMPONENTS)
+    {
+        return fs::read(source_path).map(Cow::Owned);
     }
 
     let cache_directory = runtime_cache_directory();
@@ -600,6 +597,23 @@ fn component_for(
         stderr,
     )
     .map(Cow::Owned)
+}
+
+fn source_tree_component(
+    filename: &str,
+    current_directory: &Path,
+    allowed: bool,
+) -> Option<PathBuf> {
+    if !allowed {
+        return None;
+    }
+    [
+        current_directory.join("crates/kipferl-cli/assets"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+    ]
+    .into_iter()
+    .map(|directory| directory.join(filename))
+    .find(|path| path.is_file())
 }
 
 fn runtime_cache_directory() -> PathBuf {
@@ -791,7 +805,30 @@ fn ensure_not_input(output: &Path, inputs: &[PathBuf]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Target, base64_encode, parse_sha256};
+    use std::fs;
+
+    use super::{Target, base64_encode, parse_sha256, source_tree_component};
+
+    #[test]
+    fn release_builds_ignore_components_in_the_source_tree() {
+        let checkout =
+            std::env::temp_dir().join(format!("kipferl-planted-components-{}", std::process::id()));
+        let assets = checkout.join("crates/kipferl-cli/assets");
+        fs::create_dir_all(&assets).expect("create planted asset directory");
+        let name = "kipferl-loader-planted";
+        fs::write(assets.join(name), b"unverified").expect("plant component");
+
+        let development = source_tree_component(name, &checkout, true);
+        let release = source_tree_component(name, &checkout, false);
+        // Neither the working directory nor the compile-time checkout may
+        // supply a real component either.
+        let shipped = source_tree_component("kipferl-loader-linux-x86_64", &checkout, false);
+        fs::remove_dir_all(&checkout).expect("remove planted checkout");
+
+        assert_eq!(development, Some(assets.join(name)));
+        assert_eq!(release, None);
+        assert_eq!(shipped, None);
+    }
 
     #[test]
     fn target_aliases_are_stable() {

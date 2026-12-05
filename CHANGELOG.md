@@ -16,6 +16,10 @@ they are rebuilt.
 
 ### Security
 
+- Release builds of the CLI no longer package unverified runtime or loader files
+  found in `crates/kipferl-cli/assets` below the current directory (or in the
+  checkout they were compiled from) when cross-building. Components come from
+  `KIPFERL_RUNTIME_DIR`, the verified download cache or a checksummed download.
 - Standalone applications key their cache on a SHA-256 of the complete runtime
   and program. Two applications of equal size that shared their first kilobyte
   used to share a cache directory and could run each other's code when started
