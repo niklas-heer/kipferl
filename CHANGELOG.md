@@ -8,8 +8,16 @@ These fixes apply to applications built with a CLI whose embedded runtime and
 loader include them. Applications built earlier keep the old behaviour until
 they are rebuilt.
 
+### Added
+
+- `kipferl build --yes` (`-y`) downloads missing target components without
+  asking.
+
 ### Fixed
 
+- `kipferl build` no longer treats closed or redirected input as consent to
+  download target components. It asks only on a terminal and otherwise stops,
+  naming `--yes`.
 - `kipferl build` refuses an output path that names the input script, a bundled
   module or an asset, including through a symbolic or hard link. `-o app.py`
   used to replace the source with the built artifact.

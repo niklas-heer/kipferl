@@ -2,7 +2,7 @@ use crate::encoding::base64_encode;
 use std::borrow::Cow;
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -136,6 +136,7 @@ pub fn execute(
     let mut mode = Mode::Universal;
     let mut target = None;
     let mut full_runtime = false;
+    let mut assume_yes = false;
     let mut arguments = arguments.iter();
 
     while let Some(argument) = arguments.next() {
@@ -189,6 +190,7 @@ pub fn execute(
                 return Ok(0);
             }
             "--full-runtime" => full_runtime = true,
+            "-y" | "--yes" => assume_yes = true,
             "-h" | "--help" => {
                 write!(stdout, "{}", help())?;
                 return Ok(0);
@@ -214,6 +216,7 @@ pub fn execute(
             mode,
             target,
             full_runtime,
+            assume_yes,
         },
         current_directory,
         stdout,
@@ -228,6 +231,7 @@ struct BuildOptions {
     mode: Mode,
     target: Option<Target>,
     full_runtime: bool,
+    assume_yes: bool,
 }
 
 fn finish_build(
@@ -243,6 +247,7 @@ fn finish_build(
         mode,
         target,
         full_runtime,
+        assume_yes,
     } = options;
     let Some(script) = script else {
         writeln!(stderr, "{RED}Error:{RESET}  No input script specified")?;
@@ -312,6 +317,7 @@ fn finish_build(
             &output,
             build_target,
             full_runtime,
+            assume_yes,
             current_directory,
             stdout,
             stderr,
@@ -339,7 +345,7 @@ fn targets_text() -> String {
 
 pub fn help() -> String {
     format!(
-        "{BOLD}Kipferl build{RESET} - Build standalone binaries from Python scripts\n\n{DIM}USAGE:{RESET}\n    kipferl build <script.py> -o <output> [OPTIONS]\n\n{DIM}OPTIONS:{RESET}\n    -o, --output <path>    Output file path (required)\n    -m, --mode <mode>      Build mode: universal, executable, single\n                           (default: universal)\n    -t, --target <target>  Target platform for cross-compilation\n                           (default: current platform)\n    --full-runtime         Disable tree shaking for universal builds\n    --asset <path>         Bundle a project-relative file/directory (repeatable)\n    --targets              List available targets\n    -h, --help             Show this help\n\n{DIM}TARGETS:{RESET}\n    macos-aarch64          macOS on Apple Silicon\n    macos-x86_64           macOS on Intel\n    linux-x86_64           Linux on x86_64\n    linux-aarch64          Linux on ARM64\n\n{DIM}MODES:{RESET}\n    universal              Tree-shaken standalone binary, no dependencies\n    executable             Shell wrapper (requires pocketpy-kipferl)\n    single                 Transformed .py file (requires pocketpy-kipferl)\n\n{DIM}EXAMPLES:{RESET}\n    kipferl build app.py -o app\n    kipferl build app.py -o app-linux --target linux-x86_64\n    kipferl build app.py -o app-full --full-runtime\n    kipferl build app.py -o dist/app.py --mode single\n"
+        "{BOLD}Kipferl build{RESET} - Build standalone binaries from Python scripts\n\n{DIM}USAGE:{RESET}\n    kipferl build <script.py> -o <output> [OPTIONS]\n\n{DIM}OPTIONS:{RESET}\n    -o, --output <path>    Output file path (required)\n    -m, --mode <mode>      Build mode: universal, executable, single\n                           (default: universal)\n    -t, --target <target>  Target platform for cross-compilation\n                           (default: current platform)\n    --full-runtime         Disable tree shaking for universal builds\n    -y, --yes              Download missing target components without asking\n    --asset <path>         Bundle a project-relative file/directory (repeatable)\n    --targets              List available targets\n    -h, --help             Show this help\n\n{DIM}TARGETS:{RESET}\n    macos-aarch64          macOS on Apple Silicon\n    macos-x86_64           macOS on Intel\n    linux-x86_64           Linux on x86_64\n    linux-aarch64          Linux on ARM64\n\n{DIM}MODES:{RESET}\n    universal              Tree-shaken standalone binary, no dependencies\n    executable             Shell wrapper (requires pocketpy-kipferl)\n    single                 Transformed .py file (requires pocketpy-kipferl)\n\n{DIM}EXAMPLES:{RESET}\n    kipferl build app.py -o app\n    kipferl build app.py -o app-linux --target linux-x86_64\n    kipferl build app.py -o app-full --full-runtime\n    kipferl build app.py -o dist/app.py --mode single\n"
     )
 }
 
@@ -389,6 +395,7 @@ fn build_universal(
     output_display: &str,
     target: Target,
     force_full_runtime: bool,
+    assume_yes: bool,
     current_directory: &Path,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -401,8 +408,15 @@ fn build_universal(
     } else {
         &bundle.analysis
     };
-    let runtime = runtime_for(target, analysis.profile, current_directory, stdout, stderr)?;
-    let loader = loader_for(target, current_directory, stdout, stderr)?;
+    let runtime = runtime_for(
+        target,
+        analysis.profile,
+        assume_yes,
+        current_directory,
+        stdout,
+        stderr,
+    )?;
+    let loader = loader_for(target, assume_yes, current_directory, stdout, stderr)?;
 
     writeln!(
         stdout,
@@ -496,6 +510,7 @@ fn write_run_hint(stdout: &mut dyn Write, output: &str, leading_blank: bool) -> 
 fn runtime_for(
     target: Target,
     profile: RuntimeProfile,
+    assume_yes: bool,
     current_directory: &Path,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -515,6 +530,7 @@ fn runtime_for(
             RuntimeProfile::Core => "~1-2MB",
             RuntimeProfile::Full => "~5MB",
         },
+        assume_yes,
         current_directory,
         stdout,
         stderr,
@@ -523,6 +539,7 @@ fn runtime_for(
 
 fn loader_for(
     target: Target,
+    assume_yes: bool,
     current_directory: &Path,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -533,6 +550,7 @@ fn loader_for(
         EMBEDDED_LOADER,
         "universal loader",
         "~450KB",
+        assume_yes,
         current_directory,
         stdout,
         stderr,
@@ -549,6 +567,7 @@ fn component_for(
     embedded: &'static [u8],
     description: &str,
     download_size: &str,
+    assume_yes: bool,
     current_directory: &Path,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -590,6 +609,7 @@ fn component_for(
         filename,
         description,
         download_size,
+        assume_yes,
         &cache_directory,
         &component_path,
         &version_path,
@@ -635,6 +655,7 @@ fn download_component(
     filename: &str,
     description: &str,
     download_size: &str,
+    assume_yes: bool,
     cache_directory: &Path,
     component_path: &Path,
     version_path: &Path,
@@ -652,15 +673,14 @@ fn download_component(
         "{YELLOW}?{RESET} {description} for {BOLD}{}{RESET} not found locally.",
         target.name()
     )?;
-    write!(
+    let terminal = io::stdin().is_terminal();
+    let consent = confirm_download(
+        assume_yes,
+        terminal.then(|| io::stdin().lock()),
+        download_size,
         stdout,
-        "  Download version {BOLD}{}{RESET} from GitHub? {DIM}({download_size}){RESET} [Y/n] ",
-        crate::version(),
     )?;
-    stdout.flush()?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    if matches!(answer.trim().chars().next(), Some('n' | 'N')) {
+    if consent != Consent::Granted {
         writeln!(stdout, "\n{DIM}To download manually:{RESET}")?;
         writeln!(stdout, "  mkdir -p {}", cache_directory.display())?;
         writeln!(stdout, "  curl -L {url} -o {}", component_path.display())?;
@@ -670,9 +690,14 @@ fn download_component(
             crate::version(),
             version_path.display()
         )?;
+        let reason = if consent == Consent::Declined {
+            "download declined"
+        } else {
+            "needs a download, which cannot be confirmed without a terminal; re-run with --yes to allow it"
+        };
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("{description} download declined"),
+            format!("{description} {reason}"),
         ));
     }
 
@@ -717,6 +742,47 @@ fn download_component(
     fs::rename(&temporary_path, component_path)?;
     fs::write(version_path, format!("{}\n", crate::version()))?;
     Ok(downloaded)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Consent {
+    Granted,
+    Declined,
+    Unavailable,
+}
+
+// Downloading executable components needs `--yes` or an answer typed at a
+// terminal. `terminal` is absent when standard input is not one. An answer that
+// never arrives, because input ended, is a refusal.
+fn confirm_download(
+    assume_yes: bool,
+    terminal: Option<impl BufRead>,
+    download_size: &str,
+    stdout: &mut dyn Write,
+) -> io::Result<Consent> {
+    let version = crate::version();
+    if assume_yes {
+        writeln!(
+            stdout,
+            "  Downloading version {BOLD}{version}{RESET} from GitHub {DIM}({download_size}){RESET}"
+        )?;
+        return Ok(Consent::Granted);
+    }
+    let Some(mut terminal) = terminal else {
+        return Ok(Consent::Unavailable);
+    };
+    write!(
+        stdout,
+        "  Download version {BOLD}{version}{RESET} from GitHub? {DIM}({download_size}){RESET} [Y/n] "
+    )?;
+    stdout.flush()?;
+    let mut answer = String::new();
+    if terminal.read_line(&mut answer)? == 0
+        || matches!(answer.trim().chars().next(), Some('n' | 'N'))
+    {
+        return Ok(Consent::Declined);
+    }
+    Ok(Consent::Granted)
 }
 
 fn parse_sha256(output: &[u8]) -> io::Result<[u8; 32]> {
@@ -807,7 +873,32 @@ fn ensure_not_input(output: &Path, inputs: &[PathBuf]) -> io::Result<()> {
 mod tests {
     use std::fs;
 
-    use super::{Target, base64_encode, parse_sha256, source_tree_component};
+    use super::{
+        Consent, Target, base64_encode, confirm_download, parse_sha256, source_tree_component,
+    };
+
+    #[test]
+    fn downloads_only_with_a_flag_or_an_answer_from_a_terminal() {
+        let ask = |assume_yes, terminal: Option<&[u8]>| {
+            let mut output = Vec::new();
+            let consent = confirm_download(assume_yes, terminal, "~1MB", &mut output)
+                .expect("decide on a download");
+            (consent, String::from_utf8(output).expect("UTF-8 prompt"))
+        };
+        for answer in [&b"\n"[..], b"y\n", b"Y\n"] {
+            assert_eq!(ask(false, Some(answer)).0, Consent::Granted);
+        }
+        // Closed input and Ctrl-D at the prompt are refusals.
+        for answer in [&b""[..], b"n\n", b"No\n"] {
+            assert_eq!(ask(false, Some(answer)).0, Consent::Declined);
+        }
+        let (consent, prompt) = ask(false, None);
+        assert_eq!(consent, Consent::Unavailable);
+        assert!(prompt.is_empty());
+        let (consent, notice) = ask(true, None);
+        assert_eq!(consent, Consent::Granted);
+        assert!(!notice.contains("[Y/n]"));
+    }
 
     #[test]
     fn release_builds_ignore_components_in_the_source_tree() {

@@ -91,7 +91,8 @@ kipferl build app.py -o app-linux-arm --target linux-aarch64
 
 Cross-builds reuse matching local or cached components. If a component is
 missing, Kipferl offers to download the matching release asset and verifies its
-SHA-256 checksum before packaging. Linux artifacts are statically linked with musl and
+SHA-256 checksum before packaging. Source builds newer than v0.9.0 ask only on
+a terminal and treat closed input as "no"; pass `--yes` in scripts and CI. Linux artifacts are statically linked with musl and
 do not depend on a target system libc.
 
 ## Other modes

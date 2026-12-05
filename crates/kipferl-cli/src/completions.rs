@@ -50,7 +50,7 @@ _kipferl() {
         case "${COMP_WORDS[1]}" in
             new) choices="--template --minimal --stubs --ai --all --help" ;;
             init) choices="--stubs --ai --all --help" ;;
-            build) choices="--output --mode --target --asset --targets --full-runtime --help" ;;
+            build) choices="--output --mode --target --asset --targets --full-runtime --yes --help" ;;
             dev) choices="--watch --clear --debounce --help" ;;
             add) choices="--allow-unverified --help" ;;
             sync) choices="--locked --offline --help" ;;
@@ -90,7 +90,7 @@ _kipferl() {
     case "$words[2]" in
         new) _arguments '--template[Starter template]:template:(cli api interactive)' '--minimal[Create only a script]' '--stubs[Add editor stubs]' '--ai[AI instructions]:type:(agents claude copilot all)' '--all[Add editor and AI support]' '--help[Show help]' '*:name:' ;;
         init) _arguments '--stubs[Add editor stubs]' '--ai[AI instructions]:type:(agents claude copilot all)' '--all[Add editor and AI support]' '--help[Show help]' ;;
-        build) _arguments '--output[Output path]:path:_files' '*--asset[Bundle a path]:path:_files' '--mode[Build mode]:mode:(universal executable single)' '--target[Target platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '--full-runtime[Include all modules]' '--targets[List targets]' '--help[Show help]' '*:script:_files' ;;
+        build) _arguments '--output[Output path]:path:_files' '*--asset[Bundle a path]:path:_files' '--mode[Build mode]:mode:(universal executable single)' '--target[Target platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '--full-runtime[Include all modules]' '--yes[Download missing components without asking]' '--targets[List targets]' '--help[Show help]' '*:script:_files' ;;
         dev) _arguments '*--watch[Watch a path]:path:_files' '--clear[Clear terminal]' '--debounce[Debounce milliseconds]:milliseconds:' '--help[Show help]' '*:script:_files' ;;
         add) _arguments '--allow-unverified[Accept packages without matching compatibility tests]' '--help[Show help]' '*:requirement:' ;;
         sync) _arguments '--locked[Restore exact locked packages]' '--offline[Use cached wheels only]' '--help[Show help]' ;;
@@ -117,6 +117,7 @@ complete -c kipferl -n '__fish_seen_subcommand_from build' -s m -l mode -x -a 'u
 complete -c kipferl -n '__fish_seen_subcommand_from build' -s t -l target -x -a 'macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64'
 complete -c kipferl -n '__fish_seen_subcommand_from build' -l targets
 complete -c kipferl -n '__fish_seen_subcommand_from build' -l full-runtime
+complete -c kipferl -n '__fish_seen_subcommand_from build' -s y -l yes -d 'Download missing components without asking'
 complete -c kipferl -n '__fish_seen_subcommand_from dev' -s w -l watch -r
 complete -c kipferl -n '__fish_seen_subcommand_from dev' -l clear
 complete -c kipferl -n '__fish_seen_subcommand_from dev' -l debounce -x

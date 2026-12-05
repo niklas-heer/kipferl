@@ -467,6 +467,7 @@ kipferl build app.py -o app --mode universal
 
 # Cross-compile for another platform (downloads the target components once, with SHA-256 verification)
 kipferl build app.py -o app-linux --target linux-x86_64
+# In scripts and CI, current source builds need --yes to allow that download
 
 # Keep every optional capability when imports cannot be analyzed statically
 kipferl build app.py -o app --full-runtime
