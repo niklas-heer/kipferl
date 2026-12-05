@@ -1,4 +1,5 @@
 use std::fs::File;
+use std::io::Write;
 use std::mem::MaybeUninit;
 use std::os::fd::FromRawFd;
 use std::process::{Command, Output, Stdio};
@@ -39,6 +40,66 @@ fn selection_byte_streams_match_the_zig_runtime() {
     );
     assert!(output.status.success(), "{}", diagnostic(&output));
     assert!(output.stdout.ends_with(b"\x1b[?25hNone\n"));
+}
+
+#[test]
+fn builtin_input_raises_eof_error_instead_of_looping_on_closed_input() {
+    let code = "while True:\n    if input() == 'quit':\n        break";
+    let output = read_lines(code, b"hello\n");
+    assert_eq!(output.status.code(), Some(1), "{}", diagnostic(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("\nEOFError: EOF when reading a line\n"),
+        "{}",
+        diagnostic(&output)
+    );
+}
+
+#[test]
+fn builtin_input_treats_crlf_as_one_line_end_and_keeps_the_last_line() {
+    let code = "lines = []\ntry:\n    while True:\n        lines.append(input())\nexcept EOFError as error:\n    print(lines, error)\n    print(isinstance(error, Exception))";
+    for (stdin, expected) in [
+        (&b"a\r\nb\r\n\r\nc\r\n"[..], "['a', 'b', '', 'c']"),
+        (b"a\n\nunterminated", "['a', '', 'unterminated']"),
+        (b"a\rb\r\rc\r", "['a', 'b', '', 'c']"),
+        (b"", "[]"),
+    ] {
+        let output = read_lines(code, stdin);
+        assert!(output.status.success(), "{}", diagnostic(&output));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("{expected} EOF when reading a line\nTrue\n")
+        );
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "A runtime that cannot be driven, or never finishes, must fail the test"
+)]
+fn read_lines(code: &str, stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pocketpy-kipferl"))
+        .args(["-c", code])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start runtime");
+    child
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(stdin)
+        .expect("write input");
+    // A regression loops forever, so give the process a bounded time to end.
+    for _ in 0..1000 {
+        if child.try_wait().expect("poll runtime").is_some() {
+            return child.wait_with_output().expect("collect output");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    child.kill().expect("stop runtime");
+    panic!("input() did not finish after its input ended");
 }
 
 #[test]

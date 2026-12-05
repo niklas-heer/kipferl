@@ -15,6 +15,9 @@ they are rebuilt.
 
 ### Fixed
 
+- `input()` raises `EOFError` when its input ends instead of returning an empty
+  string forever, and reads `\r\n` as one line ending. A script that relied on
+  `''` at end of input needs `except EOFError`.
 - `kipferl build` no longer treats closed or redirected input as consent to
   download target components. It asks only on a terminal and otherwise stops,
   naming `--yes`.

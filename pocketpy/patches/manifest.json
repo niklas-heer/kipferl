@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 23,
+  "patchset_version": 24,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -127,7 +127,11 @@
         "kipferl patch: argument 1 re-raises the innermost exception being handled, which",
         "kipferl patch: the source may lie in this vector (`a.extend(a)`); growing frees it",
         "kipferl patch: an f-string field's `!conv` and `:` prefix are split off here; the rest is a",
-        "kipferl patch: like CPython's thread-wide handled exception, a bare"
+        "kipferl patch: like CPython's thread-wide handled exception, a bare",
+        "kipferl patch: input() raises EOFError when input ends before a line starts",
+        "kipferl patch: created after the types above to keep the builtin type indices",
+        "kipferl patch: `\\r\\n` terminates one line, so consume the `\\n` that follows `\\r`",
+        "kipferl patch: an empty line and the end of input are different results"
       ]
     }
   ],
@@ -243,6 +247,10 @@
     {
       "id": "0028-self-extend",
       "file": "pocketpy/patches/0028-self-extend.patch"
+    },
+    {
+      "id": "0029-input-eof",
+      "file": "pocketpy/patches/0029-input-eof.patch"
     }
   ]
 }

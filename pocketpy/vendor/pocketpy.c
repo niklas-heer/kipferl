@@ -6588,6 +6588,8 @@ typedef struct VM {
     py_StackRef curr_function;
     // kipferl patch: integers are 64-bit, so results beyond that raise OverflowError
     py_Type tp_OverflowError;
+    // kipferl patch: input() raises EOFError when input ends before a line starts
+    py_Type tp_EOFError;
     
     TraceInfo trace_info;
     WatchdogInfo watchdog_info;
@@ -22126,6 +22128,10 @@ void VM__ctor(VM* self) {
         ti->base_ti = pk_typeinfo(arithmetic_error);
     }
 
+    // kipferl patch: created after the types above to keep the builtin type indices
+    self->tp_EOFError = pk_newtype("EOFError", tp_Exception, self->builtins, NULL, false, true);
+    py_setdict(self->builtins, py_name("EOFError"), py_tpobject(self->tp_EOFError));
+
     // kipferl patch: signatures with keywords need the compiler, so bind them once the VM is ready
     void pk_dict__bind_signatures();
     pk_dict__bind_signatures();
@@ -24703,6 +24709,15 @@ static bool builtins_exit(int argc, py_Ref argv) {
     return false;
 }
 
+// kipferl patch: `\r\n` terminates one line, so consume the `\n` that follows `\r`
+static void pk_input_consume_lf(void) {
+    // Only the stdio reader can push a byte back. A terminal in raw mode sends
+    // a lone `\r` for Enter, so never wait for another byte there.
+    if(py_callbacks()->getchr != pk_default_getchr || isatty(0)) return;
+    int next = getchar();
+    if(next != '\n' && next != EOF) ungetc(next, stdin);
+}
+
 static bool builtins_input(int argc, py_Ref argv) {
     if(argc > 1) return TypeError("input() takes at most 1 argument");
     const char* prompt = "";
@@ -24712,13 +24727,18 @@ static bool builtins_input(int argc, py_Ref argv) {
     }
     py_callbacks()->print(prompt);
 
+    // kipferl patch: an empty line and the end of input are different results
+    int c = py_callbacks()->getchr();
+    if(c == EOF) return py_exception(pk_current_vm->tp_EOFError, "EOF when reading a line");
     c11_sbuf buf;
     c11_sbuf__ctor(&buf);
-    while(true) {
-        int c = py_callbacks()->getchr();
-        if(c == '\n' || c == '\r') break;
-        if(c == EOF) break;
+    while(c != '\n' && c != EOF) {
+        if(c == '\r') {
+            pk_input_consume_lf();
+            break;
+        }
         c11_sbuf__write_char(&buf, c);
+        c = py_callbacks()->getchr();
     }
     c11_sbuf__py_submit(&buf, py_retval());
     return true;

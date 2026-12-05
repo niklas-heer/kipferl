@@ -514,3 +514,16 @@ the same logic as `dict.update()` (`pk_dict_update_from`, declared here).
 `a.extend(a)` and `a += a` read the freed buffer whenever the list had to
 grow. `0028-self-extend.patch` rebases a source that lies inside the vector
 onto the new buffer. The defect is upstream's (reported in kipferl#71).
+
+### End of input
+
+PocketPy's `input()` returned an empty string at end of input, so a loop that
+waits for a particular line, such as `while input() != 'quit':`, spun forever
+once stdin closed. It also ended a line at `\r` and left the following `\n` for
+the next call, so every line of CRLF input was followed by an empty one.
+`0029-input-eof.patch` adds the builtin `EOFError` and raises it, as
+`EOF when reading a line`, when input ends before any character of a line; a
+final line without a terminator is still returned. `\r\n` is one terminator.
+After a `\r`, redirected input is read one byte further and anything but `\n`
+is pushed back. A terminal is not read further, because in raw mode Enter sends
+a lone `\r`.
