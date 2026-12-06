@@ -4,7 +4,7 @@ description: Install pure-Python dependencies with compatibility evidence and re
 ---
 
 Kipferl can resolve and install pure-Python wheels from PyPI without pip or a
-system Python installation in **Kipferl 0.9.1**.
+system Python installation in **Kipferl 0.9.2**.
 [Install the stable release](/docs/getting-started/installation#stable-release)
 to use these commands; v0.6.0 predates the package manager.
 
@@ -78,7 +78,7 @@ checks cover version constants and the `TZif` headers of four timezone data
 files. This is evidence for loading package resources;
 it does not establish timezone conversion support or provide `zoneinfo`.
 
-With the v0.9.1 CLI and a project, install the exact version:
+With the v0.9.2 CLI and a project, install the exact version:
 
 ```bash
 kipferl deps catalog
@@ -288,7 +288,7 @@ Update shell scripts, CI configuration, Python imports, and environment settings
 before upgrading. Native imports such as `import tui` remain available. Remove
 an old command symlink or a stale binary directory from `PATH` if it still
 selects the previous executable, and verify `kipferl --version` reports
-`v0.9.1`. Homebrew users can run `brew update` and `brew upgrade kipferl`;
+`v0.9.2`. Homebrew users can run `brew update` and `brew upgrade kipferl`;
 users of the old formula should follow the
 [replacement instructions](/docs/getting-started/installation#stable-homebrew).
 

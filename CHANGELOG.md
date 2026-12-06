@@ -4,6 +4,14 @@ All notable user-facing changes are documented here.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-06
+
+### Security
+
+- The full runtime bundles a newer SQLite for the `sqlite3` module (rusqlite
+  0.41.1 with libsqlite3-sys 0.39.1), which fixes known vulnerabilities in the
+  previous copy. Rebuild standalone applications to include it.
+
 ## [0.9.1] - 2026-12-05
 
 These fixes apply to applications built with a CLI whose embedded runtime and
@@ -511,3 +519,5 @@ they are rebuilt.
 [0.9.0]: https://github.com/niklas-heer/kipferl/compare/v0.8.0...v0.9.0
 
 [0.9.1]: https://github.com/niklas-heer/kipferl/compare/v0.9.0...v0.9.1
+
+[0.9.2]: https://github.com/niklas-heer/kipferl/compare/v0.9.1...v0.9.2
