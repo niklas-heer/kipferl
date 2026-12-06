@@ -4,6 +4,13 @@ All notable user-facing changes are documented here.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-06
+
+### Changed
+
+- The Nix flake builds against a newer nixpkgs-unstable snapshot (2026-12-01).
+  The CLI, runtime, and loader are otherwise unchanged from 0.9.2.
+
 ## [0.9.2] - 2026-12-06
 
 ### Security
@@ -521,3 +528,5 @@ they are rebuilt.
 [0.9.1]: https://github.com/niklas-heer/kipferl/compare/v0.9.0...v0.9.1
 
 [0.9.2]: https://github.com/niklas-heer/kipferl/compare/v0.9.1...v0.9.2
+
+[0.9.3]: https://github.com/niklas-heer/kipferl/compare/v0.9.2...v0.9.3
