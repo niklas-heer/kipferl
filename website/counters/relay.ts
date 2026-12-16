@@ -29,20 +29,37 @@ export async function relay(request: Request, send = fetch) {
   if (!action) return reply(404);
   if (request.method !== "POST") return reply(405);
   const h = request.headers;
+  // Next.js can construct the request URL from an internal server address.
+  // Match the browser's Origin to the public HTTPS host, never a forwarded URL.
+  const origin = h.has("host") ? `https://${h.get("host")}` : url.origin;
   if (
-    !origins.has(url.origin) ||
-    h.get("origin") !== url.origin ||
+    !origins.has(origin) ||
+    h.get("origin") !== origin ||
+    (origins.has(url.origin) && url.origin !== origin)
+  )
+    return reply(403);
+  if (
     h.get("sec-fetch-site") !== "same-origin" ||
-    h.get("x-site-event") !== "1" ||
+    h.get("x-site-event") !== "1"
+  )
+    return reply(400);
+  if (
     h.get("dnt") === "1" ||
     h.get("sec-gpc") === "1" ||
-    /bot|crawler|spider|headless/i.test(h.get("user-agent") ?? "") ||
-    !empty(request)
+    /bot|crawler|spider|headless/i.test(h.get("user-agent") ?? "")
   )
     return reply();
   try {
-    if (request.body && (await request.arrayBuffer()).byteLength)
-      return reply();
+    // A proxy can omit Content-Length and still supply an empty stream.
+    if (h.has("content-length") && h.get("content-length") !== "0")
+      return reply(400);
+    if (request.body) {
+      const reader = request.body.getReader();
+      if (!(await reader.read()).done) {
+        void reader.cancel().catch(() => {});
+        return reply(400);
+      }
+    }
     const response = await send(`${receiver}/_events/${action}`, {
       method: "POST",
       headers: { "X-Kipferl-Event": "1" },

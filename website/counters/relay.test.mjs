@@ -48,6 +48,34 @@ test("only fixed action names cross the relay and reach the private binding", as
   expect(recorded).toEqual(actions);
 });
 
+test("match the public host behind Next.js and check empty streams", async () => {
+  let sent = 0;
+  const send = async () => {
+    sent++;
+    return new Response(null, { status: 204 });
+  };
+  const host = "www.kipferl.dev";
+  const request = (headers, body) =>
+    event("/_events/view", headers, body, "http://localhost:3000");
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.close();
+    },
+  });
+  expect((await relay(request({ host }, stream), send)).status).toBe(204);
+  expect(sent).toBe(1);
+  for (const invalid of [
+    request({ "x-forwarded-host": host }),
+    request({ host: "preview.example" }),
+    request({ host, origin: "https://kipferl.dev" }),
+    request({ host }, "text"),
+    event("/_events/view", { host: "preview.example" }),
+  ]) {
+    expect((await relay(invalid, send)).status).toBeGreaterThanOrEqual(400);
+  }
+  expect(sent).toBe(1);
+});
+
 test("ignore previews, cross-site requests, opt-outs, bots, unknown names and inputs", async () => {
   let sent = 0;
   const path = "/_events/view";
