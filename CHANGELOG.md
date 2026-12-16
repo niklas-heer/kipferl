@@ -4,6 +4,14 @@ All notable user-facing changes are documented here.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-16
+
+### Added
+
+- The website homepage has a walkthrough that shows how a short script becomes
+  a standalone command. It simulates the output in the browser and runs no
+  Python. The CLI, runtime, and loader are unchanged from 0.9.4.
+
 ## [0.9.4] - 2026-12-16
 
 ### Security
@@ -540,3 +548,5 @@ they are rebuilt.
 [0.9.3]: https://github.com/niklas-heer/kipferl/compare/v0.9.2...v0.9.3
 
 [0.9.4]: https://github.com/niklas-heer/kipferl/compare/v0.9.3...v0.9.4
+
+[0.9.5]: https://github.com/niklas-heer/kipferl/compare/v0.9.4...v0.9.5
