@@ -23,6 +23,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { stableReleaseUrl, stableVersion } from "@/lib/release";
+import { count, watchHomepage } from "@/lib/site-counts";
+import { Bakery } from "./bakery";
 import styles from "./home.module.css";
 
 const installCommand = "brew install niklas-heer/tap/kipferl";
@@ -77,6 +79,7 @@ function InstallCommand() {
   async function copy() {
     try {
       await navigator.clipboard.writeText(installCommand);
+      void count("install");
       setStatus("copied");
     } catch {
       setStatus("failed");
@@ -140,8 +143,8 @@ function WorkflowDemo() {
     >
       <div className={styles.demoHeading}>
         <div>
-          <span className={styles.eyebrow}>LESS SETUP. MORE SHIPPING.</span>
-          <h2 id="demo-title">Meet your new workflow.</h2>
+          <span className={styles.eyebrow}>TERMINAL RECORDING</span>
+          <h2 id="demo-title">Watch Kipferl bundle a package.</h2>
         </div>
         <span className={styles.recordingLabel}>
           <span /> 54 sec · Kipferl 0.9.0
@@ -170,7 +173,10 @@ function WorkflowDemo() {
             preload="none"
             poster="/demos/kipferl-0.9.0.webp"
             aria-label="Silent terminal recording: create a Kipferl project, install and check tzdata, and build a standalone application. A text walkthrough follows."
-            onPlay={() => setPlaying(true)}
+            onPlay={() => {
+              setPlaying(true);
+              void count("video");
+            }}
             onError={() => setError(true)}
             onEnded={() => setPlaying(false)}
             onLoadedMetadata={() => {
@@ -356,14 +362,15 @@ function StarterPicker() {
 }
 
 export default function HomePage() {
+  useEffect(watchHomepage, []);
   return (
-    <main className={styles.home}>
+    <div className={styles.home}>
       <div className={styles.shell}>
         <section className={styles.hero}>
           <div className={styles.heroTopline}>
             <span className={styles.eyebrow}>THE PYTHON-STYLE CLI TOOLKIT</span>
-            <Link href="/blog/kipferl-0-7" className={styles.releaseBadge}>
-              <span /> 0.7 is here <ArrowUpRight size={14} />
+            <Link href={stableReleaseUrl} className={styles.releaseBadge}>
+              <span /> Kipferl {stableVersion} <ArrowUpRight size={14} />
             </Link>
           </div>
           <div className={styles.heroGrid}>
@@ -374,25 +381,17 @@ export default function HomePage() {
                 to <span>shipped tool.</span>
               </h1>
               <p className={styles.heroLead}>
-                Write familiar code. Add compatible packages.
-                <br className={styles.desktopBreak} /> Hand someone a single
-                executable.
+                Write a command in Python-style code.
+                <br className={styles.desktopBreak} /> Give someone one file
+                they can run without Python.
               </p>
             </div>
             <div className={styles.heroAction}>
-              <p>
-                A complete workflow for small tools
-                <br />
-                with a lot to do.
-              </p>
-              <Link
-                className={styles.primaryButton}
-                href="/docs/getting-started/quick-start"
-              >
-                Build your first CLI <ArrowRight size={18} />
-              </Link>
+              <a className={styles.primaryButton} href="#try">
+                Try a script <ArrowDown size={16} />
+              </a>
               <a className={styles.secondaryButton} href="#demo">
-                See it in action <ArrowDown size={16} />
+                Watch the video <Play size={16} />
               </a>
             </div>
           </div>
@@ -409,6 +408,7 @@ export default function HomePage() {
           </div>
         </section>
 
+        <Bakery />
         <WorkflowDemo />
 
         <section
@@ -677,12 +677,19 @@ export default function HomePage() {
           <span>Python-style code. Standalone tools.</span>
           <nav aria-label="Footer">
             <Link href="/docs">Docs</Link>
-            <Link href="/blog/kipferl-0-7">What’s new</Link>
+            <Link href={stableReleaseUrl}>What’s new</Link>
             <Link href="/docs/guides/development">Contribute</Link>
             <Link href="https://github.com/niklas-heer/kipferl">GitHub</Link>
+            <a href="https://nheer.io/?v=1">More projects</a>
           </nav>
         </footer>
+        <p className={styles.privacy}>
+          We count daily homepage views, example changes, runs, builds, install
+          command copies, GitHub clicks and video starts. Each counts once per
+          page load. The counter receives only the action name. Your code and
+          order stay in this tab.
+        </p>
       </div>
-    </main>
+    </div>
   );
 }

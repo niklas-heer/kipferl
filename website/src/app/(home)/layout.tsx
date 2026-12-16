@@ -1,13 +1,24 @@
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import type { Metadata } from "next";
 import { baseOptions } from "@/lib/layout.shared";
+import { MobileSearch } from "./mobile-search";
 
 export const metadata: Metadata = {
-  title: { absolute: "Kipferl — From Python script to shipped tool" },
+  title: { absolute: "Kipferl | From Python script to shipped tool" },
+  alternates: { canonical: "https://www.kipferl.dev/" },
   description:
-    "Create a project, check and lock PyPI packages, and ship a standalone CLI with Python-style code. See the complete Kipferl 0.7 workflow in action.",
+    "Try a Python-style script and see how Kipferl packages it as a standalone command. Run the same examples on macOS and Linux.",
 };
 
 export default function Layout({ children }: LayoutProps<"/">) {
-  return <HomeLayout {...baseOptions()}>{children}</HomeLayout>;
+  const { links, nav } = baseOptions();
+  return (
+    <HomeLayout
+      nav={nav}
+      links={links}
+      searchToggle={{ components: { sm: <MobileSearch /> } }}
+    >
+      {children}
+    </HomeLayout>
+  );
 }

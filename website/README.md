@@ -14,6 +14,25 @@ installs dependencies from `website/bun.lock`, checks generated MDX/route types,
 and builds the production site. Use Bun for dependency changes; do not add an
 npm, pnpm, or Yarn lockfile.
 
+## Try a script
+
+The [bakery walkthrough](https://www.kipferl.dev/#try) shows how a short script becomes a standalone command. Pick a tray, flour or price calculation and change the order size. The browser simulates the output locally. It never evaluates Python or downloads an executable.
+
+To check an example, copy the script to the filename shown in its tab. Run the two commands on the receipt, then run the executable from an empty directory. Compare both results with [the browser tests](tests/walkthrough.mjs). All nine combinations were checked with the published macOS ARM64 CLI for v0.9.4.
+
+After `mise run website-check`, run these commands from `website/` and leave the server running.
+
+```sh
+mise exec -- bunx playwright install chromium webkit
+mise exec -- bun run start --hostname 127.0.0.1
+```
+
+In another terminal, run `mise exec -- bun run test:browser` from `website/`. Set `PORT` in both terminals to use a port other than 3000. The suite checks all nine examples, playback, keyboard controls, touch, search, accessibility and privacy signals. It simulates the production hosts using local files. After deployment, run `node tests/walkthrough.mjs --live` for the public UI checks. Both modes block real counts.
+
+See [daily totals](counters/README.md) for the action relay, deployment order and rollback.
+
+## Website files
+
 | Location | Purpose |
 | --- | --- |
 | `content/docs/` | MDX documentation; `meta.json` defines navigation |

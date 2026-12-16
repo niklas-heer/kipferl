@@ -1,13 +1,12 @@
-import { Analytics } from "@vercel/analytics/next";
 import { RootProvider } from "fumadocs-ui/provider/next";
 import "./global.css";
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://kipferl.dev"),
+  metadataBase: new URL("https://www.kipferl.dev"),
   title: {
-    default: "Kipferl — Python CLIs, standalone binaries",
+    default: "Kipferl | Python-style CLIs, standalone binaries",
     template: "%s | Kipferl",
   },
   description:
@@ -26,7 +25,6 @@ export default function Layout({ children }: LayoutProps<"/">) {
     <html lang="en" className={inter.className} suppressHydrationWarning>
       <body className="flex flex-col min-h-screen">
         <RootProvider>{children}</RootProvider>
-        <Analytics />
       </body>
     </html>
   );

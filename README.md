@@ -26,6 +26,7 @@
 Kipferl is a focused runtime for beautiful, fast CLI apps. You write Python-style
 scripts, and Kipferl ships them as single-file binaries that start quickly.
 
+[Try a script in your browser](https://www.kipferl.dev/#try) ·
 [Documentation](https://kipferl.dev/docs) ·
 [Kipferl 0.7 release story](https://kipferl.dev/blog/kipferl-0-7) ·
 [Changelog](CHANGELOG.md) · [Releases](https://github.com/niklas-heer/kipferl/releases)

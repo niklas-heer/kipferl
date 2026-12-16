@@ -1,6 +1,7 @@
 import { ImageResponse } from "next/og";
+import { stableVersion } from "@/lib/release";
 
-export const alt = "Kipferl 0.7 — From Python script to shipped tool";
+export const alt = `Kipferl ${stableVersion} | From Python script to shipped tool`;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -27,7 +28,9 @@ export default function OpenGraphImage() {
         }}
       >
         <span style={{ fontWeight: 700 }}>Kipferl</span>
-        <span style={{ color: "#9fdac1", fontSize: 17 }}>0.7 · STABLE</span>
+        <span style={{ color: "#9fdac1", fontSize: 17 }}>
+          {stableVersion} · STABLE
+        </span>
       </div>
       <div
         style={{

@@ -10,10 +10,10 @@
     "postinstall": "fumadocs-mdx",
     "lint": "biome check",
     "format": "biome format --write",
-    "test": "bun test src/components/package-audit/"
+    "test": "bun test src/components/package-audit/ ./counters/relay.test.mjs",
+    "test:browser": "node tests/walkthrough.mjs"
   },
   "dependencies": {
-    "@vercel/analytics": "^1.6.1",
     "fumadocs-core": "16.3.1",
     "fumadocs-mdx": "14.2.1",
     "fumadocs-ui": "16.3.1",
@@ -29,6 +29,8 @@
     "@types/node": "^24.10.2",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "axe-core": "4.10.3",
+    "playwright": "1.63.0",
     "postcss": "^8.5.6",
     "tailwindcss": "^4.1.18",
     "typescript": "^5.9.3"

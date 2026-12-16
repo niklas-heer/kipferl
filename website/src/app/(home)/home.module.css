@@ -2,7 +2,7 @@
   --paper: #f7f8f5;
   --card: #ffffff;
   --ink: #142d2b;
-  --muted: #5d706a;
+  --muted: #566a63;
   --line: #dce4dc;
   --accent: #087766;
   --tint: #e7efe6;
@@ -542,6 +542,9 @@
 .codeComment {
   color: #83968c;
 }
+.codeBlock .codeComment {
+  color: var(--muted);
+}
 .fileTree {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -876,7 +879,14 @@
   font-size: 15px;
   color: var(--ink);
 }
+.privacy {
+  padding: 0 0 28px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+}
 .footer nav {
+  flex-wrap: wrap;
   display: flex;
   gap: 20px;
 }
