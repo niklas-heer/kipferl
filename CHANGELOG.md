@@ -4,6 +4,14 @@ All notable user-facing changes are documented here.
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-16
+
+### Security
+
+- The CLI and full runtime use serde_json 1.0.157, which fixes
+  RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659. Kipferl does not
+  use the affected serde_json features.
+
 ## [0.9.3] - 2026-12-06
 
 ### Changed
@@ -530,3 +538,5 @@ they are rebuilt.
 [0.9.2]: https://github.com/niklas-heer/kipferl/compare/v0.9.1...v0.9.2
 
 [0.9.3]: https://github.com/niklas-heer/kipferl/compare/v0.9.2...v0.9.3
+
+[0.9.4]: https://github.com/niklas-heer/kipferl/compare/v0.9.3...v0.9.4
