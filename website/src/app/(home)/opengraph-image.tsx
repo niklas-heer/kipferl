@@ -1,6 +1,7 @@
 import { ImageResponse } from "next/og";
 import { stableVersion } from "@/lib/release";
 
+export const dynamic = "force-static";
 export const alt = `Kipferl ${stableVersion} | From Python script to shipped tool`;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";

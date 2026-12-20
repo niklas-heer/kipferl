@@ -115,3 +115,12 @@ mise exec -- bun run test
 mise exec -- bun run types:check
 mise exec -- bun run build
 ```
+
+Deploy to Cloudflare Workers Static Assets (`www.kipferl.dev`, with `kipferl.dev`
+redirecting to `https://www.kipferl.dev` via a Cloudflare zone 308 rule):
+
+```bash
+COUNTER_SERVICE=leitstand node config.mjs
+npx --yes wrangler@4.173.1 deploy --config .wrangler/production.json --dry-run
+npx --yes wrangler@4.173.1 deploy --config .wrangler/production.json
+```
