@@ -4,6 +4,14 @@ All notable user-facing changes are documented here.
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-20
+
+### Changed
+
+- kipferl.dev now runs on Cloudflare Workers instead of Vercel. Pages, docs,
+  and links stay at the same addresses. The CLI, runtime, and loader are
+  unchanged from 0.9.5.
+
 ## [0.9.5] - 2026-12-16
 
 ### Added
@@ -550,3 +558,5 @@ they are rebuilt.
 [0.9.4]: https://github.com/niklas-heer/kipferl/compare/v0.9.3...v0.9.4
 
 [0.9.5]: https://github.com/niklas-heer/kipferl/compare/v0.9.4...v0.9.5
+
+[0.9.6]: https://github.com/niklas-heer/kipferl/compare/v0.9.5...v0.9.6
