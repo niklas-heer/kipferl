@@ -4,6 +4,14 @@ All notable user-facing changes are documented here.
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-28
+
+### Security
+
+- The website's dependencies use postcss-selector-parser 7.1.8, which fixes
+  GHSA-67xj-gfww-g738. A crafted CSS selector could take quadratic time to
+  parse. The CLI, runtime, and loader are unchanged from 0.9.6.
+
 ## [0.9.6] - 2026-12-20
 
 ### Changed
@@ -560,3 +568,5 @@ they are rebuilt.
 [0.9.5]: https://github.com/niklas-heer/kipferl/compare/v0.9.4...v0.9.5
 
 [0.9.6]: https://github.com/niklas-heer/kipferl/compare/v0.9.5...v0.9.6
+
+[0.9.7]: https://github.com/niklas-heer/kipferl/compare/v0.9.6...v0.9.7
