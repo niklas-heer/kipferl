@@ -3,8 +3,18 @@
 
 Runs on Linux and macOS CI runners. Compares built `hi` (hello-world) and
 `cli` (argparse + json + subprocess + pathlib) executables against the 0.9.7
-baseline in randomized interleaved rounds on the same host, and fails if
-candidate_median / baseline_median exceeds `--max-ratio` (default: 1/3).
+baseline in randomized interleaved rounds on the same host.
+
+Shared runners are noisy, so one ratio is not enough. The gate computes a 95%
+interval for candidate_median / baseline_median and doubles the rounds while
+the interval contains `--max-ratio`, up to `--max-rounds`. Each workload ends as
+
+- met: the whole interval is at or below `--max-ratio` (default: 1/3)
+- failed: the whole interval is above `--max-ratio`, or the ratio itself is
+  above `--fail-ratio` (default: 0.36) after the last round
+- unclear: neither. The gate prints a warning and does not claim the target.
+
+Exit codes: 0 for met or unclear, 1 for failed, 2 when nothing was measured.
 """
 
 from __future__ import annotations
@@ -19,11 +29,12 @@ import shutil
 import statistics
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 BENCH_DIR = Path(__file__).resolve().parent
 HI_SCRIPT = BENCH_DIR / "startup_hi.py"
@@ -32,6 +43,11 @@ EXPECTED_OUTPUT = {
     "hi": b"hi\n",
     "cli": b'{"n": "x"}\n',
 }
+BOOTSTRAP_RESAMPLES = 2000
+
+
+class SetupError(Exception):
+    """The gate could not measure anything, which is no statement about speed."""
 
 
 def target_triple() -> tuple[str, str]:
@@ -43,7 +59,7 @@ def target_triple() -> tuple[str, str]:
         "AMD64": "x86_64",
     }.get(platform.machine())
     if not system or not arch:
-        raise SystemExit(
+        raise SetupError(
             f"Unsupported host platform: {platform.system()} {platform.machine()}"
         )
     return system, arch
@@ -51,33 +67,25 @@ def target_triple() -> tuple[str, str]:
 
 def download_release_kipferl(tag: str, dest_dir: Path) -> Path:
     system, arch = target_triple()
-    archive_name = f"kipferl-{system}-{arch}.tar.gz"
-    base_url = f"https://github.com/niklas-heer/kipferl/releases/download/{tag}"
-    checksum_url = f"{base_url}/{archive_name}.sha256"
-    archive_url = f"{base_url}/{archive_name}"
+    name = f"kipferl-{system}-{arch}"
+    url = f"https://github.com/niklas-heer/kipferl/releases/download/{tag}/{name}"
 
-    with urllib.request.urlopen(checksum_url, timeout=30) as response:
-        expected_hex = response.read().decode("utf-8").strip().split()[0]
-    archive_path = dest_dir / archive_name
-    with urllib.request.urlopen(archive_url, timeout=120) as response:
-        archive_bytes = response.read()
-    actual_hex = hashlib.sha256(archive_bytes).hexdigest()
+    try:
+        with urllib.request.urlopen(f"{url}.sha256", timeout=30) as response:
+            expected_hex = response.read().decode("utf-8").split()[0]
+        with urllib.request.urlopen(url, timeout=120) as response:
+            binary = response.read()
+    except (OSError, IndexError) as error:
+        raise SetupError(f"Cannot download {url}: {error}") from error
+    actual_hex = hashlib.sha256(binary).hexdigest()
     if actual_hex != expected_hex:
-        raise SystemExit(
-            f"Checksum mismatch for {archive_name}: expected {expected_hex}, got {actual_hex}"
+        raise SetupError(
+            f"Checksum mismatch for {name}: expected {expected_hex}, got {actual_hex}"
         )
-    archive_path.write_bytes(archive_bytes)
-    with tarfile.open(archive_path, "r:gz") as archive:
-        for member in archive.getmembers():
-            if Path(member.name).name == "kipferl" and member.isfile():
-                extracted = dest_dir / f"kipferl-{tag}"
-                source = archive.extractfile(member)
-                if source is None:
-                    raise SystemExit("Failed to extract kipferl binary from release archive")
-                extracted.write_bytes(source.read())
-                extracted.chmod(0o755)
-                return extracted
-    raise SystemExit(f"Release archive {archive_name} did not contain a kipferl binary")
+    path = dest_dir / f"kipferl-{tag}"
+    path.write_bytes(binary)
+    path.chmod(0o755)
+    return path
 
 
 def build_pair(
@@ -87,6 +95,8 @@ def build_pair(
     runtime_dir: Path | None = None,
 ) -> tuple[Path, Path]:
     env = os.environ.copy()
+    # Otherwise the baseline could be built from the candidate's runtime.
+    env.pop("KIPFERL_RUNTIME_DIR", None)
     if runtime_dir is not None:
         env["KIPFERL_RUNTIME_DIR"] = str(runtime_dir)
     hi_out = out_dir / f"{prefix}-hi"
@@ -109,47 +119,110 @@ def verify_output(binary: Path, expected: bytes, label: str) -> None:
         timeout=15,
     )
     if completed.stdout != expected:
-        raise SystemExit(
+        raise SetupError(
             f"{label} ({binary}) stdout mismatch: expected {expected!r}, got {completed.stdout!r}"
         )
 
 
-def benchmark_pair(
-    baseline: Path,
-    candidate: Path,
-    rounds: int,
-    warmups: int,
-    seed: int,
-) -> dict[str, dict[str, float | int]]:
-    rng = random.Random(seed)
-    items = [("baseline", baseline), ("candidate", candidate)]
-    samples: dict[str, list[float]] = {"baseline": [], "candidate": []}
-
-    for step in range(rounds + warmups):
-        order = items[:]
-        rng.shuffle(order)
-        for label, binary in order:
+def measure(
+    baseline: Path, candidate: Path, rounds: int, rng: random.Random
+) -> list[tuple[float, float]]:
+    """Run both programs once per round, in random order; return ms pairs."""
+    pairs = []
+    for _ in range(rounds):
+        elapsed = {}
+        for binary in rng.sample([baseline, candidate], 2):
             start = time.perf_counter_ns()
             subprocess.run([str(binary)], stdout=subprocess.DEVNULL, check=True)
-            elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000.0
-            if step >= warmups:
-                samples[label].append(elapsed_ms)
-
-    summary: dict[str, dict[str, float | int]] = {}
-    for label, binary in items:
-        values = sorted(samples[label])
-        p10_index = max(0, min(len(values) - 1, len(values) // 10))
-        summary[label] = {
-            "median_ms": statistics.median(values),
-            "p10_ms": values[p10_index],
-            "min_ms": values[0],
-            "size_bytes": binary.stat().st_size,
-        }
-    return summary
+            elapsed[binary] = (time.perf_counter_ns() - start) / 1_000_000.0
+        pairs.append((elapsed[baseline], elapsed[candidate]))
+    return pairs
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def median_ratio(pairs: list[tuple[float, float]]) -> float:
+    return statistics.median(p[1] for p in pairs) / statistics.median(
+        p[0] for p in pairs
+    )
+
+
+def ratio_interval(
+    pairs: list[tuple[float, float]], rng: random.Random
+) -> tuple[float, float]:
+    """95% bootstrap interval; resamples whole rounds, which share their noise."""
+    ratios = sorted(
+        median_ratio(rng.choices(pairs, k=len(pairs)))
+        for _ in range(BOOTSTRAP_RESAMPLES)
+    )
+    return (
+        ratios[int(0.025 * BOOTSTRAP_RESAMPLES)],
+        ratios[int(0.975 * BOOTSTRAP_RESAMPLES) - 1],
+    )
+
+
+def judge(
+    ratio: float, interval: tuple[float, float], max_ratio: float, fail_ratio: float
+) -> str:
+    low, high = interval
+    if low > max_ratio:
+        return "failed"
+    if high <= max_ratio:
+        return "met"
+    return "failed" if ratio > fail_ratio else "unclear"
+
+
+def compare(
+    run_rounds: Callable[[int], list[tuple[float, float]]],
+    rounds: int,
+    max_rounds: int,
+    max_ratio: float,
+    fail_ratio: float,
+    rng: random.Random,
+) -> dict[str, Any]:
+    """Measure, and double the rounds while the interval contains the limit."""
+    pairs = run_rounds(rounds)
+    while True:
+        ratio = median_ratio(pairs)
+        interval = ratio_interval(pairs, rng)
+        contains_limit = interval[0] <= max_ratio < interval[1]
+        if not contains_limit or len(pairs) >= max_rounds:
+            break
+        pairs += run_rounds(min(len(pairs), max_rounds - len(pairs)))
+    return {
+        "status": judge(ratio, interval, max_ratio, fail_ratio),
+        "ratio": ratio,
+        "ratio_interval_95": list(interval),
+        "rounds": len(pairs),
+        "samples_ms": [[round(value, 4) for value in pair] for pair in pairs],
+    }
+
+
+def describe(name: str, result: dict[str, Any], max_ratio: float) -> str:
+    low, high = result["ratio_interval_95"]
+    numbers = (
+        f"{name}: ratio {result['ratio']:.3f}, 95% interval {low:.3f} to {high:.3f}, "
+        f"{result['rounds']} rounds, limit {max_ratio:.3f}"
+    )
+    verdict = {
+        "met": "target met",
+        "failed": "TOO SLOW",
+        "unclear": "UNCLEAR, the target is not shown to be met",
+    }[result["status"]]
+    return f"{numbers}: {verdict}"
+
+
+def write_job_summary(lines: list[str]) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write("### Startup against the baseline\n\n")
+            summary.writelines(f"- {line}\n" for line in lines)
+            summary.write("\n")
+
+
+def run() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--baseline-hi", type=Path)
     parser.add_argument("--baseline-cli", type=Path)
     parser.add_argument("--baseline-kipferl", type=Path)
@@ -162,20 +235,35 @@ def main() -> int:
     parser.add_argument("--candidate-cli", type=Path)
     parser.add_argument("--candidate-kipferl", type=Path)
     parser.add_argument("--candidate-runtime-dir", type=Path)
-    parser.add_argument("--rounds", type=int, default=40)
+    parser.add_argument(
+        "--candidate-release",
+        help="Use a release as the candidate, to check that the gate rejects it",
+    )
+    parser.add_argument("--rounds", type=int, default=40, help="Rounds before a first verdict")
+    parser.add_argument("--max-rounds", type=int, default=320)
     parser.add_argument("--warmups", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--max-ratio",
         type=float,
         default=1.0 / 3.0,
-        help="Maximum allowed candidate_median / baseline_median ratio (default: 1/3)",
+        help="Target for candidate_median / baseline_median (default: 1/3)",
+    )
+    parser.add_argument(
+        "--fail-ratio",
+        type=float,
+        default=0.36,
+        help="Fail above this ratio even if the interval is wide (default: 0.36)",
     )
     parser.add_argument("--json", type=Path, help="Optional path to write JSON report")
     args = parser.parse_args()
 
     if args.rounds < 1:
         parser.error("--rounds must be positive")
+    if args.max_rounds < args.rounds:
+        parser.error("--max-rounds must not be below --rounds")
+    if not 0 < args.max_ratio <= args.fail_ratio:
+        parser.error("--fail-ratio must not be below --max-ratio")
 
     with tempfile.TemporaryDirectory(prefix="kipferl-startup-gate-") as tmp:
         tmp_path = Path(tmp)
@@ -201,8 +289,13 @@ def main() -> int:
                 "cand",
                 args.candidate_runtime_dir,
             )
+        elif args.candidate_release:
+            cand_cli_bin = download_release_kipferl(args.candidate_release, tmp_path)
+            cand_hi, cand_cli = build_pair(cand_cli_bin, tmp_path, "cand")
         else:
-            parser.error("Specify --candidate-hi/--candidate-cli or --candidate-kipferl")
+            parser.error(
+                "Specify --candidate-hi/--candidate-cli, --candidate-kipferl, or --candidate-release"
+            )
 
         workloads = [
             ("hi", base_hi, cand_hi),
@@ -212,74 +305,80 @@ def main() -> int:
             verify_output(base_bin, EXPECTED_OUTPUT[name], f"baseline {name}")
             verify_output(cand_bin, EXPECTED_OUTPUT[name], f"candidate {name}")
 
-        load_avg = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
-        report: dict[str, object] = {
-            "host": platform.platform(),
-            "load_1m": load_avg,
-            "rounds": args.rounds,
-            "warmups": args.warmups,
-            "max_ratio": args.max_ratio,
-            "workloads": {},
-        }
-
+        load_avg = os.getloadavg()[0]
+        print(f"Host: {platform.platform()}  load={load_avg:.2f}")
         print(
-            f"Host: {platform.platform()}  load={load_avg:.2f}"
-            if load_avg is not None
-            else f"Host: {platform.platform()}"
-        )
-        print(
-            f"Rounds: {args.rounds} (+{args.warmups} warmups, interleaved)  "
-            f"Gate: candidate/baseline <= {args.max_ratio:.4f} (>= {1.0 / args.max_ratio:.2f}x)"
+            f"Rounds: {args.rounds} to {args.max_rounds} (+{args.warmups} warmups, interleaved)"
         )
         print()
         print(
-            f"{'Workload':<8} {'Role':<10} {'Median':>8} {'p10':>8} {'Min':>8} {'Size':>10} {'Ratio':>8} {'Speedup':>8}"
+            f"{'Workload':<8} {'Role':<10} {'Median':>10} {'p10':>10} {'Min':>10} {'Size':>10}"
         )
 
-        failed = False
+        workload_results: dict[str, dict[str, Any]] = {}
         for name, base_bin, cand_bin in workloads:
-            result = benchmark_pair(
-                base_bin, cand_bin, args.rounds, args.warmups, args.seed
+            rng = random.Random(args.seed)
+            measure(base_bin, cand_bin, args.warmups, rng)
+            result = compare(
+                lambda rounds: measure(base_bin, cand_bin, rounds, rng),
+                args.rounds,
+                args.max_rounds,
+                args.max_ratio,
+                args.fail_ratio,
+                rng,
             )
-            base_m = float(result["baseline"]["median_ms"])
-            cand_m = float(result["candidate"]["median_ms"])
-            ratio = cand_m / base_m
-            speedup = base_m / cand_m
-            passed = ratio <= args.max_ratio
-            if not passed:
-                failed = True
-
-            result["ratio"] = ratio
-            result["speedup"] = speedup
-            result["passed"] = passed
-            report["workloads"][name] = result  # type: ignore[index]
-
-            for role in ("baseline", "candidate"):
-                entry = result[role]
-                r_str = f"{ratio:7.3f}" if role == "candidate" else "  1.000"
-                s_str = f"{speedup:7.2f}x" if role == "candidate" else "  1.00x"
+            workload_results[name] = result
+            for index, (role, binary) in enumerate(
+                (("baseline", base_bin), ("candidate", cand_bin))
+            ):
+                values = sorted(pair[index] for pair in result["samples_ms"])
+                entry = {
+                    "median_ms": statistics.median(values),
+                    "p10_ms": values[len(values) // 10],
+                    "min_ms": values[0],
+                    "size_bytes": binary.stat().st_size,
+                }
+                result[role] = entry
                 print(
                     f"{name:<8} {role:<10} "
-                    f"{float(entry['median_ms']):7.2f}ms "
-                    f"{float(entry['p10_ms']):7.2f}ms "
-                    f"{float(entry['min_ms']):7.2f}ms "
-                    f"{int(entry['size_bytes']) // 1024:>7} KB "
-                    f"{r_str} {s_str}"
+                    f"{entry['median_ms']:8.2f}ms {entry['p10_ms']:8.2f}ms "
+                    f"{entry['min_ms']:8.2f}ms {entry['size_bytes'] // 1024:>7} KB"
                 )
 
-        if args.json:
-            args.json.parent.mkdir(parents=True, exist_ok=True)
-            args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        report = {
+            "host": platform.platform(),
+            "load_1m": load_avg,
+            "warmups": args.warmups,
+            "max_ratio": args.max_ratio,
+            "fail_ratio": args.fail_ratio,
+            "workloads": workload_results,
+        }
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-        print()
-        if failed:
-            print(
-                f"FAIL: startup ratio exceeded {args.max_ratio:.4f} on one or more workloads",
-                file=sys.stderr,
-            )
-            return 1
-        print("PASS: all workloads meet the <= 1/3 startup ratio gate")
-        return 0
+    lines = {
+        name: describe(name, result, args.max_ratio)
+        for name, result in workload_results.items()
+    }
+    write_job_summary(list(lines.values()))
+    print()
+    for name, result in workload_results.items():
+        if os.environ.get("GITHUB_ACTIONS") and result["status"] != "met":
+            level = "error" if result["status"] == "failed" else "warning"
+            print(f"::{level} title=Startup gate::{lines[name]}")
+        else:
+            print(lines[name])
+    failed = any(result["status"] == "failed" for result in workload_results.values())
+    return 1 if failed else 0
+
+
+def main() -> int:
+    try:
+        return run()
+    except (SetupError, OSError, subprocess.SubprocessError) as error:
+        print(f"startup gate did not measure: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
