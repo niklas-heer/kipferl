@@ -190,7 +190,7 @@ import subprocess
 
 tui.box("Deploying build...", title="Release", border="rounded")
 result = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True)
-commit = result["stdout"].decode().strip()
+commit = result.stdout.decode().strip()
 tui.success(f"Built commit {commit}")
 
 features = input.multiselect("Select features:", ["Logging", "HTTP", "Config"])
@@ -286,7 +286,7 @@ if input.confirm("Continue?", default=True):
 import subprocess
 
 result = subprocess.run(["echo", "Fast!"], capture_output=True)
-print(result["stdout"].decode().strip())
+print(result.stdout.decode().strip())
 ```
 
 ### HTTP and HTTPS
@@ -337,7 +337,7 @@ the KDL data model, file-object usage, and current compatibility boundaries.
 
 ## Standard Library Support
 
-Kipferl targets a CLI-focused subset of CPython. See `tests/compat_report_pocketpy.md` for current compatibility and gaps.
+Kipferl targets a CLI-focused subset of CPython. See [the status page](conformance/STATUS.md) for what works, what differs and what is untested.
 
 **Essential for CLI apps:**
 argparse, os, sys, time, pathlib, glob, fnmatch, subprocess, signal, json, csv,
@@ -627,7 +627,7 @@ kipferl/
   CPython extensions, and source builds are unsupported.
 - Package compatibility is recorded per artifact and runtime. Passing selected
   tests does not guarantee every API or execution path.
-- See `tests/compat_report_pocketpy.md` for current parity.
+- See [the status page](conformance/STATUS.md) for what works and what differs.
 - Uncaught exceptions print their traceback on stderr and exit with status 1,
   as in CPython (since 0.8; 0.7 and earlier used stdout).
 - Kipferl's own messages are styled only on a terminal and honour `NO_COLOR`;
@@ -770,7 +770,7 @@ Not supported:
 - Some metaclass features
 - C extension packages (numpy, etc.)
 
-See `tests/compat_report_pocketpy.md` for detailed module compatibility.
+See [the status page](conformance/STATUS.md) for each module.
 </details>
 
 ---
