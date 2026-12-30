@@ -1,6 +1,4 @@
 # behaviour: copy.deepcopy.memo-is-shared-between-calls
-# known-failure: deepcopy() ignores a memo that the caller passes
-# known-signature: stdout line 2: expected "{'key': [1]} True", got "{'key': [1]} False"
 import copy
 
 shared = [1]
