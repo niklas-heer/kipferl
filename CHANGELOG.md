@@ -99,9 +99,9 @@ edits. The entries marked "Breaking" name them.
   or pass `isolation_level=None` for the old behaviour. Errors are
   `sqlite3.Error` classes instead of `RuntimeError`.
 - **Breaking: `pickle` uses CPython's format.** Kipferl and CPython can read each
-  other's files. Files that Kipferl 0.9 or older wrote cannot be read any more.
-  Load them with the old version and save the data in another format, such as
-  JSON, before you update.
+  other's files. `pickle.loads()` refuses data that Kipferl 0.9 or older wrote,
+  and the error says so. Load the data with that version and save it as JSON, or
+  create it again.
 - **Breaking: exceptions have CPython's hierarchy.** `PermissionError` is an
   `OSError` and `KeyError` is a `LookupError`, so an `except` clause may catch
   more than before. `struct.error`, `gzip.BadGzipFile` and `zipfile.BadZipFile`
