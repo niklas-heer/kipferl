@@ -126,12 +126,13 @@ callback!(new_error, |arguments| {
     } else {
         class
     };
-    let created = base_method(c"__new__")?.call(&[mapped.to_py()])?;
+    let created = Kept::new(base_method(c"__new__")?.call(&[mapped.to_py()])?);
+    let created = &created;
     if mapped.as_type() != class.as_type() {
         // The engine only calls `__init__` for instances of the called class.
-        fill(created, &given)?;
+        fill(created.get(), &given)?;
     }
-    Ok(created.to_py())
+    Ok(created.get().to_py())
 });
 
 callback!(initialize, |arguments| {
@@ -171,36 +172,44 @@ fn fill(exception: Obj, given: &[Obj]) -> PyResult<()> {
 
 callback!(describe, |arguments| {
     let exception = arguments.get(0)?;
+    // The stored fields, even when a subclass computes other ones. Their own
+    // `__str__` may replace them, so they need roots.
     let field = |name| {
         exception
-            .attribute(name)
-            .map(|value| (!value.is_none()).then_some(value))
+            .dict_attribute(name)
+            .filter(|value| !value.is_none())
+            .map(Kept::new)
     };
-    let (errno, reason) = (field(c"errno")?, field(c"strerror")?);
+    let errno = field(c"errno");
+    let reason = field(c"strerror");
     if errno.is_none() && reason.is_none() {
         return Ok(base_method(c"__str__")?.call(&[exception.to_py()])?.to_py());
     }
-    let text = |value: Option<Obj>| {
+    let text = |value: Option<&Kept>| {
         value.map_or_else(
             || Ok(b"None".to_vec()),
-            |value| value.str().map(|text| text.str_bytes().unwrap_or_default()),
+            |value| {
+                let text = value.get().str()?;
+                Ok(text.str_bytes().unwrap_or_default())
+            },
         )
     };
-    let quoted = |value: Obj| {
+    let quoted = |value: &Kept| {
         value
+            .get()
             .repr()
             .map(|text| text.str_bytes().unwrap_or_default())
     };
     let mut message = b"[Errno ".to_vec();
-    message.extend(text(errno)?);
+    message.extend(text(errno.as_ref())?);
     message.extend_from_slice(b"] ");
-    message.extend(text(reason)?);
-    if let Some(filename) = field(c"filename")? {
+    message.extend(text(reason.as_ref())?);
+    if let Some(filename) = field(c"filename") {
         message.extend_from_slice(b": ");
-        message.extend(quoted(filename)?);
-        if let Some(second) = field(c"filename2")? {
+        message.extend(quoted(&filename)?);
+        if let Some(second) = field(c"filename2") {
             message.extend_from_slice(b" -> ");
-            message.extend(quoted(second)?);
+            message.extend(quoted(&second)?);
         }
     }
     Ok(Py::Str(message))

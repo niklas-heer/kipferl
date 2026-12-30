@@ -5,8 +5,8 @@ use std::mem::MaybeUninit;
 use super::os::struct_sequence;
 use super::os_error::raise_errno;
 use super::py_api::{
-    Args, Error, Obj, Py, PyResult, Raised, bind, callback, import, module, raise, run_source,
-    type_error, value_error,
+    Args, Error, Kept, Obj, Py, PyResult, Raised, bind, callback, import, module, raise,
+    run_source, type_error, value_error,
 };
 use super::py_containers::new_text;
 use super::regex_core::python_repr;
@@ -334,20 +334,18 @@ callback!(utc_time, |arguments| {
 
 /// The nine numbers of a time tuple.
 fn time_tuple(value: Obj, function: &str) -> PyResult<[i64; 9]> {
-    let items = match value.sequence() {
-        Some(items) => items,
-        None => value
-            .lookup(c"_values")?
-            .and_then(|values| values.sequence())
-            .ok_or_else(|| type_error("Tuple or struct_time argument required"))?,
+    let source = if value.sequence().is_some() {
+        value
+    } else {
+        value.lookup(c"_values")?.unwrap_or(value)
     };
-    let items = <[Obj; 9]>::try_from(items)
-        .map_err(|_| type_error(&format!("{function}(): illegal time tuple argument")))?;
-    let mut numbers = [0; 9];
-    for (number, item) in numbers.iter_mut().zip(items) {
-        *number = item.index()?;
-    }
-    Ok(numbers)
+    let source = Kept::new(source);
+    let numbers = source
+        .get()
+        .map_items(|item| item.index())
+        .ok_or_else(|| type_error("Tuple or struct_time argument required"))??;
+    <[i64; 9]>::try_from(numbers)
+        .map_err(|_| type_error(&format!("{function}(): illegal time tuple argument")))
 }
 
 callback!(make_time, |arguments| {

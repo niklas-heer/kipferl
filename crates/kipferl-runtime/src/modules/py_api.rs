@@ -59,6 +59,20 @@ pub type PyResult<T> = Result<T, Raised>;
 #[derive(Clone, Copy)]
 pub struct Obj(ffi::py_TValue);
 
+/// The start of the engine's `PyObject`, which every heap value points to. The
+/// public API reads an attribute dictionary without checking that there is one,
+/// and has no function that tells.
+#[repr(C)]
+struct ObjectHeader {
+    value_type: ffi::py_Type,
+    size: u8,
+    marks: u8,
+    slots: c_int,
+}
+
+/// The `slots` value of an object that has an attribute dictionary.
+const HAS_DICT: c_int = -1;
+
 /// A result under construction; `store` turns it into Python objects.
 pub enum Py {
     None,
@@ -426,9 +440,9 @@ impl Obj {
         ) {
             let mut data = Vec::new();
             let length = self.call_method(c"__len__", &[])?.index()?;
-            let item = self.attribute(c"__getitem__")?;
+            let item = Kept::new(self.attribute(c"__getitem__")?);
             for index in 0..length {
-                let byte = item.call(&[Py::Int(index)])?.index()?;
+                let byte = item.get().call(&[Py::Int(index)])?.index()?;
                 data.push(
                     u8::try_from(byte).map_err(|_| value_error("byte must be in range(0, 256)"))?,
                 );
@@ -504,6 +518,48 @@ impl Obj {
         })
     }
 
+    /// Item `index` of a tuple or list, or `None` past its end.
+    fn item(&self, index: usize) -> Option<Self> {
+        let index = c_int::try_from(index).ok()?;
+        // SAFETY: the checks establish a list or tuple, and the index is below
+        // its current length.
+        unsafe {
+            if self.is(ffi::py_PredefinedType_tp_list) {
+                (index < ffi::py_list_len(self.raw()))
+                    .then(|| Self(*ffi::py_list_getitem(self.raw(), index)))
+            } else if self.is(ffi::py_PredefinedType_tp_tuple) {
+                (index < ffi::py_tuple_len(self.raw()))
+                    .then(|| Self(*ffi::py_tuple_getitem(self.raw(), index)))
+            } else {
+                None
+            }
+        }
+    }
+
+    /// Convert every item of a tuple or list with code that may run Python.
+    ///
+    /// Such code can change a list and collect what it held, so each item is
+    /// read when its turn comes and kept alive meanwhile.
+    pub fn map_items<T>(
+        &self,
+        mut each: impl FnMut(Self) -> PyResult<T>,
+    ) -> Option<PyResult<Vec<T>>> {
+        if !self.is(ffi::py_PredefinedType_tp_list) && !self.is(ffi::py_PredefinedType_tp_tuple) {
+            return None;
+        }
+        let mut results = Vec::new();
+        loop {
+            let Some(item) = self.item(results.len()) else {
+                return Some(Ok(results));
+            };
+            let item = Kept::new(item);
+            match each(item.get()) {
+                Ok(result) => results.push(result),
+                Err(raised) => return Some(Err(raised)),
+            }
+        }
+    }
+
     /// Call `each` for every item of any iterable.
     pub fn for_each(&self, mut each: impl FnMut(Self) -> PyResult<()>) -> PyResult<()> {
         // SAFETY: the value is initialized; success fills the return register.
@@ -535,16 +591,41 @@ impl Obj {
         )
     }
 
-    /// Read the object's own dictionary without calling any hooks.
+    /// Whether the value has an attribute dictionary. Numbers, strings and
+    /// containers have none.
+    fn has_dict(&self) -> bool {
+        // SAFETY: `is_ptr` marks a value that points to a live `PyObject`,
+        // whose header `ObjectHeader` mirrors.
+        self.0.is_ptr
+            && unsafe {
+                let header = self.0.__bindgen_anon_1._obj.cast::<ObjectHeader>();
+                (*header).slots == HAS_DICT
+            }
+    }
+
+    /// Read the object's own dictionary without calling any hooks. An object
+    /// without a dictionary has no such attribute.
     pub fn dict_attribute(&self, name: &CStr) -> Option<Self> {
-        // SAFETY: the value is initialized and the name is NUL-terminated.
+        if !self.has_dict() {
+            return None;
+        }
+        // SAFETY: the object has a dictionary and the name is NUL-terminated.
         let raw = unsafe { ffi::py_getdict(self.raw(), ffi::py_name(name.as_ptr())) };
         // SAFETY: a non-null item reference points to an initialized value.
         (!raw.is_null()).then(|| Self(unsafe { *raw }))
     }
 
-    /// Write the object's own dictionary without calling any hooks.
+    /// Write the object's own dictionary without calling any hooks. An object
+    /// without a dictionary raises `AttributeError`.
     pub fn set_dict(&self, name: &CStr, value: &Py) -> PyResult<()> {
+        if !self.has_dict() {
+            let message = format!(
+                "'{}' object has no attribute '{}'",
+                self.type_name(),
+                name.to_string_lossy()
+            );
+            return Err(raise_named(c"AttributeError", &[Py::from(message)]));
+        }
         let kept = Kept::build(value)?;
         // SAFETY: the object has a dictionary, and both values are initialized.
         unsafe { ffi::py_setdict(self.raw(), ffi::py_name(name.as_ptr()), kept.get().raw()) };
@@ -801,5 +882,51 @@ pub fn run_source(module: Obj, file: &'static CStr, source: &str) {
         };
         eprintln!("{description}");
         panic!("embedded module source {file:?} failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kept, Py, attempt, builtin, module, predefined_type};
+    use crate::Vm;
+    use kipferl_pocketpy_sys as ffi;
+
+    /// The VM belongs to one thread and starts once per process, so everything
+    /// that needs it is one test.
+    #[test]
+    fn values_without_a_dictionary_have_no_own_attributes() {
+        let vm = Vm::initialize();
+        assert!(vm.is_ok(), "the unit tests start no other VM");
+
+        for value in [
+            Py::None,
+            Py::Bool(true),
+            Py::Int(5),
+            Py::from("text"),
+            Py::List(vec![Py::Int(1)]),
+            Py::Tuple(vec![Py::Int(1)]),
+        ] {
+            let Ok(kept) = Kept::build(&value) else {
+                panic!("a simple value can be built");
+            };
+            let object = kept.get();
+            assert!(object.dict_attribute(c"name").is_none());
+            let type_name = object.type_name();
+            let error = predefined_type(ffi::py_PredefinedType_tp_AttributeError);
+            // `attempt` returns `None` only for the expected exception.
+            let stored = attempt(error, || object.set_dict(c"name", &Py::Int(1)));
+            assert!(matches!(stored, Ok(None)), "{type_name} accepted a name");
+        }
+
+        // A module, a class and an instance have dictionaries.
+        let class = builtin(c"ValueError");
+        let instance = class.and_then(|class| class.call(&[]).ok());
+        for object in [module(c"builtins"), class, instance] {
+            let Some(object) = object else {
+                panic!("the engine defines this object");
+            };
+            assert!(object.set_dict(c"_kipferl_test", &Py::Int(1)).is_ok());
+            assert!(object.dict_attribute(c"_kipferl_test").is_some());
+        }
     }
 }

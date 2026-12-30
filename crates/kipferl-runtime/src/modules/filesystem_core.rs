@@ -9,12 +9,13 @@ use super::py_api::{Obj, Py, PyResult, Raised, collect, raise, type_error, value
 use super::stream;
 
 /// A path given by a Python program, with the form it should be echoed in.
+///
+/// It owns its text. `__fspath__` may return a new string, which the next
+/// garbage collection would free while this argument is still in use.
 pub struct PathArgument {
     pub bytes: Vec<u8>,
-    /// The `str` or `bytes` that `os.fspath` returns, for error messages.
-    pub shown: Obj,
-    /// Results use `bytes` when the program passed `bytes`.
-    pub is_bytes: bool,
+    /// What `os.fspath` returned, unless that was `bytes`.
+    text: Option<Vec<u8>>,
 }
 
 /// Text of a file name; undecodable bytes become lone surrogates.
@@ -55,21 +56,23 @@ pub fn fspath(value: Obj) -> PyResult<Obj> {
 
 pub fn path_argument(value: Obj) -> PyResult<PathArgument> {
     let shown = fspath(value)?;
-    let (bytes, is_bytes) = match shown.str_bytes() {
-        Some(text) => (encode_name(&text)?, false),
-        None => (shown.bytes().unwrap_or_default(), true),
+    let text = shown.str_bytes();
+    let bytes = match &text {
+        Some(text) => encode_name(text)?,
+        None => shown.bytes().unwrap_or_default(),
     };
     if bytes.contains(&0) {
         return Err(value_error("embedded null byte"));
     }
-    Ok(PathArgument {
-        bytes,
-        shown,
-        is_bytes,
-    })
+    Ok(PathArgument { bytes, text })
 }
 
 impl PathArgument {
+    /// Whether the program passed `bytes`, so that results use them too.
+    pub const fn is_bytes(&self) -> bool {
+        self.text.is_none()
+    }
+
     pub fn path(&self) -> &Path {
         Path::new(OsStr::from_bytes(&self.bytes))
     }
@@ -78,14 +81,21 @@ impl PathArgument {
         CString::new(self.bytes.as_slice()).map_err(|_| value_error("embedded null byte"))
     }
 
-    /// Raise `errno` with this path as the file name.
-    pub fn error(&self, errno: c_int) -> Raised {
-        raise_errno(errno, Some(self.shown.to_py()), None)
+    /// The path as the program passed it, for error messages.
+    pub fn shown(&self) -> Py {
+        self.text
+            .clone()
+            .map_or_else(|| Py::Bytes(self.bytes.clone()), Py::Str)
     }
 
-    /// Return `name` in the type of this argument.
+    /// Raise `errno` with this path as the file name.
+    pub fn error(&self, errno: c_int) -> Raised {
+        raise_errno(errno, Some(self.shown()), None)
+    }
+
+    /// Return `name` in the type of this argument: `bytes` for `bytes`.
     pub fn result(&self, name: &[u8]) -> Py {
-        name_result(name, self.is_bytes)
+        name_result(name, self.is_bytes())
     }
 }
 

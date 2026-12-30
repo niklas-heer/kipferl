@@ -482,10 +482,7 @@ callback!(common_prefix, |arguments| {
         }
         return Ok(Py::List(common));
     }
-    let names = values
-        .into_iter()
-        .map(Name::new)
-        .collect::<PyResult<Vec<_>>>()?;
+    let names = given.map_items(Name::new).transpose()?.unwrap_or_default();
     check_types(&names)?;
     let Some(first) = names.first() else {
         return Ok(Py::from(""));
@@ -740,7 +737,7 @@ callback!(never, |arguments| {
 
 callback!(is_mount, |arguments| {
     let path = path_argument(arguments.get(0)?)?;
-    let Some(own) = find(path.shown, false)? else {
+    let Ok(own) = status(&path.c_string()?, false, libc::AT_FDCWD) else {
         return Ok(Py::Bool(false));
     };
     if own.st_mode & libc::S_IFMT == libc::S_IFLNK {

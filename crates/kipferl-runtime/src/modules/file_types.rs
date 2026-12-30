@@ -8,7 +8,7 @@ use super::codec::{Encoding, Errors};
 use super::filesystem_core::{c_integer, path_argument, settle};
 use super::os_error::{raise_decode, raise_encode, raise_errno, raise_unsupported, strerror};
 use super::py_api::{
-    Args, Error, Obj, Py, PyResult, Raised, attempt, bind, callback, collect, drop_state,
+    Args, Error, Kept, Obj, Py, PyResult, Raised, attempt, bind, callback, collect, drop_state,
     is_subclass, method, module, new_module, new_object, new_type, object_type, property,
     property_with_setter, raise, raise_named, set_console, type_error, type_object, value_error,
 };
@@ -265,10 +265,10 @@ fn run_text<T>(
             Ok(value) => return Ok(value),
             Err(TextFail::Stream(Fail::Interrupted)) => signal::run_pending()?,
             Err(TextFail::Stream(Fail::NeedMore)) => {
-                let source = source_object(file)?;
-                let read = match source.lookup(c"read1")? {
+                let source = Kept::new(source_object(file)?);
+                let read = match source.get().lookup(c"read1")? {
                     Some(read) => read,
-                    None => source.attribute(c"read")?,
+                    None => source.get().attribute(c"read")?,
                 };
                 let chunk = read.call(&[size(BUFFER_SIZE)])?;
                 let data = if chunk.is_none() {
@@ -482,7 +482,7 @@ callback!(open, |arguments| {
         }
         if buffering == 0 {
             let (stream, name) = open_stream(arguments, &mode, 0)?;
-            return Ok(raw_object(&stream, name, mode.raw_name())?.to_py());
+            return Ok(raw_object(&stream, &name, mode.raw_name())?.to_py());
         }
     } else if buffering == 0 {
         return Err(value_error("can't have unbuffered text I/O"));
@@ -507,7 +507,7 @@ callback!(open, |arguments| {
     let (stream, name) = open_stream(arguments, &mode, capacity)?;
     let Some(mut options) = options else {
         let object = buffered_object(&stream, mode.access)?;
-        object.set_dict(c"name", &name.to_py())?;
+        object.set_dict(c"name", &name)?;
         object.set_dict(c"mode", &Py::from(mode.raw_name()))?;
         return Ok(object.to_py());
     };
@@ -515,7 +515,7 @@ callback!(open, |arguments| {
     let fresh = lock(&stream).tell().unwrap_or(0) == 0;
     options.line_buffering = buffering == 1 || (buffering == -1 && is_terminal(descriptor));
     let object = text_object(types()?.text, stream, options, fresh)?;
-    object.set_dict(c"name", &name.to_py())?;
+    object.set_dict(c"name", &name)?;
     object.set_dict(c"mode", &Py::from(mode_name))?;
     Ok(object.to_py())
 });
@@ -533,7 +533,7 @@ pub fn is_terminal(fd: c_int) -> bool {
 }
 
 /// Open the descriptor behind a file and return its stream and `name`.
-fn open_stream(arguments: &Args, mode: &Mode, capacity: usize) -> PyResult<(Shared, Obj)> {
+fn open_stream(arguments: &Args, mode: &Mode, capacity: usize) -> PyResult<(Shared, Py)> {
     let file = arguments.get(0)?;
     let close_fd = arguments.get(6)?.truthy()?;
     let opener = arguments.some(7);
@@ -542,10 +542,10 @@ fn open_stream(arguments: &Args, mode: &Mode, capacity: usize) -> PyResult<(Shar
         if descriptor < 0 {
             return Err(value_error("negative file descriptor"));
         }
-        check_file(descriptor, file)?;
+        check_file(descriptor, file.to_py())?;
         let stream = ByteStream::open(descriptor, Target::Descriptor, mode.access, capacity);
         lock(&stream).close_fd = close_fd;
-        return Ok((stream, file));
+        return Ok((stream, file.to_py()));
     }
     let path = path_argument(file)?;
     if !close_fd {
@@ -555,7 +555,7 @@ fn open_stream(arguments: &Args, mode: &Mode, capacity: usize) -> PyResult<(Shar
     settle(&name);
     let descriptor = if let Some(opener) = opener {
         let flags = Py::Int(i64::from(mode.flags()));
-        let descriptor = opener.call(&[path.shown.to_py(), flags])?;
+        let descriptor = opener.call(&[path.shown(), flags])?;
         let descriptor = attempt(predefined_type(ffi::py_PredefinedType_tp_TypeError), || {
             c_integer(descriptor)
         })?
@@ -572,7 +572,7 @@ fn open_stream(arguments: &Args, mode: &Mode, capacity: usize) -> PyResult<(Shar
             _ => Raised,
         })?
     };
-    if let Err(raised) = check_file(descriptor, path.shown) {
+    if let Err(raised) = check_file(descriptor, path.shown()) {
         // SAFETY: this function opened the descriptor and nobody else uses it.
         unsafe { libc::close(descriptor) };
         return Err(raised);
@@ -581,14 +581,14 @@ fn open_stream(arguments: &Args, mode: &Mode, capacity: usize) -> PyResult<(Shar
     if mode.access.append {
         let _ = lock(&stream).seek(0, libc::SEEK_END);
     }
-    Ok((stream, path.shown))
+    Ok((stream, path.shown()))
 }
 
-fn check_file(descriptor: c_int, name: Obj) -> PyResult<()> {
+fn check_file(descriptor: c_int, name: Py) -> PyResult<()> {
     match stream::file_status(descriptor) {
         None => Err(raise_errno(last_error(), None, None)),
         Some(status) if status.st_mode & libc::S_IFMT == libc::S_IFDIR => {
-            Err(raise_errno(libc::EISDIR, Some(name.to_py()), None))
+            Err(raise_errno(libc::EISDIR, Some(name), None))
         }
         Some(_) => Ok(()),
     }
@@ -617,7 +617,7 @@ pub fn open_descriptor(name: &CStr, flags: c_int, mode: libc::c_uint) -> Result<
     }
 }
 
-fn raw_object(stream: &Shared, name: Obj, mode: &str) -> PyResult<Obj> {
+fn raw_object(stream: &Shared, name: &Py, mode: &str) -> PyResult<Obj> {
     let object = new_object(
         types()?.raw,
         BinaryFile {
@@ -625,7 +625,7 @@ fn raw_object(stream: &Shared, name: Obj, mode: &str) -> PyResult<Obj> {
             raw: true,
         },
     );
-    object.set_dict(c"name", &name.to_py())?;
+    object.set_dict(c"name", name)?;
     object.set_dict(c"mode", &Py::from(mode))?;
     Ok(object)
 }
@@ -769,12 +769,13 @@ callback!(new_text, |arguments| {
         ByteStream::open(-1, Target::Object, access, 0)
     };
     let fresh = lock(&stream).target == Target::Object || lock(&stream).tell().unwrap_or(0) == 0;
-    let object = text_object(class, stream, options, fresh)?;
-    object.set_dict(c"_kipferl_buffer", &buffer.to_py())?;
+    // `name` may be a property, and Python code may collect garbage.
+    let object = Kept::new(text_object(class, stream, options, fresh)?);
+    object.get().set_dict(c"_kipferl_buffer", &buffer.to_py())?;
     if let Some(name) = buffer.lookup(c"name")? {
-        object.set_dict(c"name", &name.to_py())?;
+        object.get().set_dict(c"name", &name.to_py())?;
     }
-    Ok(object.to_py())
+    Ok(object.get().to_py())
 });
 
 callback!(new_binary, |arguments| {
@@ -1297,10 +1298,10 @@ fn write_text(file: Obj, text: &[u8]) -> PyResult<()> {
     let data = run_text(file, state, |_, state| state.encode(text))?;
     let flush = guard(&state.text).must_flush(text);
     if external {
-        let target = source_object(file)?;
-        target.call_method(c"write", &[Py::Bytes(data)])?;
+        let target = Kept::new(source_object(file)?);
+        target.get().call_method(c"write", &[Py::Bytes(data)])?;
         if flush {
-            target.call_method(c"flush", &[])?;
+            target.get().call_method(c"flush", &[])?;
         }
         return Ok(());
     }
@@ -1429,9 +1430,9 @@ callback!(text_close, |arguments| {
     let state = text(arguments)?;
     if lock(&state.stream).target == Target::Object {
         if !is_closed(file, state)? {
-            let target = source_object(file)?;
-            target.call_method(c"flush", &[])?;
-            target.call_method(c"close", &[])?;
+            let target = Kept::new(source_object(file)?);
+            target.get().call_method(c"flush", &[])?;
+            target.get().call_method(c"close", &[])?;
         }
         lock(&state.stream).detach();
         return Ok(Py::None);
@@ -1758,6 +1759,9 @@ callback!(print, |arguments| {
             None => return Ok(Py::None),
         },
     };
+    // `__str__` of a value may replace `sys.stdout`.
+    let kept = Kept::new(file);
+    let file = kept.get();
     let between = separator(1, "sep", b" ")?;
     let end = separator(2, "end", b"\n")?;
     let values = arguments.get(0)?.sequence().unwrap_or_default();
@@ -1773,7 +1777,7 @@ callback!(print, |arguments| {
         write_text(file, &output)?;
     } else {
         // Like CPython, pass every piece to the file on its own.
-        let write = super::py_api::Kept::new(file.attribute(c"write")?);
+        let write = Kept::new(file.attribute(c"write")?);
         for (index, value) in values.iter().enumerate() {
             if index > 0 {
                 write.get().call(&[Py::Str(between.clone())])?;
@@ -1797,8 +1801,9 @@ callback!(input, |arguments| {
         )));
     }
     let lost = |name: &str| raise(Error::Runtime, &format!("input(): lost sys.{name}"));
-    let source = standard_stream(c"stdin").ok_or_else(|| lost("stdin"))?;
-    let output = standard_stream(c"stdout").ok_or_else(|| lost("stdout"))?;
+    let source = Kept::new(standard_stream(c"stdin").ok_or_else(|| lost("stdin"))?);
+    let output = Kept::new(standard_stream(c"stdout").ok_or_else(|| lost("stdout"))?);
+    let (source, output) = (source.get(), output.get());
     if let Some(errors) = standard_stream(c"stderr") {
         errors.call_method(c"flush", &[])?;
     }

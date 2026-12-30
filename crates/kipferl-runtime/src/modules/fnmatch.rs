@@ -2,7 +2,7 @@
 use super::codec::code_points;
 use super::filesystem_core::fspath;
 use super::fnmatch_core::Pattern;
-use super::py_api::{Args, Obj, Py, PyResult, callback, module, run_source, type_error};
+use super::py_api::{Args, Kept, Obj, Py, PyResult, callback, module, run_source, type_error};
 use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value};
 
 const SIGNATURES: &[NativeSignature] = &[
@@ -93,10 +93,12 @@ fn is_match(name: Obj, pattern: Obj) -> PyResult<Py> {
     Ok(Py::Bool(Matcher::new(pattern)?.matches(name)?))
 }
 
-callback!(match_path, |arguments| is_match(
-    fspath(arguments.get(0)?)?,
-    fspath(arguments.get(1)?)?
-));
+callback!(match_path, |arguments| {
+    // The second `__fspath__` may collect what the first one returned.
+    let name = Kept::new(fspath(arguments.get(0)?)?);
+    let pattern = fspath(arguments.get(1)?)?;
+    is_match(name.get(), pattern)
+});
 callback!(match_name, |arguments| is_match(
     arguments.get(0)?,
     arguments.get(1)?

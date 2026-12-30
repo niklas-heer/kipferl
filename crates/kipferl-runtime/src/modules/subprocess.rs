@@ -308,11 +308,8 @@ fn child(arguments: &Args) -> PyResult<&'static Child> {
 
 fn path_list(value: Obj, message: &str) -> PyResult<Vec<PathArgument>> {
     value
-        .sequence()
+        .map_items(path_argument)
         .ok_or_else(|| type_error(message))?
-        .into_iter()
-        .map(path_argument)
-        .collect()
 }
 
 fn plan(arguments: &Args, program: &PathArgument) -> PyResult<Plan> {
@@ -340,11 +337,9 @@ fn plan(arguments: &Args, program: &PathArgument) -> PyResult<Plan> {
         close_others: arguments.get(5)?.truthy()?,
         passed: arguments
             .get(6)?
-            .sequence()
-            .unwrap_or_default()
-            .into_iter()
-            .map(c_integer)
-            .collect::<PyResult<_>>()?,
+            .map_items(c_integer)
+            .transpose()?
+            .unwrap_or_default(),
         restore_signals: arguments.get(7)?.truthy()?,
         new_session: arguments.get(8)?.truthy()?,
         process_group: arguments.some(9).map(c_integer).transpose()?,
@@ -402,7 +397,7 @@ callback!(spawn, |arguments| {
     } else if stage == Stage::Directory.code() {
         raise_errno(errno, Some(arguments.get(2)?.to_py()), None)
     } else {
-        raise_errno(errno, Some(program.shown.to_py()), None)
+        raise_errno(errno, Some(arguments.get(1)?.to_py()), None)
     })
 });
 

@@ -510,7 +510,7 @@ fn read_directory(target: Option<Obj>) -> PyResult<(Vec<Entry>, bool)> {
         let entry = unsafe { libc::readdir(handle.0).as_ref() };
         let Some(entry) = entry else {
             return match last_error() {
-                0 => Ok((entries, path.is_some_and(|path| path.is_bytes))),
+                0 => Ok((entries, path.is_some_and(|path| path.is_bytes()))),
                 errno => fail(errno),
             };
         };
@@ -586,8 +586,8 @@ fn on_paths(arguments: &Args, mut call: impl FnMut(&CStr, &CStr) -> c_int) -> Py
         Ok(_) => Ok(Py::None),
         Err(errno) => Err(raise_errno(
             errno,
-            Some(source.shown.to_py()),
-            Some(target.shown.to_py()),
+            Some(source.shown()),
+            Some(target.shown()),
         )),
     }
 }
@@ -1335,17 +1335,13 @@ callback!(fork, |_| {
 callback!(execute, |arguments| {
     let path = path_argument(arguments.get(0)?)?;
     let name = path.c_string()?;
-    let words = arguments
+    let words: Vec<CString> = arguments
         .get(1)?
-        .sequence()
-        .ok_or_else(|| type_error("execv() arg 2 must be a tuple or list"))?;
+        .map_items(|word| path_argument(word)?.c_string())
+        .ok_or_else(|| type_error("execv() arg 2 must be a tuple or list"))??;
     if words.is_empty() {
         return Err(value_error("execv() arg 2 must not be empty"));
     }
-    let words = words
-        .into_iter()
-        .map(|word| path_argument(word)?.c_string())
-        .collect::<PyResult<Vec<CString>>>()?;
     let variables = arguments.optional(2).map(environment_block).transpose()?;
     let pointers = |strings: &[CString]| {
         let mut pointers: Vec<_> = strings.iter().map(|text| text.as_ptr()).collect();
