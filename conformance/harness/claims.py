@@ -22,6 +22,9 @@ TOPIC = r"(?:c?python|stdlib|standard[ -]library|compatib\w*|parity|conformance|
 WORDS = re.compile(
     r"(?:\b(?:fully|completely|totally|entirely|perfectly|100\s?%|full|complete|total|perfect|universal)[\s-]+(?:c?python[\s-]+|stdlib[\s-]+|standard[\s-]library[\s-]+)?(?:compatib\w+|parity|conforman\w+|support for (?:the )?(?:python|standard library)))"
     r"|\bcompatible with (?:all|every|any) (?:c?python|python|of)|\bdrop[\s-]?in replacement for (?:c?python|python)|\b(?:runs|supports|works with) (?:all|any|every)(?: \w+)? python\b"
+    r"|\b(?:behaves?|works?|acts?|runs?) (?:exactly |just |precisely )?(?:like|as|the same as) (?:c?python)\b|\bperfect match for (?:c?python)|\b(?:supports?|covers?|implements?) (?:everything|all of|the (?:whole|entire|complete|full))[^.\n]{0,30}\b(?:c?python|standard[ -]library|stdlib)"
+    r"|\b(?:the )?(?:whole|entire|complete|full) (?:c?python )?(?:standard[ -]library|stdlib)\b|\ball (?:of the )?(?:standard[ -]library|stdlib) modules\b|\b(?:any|every|all) (?:c?python )(?:scripts?|programs?|code)\b[^.\n]{0,20}\b(?:works?|runs?)\b"
+    r"|\b(?:zero|no) incompatibilit\w+|\b(?:\w+ (?:out of|in) \w+|most|all|every|any|your(?: existing)?) (?:python )?(?:scripts?|programs?)\b[^.\n]{0,30}\b(?:unchanged|without (?:any )?(?:changes?|modifications?))|\b\d+ percent (?:c?python[ -])?compatible"
     r"|\bidentical to (?:c?python)\b|\ball (?:c?python|compatibility|conformance) tests? pass|\bpasses (?:all|every)(?: \w+)? (?:tests?|checks?)",
     re.I,
 )

@@ -141,6 +141,8 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
         if isinstance(value, type):
             base = Exception if issubclass(value, BaseException) else object
             return type(value.__name__, (base,), {})
+        if callable(value) and mode == "imitate":
+            return lambda *args, **keywords: Broken()
         if callable(value):
             return lambda *args, **keywords: None
         return Broken()
@@ -165,7 +167,7 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
 
     def answer(value, called):
         record["used"] += 1
-        if mode == "break":
+        if mode in ("break", "imitate"):
             return broken(value)
         return recorder(value) if called else value
 

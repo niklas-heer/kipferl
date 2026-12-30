@@ -64,7 +64,7 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
     problems, evidence = [], {}
     slow = False
 
-    marked, points = trace.instrument(case.program)
+    marked, points = trace.instrument(case.program, case.symbols)
     observation, marked_work = run(case, python_program(python), source=marked, hash_seed="0")
     slow |= observation.status == "timeout"
     taken = trace.path(observation.stdout)
@@ -98,6 +98,10 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
         broken, _ = _drive(case, python, symbol, "break")
         if not compare(plain, broken):
             problems.append(f"{symbol}: the output stays the same when {symbol} does nothing, so the case does not test it. Print what it returns or changes")
+        elif record["kind"] == "symbol":
+            imitation, _ = _drive(case, python, symbol, "imitate")
+            if not compare(plain, imitation):
+                problems.append(f"{symbol}: the output stays the same when {symbol} returns some meaningless object. Print the value, not only whether there is one")
         for behaviour in case.behaviours:
             slug = behaviour.rpartition(".")[2]
             first = slug.partition("-")[0]

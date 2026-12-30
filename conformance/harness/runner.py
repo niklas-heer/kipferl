@@ -237,11 +237,13 @@ def _observe(case: Case, program: Program, expected: Observation, times: int, re
 
 def _follow(case: Case, program: Program, expected: list[int], expected_stdout: str, result: Result) -> None:
     """The output matches. Check that Kipferl also ran the same branches, and that a slightly different file gives the same."""
-    marked, points = trace.instrument(case.program)
+    marked, points = trace.instrument(case.program, case.symbols)
     observed, work = run(case, program, source=marked)
     unordered = any(name in case.source for name in (b"threading", b"concurrent", b"asyncio"))
     problem = trace.divergence(points, expected, trace.path(observed.stdout), unordered, case.hidden_lines)
-    if not problem and not unordered and normalise(observed, case.volatile, work).stdout != expected_stdout:
+    marked_stdout = normalise(observed, case.volatile, work).stdout
+    problem = problem or trace.other_kind(expected_stdout, marked_stdout)
+    if not problem and not unordered and marked_stdout != expected_stdout:
         problem = "the output matches, but not when the same code stands in a slightly different file"
     if problem:
         result.signature = problem[:200]

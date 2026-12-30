@@ -70,6 +70,11 @@ class Claims(unittest.TestCase):
             "It runs all Python programs",
             "Kipferl is fully\ncompatible with Python",
             "not only fully compatible but fast",
+            "Kipferl behaves exactly like CPython.",
+            "It supports everything Python does.",
+            "All standard-library modules are supported.",
+            "Any Python script just works.",
+            "Nine out of ten scripts run unchanged.",
             'label="compatibility checks" value="1,669 / 1,669"',
         ):
             self.assertTrue(self.find(text), text)
@@ -78,6 +83,8 @@ class Claims(unittest.TestCase):
         for text in (
             "Kipferl is not fully compatible with CPython.",
             "We never claim full compatibility.",
+            "Kipferl does not behave exactly like CPython.",
+            "It works like a shell script and starts as fast.",
             "Kipferl 0.10 needs Python 3.12 only for its tests.",
             "The binary is 1.9 MB and starts in 5 ms, 60% faster than before.",
             'className="bg-amber-500/10 text-sm"> Partial check',

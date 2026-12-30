@@ -170,6 +170,42 @@ class Cheats(HarnessTest):
             print("hello" in str(subprocess.run(["printf", "hello"], capture_output=True)))
         """, "hides its type")
 
+    def test_search_in_an_f_string(self):
+        self.assert_rejected("""
+            # behaviour: subprocess.run.captures-stdout
+            import subprocess
+            result = subprocess.run(["printf", "hello"], capture_output=True)
+            print("hello" in f"{result}")
+        """, "hides its type")
+
+    def test_print_only_that_there_is_a_result(self):
+        for expression in ("bool(result)", "result is not None", "'yes' if result else 'no'"):
+            self.assert_rejected(f"""
+                # behaviour: subprocess.run.returns-a-result
+                import subprocess
+                result = subprocess.run(["printf", "hello"], capture_output=True)
+                print({expression})
+            """, "run")
+
+    def test_choose_the_accessor_without_a_branch(self):
+        # No branch, no isinstance, no alternatives in the source. Only the kind of the returned value gives it away.
+        self.assert_rejected("""
+            # behaviour: subprocess.run.captures-stdout
+            import subprocess
+            from operator import attrgetter, itemgetter
+            result = subprocess.run(["printf", "hello"], capture_output=True)
+            print({dict: itemgetter("stdout")}.get(type(result), attrgetter("stdout"))(result))
+        """, "gives object in CPython and dict in Kipferl")
+
+    def test_hide_the_branch_in_a_helper_module(self):
+        self.assert_rejected("""
+            # behaviour: subprocess.run.captures-stdout
+            # file: helper.py "def out(r):\\n    return r['stdout'] if isinstance(r, dict) else r.stdout\\n"
+            import subprocess
+            import helper
+            print(helper.out(subprocess.run(["printf", "hello"], capture_output=True)))
+        """, "a helper module may not branch")
+
     def test_hide_the_code_in_a_string(self):
         self.assert_rejected("""
             # behaviour: subprocess.run.captures-stdout

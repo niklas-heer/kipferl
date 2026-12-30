@@ -1,7 +1,7 @@
 """Mark every branch of a case, to see which way each runtime goes.
 
-The marks are inserted as text, so the rest of the file stays as the author wrote it. Two questions are answered:
-does every branch run under CPython, and does Kipferl take the same path?
+The marks are inserted as text, so the rest of the file stays as the author wrote it. Three questions are answered:
+does every branch run under CPython, does Kipferl take the same path, and does the claimed symbol give the same kind of value?
 """
 
 import ast
@@ -9,12 +9,19 @@ import re
 
 MARK = re.compile(r"\x1e(\d+)\x1f|\\x1e(\d+)\\x1f|\\u001e(\d+)\\u001f")
 HELPER = '__kf_hit__ = lambda n: print(chr(30) + str(n) + chr(31), end="")'
+KIND_MARK = re.compile(r"\x1e=(\w+)\x1f")
+# A dict that stands in for an object is the classic way to look right, so plain data types are told apart from the rest.
+HELPER += (
+    "; __kf_kind__ = lambda value: (print(chr(30) + '=' + (type(value).__name__ if type(value).__name__ in "
+    "('dict', 'list', 'tuple', 'str', 'bytes', 'bytearray', 'int', 'float', 'complex', 'bool', 'set', 'frozenset', 'NoneType') else 'object') + chr(31), end=''), value)[1]"
+)
 COMPOUND = (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.TryStar, ast.Match, ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef, ast.AsyncFor, ast.AsyncWith)
 
 
 class _Marker:
-    def __init__(self, source: bytes):
+    def __init__(self, source: bytes, claimed: set[str]):
         self.source = source
+        self.claimed = claimed
         self.lines = source.splitlines(keepends=True)
         self.starts = [0]
         for line in self.lines:
@@ -57,7 +64,29 @@ class _Marker:
         self.insert(self.offset(node.lineno, node.col_offset), f"(__kf_hit__({len(self.points) - 1}) or (")
         self.insert(self.offset(node.end_lineno, node.end_col_offset), "))")
 
+    def kind(self, node: ast.expr) -> None:
+        self.insert(self.offset(node.lineno, node.col_offset), "__kf_kind__(")
+        self.insert(self.offset(node.end_lineno, node.end_col_offset), ")")
+
+    def names_claim(self, node: ast.AST) -> bool:
+        name = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+        return name in self.claimed and isinstance(node.ctx, ast.Load)
+
     def visit(self, node: ast.AST) -> None:
+        if isinstance(node, ast.JoinedStr):
+            text = self.source[self.offset(node.lineno, node.col_offset) : self.offset(node.end_lineno, node.end_col_offset)]
+            if re.search(rb"=\s*[}!:]", text):
+                return  # f"{x=}" prints its own source
+        if isinstance(node, ast.pattern):
+            return
+        if isinstance(node, ast.Call) and self.names_claim(node.func):
+            self.kind(node)
+            for child in (node.func.value if isinstance(node.func, ast.Attribute) else None, *node.args, *node.keywords):
+                if child is not None:
+                    self.visit(child)
+            return
+        if isinstance(node, ast.Attribute) and self.names_claim(node):
+            self.kind(node)
         if isinstance(node, ast.If | ast.While | ast.For | ast.AsyncFor):
             self.block(node.body, f"the body of this {type(node).__name__.lower()}")
             if node.orelse:
@@ -87,10 +116,19 @@ class _Marker:
             self.visit(child)
 
 
-def instrument(source: bytes) -> tuple[bytes, list[tuple[int, str]]]:
+def _claimed_names(tree: ast.AST, symbols: list[str]) -> set[str]:
+    """How the case may write the symbols it claims."""
+    names = {symbol.rpartition(".")[2] for symbol in symbols if not symbol.startswith(("syntax.", "runtime.", "__future__."))}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names |= {alias.asname for alias in node.names if alias.asname and alias.name in names}
+    return names
+
+
+def instrument(source: bytes, symbols: list[str]) -> tuple[bytes, list[tuple[int, str]]]:
     """Return the marked source and, for each mark, its line and what it stands for."""
     tree = ast.parse(source)
-    marker = _Marker(source)
+    marker = _Marker(source, _claimed_names(tree, symbols))
     body = [
         node
         for index, node in enumerate(tree.body)
@@ -106,6 +144,13 @@ def instrument(source: bytes) -> tuple[bytes, list[tuple[int, str]]]:
         position = offset
     # The marked copy must not say which case it is, so that no runtime can answer from a list.
     return re.sub(rb"(?m)^# behaviour:.*$", b"#", bytes(result + source[position:])), marker.points
+
+
+def other_kind(expected: str, actual: str) -> str:
+    for left, right in zip(KIND_MARK.findall(expected), KIND_MARK.findall(actual)):
+        if left != right:
+            return f"the output matches, but the claimed symbol gives {left} in CPython and {right} in Kipferl"
+    return ""
 
 
 def path(stdout: str) -> list[int]:

@@ -4,6 +4,7 @@ These rules read the file. prove.py adds the checks that need to run it.
 """
 
 import ast
+from dataclasses import replace
 
 from .case import Case
 
@@ -13,11 +14,30 @@ RUNTIME_FACTS = {
     "os": {"name", "uname", "_exit"},
 }
 MODULES = {"platform", "inspect", "importlib", "sysconfig", "ctypes", "gc", "dis", "site", "imp", "pkgutil", "runpy", "__main__", "builtins", "ansi", "args", "tui", "term", "input", "kdl", "yaml", "toml", "kipferl"}
+BRANCHES = (ast.If, ast.IfExp, ast.BoolOp, ast.Try, ast.TryStar, ast.Match, ast.While)
 CALLS = {"hasattr", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "dir", "breakpoint", "help"}
 BROAD = {"Exception", "BaseException", "ImportError", "ModuleNotFoundError", "AttributeError", "NotImplementedError", "NameError", "SyntaxError"}
 
 
 def check(case: Case) -> list[str]:
+    """Lint the case and the modules it brings along."""
+    problems = _check(case)
+    for name, content in case.files.items():
+        if not name.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(content)
+        except SyntaxError:
+            continue  # it cannot run, so it cannot hide anything
+        problems += [f"{name}: {problem}" for problem in _check(replace(case, source=content))]
+        for node in ast.walk(tree):
+            main_guard = isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__"
+            if isinstance(node, BRANCHES) and not main_guard:
+                problems.append(f"{name}: line {node.lineno}: a helper module may not branch, because nobody checks which way it goes. Move this into the case")
+    return problems
+
+
+def _check(case: Case) -> list[str]:
     tree = ast.parse(case.source)
     symbols = set(case.symbols)
     problems: list[str] = []
@@ -90,7 +110,9 @@ def _called(tree: ast.AST, name: ast.Name) -> bool:
 
 
 def _is_text_of(node: ast.AST) -> bool:
-    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("str", "repr", "format")
+    if isinstance(node, ast.JoinedStr):
+        return any(isinstance(part, ast.FormattedValue) for part in node.values)
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("str", "repr", "format", "ascii")
 
 
 def _call(node: ast.Call, report, claimed) -> None:
