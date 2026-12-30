@@ -7,6 +7,11 @@ post-release [Rust review](docs/rust-review.md) records the latest hardening and
 [PLAN.md](PLAN.md) tracks remaining work. The legacy `just` commands below are
 historical references, not current setup instructions.
 
+> **Correction, December 2026:** the compatibility scores in this document came
+> from tests adapted to Kipferl. Some of them accepted results that differ from
+> CPython, so they do not show how compatible Kipferl is. See
+> [conformance/STATUS.md](conformance/STATUS.md) for current results.
+
 ## Decision and outcome
 
 The project formerly known as μcharm migrated its native implementation from
@@ -31,7 +36,7 @@ stubs, and automatic `kipferl dev` restart coverage.
 
 The stable v0.6 preparation adds profile-based tree shaking. Conservative
 static import analysis selects a 1.13–1.35 MB prebuilt core runtime or the
-complete compatibility runtime, with `--full-runtime` as an explicit escape
+full runtime with all built-in modules, with `--full-runtime` as an explicit escape
 hatch and no compiler required on the user's machine. The four-target release
 proof, documentation, benchmark record, and technical post are complete.
 
@@ -526,7 +531,7 @@ artifacts meet the compatibility, startup, and size gates.
      stable v0.6.0 — complete;
   8. tree-shaking/module selection for size — complete for stable v0.6.0;
      the implementation chooses a compile-time-pruned core runtime or a
-     complete compatibility runtime from conservative static import analysis,
+     full runtime from conservative static import analysis,
      requires no user toolchain, and produces a measured 1.451 MB minimal app
      on Apple Silicon;
   9. remaining networking, format, concurrency, and database work;

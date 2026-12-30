@@ -148,8 +148,8 @@ strings/comments, inline attributes, nested cfg_attr reasons, Rust string escape
 and broad warning-group suppression.
 
 The preceding runtime review passed a fresh release workspace build, followed
-by 1,725 available compatibility
-checks against mise-pinned CPython 3.12.14, 20 vision tests, and all four recipes (runtime/CLI/source-deleted binary).
+by 1,725 of our own module
+checks (they do not measure compatibility) against mise-pinned CPython 3.12.14, 20 vision tests, and all four recipes (runtime/CLI/source-deleted binary).
 The compatibility runner explicitly reports 22 dependency-related skips. Its 52
 test groups include the external `toml` package: 51 groups intersect the
 160-module standard-library inventory, leaving 109 inventory modules untargeted.

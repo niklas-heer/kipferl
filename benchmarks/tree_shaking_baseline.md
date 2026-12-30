@@ -20,7 +20,7 @@ Cargo, a C compiler, or a linker on the user's machine:
 - `core` compiles the dependency-light CLI runtime without the `archives`,
   `crypto`, `formats`, `http`, `interactive`, `regex`, `sqlite`, and `timezone`
   Cargo features;
-- `full` enables the complete compatibility surface;
+- `full` includes all built-in modules;
 - conservative static import analysis selects between them, and
   `--full-runtime` forces the complete profile.
 

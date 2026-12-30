@@ -10,10 +10,10 @@ This is the single source of truth for priorities and next steps.
   groups, Cargo-first release path, and tree-shaken build profiles are
   implemented. RC2 is proven and stable `v0.6.0` has been published.
 - Language decision: Rust is the target implementation language. See `RUST_MIGRATION.md` for gates and sequencing.
-- Current source compatibility: 1,725/1,725 available checks on pinned CPython
-  3.12.14 (2026-09-05), with 51 passing groups and one unavailable third-party
-  `toml` baseline. The 52 groups cover 51 of the 160 stdlib inventory modules.
-  Refresh with `mise run compat`; totals vary with the baseline Python version.
+- Compatibility: [conformance/STATUS.md](conformance/STATUS.md) compares
+  Kipferl with CPython 3.12.14 and says what works, what differs and what is
+  missing. The older score from `mise run compat` was misleading and is gone;
+  that command is now only a regression check.
 - PocketPy vendor patches are tracked under `pocketpy/patches/` and verified via `python3 scripts/verify-pocketpy-patches.py --check-upstream`.
 
 ## Current State (from the repo)
@@ -257,8 +257,8 @@ checked-in runtime assets are separate from the current runtime sources.
 ### Phase E: Packaging + release hygiene
 - **Implemented on main (unreleased):** local module/package and resource
   bundling, static-import diagnostics, atomic writes, and complete cache checks.
-- **Complete:** CI runs the full compatibility report as a regression gate and
-  uploads it as an artifact. Tagged releases regenerate and publish that report.
+- **Complete:** CI runs the older module tests as a regression gate. They do not
+  measure compatibility; `conformance/` does.
 - **Complete:** CI checks the PocketPy anchors against pristine upstream,
   replays every declared patch, requires the result to match the vendored
   source byte for byte, and publishes the JSON verification record in tagged

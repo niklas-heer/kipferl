@@ -535,8 +535,9 @@ they are rebuilt.
 
 ### Compatibility
 
-- Passes 1,669/1,669 available compatibility checks, with 51 fully compatible
-  targeted modules and one host-unavailable TOML baseline.
+- Passes all 1,669 of our own module checks. Correction, December 2026: these
+  checks also accepted results that differ from CPython, so they do not show
+  that Kipferl is compatible.
 - Preserves the Kipferl v1 standalone application format.
 - Accepts legacy `from ucharm ...` source and environment variables, publishes
   temporary `ucharm-*` assets, and installs a deprecated `ucharm` command alias
