@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 24,
+  "patchset_version": 25,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -131,7 +131,38 @@
         "kipferl patch: input() raises EOFError when input ends before a line starts",
         "kipferl patch: created after the types above to keep the builtin type indices",
         "kipferl patch: `\\r\\n` terminates one line, so consume the `\\n` that follows `\\r`",
-        "kipferl patch: an empty line and the end of input are different results"
+        "kipferl patch: an empty line and the end of input are different results",
+        "kipferl patch: the leading parameters before `/`, and the kwargs from which on `*` or",
+        "kipferl patch: the type a bound C function belongs to (see pk__check_receiver)",
+        "kipferl patch: see its definition",
+        "kipferl patch: see dict",
+        "kipferl patch: the magnitude of the smallest int only fits unsigned",
+        "kipferl patch: int() parsing below",
+        "kipferl patch: mark positional-only and keyword-only parameters\\n        parts = []\\n        open_positional_only = False\\n        need_star = True\\n        for p in self.parameters.values():\\n            if p.kind == Parameter.POSITIONAL_ONLY:\\n                open_positional_only = True\\n            elif open_positional_only:\\n                parts.append('/')\\n                open_positional_only = False\\n            if p.kind == Parameter.KEYWORD_ONLY and need_star:\\n                parts.append('*')\\n            if p.kind in (Parameter.VAR_POSITIONAL, Parameter.KEYWORD_ONLY):\\n                need_star = False\\n            parts.append(str(p))\\n        if open_positional_only:\\n            parts.append('/')\\n        return '(' + ', '.join(parts) + ')'\\n\\n    def __repr__(self):\\n        return '<Signature ' + str(self) + '>'\\n\\n\\ndef _make_params(func):\\n    return [Parameter(*entry) for entry in _signature_data(func)]\\n\\n\\ndef signature(obj):\\n    if not callable(obj):\\n        raise TypeError(repr(obj) + ' is not a callable object')\\n    if isinstance(obj, type):\\n        return Signature(_make_params(obj.__init__)[1:])\\n    if hasattr(obj, '__func__'):\\n        return Signature(_make_params(obj.__func__)[1:])\\n    return Signature(_make_params(obj))\\n\";",
+        "kipferl patch: an augmented assignment tries the in-place method first",
+        "kipferl patch: report a jump that did not fit instead of aborting",
+        "kipferl patch: INT_MAX bounds the joined literal; 2.2.0 includes limits.h only later",
+        "kipferl patch: allow 'match' soft keyword as attribute name (for re.match, etc.)",
+        "kipferl patch: a finally clause is compiled once per way out of its try statement, so",
+        "kipferl patch: an exit from a finally clause compiled for a return supersedes that return;",
+        "kipferl patch: outside the handler's own block (in a nested block, or a",
+        "kipferl patch: any iterable unpacks, as in `a, b = map(int, line.split())`;",
+        "kipferl patch: the exception hierarchy of CPython. The types with fixed indices are created",
+        "kipferl patch: a missing module raises the ImportError subclass, with its `name`",
+        "kipferl patch: programs derive their own exceptions from every builtin one",
+        "kipferl patch: bind arguments as CPython does. Parameters are numbered in declaration",
+        "kipferl patch: keywords and argument errors take the general path",
+        "kipferl patch: this API has no way to report an error, so invalid dimensions stop",
+        "kipferl patch: parameters in declaration order with their positional-only and",
+        "kipferl patch: work on unsigned magnitudes; only gcd(-2**63, 0 or -2**63) does not fit",
+        "kipferl patch: types in the pickle are indices; only existing types are accepted",
+        "kipferl patch: positional parameters can be passed by keyword too",
+        "kipferl patch: function declarations record positional-only and keyword-only parameters",
+        "kipferl patch: positional-only and keyword-only parameters",
+        "kipferl patch: see py_bind",
+        "kipferl patch: as in CPython",
+        "kipferl patch: a negative length is a wrapped size computation",
+        "kipferl patch: no receiver type unless a type binding sets one"
       ]
     }
   ],
@@ -251,6 +282,10 @@
     {
       "id": "0029-input-eof",
       "file": "pocketpy/patches/0029-input-eof.patch"
+    },
+    {
+      "id": "0030-exception-hierarchy",
+      "file": "pocketpy/patches/0030-exception-hierarchy.patch"
     }
   ]
 }

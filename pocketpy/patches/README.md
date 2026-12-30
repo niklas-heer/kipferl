@@ -527,3 +527,16 @@ final line without a terminator is still returned. `\r\n` is one terminator.
 After a `\r`, redirected input is read one byte further and anything but `\n`
 is pushed back. A terminal is not read further, because in raw mode Enter sends
 a lone `\r`.
+
+### Exception hierarchy
+
+Programs could not derive from a builtin exception other than `Exception`:
+`class MyError(ValueError)` was a `TypeError`. `0030-exception-hierarchy.patch` leaves
+every builtin exception open for subclassing and gives the hierarchy CPython's
+shape. `PermissionError` and `TimeoutError` are `OSError`s, `IndexError` and
+`KeyError` are `LookupError`s, `NotImplementedError` and `RecursionError` are
+`RuntimeError`s and `UnboundLocalError` is a `NameError`. The types with fixed
+indices keep them; `pk_complete_exceptions` rebases them after creation and
+adds the missing classes, including the warning categories. A failed import
+raises `ModuleNotFoundError` and sets its `name`. The `OSError` children that
+map to `errno` values are created by the runtime.
