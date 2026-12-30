@@ -4,29 +4,16 @@ Adapted from CPython 3.12; see LICENSE-PSF.txt. Starting a process, waiting
 for it and moving data through its pipes are native functions.
 """
 
+import io
 import os
+import signal
 import sys
 import time
+import warnings
 
 __all__ = ["Popen", "PIPE", "STDOUT", "call", "check_call", "getstatusoutput",
            "getoutput", "check_output", "run", "CalledProcessError", "DEVNULL",
            "SubprocessError", "TimeoutExpired", "CompletedProcess"]
-
-
-def __getattr__(name):
-    if name == "io":
-        import io
-        globals()["io"] = io
-        return io
-    if name == "signal":
-        import signal
-        globals()["signal"] = signal
-        return signal
-    if name == "warnings":
-        import warnings
-        globals()["warnings"] = warnings
-        return warnings
-    raise AttributeError("module %r has no attribute %r" % (__name__, name))
 
 PIPE = -1
 STDOUT = -2
@@ -53,7 +40,6 @@ class CalledProcessError(SubprocessError):
 
     def __str__(self):
         if self.returncode and self.returncode < 0:
-            import signal
             try:
                 return "Command '%s' died with %r." % (
                         self.cmd, signal.Signals(-self.returncode))
@@ -226,7 +212,6 @@ class CompletedProcess:
     def __getitem__(self, name):
         if name not in ("stdout", "stderr", "returncode"):
             raise KeyError(name)
-        import warnings
         warnings.warn(
             "run() returns a CompletedProcess; use .%s instead of [%r]" % (name, name),
             DeprecationWarning, stacklevel=2)
@@ -496,7 +481,6 @@ class Popen:
                 raise NotImplementedError(
                     "Kipferl's subprocess does not support %s=" % name)
         if pass_fds and not close_fds:
-            import warnings
             warnings.warn("pass_fds overriding close_fds.", RuntimeWarning)
             close_fds = True
 
@@ -558,8 +542,6 @@ class Popen:
             if fd not in parents:
                 os.close(fd)
 
-        if parents[0] != -1 or parents[1] != -1 or parents[2] != -1:
-            import io
         if parents[0] != -1:
             self.stdin = io.open(parents[0], "wb", bufsize)
             if self.text_mode:
@@ -830,10 +812,8 @@ class Popen:
 
     def terminate(self):
         """Terminate the process with SIGTERM"""
-        import signal
         self.send_signal(signal.SIGTERM)
 
     def kill(self):
         """Kill the process with SIGKILL"""
-        import signal
         self.send_signal(signal.SIGKILL)

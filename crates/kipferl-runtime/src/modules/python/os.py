@@ -5,6 +5,7 @@
 
 import posix as _posix
 import sys as _sys
+import stat as _stat
 from abc import ABC as _ABC, abstractmethod as _abstractmethod
 from _structseq import StructSequence as _StructSequence
 from posix import (
@@ -341,7 +342,6 @@ class DirEntry:
                 self._link_status = lstat(self.path, dir_fd=self._folder)
         except FileNotFoundError:
             return False
-        import stat as _stat
         return _stat.S_ISLNK(self._link_status.st_mode)
 
     def is_junction(self):
@@ -354,15 +354,12 @@ class DirEntry:
             status = self.stat(follow_symlinks=follow_symlinks)
         except FileNotFoundError:
             return False
-        import stat as _stat
         return _stat.S_IFMT(status.st_mode) == mode
 
     def is_dir(self, follow_symlinks=True):
-        import stat as _stat
         return self._is(4, _stat.S_IFDIR, follow_symlinks)
 
     def is_file(self, follow_symlinks=True):
-        import stat as _stat
         return self._is(8, _stat.S_IFREG, follow_symlinks)
 
 

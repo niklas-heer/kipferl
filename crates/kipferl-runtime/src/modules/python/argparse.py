@@ -28,26 +28,8 @@ __all__ = [
 ]
 
 import os as _os
+import re as _re
 import sys as _sys
-
-_re_module = None
-_NEGATIVE_NUMBER_MATCHER = None
-_WHITESPACE_MATCHER = None
-_LONG_BREAK_MATCHER = None
-
-
-def _get_re():
-    global _re_module
-    if _re_module is None:
-        import re
-        _re_module = re
-    return _re_module
-
-
-def __getattr__(name):
-    if name == '_re':
-        return _get_re()
-    raise AttributeError("module %r has no attribute %r" % (__name__, name))
 
 
 def _text(message):
@@ -65,8 +47,8 @@ def vars(object):
 def _terminal_columns():
     # shutil is large. Only a program that has loaded it can have replaced its
     # get_terminal_size(), so the others get the width without it.
-    shutil = _sys.modules.get('shutil')
-    if shutil is not None:
+    if 'shutil' in _sys.modules:
+        import shutil
         return shutil.get_terminal_size().columns
     try:
         columns = int(_os.environ['COLUMNS'])
@@ -77,9 +59,7 @@ def _terminal_columns():
             columns = _os.get_terminal_size(_sys.__stdout__.fileno()).columns
         except (AttributeError, ValueError, OSError):
             columns = 80
-        if columns <= 0:
-            columns = 80
-    return columns
+    return columns or 80
 
 
 SUPPRESS = '==SUPPRESS=='
@@ -178,34 +158,8 @@ class HelpFormatter(object):
         self._root_section = self._Section(self, None)
         self._current_section = self._root_section
 
-    @property
-    def _whitespace_matcher(self):
-        custom = self.__dict__.get('_whitespace_matcher')
-        if custom is not None:
-            return custom
-        global _WHITESPACE_MATCHER
-        if _WHITESPACE_MATCHER is None:
-            re = _get_re()
-            _WHITESPACE_MATCHER = re.compile(r'\s+', re.ASCII)
-        return _WHITESPACE_MATCHER
-
-    @_whitespace_matcher.setter
-    def _whitespace_matcher(self, value):
-        self.__dict__['_whitespace_matcher'] = value
-
-    @property
-    def _long_break_matcher(self):
-        custom = self.__dict__.get('_long_break_matcher')
-        if custom is not None:
-            return custom
-        global _LONG_BREAK_MATCHER
-        if _LONG_BREAK_MATCHER is None:
-            _LONG_BREAK_MATCHER = _get_re().compile(r'\n\n\n+')
-        return _LONG_BREAK_MATCHER
-
-    @_long_break_matcher.setter
-    def _long_break_matcher(self, value):
-        self.__dict__['_long_break_matcher'] = value
+        self._whitespace_matcher = _re.compile(r'\s+', _re.ASCII)
+        self._long_break_matcher = _re.compile(r'\n\n\n+')
 
     def _indent(self):
         self._current_indent += self._indent_increment
@@ -303,9 +257,8 @@ class HelpFormatter(object):
                 )
                 opt_usage = format(optionals, groups)
                 pos_usage = format(positionals, groups)
-                re = _get_re()
-                opt_parts = re.findall(part_regexp, opt_usage)
-                pos_parts = re.findall(part_regexp, pos_usage)
+                opt_parts = _re.findall(part_regexp, opt_usage)
+                pos_parts = _re.findall(part_regexp, pos_usage)
                 assert ' '.join(opt_parts) == opt_usage
                 assert ' '.join(pos_parts) == pos_usage
 
@@ -444,10 +397,9 @@ class HelpFormatter(object):
 
         open = r'[\[(]'
         close = r'[\])]'
-        re = _get_re()
-        text = re.sub(r'(%s) ' % open, r'\1', text)
-        text = re.sub(r' (%s)' % close, r'\1', text)
-        text = re.sub(r'%s *%s' % (open, close), r'', text)
+        text = _re.sub(r'(%s) ' % open, r'\1', text)
+        text = _re.sub(r' (%s)' % close, r'\1', text)
+        text = _re.sub(r'%s *%s' % (open, close), r'', text)
         text = text.strip()
 
         return text
@@ -1175,32 +1127,9 @@ class _ActionsContainer(_AttributeHolder):
 
         self._defaults = {}
 
+        self._negative_number_matcher = _re.compile(r'^-\d+$|^-\d*\.\d+$')
+
         self._has_negative_number_optionals = []
-
-    @property
-    def _negative_number_matcher(self):
-        custom = self.__dict__.get('_negative_number_matcher')
-        if custom is not None:
-            return custom
-        global _NEGATIVE_NUMBER_MATCHER
-        if _NEGATIVE_NUMBER_MATCHER is None:
-            _NEGATIVE_NUMBER_MATCHER = _get_re().compile(r'^-\d+$|^-\d*\.\d+$')
-        return _NEGATIVE_NUMBER_MATCHER
-
-    @_negative_number_matcher.setter
-    def _negative_number_matcher(self, value):
-        self.__dict__['_negative_number_matcher'] = value
-
-    def _is_negative_number(self, text):
-        custom = self.__dict__.get('_negative_number_matcher')
-        if custom is not None:
-            return custom.match(text) is not None
-        if len(text) < 2 or text[0] != '-':
-            return False
-        second = text[1]
-        if second != '.' and not second.isdigit():
-            return False
-        return self._negative_number_matcher.match(text) is not None
 
     def register(self, registry_name, value, object):
         registry = self._registries.setdefault(registry_name, {})
@@ -1285,7 +1214,7 @@ class _ActionsContainer(_AttributeHolder):
             self._option_string_actions[option_string] = action
 
         for option_string in action.option_strings:
-            if self._is_negative_number(option_string):
+            if self._negative_number_matcher.match(option_string):
                 if not self._has_negative_number_optionals:
                     self._has_negative_number_optionals.append(True)
 
@@ -1897,7 +1826,7 @@ class ArgumentParser(_ActionsContainer):
 
     def _match_argument(self, action, arg_strings_pattern):
         nargs_pattern = self._get_nargs_pattern(action)
-        found = _get_re().match(nargs_pattern, arg_strings_pattern)
+        found = _re.match(nargs_pattern, arg_strings_pattern)
 
         if found is None:
             nargs_errors = {
@@ -1919,7 +1848,7 @@ class ArgumentParser(_ActionsContainer):
             actions_slice = actions[:i]
             pattern = ''.join([self._get_nargs_pattern(action)
                                for action in actions_slice])
-            found = _get_re().match(pattern, arg_strings_pattern)
+            found = _re.match(pattern, arg_strings_pattern)
             if found is not None:
                 result = [len(string) for string in found.groups()]
                 if (found.end() < len(arg_strings_pattern)
@@ -1953,7 +1882,7 @@ class ArgumentParser(_ActionsContainer):
         if option_tuples:
             return option_tuples
 
-        if self._is_negative_number(arg_string):
+        if self._negative_number_matcher.match(arg_string):
             if not self._has_negative_number_optionals:
                 return None
 
