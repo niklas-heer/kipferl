@@ -1,9 +1,9 @@
 use std::error::Error;
 
 use kipferl_format::{
-    crc32_ieee, elf64_image_end, macho, V2AssetFile, V2Module, V2Payload, V2PayloadError,
-    V2Trailer, V2TrailerError, V2_MACHO_PLACEHOLDER, V2_MACHO_SECTION, V2_MACHO_SEGMENT,
-    V2_PAYLOAD_MAGIC, V2_TRAILER_MAGIC, V2_TRAILER_SIZE,
+    V2_MACHO_PLACEHOLDER, V2_MACHO_SECTION, V2_MACHO_SEGMENT, V2_PAYLOAD_MAGIC, V2_TRAILER_MAGIC,
+    V2_TRAILER_SIZE, V2AssetFile, V2Module, V2Payload, V2PayloadError, V2Trailer, V2TrailerError,
+    crc32_ieee, elf64_image_end, macho,
 };
 
 fn simple_sha256_stub(chunk: &[u8]) -> [u8; 32] {
@@ -78,8 +78,8 @@ fn v2_trailer_round_trips_and_validates_layout() {
 }
 
 #[test]
-fn v2_payload_round_trips_marker_bytes_modules_assets_and_large_scripts(
-) -> Result<(), Box<dyn Error>> {
+fn v2_payload_round_trips_marker_bytes_modules_assets_and_large_scripts()
+-> Result<(), Box<dyn Error>> {
     let large_script = format!(
         "# markers inside source: {} {} MCHARM01\n{}\nprint('ok')\n",
         core::str::from_utf8(&V2_TRAILER_MAGIC)?,
@@ -108,11 +108,25 @@ fn v2_payload_round_trips_marker_bytes_modules_assets_and_large_scripts(
             path: "assets/data.bin".to_owned(),
             data: vec![0, 1, 2, 255, b'K', b'P'],
         }],
+        bytecode: Some(kipferl_format::V2Bytecode {
+            runtime_fingerprint: [0x42; 32],
+            entry: vec![0x4f, 0x43, 1, 3, 9, 8, 7],
+            modules: vec![vec![1, 2, 3], Vec::new()],
+        }),
     };
     let encoded = payload.encode()?;
     let decoded = V2Payload::decode(&encoded)?;
     ensure(decoded == payload, "decoded payload mismatch")?;
     ensure(decoded.has_assets(), "expected assets")?;
+
+    let mut fake_runtime = vec![0_u8; 64];
+    fake_runtime.extend_from_slice(&kipferl_format::BYTECODE_FINGERPRINT_MAGIC);
+    fake_runtime.extend_from_slice(&[0x42; 32]);
+    fake_runtime.extend_from_slice(&[0_u8; 64]);
+    ensure(
+        kipferl_format::find_runtime_bytecode_fingerprint(&fake_runtime) == Some([0x42; 32]),
+        "runtime bytecode fingerprint scan mismatch",
+    )?;
     Ok(())
 }
 
@@ -124,6 +138,7 @@ fn v2_payload_rejects_corruption_and_truncation() -> Result<(), Box<dyn Error>> 
         modules: Vec::new(),
         asset_directories: Vec::new(),
         asset_files: Vec::new(),
+        bytecode: None,
     };
     let encoded = payload.encode()?;
 
@@ -323,6 +338,7 @@ fn macho_injects_and_signs_arm64_and_x86_64_both_paths() -> Result<(), Box<dyn E
         modules: Vec::new(),
         asset_directories: Vec::new(),
         asset_files: Vec::new(),
+        bytecode: None,
     }
     .encode()?;
 

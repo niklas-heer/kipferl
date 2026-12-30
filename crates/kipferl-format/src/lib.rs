@@ -24,10 +24,11 @@ pub mod macho;
 pub mod v2;
 
 pub use v2::{
-    crc32_ieee, elf64_image_end, V2AssetFile, V2Module, V2Payload, V2PayloadError, V2Trailer,
-    V2TrailerError, V2_MACHO_PLACEHOLDER, V2_MACHO_SECTION, V2_MACHO_SEGMENT,
-    V2_PAYLOAD_HEADER_SIZE, V2_PAYLOAD_MAGIC, V2_PAYLOAD_VERSION, V2_TRAILER_MAGIC,
-    V2_TRAILER_SIZE,
+    BYTECODE_FINGERPRINT_MAGIC, BYTECODE_FINGERPRINT_RECORD_SIZE, V2_MACHO_PLACEHOLDER,
+    V2_MACHO_SECTION, V2_MACHO_SEGMENT, V2_PAYLOAD_HEADER_SIZE, V2_PAYLOAD_MAGIC,
+    V2_PAYLOAD_VERSION, V2_TRAILER_MAGIC, V2_TRAILER_SIZE, V2AssetFile, V2Bytecode, V2Module,
+    V2Payload, V2PayloadError, V2Trailer, V2TrailerError, crc32_ieee, elf64_image_end,
+    find_runtime_bytecode_fingerprint,
 };
 
 use core::error::Error;
@@ -148,7 +149,14 @@ impl Trailer {
         })?;
 
         let (fields, _) = bytes.as_chunks::<8>();
-        let [leading, runtime_offset, runtime_size, python_offset, python_size, trailing] = fields
+        let [
+            leading,
+            runtime_offset,
+            runtime_size,
+            python_offset,
+            python_size,
+            trailing,
+        ] = fields
         else {
             return Err(DecodeError::WrongSize {
                 actual: bytes.len(),
@@ -257,7 +265,7 @@ impl Trailer {
 
 #[cfg(test)]
 mod tests {
-    use super::{DecodeError, LayoutError, Trailer, TRAILER_MAGIC, TRAILER_SIZE};
+    use super::{DecodeError, LayoutError, TRAILER_MAGIC, TRAILER_SIZE, Trailer};
 
     const STANDARD: Trailer = Trailer {
         runtime_offset: 50_000,

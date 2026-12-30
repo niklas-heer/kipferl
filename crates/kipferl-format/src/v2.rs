@@ -25,6 +25,13 @@ pub const V2_MACHO_SECTION: &str = "__payload";
 /// Placeholder bytes placed in the bare macOS runtime's `__KIPFERL,__payload` section.
 pub const V2_MACHO_PLACEHOLDER: [u8; 8] = *b"KPFRLV2\0";
 
+/// 8-byte prefix placed immediately before a runtime binary's 32-byte SHA-256
+/// bytecode compatibility fingerprint.
+pub const BYTECODE_FINGERPRINT_MAGIC: [u8; 8] = *b"KPFRLBC1";
+/// Byte size of the runtime bytecode fingerprint record (`magic + sha256`).
+pub const BYTECODE_FINGERPRINT_RECORD_SIZE: usize = 40;
+const V2_FLAG_HAS_BYTECODE: u32 = 1 << 0;
+
 const MAX_MODULES: usize = 4_096;
 const MAX_ASSET_DIRS: usize = 4_096;
 const MAX_ASSET_FILES: usize = 4_096;
@@ -232,6 +239,57 @@ pub struct V2AssetFile {
     pub data: Vec<u8>,
 }
 
+/// Locate the unique 32-byte runtime bytecode fingerprint embedded inside a
+/// compiled `kipferl-runtime` executable (ELF or Mach-O).
+///
+/// Returns `None` if no record is found or if the marker appears more than once
+/// with different fingerprints.
+#[must_use]
+pub fn find_runtime_bytecode_fingerprint(binary: &[u8]) -> Option<[u8; 32]> {
+    let mut found: Option<[u8; 32]> = None;
+    let mut offset = 0_usize;
+    while let Some(rest) = binary.get(offset..) {
+        if rest.len() < BYTECODE_FINGERPRINT_RECORD_SIZE {
+            break;
+        }
+        let Some(pos) = rest
+            .windows(BYTECODE_FINGERPRINT_MAGIC.len())
+            .position(|window| window == BYTECODE_FINGERPRINT_MAGIC)
+        else {
+            break;
+        };
+        let fp_start = offset
+            .checked_add(pos)?
+            .checked_add(BYTECODE_FINGERPRINT_MAGIC.len())?;
+        let fp_end = fp_start.checked_add(32)?;
+        let Some(fp_slice) = binary.get(fp_start..fp_end) else {
+            break;
+        };
+        let fp: [u8; 32] = fp_slice.try_into().ok()?;
+        if let Some(existing) = found {
+            if existing != fp {
+                return None;
+            }
+        } else {
+            found = Some(fp);
+        }
+        offset = fp_end;
+    }
+    found
+}
+
+/// Optional precompiled `PocketPy` bytecode tied to a specific runtime build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct V2Bytecode {
+    /// 32-byte SHA-256 fingerprint of the exact `PocketPy` runtime build.
+    pub runtime_fingerprint: [u8; 32],
+    /// Serialized `CodeObject` bytes for [`V2Payload::entry_source`].
+    pub entry: Vec<u8>,
+    /// Serialized `CodeObject` bytes parallel to [`V2Payload::modules`]; an
+    /// empty entry falls back to compiling that module's source.
+    pub modules: Vec<Vec<u8>>,
+}
+
 /// Complete application payload embedded inside a Kipferl v2 executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct V2Payload {
@@ -240,6 +298,7 @@ pub struct V2Payload {
     pub modules: Vec<V2Module>,
     pub asset_directories: Vec<String>,
     pub asset_files: Vec<V2AssetFile>,
+    pub bytecode: Option<V2Bytecode>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,6 +384,22 @@ impl V2Payload {
             body.extend_from_slice(&asset.data);
         }
 
+        let flags = if let Some(bytecode) = &self.bytecode {
+            if bytecode.modules.len() != self.modules.len() {
+                return Err(V2PayloadError::LimitExceeded);
+            }
+            body.extend_from_slice(&bytecode.runtime_fingerprint);
+            body.extend_from_slice(&u32_len(bytecode.entry.len())?.to_le_bytes());
+            body.extend_from_slice(&bytecode.entry);
+            for module_bc in &bytecode.modules {
+                body.extend_from_slice(&u32_len(module_bc.len())?.to_le_bytes());
+                body.extend_from_slice(module_bc);
+            }
+            V2_FLAG_HAS_BYTECODE
+        } else {
+            0_u32
+        };
+
         let total_len = body
             .len()
             .checked_add(20)
@@ -337,7 +412,7 @@ impl V2Payload {
         let mut output = Vec::with_capacity(total_len);
         output.extend_from_slice(&V2_PAYLOAD_MAGIC);
         output.extend_from_slice(&V2_PAYLOAD_VERSION.to_le_bytes());
-        output.extend_from_slice(&0_u32.to_le_bytes());
+        output.extend_from_slice(&flags.to_le_bytes());
         output.extend_from_slice(&checksum.to_le_bytes());
         output.extend_from_slice(&body);
         Ok(output)
@@ -363,7 +438,7 @@ impl V2Payload {
             return Err(V2PayloadError::UnsupportedVersion { version });
         }
         let flags = read_u32_le(bytes, 12).ok_or(V2PayloadError::TooShort)?;
-        if flags != 0 {
+        if flags & !V2_FLAG_HAS_BYTECODE != 0 {
             return Err(V2PayloadError::UnsupportedFlags { flags });
         }
         let expected_crc = read_u32_le(bytes, 16).ok_or(V2PayloadError::TooShort)?;
@@ -425,6 +500,12 @@ impl V2Payload {
             asset_files.push(V2AssetFile { path, data });
         }
 
+        let bytecode = if flags & V2_FLAG_HAS_BYTECODE != 0 {
+            Some(decode_bytecode(&mut cursor, module_count)?)
+        } else {
+            None
+        };
+
         if !cursor.is_empty() {
             return Err(V2PayloadError::TrailingBytes);
         }
@@ -435,6 +516,7 @@ impl V2Payload {
             modules,
             asset_directories,
             asset_files,
+            bytecode,
         })
     }
 
@@ -442,6 +524,28 @@ impl V2Payload {
     pub const fn has_assets(&self) -> bool {
         !self.asset_directories.is_empty() || !self.asset_files.is_empty()
     }
+}
+
+fn decode_bytecode(
+    cursor: &mut Cursor<'_>,
+    module_count: usize,
+) -> Result<V2Bytecode, V2PayloadError> {
+    let runtime_fingerprint: [u8; 32] = cursor
+        .read_bytes(32)?
+        .try_into()
+        .map_err(|_| V2PayloadError::Truncated)?;
+    let entry_len = cursor.read_usize_u32()?;
+    let entry = cursor.read_bytes(entry_len)?.to_vec();
+    let mut module_bytecodes = Vec::with_capacity(module_count);
+    for _ in 0..module_count {
+        let len = cursor.read_usize_u32()?;
+        module_bytecodes.push(cursor.read_bytes(len)?.to_vec());
+    }
+    Ok(V2Bytecode {
+        runtime_fingerprint,
+        entry,
+        modules: module_bytecodes,
+    })
 }
 
 struct Cursor<'a> {
