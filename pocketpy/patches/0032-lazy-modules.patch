@@ -1,0 +1,229 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 494f3ff..c8befe6 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -8164,6 +8164,8 @@ static bool type__subclasses__(int argc, py_Ref argv) {
+ 
+     for(py_Type i = 1; i < pk_current_vm->types.length; i++) {
+         py_TypeInfo* ti = pk_typeinfo(i);
++        // kipferl patch: lazy builtin type slots stay NULL until their module loads
++        if(!ti) continue;
+         if(ti->base == base_ti->index) {
+             py_list_append(py_retval(), &ti->self);
+         }
+@@ -21184,6 +21186,7 @@ static void ManagedHeap__fire_debug_callback_stop(ManagedHeap* self,
+     if(out_info->small_freed != 0 || out_info->large_freed != 0) {
+         char line_buf[256];
+         for(int i = 0; i < out_info->types_length; i++) {
++            if(!pk_typeinfo(i)) continue;
+             const char* type_name = py_tpname(i);
+             int s_freed = out_info->small_types[i];
+             int l_freed = out_info->large_types[i];
+@@ -21791,13 +21794,17 @@ static void py_TypeInfo__common_init(py_Name name,
+     self->on_end_subclass = NULL;
+ }
+ 
++static py_Type pk_lazy_type_cursor = 0;
++static py_Type pk_lazy_type_limit = 0;
++
+ py_Type pk_newtype(const char* name,
+                    py_Type base,
+                    const py_GlobalRef module,
+                    void (*dtor)(void*),
+                    bool is_python,
+                    bool is_final) {
+-    py_Type index = pk_current_vm->types.length;
++    bool use_reserved = pk_lazy_type_cursor > 0 && pk_lazy_type_cursor < pk_lazy_type_limit;
++    py_Type index = use_reserved ? pk_lazy_type_cursor++ : pk_current_vm->types.length;
+     py_TypeInfo* self = py_newobject(py_retval(), tp_type, -1, sizeof(py_TypeInfo));
+     py_TypeInfo__common_init(py_name(name),
+                              base,
+@@ -21808,7 +21815,8 @@ py_Type pk_newtype(const char* name,
+                              is_final,
+                              self,
+                              py_retval());
+-    TypePointer* pointer = c11_vector__emplace(&pk_current_vm->types);
++    TypePointer* pointer = use_reserved ? c11__at(TypePointer, &pk_current_vm->types, index)
++                                        : c11_vector__emplace(&pk_current_vm->types);
+     pointer->ti = self;
+     pointer->dtor = self->dtor;
+     return index;
+@@ -22154,36 +22162,15 @@ void VM__ctor(VM* self) {
+     pk__add_module_stdc();
+     // kipferl patch: keep stdc's predefined types but leave raw memory access unimportable
+     py_newnil(BinTree__try_get(&self->modules, (void*)"stdc"));
+-    pk__add_module_vmath();
+-    pk__add_module_array2d();
+-    // pk__add_module_colorcvt();
++    // kipferl patch: defer optional C modules and their predefined type slots until import
++    for(py_Type reserved = tp_vec2; reserved <= tp_chunked_array2d; reserved++) {
++        TypePointer* slot = c11_vector__emplace(&self->types);
++        slot->ti = NULL;
++        slot->dtor = NULL;
++    }
+ 
+-    // add modules
+-    pk__add_module_os();
++    // Only `sys` is eager; every other builtin C module loads lazily on first import.
+     pk__add_module_sys();
+-    pk__add_module_io();
+-    pk__add_module_math();
+-    pk__add_module_dis();
+-    pk__add_module_random();
+-    pk__add_module_json();
+-    pk__add_module_gc();
+-    pk__add_module_time();
+-    pk__add_module_easing();
+-    pk__add_module_traceback();
+-    pk__add_module_enum();
+-    pk__add_module_inspect();
+-    pk__add_module_pickle();
+-    pk__add_module_base64();
+-    pk__add_module_importlib();
+-    pk__add_module_unicodedata();
+-
+-    pk__add_module_conio();
+-    pk__add_module_lz4();        // optional
+-    pk__add_module_cute_png();   // optional
+-    pk__add_module_msgpack();    // optional
+-    py__add_module_periphery();  // optional
+-    pk__add_module_pkpy();
+-    pk__add_module_picoterm();
+ 
+     // kipferl patch: integers are 64-bit, so results beyond that raise OverflowError
+     self->tp_OverflowError =
+@@ -22720,6 +22707,7 @@ void ManagedHeap__mark(ManagedHeap* self) {
+     // 0-th type is placeholder
+     for(py_Type i = 1; i < types_length; i++) {
+         py_TypeInfo* ti = c11__getitem(TypePointer, &vm->types, i).ti;
++        if(!ti) continue;
+         pk__mark_value(&ti->self);
+         if(ti->module) pk__mark_value(ti->module);
+         pk__mark_value(&ti->annotations);
+@@ -34156,6 +34144,106 @@ static py_Ref pk_newmodule(const char* path, bool native_registration, bool is_p
+ 
+ py_Ref py_newmodule(const char* path) { return pk_newmodule(path, true, false); }
+ 
++// kipferl patch: allow lazy module loaders to create real package parents
++PK_API py_GlobalRef py_newpackage(const char* path) { return pk_newmodule(path, true, true); }
++
++// kipferl patch: alias a module under another import path (e.g. os.path -> posixpath)
++PK_API void py_alias_module(const char* alias, py_GlobalRef target) {
++    const char* key = py_name2str(py_name(alias));
++    BinTree__set(&pk_current_vm->modules, (void*)key, target);
++    pk_publish_module(alias, target);
++}
++
++static py_GlobalRef pk_load_c_builtin_module(const char* name) {
++    py_Ref existing = py_getmodule(name);
++    if(existing) return existing;
++    if(strcmp(name, "vmath") == 0) {
++        pk_lazy_type_cursor = tp_vec2;
++        pk_lazy_type_limit = tp_color32 + 1;
++        pk__add_module_vmath();
++        pk_lazy_type_cursor = 0;
++        pk_lazy_type_limit = 0;
++    } else if(strcmp(name, "array2d") == 0) {
++        pk_lazy_type_cursor = tp_array2d_like;
++        pk_lazy_type_limit = tp_chunked_array2d + 1;
++        pk__add_module_array2d();
++        pk_lazy_type_cursor = 0;
++        pk_lazy_type_limit = 0;
++    } else if(strcmp(name, "os") == 0) {
++        pk__add_module_os();
++    } else if(strcmp(name, "io") == 0) {
++        pk__add_module_io();
++    } else if(strcmp(name, "math") == 0) {
++        pk__add_module_math();
++    } else if(strcmp(name, "dis") == 0) {
++        pk__add_module_dis();
++    } else if(strcmp(name, "random") == 0) {
++        pk__add_module_random();
++    } else if(strcmp(name, "json") == 0) {
++        pk__add_module_json();
++    } else if(strcmp(name, "gc") == 0) {
++        pk__add_module_gc();
++    } else if(strcmp(name, "time") == 0) {
++        pk__add_module_time();
++    } else if(strcmp(name, "easing") == 0) {
++        pk__add_module_easing();
++    } else if(strcmp(name, "traceback") == 0) {
++        pk__add_module_traceback();
++    } else if(strcmp(name, "enum") == 0) {
++        pk__add_module_enum();
++    } else if(strcmp(name, "inspect") == 0) {
++        pk__add_module_inspect();
++    } else if(strcmp(name, "pickle") == 0) {
++        pk__add_module_pickle();
++    } else if(strcmp(name, "base64") == 0) {
++        pk__add_module_base64();
++    } else if(strcmp(name, "importlib") == 0) {
++        pk__add_module_importlib();
++    } else if(strcmp(name, "unicodedata") == 0) {
++        pk__add_module_unicodedata();
++    } else if(strcmp(name, "conio") == 0) {
++        pk__add_module_conio();
++    } else if(strcmp(name, "lz4") == 0) {
++        pk__add_module_lz4();
++    } else if(strcmp(name, "cute_png") == 0) {
++        pk__add_module_cute_png();
++    } else if(strcmp(name, "msgpack") == 0) {
++        pk__add_module_msgpack();
++    } else if(strcmp(name, "periphery") == 0) {
++        py__add_module_periphery();
++    } else if(strcmp(name, "pkpy") == 0) {
++        pk__add_module_pkpy();
++    } else if(strcmp(name, "picoterm") == 0) {
++        pk__add_module_picoterm();
++    } else {
++        return NULL;
++    }
++    return py_getmodule(name);
++}
++
++// kipferl patch: load a built-in C or kPythonLibs module directly without recursing through py_import
++PK_API py_GlobalRef py_load_builtin_module(const char* name) {
++    py_Ref existing = py_getmodule(name);
++    if(existing) return existing;
++    py_Ref c_mod = pk_load_c_builtin_module(name);
++    if(c_mod) return c_mod;
++    const char* data = load_kPythonLib(name);
++    if(!data) return NULL;
++    c11_string* filename = c11_string__new3("%s.py", name);
++    py_Ref module = pk_newmodule(name, false, false);
++    py_newstr(py_emplacedict(module, py_name("__file__")), filename->data);
++    bool ok = py_exec(data, filename->data, EXEC_MODE, module);
++    c11_string__delete(filename);
++    if(!ok) {
++        py_Ref slot = BinTree__try_get(&pk_current_vm->modules, (void*)name);
++        py_newnil(slot);
++        py_Ref modules = pk_sys_modules();
++        if(modules) py_dict_delitem_by_str(modules, name);
++        return NULL;
++    }
++    return module;
++}
++
+ static void py_ModuleInfo__dtor(py_ModuleInfo* mi) {
+     c11_string__delete(mi->package);
+     c11_string__delete(mi->path);
+@@ -34252,8 +34340,19 @@ int py_import(const char* path_cstr) {
+             py_assign(py_retval(), module);
+             return 1;
+         }
++        // kipferl patch: propagate exceptions raised while initializing a lazy module
++        if(py_checkexc()) return -1;
+     }
+ 
++    py_Ref builtin_mod = pk_load_c_builtin_module(path_cstr);
++    if(builtin_mod) {
++        if(parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), builtin_mod);
++        pk_publish_module(path_cstr, builtin_mod);
++        py_assign(py_retval(), builtin_mod);
++        return 1;
++    }
++    if(py_checkexc()) return -1;
++
+     // Kipferl imports source files only. A package wins over a same-named .py
+     // module, matching Python's path finder.
+     c11_string* slashed = c11_sv__replace(path, '.', PK_PLATFORM_SEP);

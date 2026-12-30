@@ -1,9 +1,30 @@
-use std::ffi::{CStr, CString, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::mem;
 use std::ptr;
 use std::slice;
+use std::sync::OnceLock;
 
 use kipferl_pocketpy_sys as ffi;
+
+#[repr(C)]
+struct NativePyCallbacks {
+    importfile: Option<unsafe extern "C" fn(*const c_char, *mut c_int) -> *mut c_char>,
+    lazyimport: Option<unsafe extern "C" fn(*const c_char) -> ffi::py_GlobalRef>,
+}
+
+unsafe extern "C" {
+    #[allow(
+        clashing_extern_declarations,
+        reason = "Matches PocketPy's py_Callbacks C struct prefix to install the lazyimport callback"
+    )]
+    fn py_callbacks() -> *mut NativePyCallbacks;
+    fn py_newpackage(path: *const c_char) -> ffi::py_GlobalRef;
+    fn py_alias_module(alias: *const c_char, target: ffi::py_GlobalRef);
+    fn py_load_builtin_module(name: *const c_char) -> ffi::py_GlobalRef;
+    fn py_checkexc() -> bool;
+}
+
+static REGISTERED_MODULES: OnceLock<&'static [NativeModule]> = OnceLock::new();
 
 /// Convert an identifier from the vendored predefined-type enum to its ABI type.
 #[expect(
@@ -52,58 +73,181 @@ pub struct NativeModule {
     pub initializer: Option<fn(Value)>,
 }
 
-pub fn register_modules(modules: &[NativeModule]) {
-    for module in modules {
-        // SAFETY: registration runs while the uniquely owned VM is active.
-        // Module, function, constant, and alias names have static storage;
-        // every callback uses PocketPy's required C ABI, and predefined type
-        // objects remain valid for the lifetime of the VM.
-        unsafe {
-            let object = match module.kind {
-                NativeModuleKind::Create => ffi::py_newmodule(module.name.as_ptr()),
-                NativeModuleKind::Extend => {
-                    let object = ffi::py_getmodule(module.name.as_ptr());
-                    assert!(
-                        !object.is_null(),
-                        "native module extension target is missing"
-                    );
-                    object
+/// Register eager core modules (`builtins`, `sys`) and install a lazy
+/// import finder for every other [`NativeModule`] in `modules`.
+///
+/// The [`NativeModule`] struct layout is unchanged so module definitions do
+/// not need to know whether they load eagerly or on first import.
+pub fn register_modules(modules: &'static [NativeModule]) {
+    let _ = REGISTERED_MODULES.set(modules);
+
+    // Install the lazy finder BEFORE running eager initializers so that an
+    // eager initializer (or `sys` setup) can import lazy modules if needed.
+    // SAFETY: registration runs while the uniquely owned VM is active and
+    // `py_callbacks()` returns the active VM's callback table.
+    unsafe {
+        (*py_callbacks()).lazyimport = Some(lazy_import_module);
+    }
+
+    // Only `builtins` and `sys` stay eager; every other module builds on first
+    // import. Keep `builtins` before `sys` so `sys` setup sees all builtins.
+    for eager_name in [c"builtins", c"sys"] {
+        if let Some(module) = find_module(modules, eager_name) {
+            let object = materialize_module(module, modules);
+            assert!(
+                !object.is_null(),
+                "eager native module failed to initialize"
+            );
+        }
+    }
+
+    // Publish currently loaded modules (`builtins`, `sys`, `__main__`, etc.)
+    // into `sys.modules` without triggering any lazy module.
+    // SAFETY: `sys` is already materialized above, so `py_import("sys")` hits
+    // the cache and synchronizes `sys.modules` with the VM's loaded tree.
+    unsafe {
+        let _ = ffi::py_import(c"sys".as_ptr());
+    }
+}
+
+fn find_module(modules: &'static [NativeModule], name: &CStr) -> Option<&'static NativeModule> {
+    modules.iter().find(|module| module.name == name)
+}
+
+fn is_package_prefix(modules: &'static [NativeModule], name: &str) -> bool {
+    modules.iter().any(|module| {
+        module.name.to_str().ok().is_some_and(|full| {
+            full.starts_with(name) && full.as_bytes().get(name.len()) == Some(&b'.')
+        })
+    })
+}
+
+fn materialize_module(
+    module: &'static NativeModule,
+    all_modules: &'static [NativeModule],
+) -> ffi::py_GlobalRef {
+    // SAFETY: runs while the uniquely owned VM is active. Module, function,
+    // constant, and alias names have static storage; callbacks use PocketPy's
+    // C ABI; predefined types live for the lifetime of the VM.
+    unsafe {
+        let object = match module.kind {
+            NativeModuleKind::Create => {
+                let existing = ffi::py_getmodule(module.name.as_ptr());
+                if existing.is_null() {
+                    ffi::py_newmodule(module.name.as_ptr())
+                } else {
+                    existing
                 }
-                NativeModuleKind::ImportAndExtend => {
-                    let result = ffi::py_import(module.name.as_ptr());
-                    assert_eq!(result, 1, "native module import target is missing");
-                    let object = ffi::py_getmodule(module.name.as_ptr());
-                    assert!(
-                        !object.is_null(),
-                        "imported native module target is missing"
-                    );
-                    object
+            }
+            NativeModuleKind::Extend => {
+                let existing = ffi::py_getmodule(module.name.as_ptr());
+                if existing.is_null() {
+                    py_load_builtin_module(module.name.as_ptr())
+                } else {
+                    existing
                 }
+            }
+            NativeModuleKind::ImportAndExtend => py_load_builtin_module(module.name.as_ptr()),
+        };
+        if object.is_null() {
+            return ptr::null_mut();
+        }
+        if let Some(initializer) = module.initializer {
+            initializer(Value { raw: object });
+            if py_checkexc() {
+                return ptr::null_mut();
+            }
+        }
+        for function in module.functions {
+            ffi::py_bindfunc(object, function.name.as_ptr(), Some(function.callback));
+        }
+        for function in module.signatures {
+            ffi::py_bind(object, function.signature.as_ptr(), Some(function.callback));
+        }
+        for constant in module.int_constants {
+            let value = ffi::py_pushtmp();
+            ffi::py_newint(value, constant.value);
+            ffi::py_setdict(object, ffi::py_name(constant.name.as_ptr()), value);
+            ffi::py_pop();
+        }
+        for alias in module.type_aliases {
+            ffi::py_setdict(
+                object,
+                ffi::py_name(alias.name.as_ptr()),
+                ffi::py_tpobject(predefined_type(alias.value_type)),
+            );
+        }
+
+        // `import os` must immediately expose `os.path` and populate
+        // `sys.modules['os.path']`, matching CPython.
+        if module.name == c"os" {
+            ensure_os_path_attached(object, all_modules);
+        }
+        object
+    }
+}
+
+/// Attach `os.path` when `os` is materialized (supporting both legacy `os.path`
+/// and CPython-style `posixpath` module names).
+unsafe fn ensure_os_path_attached(os_object: ffi::py_GlobalRef, modules: &'static [NativeModule]) {
+    // SAFETY: caller guarantees `os_object` is the active VM's `os` module.
+    unsafe {
+        let existing_attr = ffi::py_getdict(os_object, ffi::py_name(c"path".as_ptr()));
+        if !existing_attr.is_null() {
+            if ffi::py_getmodule(c"os.path".as_ptr()).is_null() {
+                py_alias_module(c"os.path".as_ptr(), existing_attr);
+            }
+            return;
+        }
+        if let Some(os_path_mod) = find_module(modules, c"os.path") {
+            let path_obj = if ffi::py_getmodule(c"os.path".as_ptr()).is_null() {
+                materialize_module(os_path_mod, modules)
+            } else {
+                ffi::py_getmodule(c"os.path".as_ptr())
             };
-            if let Some(initializer) = module.initializer {
-                initializer(Value { raw: object });
+            if !path_obj.is_null() {
+                ffi::py_setdict(os_object, ffi::py_name(c"path".as_ptr()), path_obj);
             }
-            for function in module.functions {
-                ffi::py_bindfunc(object, function.name.as_ptr(), Some(function.callback));
-            }
-            for function in module.signatures {
-                ffi::py_bind(object, function.signature.as_ptr(), Some(function.callback));
-            }
-            for constant in module.int_constants {
-                let value = ffi::py_pushtmp();
-                ffi::py_newint(value, constant.value);
-                ffi::py_setdict(object, ffi::py_name(constant.name.as_ptr()), value);
-                ffi::py_pop();
-            }
-            for alias in module.type_aliases {
-                ffi::py_setdict(
-                    object,
-                    ffi::py_name(alias.name.as_ptr()),
-                    ffi::py_tpobject(predefined_type(alias.value_type)),
-                );
+            return;
+        }
+        if let Some(posixpath_mod) = find_module(modules, c"posixpath") {
+            let path_obj = if ffi::py_getmodule(c"posixpath".as_ptr()).is_null() {
+                materialize_module(posixpath_mod, modules)
+            } else {
+                ffi::py_getmodule(c"posixpath".as_ptr())
+            };
+            if !path_obj.is_null() {
+                ffi::py_setdict(os_object, ffi::py_name(c"path".as_ptr()), path_obj);
+                py_alias_module(c"os.path".as_ptr(), path_obj);
             }
         }
     }
+}
+
+unsafe extern "C" fn lazy_import_module(name_ptr: *const c_char) -> ffi::py_GlobalRef {
+    if name_ptr.is_null() {
+        return ptr::null_mut();
+    }
+    let Some(&modules) = REGISTERED_MODULES.get() else {
+        return ptr::null_mut();
+    };
+    // SAFETY: PocketPy passes a valid NUL-terminated module name to `lazyimport`.
+    let name_cstr = unsafe { CStr::from_ptr(name_ptr) };
+
+    if let Some(module) = find_module(modules, name_cstr) {
+        return materialize_module(module, modules);
+    }
+
+    if let Ok(name_str) = name_cstr.to_str()
+        && is_package_prefix(modules, name_str)
+    {
+        // SAFETY: creating a real package parent (`is_package = true`) lets
+        // PocketPy resolve dotted stdlib modules such as `http.client`,
+        // `urllib.parse`, and `xml.etree.ElementTree`.
+        return unsafe { py_newpackage(name_ptr) };
+    }
+
+    ptr::null_mut()
 }
 
 pub fn execute_module(module: Value, source: &str) -> bool {

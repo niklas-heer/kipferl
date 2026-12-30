@@ -547,3 +547,15 @@ A signal handler cannot run Python code itself. The runtime installs a trace
 function from the handler, and that function runs the Python handler at the next
 line. `0031-trace-raise.patch` lets the trace function raise, so `KeyboardInterrupt`
 and exceptions from signal handlers reach the running program.
+
+
+## 0032-lazy-modules
+
+Defer optional C stdlib modules (`vmath`, `array2d`, `inspect`, `os`, `io`,
+`math`, `dis`, `random`, `json`, `gc`, `time`, `easing`, `traceback`, `enum`,
+`pickle`, `base64`, `importlib`, `unicodedata`, `conio`, `lz4`, `cute_png`,
+`msgpack`, `periphery`, `pkpy`, `picoterm`) out of `VM__ctor` so they load on
+first import instead of every process launch. Reserve `tp_vec2..tp_chunked_array2d`
+slots so subsequent exception type indices stay unchanged, export `py_newpackage`
+and `py_load_builtin_module` for the Rust lazy module finder without recursing
+through `py_import`, and propagate exceptions raised inside `callbacks.lazyimport`.
