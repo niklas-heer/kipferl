@@ -424,8 +424,8 @@ export default function HomePage() {
             <span>macOS + Linux · ARM64 + x86_64</span>
           </div>
           <div>
-            <strong>1,725 checks</strong>
-            <span>Available compatibility checks passed</span>
+            <strong>Tested</strong>
+            <span>Every change is compared with Python itself</span>
           </div>
           <Link href={stableReleaseUrl}>
             Inspect the release evidence <ArrowUpRight size={17} />

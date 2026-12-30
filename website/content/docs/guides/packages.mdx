@@ -188,7 +188,7 @@ more. One change breaks existing scripts:
 - Augmented assignment changes lists, dicts and sets in place, so
   `items += more` inside a function changes the caller's list.
 - `repr()` of a string containing `'` but no `"` uses double quotes, and
-  argument errors use CPython's messages. Update tests that compare this text.
+  many argument errors have a new text. Update tests that compare this text.
 
 The embedded runtime changed, so runtime-bound dependency locks need a refresh:
 rerun `kipferl add` for your declared requirements, review and commit the lock,
@@ -375,8 +375,8 @@ which may differ from the embedded runtime recorded in the lock. See [portable p
 - Only pure-Python wheels with a supported `py3`/`none`/`any` tag are accepted.
   Native extensions, source builds, `.pth` hooks, `.pyc` files, and wheel `.data` installation
   schemes are unsupported.
-- Python version requirements are checked against the runtime's advertised
-  Python version, currently `3.11.0`. That metadata check is separate from PocketPy compatibility.
+- A package can require a Python version. Kipferl counts as Python `3.12.0`. That
+  says nothing about whether the package works, so test it.
 - Missing APIs, computed imports, plugin discovery, and optional code paths
   cannot all be established by compilation. An unverified package may install
   successfully and still fail an application test or the build's import check.

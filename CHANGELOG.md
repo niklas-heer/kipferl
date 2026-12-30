@@ -67,9 +67,9 @@ edits. The entries marked "Breaking" name them.
 - `int | str` works in `isinstance()`, and `typing.get_args()` and
   `typing.get_type_hints()` return what you wrote.
 - New modules: `abc`, `collections.abc`, `copyreg`, `difflib`, `keyword`, `linecache`,
-  `reprlib`, `shlex`, `string`, `types`, `warnings` and `zoneinfo`. The full
-  runtime also has `calendar`, `fileinput`, `getopt`, `grp`, `optparse`,
-  `pprint`, `pwd` and `unicodedata`.
+  `reprlib`, `shlex`, `string`, `types`, `unicodedata`, `warnings` and
+  `zoneinfo`. The larger runtime also has `calendar`, `fileinput`, `getopt`,
+  `grp`, `optparse`, `pprint` and `pwd`.
 - `sqlite3` has `rollback()`, `with connection:`, `executemany()`,
   `executescript()`, named parameters, `sqlite3.Row` and shared databases in
   memory.
@@ -193,6 +193,7 @@ edits. The entries marked "Breaking" name them.
 - `kipferl run -- -- FILE` passes the second `--` on to your program. Only the
   first one belongs to Kipferl.
 - A file named `json` without an ending no longer breaks `import json`.
+- `kipferl add` accepts packages that need Python 3.12. It counted as 3.11.
 - `kipferl dev` starts a script exactly like `kipferl run`. `sys.path[0]` is the
   folder of the script.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.

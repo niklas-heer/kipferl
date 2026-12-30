@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 use crate::package_compat::{self, Status};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+/// The version of Python that packages see, as in `sys.version_info`.
+const PYTHON_VERSION: &str = "3.12.0";
 const MAX_LOCK: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

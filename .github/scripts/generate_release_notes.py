@@ -167,7 +167,7 @@ Interactive prompts have arrived! Build beautiful CLI experiences with select me
 
 ### ⚡ Improvements
 
-- **signal** module now 6.6x faster than CPython equivalent
+- **json** reads large files in half the time
 - Universal binaries start 30% faster on macOS with improved caching
 
 ### 🐛 Bug Fixes

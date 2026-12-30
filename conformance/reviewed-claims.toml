@@ -43,6 +43,14 @@ sentences = [
 ]
 
 [[reviewed]]
+file = "CHANGELOG.md"
+reason = "Checked by hand: only the larger runtime imports these modules, and a unit test of the CLI covers the version"
+sentences = [
+    "The larger runtime also has calendar, fileinput, getopt, grp, optparse, pprint and pwd.",
+    "kipferl add accepts packages that need Python 3.12.",
+]
+
+[[reviewed]]
 file = "README.md"
 reason = "It says what Kipferl does not do or does not promise"
 sentences = [
@@ -383,7 +391,7 @@ sentences = [
     "The PyPI distribution name can differ from the Python import name; consult the package's documentation.",
     "Packages use the full runtime against which compatibility is checked.",
     "The single and executable modes use an external runtime, which may differ from the embedded runtime recorded in the lock.",
-    "That metadata check is separate from PocketPy compatibility.",
+    "Kipferl counts as Python 3.12.0.",
     "Prefer a tested version or a built-in module where appropriate; passing --full-runtime does not install packages or provide CPython extensions.",
 ]
 

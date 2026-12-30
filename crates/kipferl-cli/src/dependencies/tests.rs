@@ -396,7 +396,7 @@ fn resolver_filters_requires_python_before_selecting_a_release() -> io::Result<(
         .get_mut("releases")
         .and_then(serde_json::Value::as_object_mut)
         .ok_or_else(|| invalid("releases"))?;
-    for (candidate, required) in [(&old_artifact, ">=3.8"), (&newer, ">=3.12")] {
+    for (candidate, required) in [(&old_artifact, ">=3.8"), (&newer, ">=3.13")] {
         releases.insert(candidate.version.clone(), serde_json::json!([{
             "filename": candidate.filename, "url": candidate.url, "digests": {"sha256": candidate.sha256}, "requires_python": required
         }]));

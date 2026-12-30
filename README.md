@@ -325,8 +325,8 @@ properties, children, and type annotations survive a round trip.
 | TOML | `tomllib`, `toml` | `load`, `loads` | `toml.dump`, `toml.dumps` | `tomllib` remains read-only like CPython |
 | KDL 2.0 | `kdl` | `load`, `loads` | `dump`, `dumps` | Ordered node/entry model; native Rust parser |
 | XML | `xml.etree.ElementTree` | `parse`, `fromstring` | `ElementTree.write`, `tostring` | Focused ElementTree subset |
-| CSV | `csv` | `reader`, `DictReader` | `writer`, `DictWriter` | Focused CPython-compatible subset |
-| INI / CFG | `configparser` | `read`, `read_string` | `write` | Focused `ConfigParser` subset |
+| CSV | `csv` | `reader`, `DictReader` | `writer`, `DictWriter` | Dialects, quoting and records over several lines |
+| INI / CFG | `configparser` | `read`, `read_string` | `write` | Default values and references |
 
 ```python
 import kdl

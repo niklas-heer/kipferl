@@ -116,11 +116,9 @@ tree.write("settings.copy.xml")
 The XML subset covers elements, attributes, text, child iteration, basic XML
 entity escaping, `parse`, `fromstring`, `tostring`, and `ElementTree.write`.
 It does not currently cover namespaces, XPath, comments, processing
-instructions, DTDs, or mixed-content tails. The CSV subset supports the
-standard comma delimiter and double-quote escaping; custom dialects and
-multiline records are not yet implemented. `configparser` supports sections,
-string/file reading, writing, and string, integer, float, and boolean getters;
-interpolation and defaults are not yet implemented.
+instructions, DTDs, or mixed-content tails. `csv` has dialects, a delimiter of your choice
+and records over several lines. `configparser` has default values and fills in
+references such as `%(home)s`.
 
 ## Development watcher
 

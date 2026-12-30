@@ -138,11 +138,12 @@ fn metadata(files: BTreeMap<String, Vec<u8>>, artifact: &Artifact) -> io::Result
             let specifiers = value
                 .parse::<pep508_rs::pep440_rs::VersionSpecifiers>()
                 .map_err(invalid)?;
-            let supported = "3.11.0".parse().map_err(invalid)?;
+            let supported = super::PYTHON_VERSION.parse().map_err(invalid)?;
             if !specifiers.contains(&supported) {
                 return Err(invalid(format!(
-                    "{} requires Python {value}; Kipferl advertises Python 3.11.0",
-                    artifact.name
+                    "{} requires Python {value}; Kipferl runs Python {}",
+                    artifact.name,
+                    super::PYTHON_VERSION
                 )));
             }
         }
