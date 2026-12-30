@@ -215,13 +215,6 @@ fn code_that_handles_a_gap_is_marked() {
         check("from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import asyncio\n"),
         Vec::<String>::new()
     );
-    // Kipferl does not evaluate annotations.
-    assert_eq!(
-        check(
-            "import typing\ndef f(x: typing.Protocol) -> typing.Protocol:\n    y: typing.Protocol = x\n"
-        ),
-        Vec::<String>::new()
-    );
 }
 
 #[test]
@@ -516,4 +509,222 @@ fn compiler_messages_are_understood() {
         Some((4, "expected statement end".to_owned()))
     );
     assert_eq!(parse_error("cannot start runtime"), None);
+}
+
+#[test]
+fn annotations_count_where_python_evaluates_them() {
+    let evaluated = "\
+import os
+def f(a: os.fork, *b: os.fork) -> os.fork:
+    local: os.fork = 1
+    self.member: os.fork = 1
+    class Inner:
+        member: os.fork
+    def inner(c: os.fork): pass
+class A:
+    member: os.fork = 1
+top: os.fork
+text: 'os.fork'
+";
+    assert_eq!(
+        check(evaluated),
+        [
+            "2:13 unsupported os.fork",
+            "2:26 unsupported os.fork",
+            "2:38 unsupported os.fork",
+            "6:20 unsupported os.fork",
+            "7:21 unsupported os.fork",
+            "9:16 unsupported os.fork",
+            "10:9 unsupported os.fork",
+        ]
+    );
+    assert_eq!(
+        check(&format!("from __future__ import annotations\n{evaluated}")),
+        ["1:24 unsupported __future__.annotations"]
+    );
+    // The value of a local variable still counts.
+    assert_eq!(
+        check("import os\ndef f():\n    x: int = os.fork()\n"),
+        ["3:17 unsupported os.fork"]
+    );
+}
+
+#[test]
+fn rules_of_python_are_not_gaps_in_kipferl() {
+    let invalid = |message: &str| {
+        let first = std::cell::Cell::new(true);
+        rejected("x = 1\ny = 2\n", &|_| {
+            Ok(first.replace(false).then(|| (1, message.to_owned())))
+        })
+        .expect("compile")[0]
+            .is_invalid
+    };
+    for message in [
+        "'return' outside function",
+        "'yield' inside list comprehension",
+        "duplicate argument 'a' in function definition",
+        "name 'x' is used prior to global declaration",
+        "no binding for nonlocal 'x' found",
+    ] {
+        assert!(invalid(message), "{message}");
+    }
+    for message in [
+        "invalid syntax",
+        "'await' is not supported by Kipferl yet",
+        "too many nested expressions",
+        "name 'x' is odd",
+    ] {
+        assert!(!invalid(message), "{message}");
+    }
+}
+
+#[test]
+fn a_missing_nonlocal_after_a_replacement_proves_nothing() {
+    let answers = std::cell::RefCell::new(vec![
+        (2, "no binding for nonlocal 'x' found".to_owned()),
+        (1, "bad".to_owned()),
+    ]);
+    let found = rejected("x = 1\ny = 2\n", &|_| Ok(answers.borrow_mut().pop())).expect("compile");
+    let invalid: Vec<_> = found.iter().map(|rejected| rejected.is_invalid).collect();
+    assert_eq!(invalid, [false, false]);
+}
+
+/// Deletes the directory of one test.
+struct Directory(std::path::PathBuf);
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_script_is_checked_with_exactly_the_files_that_build_packs() {
+    let root = std::env::temp_dir().join(format!("kipferl-check-files-{}", std::process::id()));
+    std::fs::create_dir(&root).expect("directory");
+    let directory = Directory(root.canonicalize().expect("directory"));
+    for (name, source) in [
+        ("kipferl.json", r#"{"entry": "src/app.py"}"#),
+        (
+            "src/app.py",
+            "import pkg.deep.mod\nfrom shared import names\ntry:\n    import late\nexcept ImportError: pass\n",
+        ),
+        ("src/pkg/__init__.py", "import from_init\n"),
+        ("src/pkg/deep/__init__.py", "from .. import sibling\n"),
+        ("src/pkg/deep/mod.py", "import near\nx = 42\n"),
+        ("src/pkg/sibling.py", ""),
+        // `near` means the file of the script, not the one next to `mod`.
+        ("src/pkg/deep/near.py", "print('not packed')\n"),
+        ("src/near.py", ""),
+        ("src/from_init.py", ""),
+        ("src/late.py", ""),
+        ("shared/__init__.py", ""),
+        ("shared/names.py", ""),
+        ("unused.py", ""),
+        ("src/unused.py", ""),
+    ] {
+        let path = directory.0.join(name);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        std::fs::write(path, source).expect("file");
+    }
+    let payload = crate::bundle::build(&directory.0.join("src/app.py"), &[])
+        .expect("bundle")
+        .v2_payload;
+    let mut packed: Vec<_> = payload
+        .modules
+        .into_iter()
+        .map(|module| module.filename)
+        .chain(std::iter::once(payload.entry_filename))
+        .collect();
+    packed.sort();
+    let options = super::Options {
+        path: Some("src/app.py".to_owned()),
+        ..super::Options::default()
+    };
+    let report = super::check(&options, &directory.0).expect("report");
+    assert_eq!(report.files, packed);
+    assert_eq!(packed.len(), 10, "{packed:?}");
+}
+
+/// The class findings of `source`, whose names must all be in the real data.
+fn check_classes(source: &str) -> Vec<String> {
+    let support = super::embedded().expect("data");
+    analyze(source, &support, &|_| Origin::Elsewhere)
+        .findings
+        .into_iter()
+        .filter(|finding| finding.name.starts_with("syntax.ClassDef"))
+        .map(|finding| {
+            let name = finding.name.replace("syntax.ClassDef.", "");
+            format!("{:?} {name}: {}", finding.verdict, finding.reason)
+        })
+        .collect()
+}
+
+#[test]
+fn several_bases_and_metaclasses_are_reported() {
+    // The same classes as in crates/kipferl-runtime/tests/class_bases.rs.
+    for (source, names) in [
+        (
+            "class A: pass\nclass B: pass\nclass C(A, B): pass",
+            "A and B",
+        ),
+        (
+            "from abc import ABC\nclass A: pass\nclass C(A, ABC): pass",
+            "A and ABC",
+        ),
+        (
+            "from enum import Enum\nclass C(str, Enum): RED = 'r'",
+            "str and Enum",
+        ),
+        (
+            "class C(KeyError, AttributeError): pass",
+            "KeyError and AttributeError",
+        ),
+        (
+            "class E(Exception): pass\nclass C(E, ValueError): pass",
+            "E and ValueError",
+        ),
+        (
+            "from typing import TypedDict\nclass A(TypedDict): x: int\nclass B: pass\nclass C(A, B): pass",
+            "A and B",
+        ),
+    ] {
+        let found = check_classes(source);
+        assert_eq!(found.len(), 1, "{source}\n{found:?}");
+        assert!(
+            found[0].starts_with("Unsupported several-bases") && found[0].contains(names),
+            "{found:?}"
+        );
+    }
+    for source in [
+        "class M: pass\nclass C(metaclass=M): pass",
+        "class C(metaclass=lambda *arguments: 1): pass",
+    ] {
+        let found = check_classes(source);
+        assert_eq!(found.len(), 1, "{source}\n{found:?}");
+        assert!(found[0].starts_with("Unsupported metaclass"), "{found:?}");
+    }
+    let unclear = check_classes("from other import A\nclass B: pass\nclass C(A, B): pass");
+    assert!(
+        unclear[0].starts_with("Unknown several-bases"),
+        "{unclear:?}"
+    );
+}
+
+#[test]
+fn bases_that_add_nothing_are_not_reported() {
+    for source in [
+        "class A: pass\nclass B(A): pass\nclass C(B, A, object): pass",
+        "from abc import ABC\nclass A(ABC): pass\nclass C(A, ABC): pass",
+        "from abc import ABC\nfrom typing import Generic, TypeVar\nclass C(ABC, Generic[TypeVar('T')]): pass",
+        "import typing\nclass C(typing.Protocol, typing.Generic[1]): pass",
+        "from typing import Generic, NamedTuple\nclass C(NamedTuple, Generic[1]): x: int",
+        "from typing import TypedDict\nclass A(TypedDict): x: int\nclass B(TypedDict): y: int\nclass C(A, B): pass",
+        "class E(FileNotFoundError): pass\nclass C(E, OSError): pass",
+        "class C(metaclass=type): pass",
+        "class C(A, metaclass=type, option=1): pass",
+        "class A(A, B): pass\nclass C(*bases): pass".trim_start_matches("class A(A, B): pass\n"),
+    ] {
+        assert_eq!(check_classes(source), Vec::<String>::new(), "{source}");
+    }
 }

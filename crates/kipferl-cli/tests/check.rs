@@ -271,3 +271,73 @@ fn a_build_names_what_will_fail_and_still_succeeds() {
     assert!(note.contains("kipferl check"), "{note}");
     assert!(build("good.py").stderr.is_empty());
 }
+
+#[test]
+fn package_initializers_are_part_of_the_program() {
+    let fixture = Fixture::new();
+    fixture.write("app.py", "import pkg.mod\nprint(pkg.mod.x)\n");
+    fixture.write("pkg/__init__.py", "import asyncio\n");
+    fixture.write("pkg/mod.py", "x = 42\n");
+    let output = fixture.check(&["--json", "app.py"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(
+        report["files"],
+        serde_json::json!(["app.py", "pkg/__init__.py", "pkg/mod.py"])
+    );
+    assert_eq!(report["findings"][0]["file"], "pkg/__init__.py");
+}
+
+#[test]
+fn imports_that_a_build_refuses_are_found() {
+    let fixture = Fixture::new();
+    fixture.write("app.py", "import plain.mod\nx = 1\nfrom . import y\n");
+    fixture.write("plain/mod.py", "");
+    let output = fixture.check(&["app.py"]);
+    assert_eq!(output.status.code(), Some(1));
+    let output = text(&output.stdout);
+    for expected in [
+        "app.py:1:1 unsupported",
+        "needs an __init__.py file",
+        "app.py:3:1 unsupported",
+        "relative imports require a package",
+    ] {
+        let plain = output.replace("\u{1b}[0m", "").replace("\u{1b}[31m", "");
+        assert!(plain.contains(expected), "missing {expected}:\n{output}");
+    }
+}
+
+#[test]
+fn a_file_that_only_a_text_names_is_not_called_checked() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "app.py",
+        "import importlib\nimportlib.import_module('plugin')\n",
+    );
+    fixture.write("plugin.py", "import asyncio\n");
+    let report = fixture.json(&["app.py"]);
+    assert_eq!(report["files"], serde_json::json!(["app.py"]));
+    let findings = report["findings"].as_array().expect("findings");
+    assert!(
+        findings.iter().any(|finding| finding["status"] == "unknown"
+            && finding["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("packs plugin only"))),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn what_python_refuses_as_well_is_invalid() {
+    let fixture = Fixture::new();
+    fixture.write("app.py", "print(1)\nreturn 42\n");
+    let report = fixture.json(&["app.py"]);
+    assert_eq!(report["summary"]["invalid"], 1);
+    assert_eq!(report["summary"]["unsupported"], 0);
+    assert_eq!(report["findings"][0]["line"], 2);
+    assert_eq!(report["findings"][0]["status"], "invalid");
+    assert_eq!(report["findings"][0]["reason"], "'return' outside function");
+    let output = fixture.check(&["app.py"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!text(&output.stdout).contains("valid Python:"));
+}

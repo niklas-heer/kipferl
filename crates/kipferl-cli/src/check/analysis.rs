@@ -3,15 +3,16 @@ use std::collections::BTreeSet;
 
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{
-    Alias, Comprehension, ElifElseClause, ExceptHandler, Expr, ExprCall, ExprContext,
-    InterpolatedStringElement, Mod, Number, Operator, Pattern, PythonVersion, Stmt, StmtImportFrom,
-    TypeParam,
+    Alias, Arguments, Comprehension, ElifElseClause, ExceptHandler, Expr, ExprCall, ExprContext,
+    InterpolatedStringElement, Mod, Number, Operator, Pattern, PythonVersion, Stmt, StmtClassDef,
+    StmtImportFrom, TypeParam,
 };
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ruff_text_size::{Ranged, TextRange};
 use serde::Serialize;
 
 use super::advice;
+use super::classes::{Bases, Classes};
 use super::names::{Names, Value, defined_members};
 use super::support::{Entry, Status, Support};
 
@@ -58,6 +59,8 @@ pub struct Finding {
 pub enum Origin {
     /// A file of the program.
     Local,
+    /// A file that no import statement names, so `build` leaves it out.
+    Unpacked,
     /// Installed with `kipferl add`.
     Package,
     Elsewhere,
@@ -110,11 +113,14 @@ pub fn analyze(source: &str, support: &Support, origin: &dyn Fn(&str) -> Origin)
         support,
         origin,
         names: Names::collect(&module.body, support),
+        classes: Classes::collect(&module.body, support),
         members: defined_members(&module.body),
         result: Analysis::default(),
         scope: 0,
         guards: 0,
         unsupported_async: 0,
+        in_function: false,
+        keeps_annotations: keeps_annotations(&module.body),
     };
     checker.visit_body(&module.body);
     let mut result = checker.result;
@@ -128,6 +134,7 @@ struct Checker<'a> {
     support: &'a Support,
     origin: &'a dyn Fn(&str) -> Origin,
     names: Names<'a>,
+    classes: Classes<'a>,
     members: BTreeSet<String>,
     result: Analysis,
     scope: usize,
@@ -135,6 +142,10 @@ struct Checker<'a> {
     guards: usize,
     /// How many surrounding functions are already reported as `async def`.
     unsupported_async: usize,
+    /// Whether the current statements belong to a function, not to a class in it.
+    in_function: bool,
+    /// Whether annotations stay text because of `from __future__ import annotations`.
+    keeps_annotations: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -282,7 +293,7 @@ impl<'a> Checker<'a> {
     /// Check an import. Returns whether its names can be looked up.
     fn module(&mut self, name: &str, range: TextRange) -> bool {
         self.result.imports.insert(name.to_owned());
-        if (self.origin)(name) == Origin::Local {
+        if matches!((self.origin)(name), Origin::Local | Origin::Unpacked) {
             return false;
         }
         if self.support.get(name).is_some() {
@@ -500,6 +511,12 @@ impl<'a> Checker<'a> {
                 }
             }
             "importlib.import_module" | "builtins.__import__" => match text(argument(0)) {
+                Some(module) if (self.origin)(&module) == Origin::Unpacked => unknown(
+                    self,
+                    format!(
+                        "kipferl build packs {module} only when an import statement names it, so it was not checked."
+                    ),
+                ),
                 Some(module) if !module.starts_with('.') => {
                     self.module(&module, call.range());
                 }
@@ -574,7 +591,7 @@ impl<'a> Checker<'a> {
                 return;
             }
         };
-        if (self.origin)(&owner) == Origin::Local {
+        if matches!((self.origin)(&owner), Origin::Local | Origin::Unpacked) {
             return;
         }
         self.name(&format!("{owner}.{member}"), attribute.attr.range);
@@ -700,6 +717,41 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Report base classes and a metaclass that Kipferl refuses.
+    fn class_header(&mut self, class: &'a StmtClassDef, arguments: &'a Arguments) {
+        let name = "syntax.ClassDef.several-bases";
+        let range = class.name.range;
+        match self.classes.bases(class, &self.names, self.scope) {
+            Bases::Supported => {}
+            Bases::Several(first, second) => self.report(
+                range,
+                Verdict::Unsupported,
+                Kind::Syntax,
+                name,
+                format!("Kipferl does not support classes with several bases yet, here {first} and {second}."),
+            ),
+            Bases::Unclear(first, second) => self.report(
+                range,
+                Verdict::Unknown,
+                Kind::Syntax,
+                name,
+                format!("Kipferl supports the bases {first} and {second} only if {first} derives from {second}, which this file does not show."),
+            ),
+        }
+        if let Some(metaclass) = arguments.find_keyword("metaclass")
+            && self.names.resolve(&metaclass.value, self.scope)
+                != Value::Named("builtins.type".to_owned())
+        {
+            self.report(
+                metaclass.range,
+                Verdict::Unsupported,
+                Kind::Syntax,
+                "syntax.ClassDef.metaclass",
+                "Kipferl does not support metaclasses yet.".to_owned(),
+            );
+        }
+    }
+
     fn statement_header(&mut self, statement: &'a Stmt) -> bool {
         let range = statement.range();
         let (node, range) = match statement {
@@ -770,12 +822,17 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     self.visit_type_params(parameters);
                 }
                 self.visit_parameters(&function.parameters);
+                if let Some(returns) = &function.returns {
+                    self.visit_annotation(returns);
+                }
+                let around = std::mem::replace(&mut self.in_function, true);
                 let outer = std::mem::replace(&mut self.scope, self.names.scope_of(function.range));
                 let nested = usize::from(function.is_async && !supported);
                 self.unsupported_async = self.unsupported_async.saturating_add(nested);
                 self.visit_body(&function.body);
                 self.unsupported_async = self.unsupported_async.saturating_sub(nested);
                 self.scope = outer;
+                self.in_function = around;
             }
             Stmt::ClassDef(class) => {
                 for decorator in &class.decorator_list {
@@ -789,10 +846,23 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         self.identity(base);
                     }
                     self.visit_arguments(arguments);
+                    self.class_header(class, arguments);
                 }
+                let around = std::mem::replace(&mut self.in_function, false);
                 let outer = std::mem::replace(&mut self.scope, self.names.scope_of(class.range));
                 self.visit_body(&class.body);
                 self.scope = outer;
+                self.in_function = around;
+            }
+            Stmt::AnnAssign(assignment) => {
+                if let Some(value) = &assignment.value {
+                    self.visit_expr(value);
+                }
+                // Python never looks at the annotation of a local variable.
+                if !self.in_function {
+                    self.visit_annotation(&assignment.annotation);
+                }
+                self.visit_expr(&assignment.target);
             }
             Stmt::If(branch) => {
                 self.conditional(Some(&branch.test), &branch.body);
@@ -825,8 +895,12 @@ impl<'a> Visitor<'a> for Checker<'a> {
         self.conditional(clause.test.as_ref(), &clause.body);
     }
 
-    // Kipferl's compiler skips annotations, so a gap in them does no harm.
-    fn visit_annotation(&mut self, _annotation: &'a Expr) {}
+    /// Annotations run when the function or class is defined.
+    fn visit_annotation(&mut self, annotation: &'a Expr) {
+        if !self.keeps_annotations {
+            self.visit_expr(annotation);
+        }
+    }
 
     fn visit_expr(&mut self, expression: &'a Expr) {
         let range = expression.range();
@@ -958,6 +1032,16 @@ impl<'a> Visitor<'a> for Checker<'a> {
         }
         visitor::walk_except_handler(self, handler);
     }
+}
+
+/// Whether a file contains `from __future__ import annotations`. It must come
+/// before all other statements, so it never hides in a block.
+fn keeps_annotations(body: &[Stmt]) -> bool {
+    body.iter().any(|statement| {
+        matches!(statement, Stmt::ImportFrom(import)
+            if import.module.as_deref() == Some("__future__")
+                && import.names.iter().any(|alias| alias.name.as_str() == "annotations"))
+    })
 }
 
 /// Differences that show only in a run and that the source gives away.

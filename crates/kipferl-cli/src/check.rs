@@ -3,11 +3,13 @@
 //! The answer comes from reading the source. Nothing of the program runs.
 mod advice;
 mod analysis;
+mod classes;
 mod compiler;
 mod names;
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ use std::path::{Path, PathBuf};
 use flate2::read::GzDecoder;
 use serde::Serialize;
 
+use crate::bundle::{self, Problem, Resolver};
 use crate::{arguments, project_config, run_command};
 use analysis::{Finding, Kind, Origin, Verdict};
 use support::Support;
@@ -224,7 +227,7 @@ fn embedded() -> io::Result<Support> {
 
 fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
     let support = load_support(options, current_directory)?;
-    let mut program = Program::find(options.path.as_deref(), current_directory)?;
+    let program = Program::find(options.path.as_deref(), current_directory)?;
     let mut report = Report {
         schema_version: JSON_VERSION,
         kipferl: crate::version(),
@@ -235,28 +238,16 @@ fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
         untested: BTreeSet::new(),
     };
     let mut compiled = Vec::new();
-    let mut seen = BTreeSet::new();
-    while let Some(path) = program.queue.pop_front() {
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        if seen.len() > MAX_FILES {
-            return Err(io::Error::other(format!(
-                "more than {MAX_FILES} Python files; name a smaller directory"
-            )));
-        }
-        let source = read_source(&path)?;
-        let file = path
-            .strip_prefix(&program.shown_from)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
-        let analysis = analysis::analyze(&source, &support, &|name| program.origin(name, &path));
-        if program.follow_imports {
-            for import in &analysis.imports {
-                program.queue.extend(program.local_file(import, &path));
-            }
-        }
+    for path in &program.files {
+        let source = read_source(path)?;
+        let file = program.shown(path);
+        let resolver = program.resolver(path);
+        let analysis = analysis::analyze(&source, &support, &|name| match resolver.find(name) {
+            Some((_, true)) => Origin::Package,
+            Some((file, false)) if program.files.contains(&file) => Origin::Local,
+            Some((_, false)) => Origin::Unpacked,
+            None => Origin::Elsewhere,
+        });
         let lines = Lines::new(&source);
         let valid = !analysis
             .findings
@@ -273,6 +264,9 @@ fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
             compiled.push((file.clone(), source));
         }
         report.files.push(file);
+    }
+    for problem in &program.problems {
+        add_import_problem(problem, &program, &mut report.findings);
     }
     add_compiler_findings(&compiled, &mut report.findings)?;
     report.files.sort();
@@ -358,19 +352,27 @@ fn add_compiler_findings(
             let line = rejected.line;
             let text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
             let indent = text.chars().take_while(|c| c.is_whitespace()).count();
+            let (status, reason) = if rejected.is_invalid {
+                (Verdict::Invalid, rejected.reason)
+            } else {
+                (
+                    Verdict::Unsupported,
+                    format!(
+                        "Kipferl's compiler does not accept this: {}.",
+                        rejected.reason
+                    ),
+                )
+            };
             findings.push(Located {
                 file: name.clone(),
                 line,
                 column: indent.saturating_add(1),
                 end_line: line,
                 end_column: text.trim_end().chars().count().saturating_add(1),
-                status: Verdict::Unsupported,
+                status,
                 kind: Kind::Syntax,
                 name: "syntax".to_owned(),
-                reason: format!(
-                    "Kipferl's compiler does not accept this valid Python: {}.",
-                    rejected.reason
-                ),
+                reason,
                 suggestion: None,
                 guarded: false,
                 from_example: false,
@@ -380,14 +382,51 @@ fn add_compiler_findings(
     Ok(())
 }
 
+/// Report an import that `build` refuses, unless the analysis explained it.
+fn add_import_problem(problem: &Problem, program: &Program, findings: &mut Vec<Located>) {
+    let file = program.shown(&problem.path);
+    let explained = findings.iter().any(|finding| {
+        finding.file == file
+            && finding.line == problem.line
+            && matches!(finding.kind, Kind::Module | Kind::Name)
+            && finding.status == Verdict::Unsupported
+    });
+    if explained {
+        return;
+    }
+    findings.push(Located {
+        file,
+        line: problem.line,
+        column: 1,
+        end_line: problem.line,
+        end_column: 1,
+        status: Verdict::Unsupported,
+        kind: Kind::Module,
+        name: "import".to_owned(),
+        reason: format!("This import cannot be built: {}.", problem.message),
+        suggestion: None,
+        guarded: false,
+        from_example: false,
+    });
+}
+
 /// The files to check and where their imports are found.
 struct Program {
-    queue: VecDeque<PathBuf>,
-    follow_imports: bool,
-    /// Directories that `import` searches, besides the one of the file itself.
-    roots: Vec<PathBuf>,
-    packages: Option<PathBuf>,
+    files: Vec<PathBuf>,
+    problems: Vec<Problem>,
+    search: Search,
     shown_from: PathBuf,
+}
+
+enum Search {
+    /// One program, so every file sees the same modules.
+    Script(Resolver),
+    /// Any file may be a script of its own.
+    Directory {
+        root: PathBuf,
+        /// Directories of scripts that may import the files.
+        scripts: Vec<PathBuf>,
+    },
 }
 
 impl Program {
@@ -400,81 +439,78 @@ impl Program {
         let start = start
             .canonicalize()
             .map_err(|error| named(&error, &start))?;
-        let directory = if start.is_dir() {
-            start.as_path()
-        } else {
-            start.parent().unwrap_or(&current_directory)
-        };
-        let config = project_config::discover(directory)?;
-        let mut roots = vec![directory.to_owned()];
-        let mut packages = None;
-        if let Some(config) = &config {
-            packages = Some(config.root.join(".kipferl/packages"));
-            roots.extend(config.root.join(&config.entry).parent().map(Path::to_owned));
-            roots.push(config.root.clone());
+        if !start.is_dir() {
+            let contents = bundle::inspect(&start)?;
+            return Ok(Self {
+                files: contents.sources,
+                problems: contents.problems,
+                search: Search::Script(contents.resolver),
+                shown_from: current_directory,
+            });
         }
-        let mut queue = VecDeque::new();
-        if start.is_dir() {
-            // Without a name, the project around the current directory counts.
-            let root = match (&config, path) {
-                (Some(config), None) => config.root.clone(),
-                _ => start,
-            };
-            collect_files(&root, &mut queue)?;
-            if queue.is_empty() {
-                return Err(io::Error::other(format!(
-                    "no Python files in {}",
-                    root.display()
-                )));
+        let config = project_config::discover(&start)?;
+        // Without a name, the project around the current directory counts.
+        let directory = match (&config, path) {
+            (Some(config), None) => config.root.clone(),
+            _ => start.clone(),
+        };
+        let mut files = BTreeSet::new();
+        collect_files(&directory, &mut files)?;
+        let mut problems = Vec::new();
+        let mut scripts = vec![start.clone()];
+        if let Some(config) = &config {
+            let entry = config.root.join(&config.entry);
+            scripts.extend(entry.parent().map(Path::to_owned));
+            // The program may use files that the search above leaves out.
+            if path.is_none() && entry.is_file() {
+                let contents = bundle::inspect(&entry)?;
+                files.extend(contents.sources);
+                problems = contents.problems;
             }
-        } else {
-            queue.push_back(start.clone());
+        }
+        if files.is_empty() {
+            return Err(io::Error::other(format!(
+                "no Python files in {}",
+                directory.display()
+            )));
+        }
+        if files.len() > MAX_FILES {
+            return Err(io::Error::other(format!(
+                "more than {MAX_FILES} Python files; name a smaller directory"
+            )));
         }
         Ok(Self {
-            follow_imports: queue.len() == 1 && queue.front().is_some_and(|file| file.is_file()),
-            queue,
-            roots,
-            packages,
+            files: files.into_iter().collect(),
+            problems,
+            search: Search::Directory {
+                root: config.map_or(start, |config| config.root),
+                scripts,
+            },
             shown_from: current_directory,
         })
     }
 
-    fn origin(&self, module: &str, from: &Path) -> Origin {
-        if self.local_file(module, from).is_some() {
-            return Origin::Local;
-        }
-        let root = module.split('.').next().unwrap_or(module);
-        let installed = self.packages.as_ref().is_some_and(|packages| {
-            packages.join(root).is_dir() || packages.join(format!("{root}.py")).is_file()
-        });
-        if installed {
-            Origin::Package
-        } else {
-            Origin::Elsewhere
-        }
+    fn shown(&self, path: &Path) -> String {
+        path.strip_prefix(&self.shown_from)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned()
     }
 
-    fn local_file(&self, module: &str, from: &Path) -> Option<PathBuf> {
-        let dots = module.bytes().take_while(|byte| *byte == b'.').count();
-        let relative = module.trim_start_matches('.').replace('.', "/");
-        let here = from.parent()?;
-        let find = |directory: &Path| {
-            let target = directory.join(&relative);
-            [target.with_extension("py"), target.join("__init__.py")]
-                .into_iter()
-                .find(|file| file.is_file() && file != from)
-        };
-        if dots > 0 {
-            return find(here.ancestors().nth(dots.saturating_sub(1))?);
+    fn resolver(&self, path: &Path) -> Cow<'_, Resolver> {
+        match &self.search {
+            Search::Script(resolver) => Cow::Borrowed(resolver),
+            Search::Directory { root, scripts } => Cow::Owned(Resolver::for_file(
+                path.parent().unwrap_or(root),
+                scripts,
+                root,
+            )),
         }
-        std::iter::once(here)
-            .chain(self.roots.iter().map(PathBuf::as_path))
-            .find_map(find)
     }
 }
 
 /// Every Python file below `directory`, without generated and hidden ones.
-fn collect_files(directory: &Path, files: &mut VecDeque<PathBuf>) -> io::Result<()> {
+fn collect_files(directory: &Path, files: &mut BTreeSet<PathBuf>) -> io::Result<()> {
     let mut entries = fs::read_dir(directory)
         .map_err(|error| named(&error, directory))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -492,7 +528,7 @@ fn collect_files(directory: &Path, files: &mut VecDeque<PathBuf>) -> io::Result<
         if kind.is_dir() && !skipped {
             collect_files(&entry.path(), files)?;
         } else if kind.is_file() && name.ends_with(".py") {
-            files.push_back(entry.path());
+            files.insert(entry.path());
         }
         if files.len() > MAX_FILES {
             break;

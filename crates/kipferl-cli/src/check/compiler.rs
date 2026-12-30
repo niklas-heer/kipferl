@@ -27,6 +27,8 @@ pub struct Rejected {
     /// The lines that belong to it and to no statement inside it.
     pub lines: BTreeSet<usize>,
     pub reason: String,
+    /// Python refuses the statement as well.
+    pub is_invalid: bool,
     /// The statement needs `async def` around it.
     pub is_async: bool,
 }
@@ -79,6 +81,60 @@ pub fn parse_error(output: &str) -> Option<CompileError> {
     Some((line, reason.to_owned()))
 }
 
+/// The start of a message and a text that follows it.
+///
+/// These are rules of Python that the parser of `check` does not know, because
+/// they concern more than one statement or a name. Kipferl's compiler reports
+/// them in the words of `CPython`.
+const RULES: [(&str, &str); 27] = [
+    ("'return' outside function", ""),
+    ("'yield' outside function", ""),
+    ("'yield' inside ", ""),
+    ("'break' outside loop", ""),
+    ("'continue' not properly in loop", ""),
+    ("import * only allowed at module level", ""),
+    ("nonlocal declaration not allowed at module level", ""),
+    ("duplicate argument '", "' in function definition"),
+    ("name '", "' is parameter and "),
+    ("name '", "' is nonlocal and global"),
+    ("name '", " declaration"),
+    ("annotated name '", "' can't be "),
+    (
+        "assignment expression cannot rebind comprehension iteration variable '",
+        "",
+    ),
+    (
+        "assignment expression within a comprehension cannot be used in a class body",
+        "",
+    ),
+    ("alternative patterns bind different names", ""),
+    ("multiple assignments to name '", "' in pattern"),
+    ("name capture '", "' makes remaining patterns unreachable"),
+    ("wildcard makes remaining patterns unreachable", ""),
+    ("multiple starred names in sequence pattern", ""),
+    ("attribute name repeated in class pattern: ", ""),
+    ("multiple starred expressions in assignment", ""),
+    ("can't use starred expression here", ""),
+    ("cannot assign to __debug__", ""),
+    (
+        "from __future__ imports must occur at the beginning of the file",
+        "",
+    ),
+    ("future feature ", " is not defined"),
+    ("keyword argument repeated: ", ""),
+    ("default 'except:' must be last", ""),
+];
+
+/// Whether Python refuses the statement as well. Other messages leave that
+/// open, for example a plain "invalid syntax".
+fn is_invalid(reason: &str, is_first: bool) -> bool {
+    RULES
+        .iter()
+        .any(|(start, rest)| reason.strip_prefix(start).is_some_and(|tail| tail.contains(rest)))
+        // An earlier replacement may have removed the name.
+        || is_first && reason.starts_with("no binding for nonlocal '")
+}
+
 pub fn rejected(
     source: &str,
     compile: &dyn Fn(&str) -> io::Result<Option<CompileError>>,
@@ -103,6 +159,7 @@ pub fn rejected(
             found.push(Rejected {
                 line,
                 lines: BTreeSet::from([line]),
+                is_invalid: is_invalid(&reason, found.is_empty()),
                 reason,
                 is_async: false,
             });
@@ -111,6 +168,7 @@ pub fn rejected(
         found.push(Rejected {
             line: lines.line(statement.start()),
             lines: own_lines(statement, &lines),
+            is_invalid: is_invalid(&reason, found.is_empty()),
             reason,
             is_async: needs_async(statement),
         });

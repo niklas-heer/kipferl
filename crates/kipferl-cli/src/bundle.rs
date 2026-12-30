@@ -27,6 +27,46 @@ pub struct Bundle {
     pub(crate) inputs: Vec<PathBuf>,
 }
 
+/// The files of a program, found but not packed yet.
+pub struct Contents {
+    /// The Python files that `build` packs: the entry script and all modules.
+    pub(crate) sources: Vec<PathBuf>,
+    /// Every file that `build` reads, so also the assets.
+    pub(crate) inputs: Vec<PathBuf>,
+    /// Directories that `build` packs with everything in them.
+    pub(crate) asset_directories: Vec<PathBuf>,
+    /// Imports that `build` refuses. Only `inspect` collects them.
+    pub(crate) problems: Vec<Problem>,
+    pub(crate) resolver: Resolver,
+}
+
+/// An import that no file can satisfy, for example `from .. import x` outside
+/// of a package.
+pub struct Problem {
+    pub(crate) path: PathBuf,
+    /// Counts from one.
+    pub(crate) line: usize,
+    pub(crate) message: String,
+}
+
+/// Finds the file of an imported module. Everything that packs, runs or checks
+/// a program uses this one, so all of them mean the same files.
+#[derive(Clone)]
+pub struct Resolver {
+    root: PathBuf,
+    /// Searched in this order.
+    import_roots: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Build,
+    /// `run` and `dev` leave unknown imports to the interpreter.
+    Development,
+    /// Also continues after an import that `build` refuses.
+    Inspect,
+}
+
 struct Module {
     path: PathBuf,
     import_root: PathBuf,
@@ -36,7 +76,7 @@ struct Module {
 
 struct Collector {
     root: PathBuf,
-    import_roots: Vec<PathBuf>,
+    resolver: Resolver,
     entry: PathBuf,
     modules: BTreeMap<String, Module>,
     assets: BTreeMap<PathBuf, Vec<u8>>,
@@ -45,11 +85,32 @@ struct Collector {
     total_bytes: usize,
     read_paths: BTreeSet<PathBuf>,
     development: bool,
+    /// Imports that `build` refuses, when they must not stop the collection.
+    problems: Option<Vec<Problem>>,
     analysis_source: String,
+}
+
+/// What `build` needs besides the collected files.
+struct Gathered {
+    collector: Collector,
+    raw_entry_source: String,
+    entry_source: String,
+    has_dependencies: bool,
 }
 
 pub fn build(script: &Path, assets: &[PathBuf]) -> io::Result<Bundle> {
     collect(script, assets, false)
+}
+
+/// The files that `build` would pack and read. Nothing is written.
+pub fn contents(script: &Path, assets: &[PathBuf]) -> io::Result<Contents> {
+    Ok(gather(script, assets, Purpose::Build)?.collector.contents())
+}
+
+/// The Python files that `build` would pack, also when it would refuse some of
+/// their imports.
+pub fn inspect(script: &Path) -> io::Result<Contents> {
+    Ok(gather(script, &[], Purpose::Inspect)?.collector.contents())
 }
 
 pub fn development_source(script: &Path) -> io::Result<String> {
@@ -61,7 +122,7 @@ pub fn development_payload(script: &Path) -> io::Result<V2Payload> {
     Ok(collect(script, &[], true)?.v2_payload)
 }
 
-fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io::Result<Bundle> {
+fn gather(script: &Path, explicit_assets: &[PathBuf], purpose: Purpose) -> io::Result<Gathered> {
     if fs::symlink_metadata(script)?.file_type().is_symlink() {
         return Err(invalid("input scripts must not be symbolic links"));
     }
@@ -78,37 +139,49 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
             .strip_prefix(&root)
             .map_err(|_| invalid("script is outside project root"))?
             .to_owned(),
+        resolver: Resolver {
+            root: root.clone(),
+            import_roots: vec![parent.to_owned()],
+        },
         root,
-        import_roots: vec![parent.to_owned()],
         modules: BTreeMap::new(),
         assets: BTreeMap::new(),
         asset_directories: BTreeSet::new(),
         asset_paths: BTreeSet::new(),
         total_bytes: 0,
         read_paths: BTreeSet::new(),
-        development,
+        development: purpose != Purpose::Build,
+        problems: (purpose == Purpose::Inspect).then(Vec::new),
         analysis_source: String::new(),
     };
-    if parent != collector.root {
-        collector.import_roots.push(collector.root.clone());
+    let project = collector.root.clone();
+    if parent != project {
+        collector.resolver.import_roots.push(project.clone());
     }
-    let installed = dependencies::validate_installation(&collector.root)?;
+    let installed = if purpose == Purpose::Inspect {
+        // Packages that need `kipferl sync` can still be read.
+        Some(packages_directory(&project)).filter(|packages| packages.is_dir())
+    } else {
+        dependencies::validate_installation(&project)?
+    };
     if let Some(packages) = &installed {
-        collector.import_roots.push(packages.clone());
+        collector.resolver.import_roots.push(packages.clone());
     }
     let entry_path = collector.entry.clone();
     let raw_entry_source = collector.read_source(&entry_path)?;
     let entry_source = collector.prepare_source(&entry_path, None, &raw_entry_source)?;
-    if let Some(packages) = &installed {
+    if purpose != Purpose::Inspect
+        && let Some(packages) = &installed
+    {
         // Keep package resources available in both development and standalone
         // execution. Imported Python sources are replaced by prepared wrappers.
         let relative = packages
-            .strip_prefix(&collector.root)
+            .strip_prefix(&project)
             .map_err(|_| invalid("installed packages must be inside the project"))?;
         collector.add_asset(relative, 0)?;
     }
     // prepare_source discovers imports recursively, including imports inside functions.
-    if !development {
+    if purpose == Purpose::Build {
         let configured = config
             .as_ref()
             .map_or(&[][..], |config| config.assets.as_slice());
@@ -117,6 +190,26 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
             collector.add_asset(asset, 0)?;
         }
     }
+    Ok(Gathered {
+        collector,
+        raw_entry_source,
+        entry_source,
+        has_dependencies: installed.is_some(),
+    })
+}
+
+fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io::Result<Bundle> {
+    let purpose = if development {
+        Purpose::Development
+    } else {
+        Purpose::Build
+    };
+    let Gathered {
+        collector,
+        raw_entry_source,
+        entry_source,
+        has_dependencies,
+    } = gather(script, explicit_assets, purpose)?;
     let mut analysis = tree_shake::analyze(&collector.analysis_source);
     analysis
         .reasons
@@ -124,7 +217,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
     if analysis.reasons.is_empty() {
         analysis.profile = tree_shake::RuntimeProfile::Core;
     }
-    if installed.is_some() {
+    if has_dependencies {
         analysis.profile = tree_shake::RuntimeProfile::Full;
         analysis.reasons.push(
             "PyPI dependencies use the full runtime against which compatibility is checked"
@@ -136,18 +229,13 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
     if !development {
         collector.preflight(&entry_source, &python)?;
     }
-    let inputs = collector
-        .read_paths
-        .iter()
-        .map(|path| collector.root.join(path))
-        .collect();
     Ok(Bundle {
-        inputs,
+        inputs: collector.inputs(),
         python: python.into_bytes(),
         v2_payload,
         analysis,
         module_count: collector.modules.len(),
-        has_dependencies: installed.is_some(),
+        has_dependencies,
         asset_count: collector
             .assets
             .len()
@@ -155,7 +243,35 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
     })
 }
 
-impl Collector {
+fn packages_directory(root: &Path) -> PathBuf {
+    root.join(".kipferl/packages")
+}
+
+impl Resolver {
+    /// For a file that may be a script of its own or a module of one of the
+    /// `scripts` directories.
+    pub(crate) fn for_file(directory: &Path, scripts: &[PathBuf], root: &Path) -> Self {
+        let mut import_roots = vec![directory.to_owned()];
+        import_roots.extend_from_slice(scripts);
+        import_roots.extend([root.to_owned(), packages_directory(root)]);
+        Self {
+            root: root.to_owned(),
+            import_roots,
+        }
+    }
+
+    /// The file of a module and whether it belongs to an installed package.
+    pub(crate) fn find(&self, name: &str) -> Option<(PathBuf, bool)> {
+        // An own module always wins over a file with its name.
+        if builtin_modules::contains(name) {
+            return None;
+        }
+        let (relative, _) = self.resolve(name).ok()??;
+        let path = self.root.join(relative);
+        let installed = path.starts_with(packages_directory(&self.root));
+        Some((path, installed))
+    }
+
     fn checked_path(&self, relative: &Path) -> io::Result<PathBuf> {
         validate_relative(relative)?;
         let mut path = self.root.clone();
@@ -171,8 +287,80 @@ impl Collector {
         Ok(path)
     }
 
+    fn resolve(&self, name: &str) -> io::Result<Option<(PathBuf, PathBuf)>> {
+        if name.len() > 63 {
+            return Err(invalid(&format!(
+                "module name '{name}' exceeds PocketPy's 63-byte limit; shorten the package/module name"
+            )));
+        }
+        if name == HELPER {
+            return Err(invalid(
+                "__kipferl_bundle_runtime is reserved by the packager; rename this module",
+            ));
+        }
+        if name.is_empty()
+            || name.split('.').any(|part| {
+                part.is_empty()
+                    || !part
+                        .chars()
+                        .all(|character| character == '_' || character.is_ascii_alphanumeric())
+            })
+        {
+            return Err(invalid(&format!("invalid local module name '{name}'")));
+        }
+        for root in &self.import_roots {
+            for suffix in [
+                format!("{}.py", name.replace('.', "/")),
+                format!("{}/__init__.py", name.replace('.', "/")),
+            ] {
+                let candidate = root.join(suffix);
+                match fs::symlink_metadata(&candidate) {
+                    Ok(_) => {
+                        let relative = candidate
+                            .strip_prefix(&self.root)
+                            .map_err(|_| invalid("module escapes project root"))?
+                            .to_owned();
+                        self.checked_path(&relative)?;
+                        return Ok(Some((
+                            relative,
+                            root.strip_prefix(&self.root)
+                                .unwrap_or_else(|_| Path::new(""))
+                                .to_owned(),
+                        )));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Collector {
+    fn inputs(&self) -> Vec<PathBuf> {
+        let absolute = |path: &PathBuf| self.root.join(path);
+        self.read_paths.iter().map(absolute).collect()
+    }
+
+    fn contents(self) -> Contents {
+        let absolute = |path: &PathBuf| self.root.join(path);
+        // Two names can lead to one file.
+        let sources: BTreeSet<_> = std::iter::once(&self.entry)
+            .chain(self.modules.values().map(|module| &module.path))
+            .map(absolute)
+            .collect();
+        Contents {
+            sources: sources.into_iter().collect(),
+            inputs: self.inputs(),
+            asset_directories: self.asset_directories.iter().map(absolute).collect(),
+            problems: self.problems.unwrap_or_default(),
+            resolver: self.resolver,
+        }
+    }
+
     fn read_file(&mut self, relative: &Path, limit: usize) -> io::Result<Vec<u8>> {
-        let path = self.checked_path(relative)?;
+        let path = self.resolver.checked_path(relative)?;
         if !fs::symlink_metadata(&path)?.is_file() {
             return Err(invalid(&format!(
                 "{}: expected a regular file",
@@ -231,66 +419,20 @@ impl Collector {
                 relative.display()
             )));
         }
-        let transformed = run_command::transform_source(&source)?;
+        let transformed = match run_command::transform_source(&source) {
+            Err(_) if self.problems.is_some() => source,
+            transformed => transformed?,
+        };
         self.analysis_source.push_str(&transformed);
         self.analysis_source.push('\n');
         Ok(transformed)
-    }
-
-    fn resolve(&self, name: &str) -> io::Result<Option<(PathBuf, PathBuf)>> {
-        if name.len() > 63 {
-            return Err(invalid(&format!(
-                "module name '{name}' exceeds PocketPy's 63-byte limit; shorten the package/module name"
-            )));
-        }
-        if name == HELPER {
-            return Err(invalid(
-                "__kipferl_bundle_runtime is reserved by the packager; rename this module",
-            ));
-        }
-        if name.is_empty()
-            || name.split('.').any(|part| {
-                part.is_empty()
-                    || !part
-                        .chars()
-                        .all(|character| character == '_' || character.is_ascii_alphanumeric())
-            })
-        {
-            return Err(invalid(&format!("invalid local module name '{name}'")));
-        }
-        for root in &self.import_roots {
-            for suffix in [
-                format!("{}.py", name.replace('.', "/")),
-                format!("{}/__init__.py", name.replace('.', "/")),
-            ] {
-                let candidate = root.join(suffix);
-                match fs::symlink_metadata(&candidate) {
-                    Ok(_) => {
-                        let relative = candidate
-                            .strip_prefix(&self.root)
-                            .map_err(|_| invalid("module escapes project root"))?
-                            .to_owned();
-                        self.checked_path(&relative)?;
-                        return Ok(Some((
-                            relative,
-                            root.strip_prefix(&self.root)
-                                .unwrap_or_else(|_| Path::new(""))
-                                .to_owned(),
-                        )));
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-        Ok(None)
     }
 
     fn add_module(&mut self, name: &str) -> io::Result<bool> {
         if self.modules.contains_key(name) {
             return Ok(true);
         }
-        let Some((path, import_root)) = self.resolve(name)? else {
+        let Some((path, import_root)) = self.resolver.resolve(name)? else {
             return Ok(false);
         };
         let source = self.read_source(&path)?;
@@ -329,6 +471,58 @@ impl Collector {
         Ok(true)
     }
 
+    /// Add the modules behind one name of an import statement. `loads` gets
+    /// each local module, and whether it is a member of another one.
+    fn add_import(
+        &mut self,
+        statement: &tree_shake::ImportStatement,
+        imported: &str,
+        module: Option<&str>,
+        path: &Path,
+        source: &str,
+        loads: &mut Vec<(String, bool)>,
+    ) -> io::Result<()> {
+        let name = resolve_relative(imported, module, path)?;
+        if builtin_modules::contains(&name) {
+            if builtin_modules::is_namespace(&name) {
+                for member in &statement.members {
+                    let child = format!("{name}.{member}");
+                    if !builtin_modules::contains(&child) {
+                        return Err(invalid(&format!(
+                            "{}: unsupported import '{child}'; use a supported Kipferl submodule",
+                            path.display()
+                        )));
+                    }
+                }
+            }
+            if self.resolver.resolve(&name)?.is_some() {
+                return Err(invalid(&format!(
+                    "{}: local module '{name}' conflicts with a built-in Kipferl module; rename the local file/package",
+                    path.display()
+                )));
+            }
+            return Ok(());
+        }
+        if !self.add_module(&name)? {
+            if self.development {
+                // Let the interpreter report runtime-only/dynamic availability in run/dev.
+                return Ok(());
+            }
+            let prefix = source
+                .get(..statement.start)
+                .ok_or_else(|| invalid("invalid import source span"))?;
+            return Err(unsupported_import(path, prefix, &name));
+        }
+        loads.push((name.clone(), false));
+        for member in &statement.members {
+            let child = format!("{name}.{member}");
+            if self.add_module(&child)? {
+                loads.push((child, true));
+            }
+        }
+        Ok(())
+    }
+
     fn prepare_source(
         &mut self,
         path: &Path,
@@ -339,44 +533,23 @@ impl Collector {
         for statement in tree_shake::import_statements(source) {
             let mut loads = Vec::new();
             for imported in &statement.modules {
-                let name = resolve_relative(imported, module, path)?;
-                if builtin_modules::contains(&name) {
-                    if builtin_modules::is_namespace(&name) {
-                        for member in &statement.members {
-                            let child = format!("{name}.{member}");
-                            if !builtin_modules::contains(&child) {
-                                return Err(invalid(&format!(
-                                    "{}: unsupported import '{child}'; use a supported Kipferl submodule",
-                                    path.display()
-                                )));
-                            }
-                        }
-                    }
-                    if self.resolve(&name)?.is_some() {
-                        return Err(invalid(&format!(
-                            "{}: local module '{name}' conflicts with a built-in Kipferl module; rename the local file/package",
-                            path.display()
-                        )));
-                    }
+                let Err(error) =
+                    self.add_import(&statement, imported, module, path, source, &mut loads)
+                else {
                     continue;
-                }
-                if !self.add_module(&name)? {
-                    if self.development {
-                        // Let the interpreter report runtime-only/dynamic availability in run/dev.
-                        continue;
-                    }
-                    let prefix = source
-                        .get(..statement.start)
-                        .ok_or_else(|| invalid("invalid import source span"))?;
-                    return Err(unsupported_import(path, prefix, &name));
-                }
-                loads.push((name.clone(), false));
-                for member in &statement.members {
-                    let child = format!("{name}.{member}");
-                    if self.add_module(&child)? {
-                        loads.push((child, true));
-                    }
-                }
+                };
+                let Some(problems) = &mut self.problems else {
+                    return Err(error);
+                };
+                let message = error.to_string();
+                problems.push(Problem {
+                    path: self.root.join(path),
+                    line: line_after(source.get(..statement.start).unwrap_or("")),
+                    message: message
+                        .strip_prefix(&format!("{}: ", path.display()))
+                        .unwrap_or(&message)
+                        .to_owned(),
+                });
             }
             if !statement.is_from && statement.modules.iter().any(|name| name.contains('.')) {
                 let mut replacement = String::new();
@@ -443,7 +616,7 @@ impl Collector {
         if self.asset_paths.len() > MAX_FILES {
             return Err(invalid("asset selection exceeds 1,024 files/directories"));
         }
-        let path = self.checked_path(relative)?;
+        let path = self.resolver.checked_path(relative)?;
         if path.is_dir() {
             self.asset_directories.insert(relative.to_owned());
             let mut entries = fs::read_dir(&path)?
@@ -667,12 +840,17 @@ fn resolve_relative(name: &str, module: Option<&str>, path: &Path) -> io::Result
     Ok(parts.join("."))
 }
 
-fn unsupported_import(path: &Path, source_prefix: &str, name: &str) -> io::Error {
-    let line = source_prefix
+/// The number of the line that starts or continues after `prefix`.
+fn line_after(prefix: &str) -> usize {
+    prefix
         .bytes()
         .filter(|byte| *byte == b'\n')
         .count()
-        .saturating_add(1);
+        .saturating_add(1)
+}
+
+fn unsupported_import(path: &Path, source_prefix: &str, name: &str) -> io::Error {
+    let line = line_after(source_prefix);
     invalid(&format!(
         "{}:{line}: unsupported import '{name}'. Add a local {}/__init__.py or {}.py, use 'kipferl add <distribution>' for a compatible PyPI package, or use a supported Kipferl module. --full-runtime does not install dependencies.",
         path.display(),
