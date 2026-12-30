@@ -685,11 +685,13 @@ class BooleanOptionalAction(Action):
 
         for field_name in ('type', 'choices', 'metavar'):
             if locals()[field_name] != _deprecated_default:
-                warnings._deprecated(
-                    field_name,
-                    "{name!r} is deprecated as of Python 3.12 and will be "
-                    "removed in Python {remove}.",
-                    remove=(3, 14))
+                import warnings
+                warnings.warn(
+                    "%r is deprecated as of Python 3.12 and will be "
+                    "removed in Python 3.14." % field_name,
+                    category=DeprecationWarning,
+                    stacklevel=2
+                )
 
         if type == _deprecated_default:
             type = None
@@ -1359,6 +1361,7 @@ class _ArgumentGroup(_ActionsContainer):
         self._group_actions.remove(action)
 
     def add_argument_group(self, *args, **kwargs):
+        import warnings
         warnings.warn(
             "Nesting argument groups is deprecated.",
             category=DeprecationWarning,
@@ -1386,6 +1389,7 @@ class _MutuallyExclusiveGroup(_ArgumentGroup):
         self._group_actions.remove(action)
 
     def add_mutually_exclusive_group(self, *args, **kwargs):
+        import warnings
         warnings.warn(
             "Nesting mutually exclusive groups is deprecated.",
             category=DeprecationWarning,
