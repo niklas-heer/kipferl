@@ -540,3 +540,10 @@ indices keep them; `pk_complete_exceptions` rebases them after creation and
 adds the missing classes, including the warning categories. A failed import
 raises `ModuleNotFoundError` and sets its `name`. The `OSError` children that
 map to `errno` values are created by the runtime.
+
+### Trace functions that raise
+
+A signal handler cannot run Python code itself. The runtime installs a trace
+function from the handler, and that function runs the Python handler at the next
+line. `0031-trace-raise.patch` lets the trace function raise, so `KeyboardInterrupt`
+and exceptions from signal handlers reach the running program.

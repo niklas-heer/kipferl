@@ -18839,7 +18839,11 @@ __NEXT_STEP:
                 if(prev_loc.src) PK_DECREF(prev_loc.src);
                 PK_INCREF(loc.src);
                 self->trace_info.prev_loc = loc;
+                bool was_raised = !py_isnil(&self->unhandled_exc);
                 self->trace_info.func(frame, TRACE_EVENT_LINE);
+                // kipferl patch: a trace function may raise, which is how signal handlers
+                // interrupt a program; an exception being matched by `except` was raised before
+                if(!was_raised && !py_isnil(&self->unhandled_exc)) goto __ERROR;
             }
         }
     }

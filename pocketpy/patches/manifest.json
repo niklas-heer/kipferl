@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 25,
+  "patchset_version": 26,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -162,7 +162,8 @@
         "kipferl patch: see py_bind",
         "kipferl patch: as in CPython",
         "kipferl patch: a negative length is a wrapped size computation",
-        "kipferl patch: no receiver type unless a type binding sets one"
+        "kipferl patch: no receiver type unless a type binding sets one",
+        "kipferl patch: a trace function may raise, which is how signal handlers"
       ]
     }
   ],
@@ -286,6 +287,10 @@
     {
       "id": "0030-exception-hierarchy",
       "file": "pocketpy/patches/0030-exception-hierarchy.patch"
+    },
+    {
+      "id": "0031-trace-raise",
+      "file": "pocketpy/patches/0031-trace-raise.patch"
     }
   ]
 }
