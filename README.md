@@ -324,7 +324,7 @@ properties, children, and type annotations survive a round trip.
 | YAML 1.2 | `yaml` | `load`, `loads`, `safe_load` | `dump`, `dumps`, `safe_dump` | JSON-compatible values; native Rust parser |
 | TOML | `tomllib`, `toml` | `load`, `loads` | `toml.dump`, `toml.dumps` | `tomllib` remains read-only like CPython |
 | KDL 2.0 | `kdl` | `load`, `loads` | `dump`, `dumps` | Ordered node/entry model; native Rust parser |
-| XML | `xml.etree.ElementTree` | `parse`, `fromstring` | `ElementTree.write`, `tostring` | Focused ElementTree subset |
+| XML | `xml.etree.ElementTree` | `parse`, `fromstring` | `ElementTree.write`, `tostring` | Namespaces, path expressions and comments |
 | CSV | `csv` | `reader`, `DictReader` | `writer`, `DictWriter` | Dialects, quoting and records over several lines |
 | INI / CFG | `configparser` | `read`, `read_string` | `write` | Default values and references |
 

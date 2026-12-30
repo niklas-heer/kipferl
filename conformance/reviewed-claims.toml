@@ -512,7 +512,9 @@ sentences = [
 file = "website/content/docs/modules/data-formats.mdx"
 reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
 sentences = [
+    "csv has dialects, a delimiter of your choice and records over several lines. configparser has default values and fills in references such as %(home)s.",
     "tomllib deliberately follows CPython and only reads TOML.",
+    "xml.etree.ElementTree reads namespaces, comments, processing instructions and text after an element. find(), findall() and iterfind() take the same path expressions as in CPython.",
 ]
 
 [[reviewed]]

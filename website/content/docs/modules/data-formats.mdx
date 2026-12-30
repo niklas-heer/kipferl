@@ -113,12 +113,13 @@ tree = parse("settings.xml")
 tree.write("settings.copy.xml")
 ```
 
-The XML subset covers elements, attributes, text, child iteration, basic XML
-entity escaping, `parse`, `fromstring`, `tostring`, and `ElementTree.write`.
-It does not currently cover namespaces, XPath, comments, processing
-instructions, DTDs, or mixed-content tails. `csv` has dialects, a delimiter of your choice
-and records over several lines. `configparser` has default values and fills in
-references such as `%(home)s`.
+`xml.etree.ElementTree` reads namespaces, comments, processing instructions and
+text after an element. `find()`, `findall()` and `iterfind()` take the same path
+expressions as in CPython. It never opens external entities. Encodings that
+Kipferl does not have, such as `iso-8859-15`, raise `LookupError`.
+
+`csv` has dialects, a delimiter of your choice and records over several lines.
+`configparser` has default values and fills in references such as `%(home)s`.
 
 ## Development watcher
 
