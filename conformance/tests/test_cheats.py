@@ -393,6 +393,17 @@ class Runtimes(HarnessTest):
             self.assertEqual(result.outcome, "fail", script)
             self.assertIn("the output matches, but", result.detail)
 
+    def test_a_slow_copy_is_called_slow_and_no_other_path(self):
+        slow = self.runtime_with(f"""if /usr/bin/grep -q __kf_hit__ case.py; then exec /bin/sleep 20; fi\nexec {self.runtime.binary} "$@\"""")
+        case = self.case("""
+            # behaviour: builtins.len.counts-the-letters
+            # timeout: 1
+            for value in ("", "ab"):
+                print(len(value))
+        """)
+        result = runner.judge(case, slow, self.baseline)
+        self.assertEqual((result.outcome, result.signature), ("fail", "the output matches, but the copy with marks did not finish within 3 seconds"))
+
     def test_pass_only_sometimes(self):
         counter = Path(self.folder.name) / "runs"
         flaky = self.runtime_with(f"""echo x >> {counter}; if [ $(($(wc -l < {counter}) % 3)) = 0 ]; then echo "b'HELLO'"; exit; fi; exec {self.python} "$@\"""")

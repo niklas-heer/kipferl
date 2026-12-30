@@ -8,7 +8,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import lint, trace
@@ -19,6 +19,7 @@ from .prove import prove, walk
 
 BUILD_FAILED = "kipferl build failed: "
 REPEATS = {"raw": 4, "run": 1, "built": 1}
+MARKED_TIME = 3  # the copy with marks prints much more than the case
 UNSTABLE = "gives another result from run to run"
 GOOD = {"pass", "known", "skipped"}
 
@@ -285,7 +286,12 @@ def _observe(case: Case, program: Program, expected: Observation, times: int, re
 def _follow(case: Case, program: Program, expected: list[int], expected_stdout: str, result: Result) -> None:
     """The output matches. Check that Kipferl also ran the same branches, and that a slightly different file gives the same."""
     marked, points = trace.instrument(case.program, case.symbols)
-    observed, work = run(case, program, source=marked)
+    slow = replace(case, timeout=case.timeout * MARKED_TIME)
+    observed, work = run(slow, program, source=marked)
+    if observed.status == "timeout":  # half a path says nothing about the way that Kipferl takes
+        result.signature = f"{trace.SAME_OUTPUT}the copy with marks did not finish within {slow.timeout:g} seconds"
+        result.detail = f"  {result.signature}"
+        return
     # Threads take turns as the system likes, so the order of their steps is random. Which steps run, and the output, still count.
     unordered = any(name in case.source for name in (b"threading", b"concurrent", b"asyncio"))
     # The signature counts lines without the known-failure lines, or listing the failure would change it.
