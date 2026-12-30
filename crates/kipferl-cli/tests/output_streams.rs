@@ -125,7 +125,7 @@ fn run_keeps_stdout_for_program_output_and_reports_tracebacks_on_stderr() {
     assert_failure_streams(
         &output,
         &fixture,
-        "Traceback (most recent call last):\n  File \"<dir>/app.py\", line 9\n    main()\n  File \"<dir>/app.py\", line 7, in main\n    helper.boom(3)\n  File \"<dir>/helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\nerror: Python execution failed\n",
+        "Traceback (most recent call last):\n  File \"<dir>/app.py\", line 9\n    main()\n  File \"<dir>/app.py\", line 7, in main\n    helper.boom(3)\n  File \"<dir>/helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\n",
     );
 }
 
@@ -141,12 +141,12 @@ fn built_core_and_full_applications_report_tracebacks_on_stderr() {
     assert_failure_streams(
         &fixture.binary("core-app"),
         &fixture,
-        "Traceback (most recent call last):\n  File \"app.py\", line 9\n    main()\n  File \"app.py\", line 7, in main\n    helper.boom(3)\n  File \"helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\nerror: Python execution failed\n",
+        "Traceback (most recent call last):\n  File \"app.py\", line 9\n    main()\n  File \"app.py\", line 7, in main\n    helper.boom(3)\n  File \"helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\n",
     );
     assert_failure_streams(
         &fixture.binary("full-app"),
         &fixture,
-        "Traceback (most recent call last):\n  File \"full.py\", line 10\n    main()\n  File \"full.py\", line 8, in main\n    helper.boom(3)\n  File \"helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\nerror: Python execution failed\n",
+        "Traceback (most recent call last):\n  File \"full.py\", line 10\n    main()\n  File \"full.py\", line 8, in main\n    helper.boom(3)\n  File \"helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\n",
     );
 }
 
@@ -177,7 +177,7 @@ fn import_time_and_chained_failures_show_only_user_frames() {
         ],
         "{stderr}"
     );
-    assert!(stderr.ends_with("RuntimeError: at import\nerror: Python execution failed\n"));
+    assert!(stderr.ends_with("RuntimeError: at import\n"));
 
     fixture.build("importer.py", "importer");
     let built = fixture.binary("importer");
@@ -196,7 +196,7 @@ fn import_time_and_chained_failures_show_only_user_frames() {
     assert!(chained.stdout.is_empty());
     assert_eq!(
         fixture.anonymize(&chained.stderr),
-        "Traceback (most recent call last):\n  File \"<dir>/chained.py\", line 2\n    {}['missing']\nKeyError: 'missing'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"<dir>/chained.py\", line 4\n    raise ValueError('second')\nValueError: second\nerror: Python execution failed\n"
+        "Traceback (most recent call last):\n  File \"<dir>/chained.py\", line 2\n    {}['missing']\nKeyError: 'missing'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"<dir>/chained.py\", line 4\n    raise ValueError('second')\nValueError: second\n"
     );
 }
 

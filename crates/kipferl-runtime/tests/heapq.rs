@@ -83,7 +83,7 @@ assert heapq.nsmallest(0, 42) == []");
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

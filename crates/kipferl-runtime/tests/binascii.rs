@@ -62,7 +62,7 @@ fn reports_binascii_errors() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

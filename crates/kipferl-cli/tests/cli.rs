@@ -189,9 +189,8 @@ fn test_runs_single_files_and_propagates_failures() {
     .expect("write failing test");
     let failed = run(&temporary, &["test", "failing.py"]);
     assert_eq!(failed.status.code(), Some(1));
-    assert!(text(&failed.stderr).contains("RuntimeError: expected test failure"));
     assert!(
-        text(&failed.stderr).contains("error: Python execution failed"),
+        text(&failed.stderr).ends_with("RuntimeError: expected test failure\n"),
         "{}",
         text(&failed.stderr)
     );
@@ -477,8 +476,7 @@ fn run_transforms_a_script_and_forwards_arguments() {
     .expect("write failing script");
     let failed = run(&temporary, &["run", "failure.py"]);
     assert_eq!(failed.status.code(), Some(1));
-    assert!(text(&failed.stderr).contains("RuntimeError: expected failure"));
-    assert!(text(&failed.stderr).contains("error: Python execution failed"));
+    assert!(text(&failed.stderr).ends_with("RuntimeError: expected failure\n"));
 }
 
 #[test]

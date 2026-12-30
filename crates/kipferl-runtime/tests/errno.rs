@@ -98,7 +98,7 @@ fn builds_oserror_from_any_number_of_arguments() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

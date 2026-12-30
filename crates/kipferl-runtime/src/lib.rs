@@ -583,6 +583,8 @@ impl Vm {
         // with PocketPy's allocator that the caller owns.
         let message = unsafe { ffi::py_formatexc() };
         if message.is_null() {
+            // There is no traceback to show, so at least say what happened.
+            eprintln!("error: Python execution failed");
             return;
         }
         // SAFETY: `message` is non-null and NUL-terminated (see above); the

@@ -107,7 +107,7 @@ fn preserves_terminal_argument_and_formatting_errors() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 
     let output = run("import term; assert term.raw_mode(False) is None", b"");

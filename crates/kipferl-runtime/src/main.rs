@@ -562,11 +562,7 @@ fn execute_bytecode_and_classify(
         if error != "PocketPy execution failed" {
             return Err(error);
         }
-        return match vm.handle_exception() {
-            ExceptionOutcome::SystemExit(code) => Ok(ProcessOutcome::Exit(ExitCode::from(code))),
-            ExceptionOutcome::KeyboardInterrupt => Ok(ProcessOutcome::TerminateSigint),
-            ExceptionOutcome::Unhandled => Err("Python execution failed".to_owned()),
-        };
+        return Ok(report_exception(vm));
     }
     Ok(ProcessOutcome::Exit(ExitCode::SUCCESS))
 }
@@ -609,8 +605,12 @@ fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
         let Some((payload_path, script_args)) = rest.split_first() else {
             return Err("--run-payload requires a payload file path".to_owned());
         };
-        let bytes = fs::read(payload_path)
-            .map_err(|error| format!("cannot read payload '{payload_path}': {}", error_text(&error)))?;
+        let bytes = fs::read(payload_path).map_err(|error| {
+            format!(
+                "cannot read payload '{payload_path}': {}",
+                error_text(&error)
+            )
+        })?;
         let payload = V2Payload::decode(&bytes)
             .map_err(|error| format!("invalid Kipferl payload '{payload_path}': {error}"))?;
         let mut argv = Vec::with_capacity(script_args.len().saturating_add(1));
@@ -696,12 +696,17 @@ fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
 fn execute_and_classify(vm: &Vm, source: &str, filename: &str) -> Result<ProcessOutcome, String> {
     match vm.execute_str(source, filename) {
         Ok(()) => Ok(ProcessOutcome::Exit(ExitCode::SUCCESS)),
-        Err(ExecuteError::PythonException) => match vm.handle_exception() {
-            ExceptionOutcome::SystemExit(code) => Ok(ProcessOutcome::Exit(ExitCode::from(code))),
-            ExceptionOutcome::KeyboardInterrupt => Ok(ProcessOutcome::TerminateSigint),
-            ExceptionOutcome::Unhandled => Err("Python execution failed".to_owned()),
-        },
+        Err(ExecuteError::PythonException) => Ok(report_exception(vm)),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Print the pending exception, as `CPython` does, and say how to end.
+fn report_exception(vm: &Vm) -> ProcessOutcome {
+    match vm.handle_exception() {
+        ExceptionOutcome::SystemExit(code) => ProcessOutcome::Exit(ExitCode::from(code)),
+        ExceptionOutcome::KeyboardInterrupt => ProcessOutcome::TerminateSigint,
+        ExceptionOutcome::Unhandled => ProcessOutcome::Exit(ExitCode::FAILURE),
     }
 }
 
@@ -732,21 +737,17 @@ fn detect_embedded_app(_argv0: Option<&str>) -> Result<EmbeddedApp, String> {
     };
     let Some(section) = section else {
         if sealed {
-            return Err(
-                "embedded Kipferl application payload section is missing \
+            return Err("embedded Kipferl application payload section is missing \
                  (the binary may have been stripped or corrupted)"
-                    .to_owned(),
-            );
+                .to_owned());
         }
         return Ok(EmbeddedApp::None);
     };
     if section == kipferl_format::V2_MACHO_PLACEHOLDER {
         if sealed {
-            return Err(
-                "embedded Kipferl application payload is missing \
+            return Err("embedded Kipferl application payload is missing \
                  (the binary still contains an unbuilt placeholder section)"
-                    .to_owned(),
-            );
+                .to_owned());
         }
         return Ok(EmbeddedApp::None);
     }
@@ -941,12 +942,10 @@ fn read_embedded_elf_app<R: Read + Seek>(
     }
 
     if sealed {
-        return Err(
-            "embedded Kipferl application payload is missing \
+        return Err("embedded Kipferl application payload is missing \
              (the binary may have been stripped or truncated; \
              do not run `strip` on a packaged Kipferl app)"
-                .to_owned(),
-        );
+            .to_owned());
     }
 
     Ok(EmbeddedApp::None)
@@ -1530,12 +1529,30 @@ mod tests {
             assert_eq!(out.status.code(), Some(1));
             assert_eq!(String::from_utf8_lossy(&out.stdout), "before-boom\n");
             let stderr = String::from_utf8_lossy(&out.stderr);
-            assert!(stderr.contains("RuntimeError: kaboom"), "{stderr}");
-            assert!(
-                stderr.contains("error: Python execution failed"),
-                "{stderr}"
-            );
+            assert!(stderr.ends_with("RuntimeError: kaboom\n"), "{stderr}");
         });
+    }
+
+    /// The program `src/main_bc.py` with the module `src/mod_a.py`, if any.
+    fn bytecode_payload(
+        entry_source: &str,
+        module_source: Option<&str>,
+        bytecode: Option<kipferl_format::V2Bytecode>,
+    ) -> V2Payload {
+        let module = module_source.map(|source| kipferl_format::V2Module {
+            name: "mod_a".to_owned(),
+            filename: "src/mod_a.py".to_owned(),
+            is_package: false,
+            source: source.to_owned(),
+        });
+        V2Payload {
+            entry_filename: "src/main_bc.py".to_owned(),
+            entry_source: entry_source.to_owned(),
+            modules: module.into_iter().collect(),
+            asset_directories: Vec::new(),
+            asset_files: Vec::new(),
+            bytecode,
+        }
     }
 
     #[test]
@@ -1559,23 +1576,15 @@ mod tests {
 
             // Matching fingerprint: runs precompiled bytecode and preserves filenames,
             // line numbers, AND source lines in tracebacks.
-            let payload = V2Payload {
-                entry_filename: "src/main_bc.py".to_owned(),
-                entry_source: entry_source.to_owned(),
-                modules: vec![kipferl_format::V2Module {
-                    name: "mod_a".to_owned(),
-                    filename: "src/mod_a.py".to_owned(),
-                    is_package: false,
-                    source: mod_source.to_owned(),
-                }],
-                asset_directories: Vec::new(),
-                asset_files: Vec::new(),
-                bytecode: Some(kipferl_format::V2Bytecode {
+            let payload = bytecode_payload(
+                entry_source,
+                Some(mod_source),
+                Some(kipferl_format::V2Bytecode {
                     runtime_fingerprint: fp,
                     entry: entry_bc.clone(),
                     modules: vec![mod_bc],
                 }),
-            };
+            );
             let ok_bin = work.join("bc-trace");
             build_v2_binary(runtime, &payload, &ok_bin);
             let out = Command::new(&ok_bin).output().expect("run precompiled app");
@@ -1598,20 +1607,11 @@ mod tests {
 
             // Same subfolder module WITHOUT precompiled bytecode via `--run-payload`
             // (verifies cross-compiled / `kipferl run` path preserves `src/mod_a.py`).
-            let source_only_payload = V2Payload {
-                entry_filename: "src/main_bc.py".to_owned(),
-                entry_source: "import mod_a\nprint('MOD_FILE', mod_a.__file__)\nmod_a.boom()\n"
-                    .to_owned(),
-                modules: vec![kipferl_format::V2Module {
-                    name: "mod_a".to_owned(),
-                    filename: "src/mod_a.py".to_owned(),
-                    is_package: false,
-                    source: mod_source.to_owned(),
-                }],
-                asset_directories: Vec::new(),
-                asset_files: Vec::new(),
-                bytecode: None,
-            };
+            let source_only_payload = bytecode_payload(
+                "import mod_a\nprint('MOD_FILE', mod_a.__file__)\nmod_a.boom()\n",
+                Some(mod_source),
+                None,
+            );
             let payload_file = work.join("source-only.kpf");
             std::fs::write(
                 &payload_file,
@@ -1636,18 +1636,15 @@ mod tests {
             // Mismatched fingerprint: explicitly rejected before CodeObject__loads.
             let mut wrong_fp = fp;
             wrong_fp[0] ^= 0x55;
-            let bad_payload = V2Payload {
-                entry_filename: "src/main_bc.py".to_owned(),
-                entry_source: "print('should not run')\n".to_owned(),
-                modules: Vec::new(),
-                asset_directories: Vec::new(),
-                asset_files: Vec::new(),
-                bytecode: Some(kipferl_format::V2Bytecode {
+            let bad_payload = bytecode_payload(
+                "print('should not run')\n",
+                None,
+                Some(kipferl_format::V2Bytecode {
                     runtime_fingerprint: wrong_fp,
                     entry: entry_bc,
                     modules: Vec::new(),
                 }),
-            };
+            );
             let bad_bin = work.join("bc-mismatch");
             build_v2_binary(runtime, &bad_payload, &bad_bin);
             let out = Command::new(&bad_bin).output().expect("run mismatched app");

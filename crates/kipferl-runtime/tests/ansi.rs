@@ -46,7 +46,7 @@ fn preserves_ansi_argument_errors() {
         let output = run(source);
         assert_eq!(output.status.code(), Some(1));
         assert!(text(&output.stderr).contains(expected));
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(
