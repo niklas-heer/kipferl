@@ -30,6 +30,18 @@ pub const V2_MACHO_PLACEHOLDER: [u8; 8] = *b"KPFRLV2\0";
 pub const BYTECODE_FINGERPRINT_MAGIC: [u8; 8] = *b"KPFRLBC1";
 /// Byte size of the runtime bytecode fingerprint record (`magic + sha256 + crc32`).
 pub const BYTECODE_FINGERPRINT_RECORD_SIZE: usize = 44;
+
+/// 16-byte prefix immediately preceding the 1-byte sealed-app mode flag in
+/// `pocketpy-kipferl`'s loaded `.data` segment.
+pub const V2_APP_MARKER_PREFIX: [u8; 16] = *b"KPFRLAPPMODE001:";
+/// 7-byte suffix immediately following the 1-byte sealed-app mode flag.
+pub const V2_APP_MARKER_SUFFIX: [u8; 7] = *b":END001";
+/// Byte length of the sealed-app marker record (`prefix + mode + suffix`).
+pub const V2_APP_MARKER_SIZE: usize = 24;
+/// Mode byte in an unbuilt runtime binary (acts as an interpreter when no payload is present).
+pub const V2_APP_MODE_INTERPRETER: u8 = 0;
+/// Mode byte patched by `kipferl build` into a standalone application binary.
+pub const V2_APP_MODE_SEALED: u8 = 1;
 const V2_FLAG_HAS_BYTECODE: u32 = 1 << 0;
 
 const MAX_MODULES: usize = 4_096;
@@ -237,6 +249,104 @@ pub struct V2AssetFile {
     pub path: String,
     /// Raw file contents.
     pub data: Vec<u8>,
+}
+
+/// Error returned when locating or patching the loaded v2 app-mode marker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum V2AppMarkerError {
+    Ambiguous,
+    InvalidMode { mode: u8 },
+}
+
+impl fmt::Display for V2AppMarkerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ambiguous => {
+                formatter.write_str("runtime binary contains multiple v2 app-mode markers")
+            }
+            Self::InvalidMode { mode } => {
+                write!(formatter, "invalid v2 app-mode marker value {mode}")
+            }
+        }
+    }
+}
+
+impl Error for V2AppMarkerError {}
+
+fn find_v2_app_marker_offset(binary: &[u8]) -> Result<Option<usize>, V2AppMarkerError> {
+    let mut found: Option<usize> = None;
+    let mut offset = 0_usize;
+    while let Some(rest) = binary.get(offset..) {
+        if rest.len() < V2_APP_MARKER_SIZE {
+            break;
+        }
+        let Some(pos) = rest
+            .windows(V2_APP_MARKER_PREFIX.len())
+            .position(|window| window == V2_APP_MARKER_PREFIX)
+        else {
+            break;
+        };
+        let Some(rec_start) = offset.checked_add(pos) else {
+            break;
+        };
+        let Some(mode_offset) = rec_start.checked_add(V2_APP_MARKER_PREFIX.len()) else {
+            break;
+        };
+        let Some(suffix_start) = mode_offset.checked_add(1) else {
+            break;
+        };
+        let Some(suffix_end) = suffix_start.checked_add(V2_APP_MARKER_SUFFIX.len()) else {
+            break;
+        };
+        if binary.get(suffix_start..suffix_end) == Some(V2_APP_MARKER_SUFFIX.as_slice()) {
+            let mode = binary.get(mode_offset).copied().unwrap_or(u8::MAX);
+            if mode != V2_APP_MODE_INTERPRETER && mode != V2_APP_MODE_SEALED {
+                return Err(V2AppMarkerError::InvalidMode { mode });
+            }
+            if found.is_some() {
+                return Err(V2AppMarkerError::Ambiguous);
+            }
+            found = Some(mode_offset);
+            offset = suffix_end;
+        } else {
+            let Some(next) = rec_start.checked_add(1) else {
+                break;
+            };
+            offset = next;
+        }
+    }
+    Ok(found)
+}
+
+/// Read the v2 app-mode marker byte from a runtime or packaged binary, if present.
+///
+/// # Errors
+/// Returns [`V2AppMarkerError`] if multiple markers exist or the mode byte is
+/// neither [`V2_APP_MODE_INTERPRETER`] nor [`V2_APP_MODE_SEALED`].
+pub fn read_v2_app_marker(binary: &[u8]) -> Result<Option<u8>, V2AppMarkerError> {
+    let Some(mode_offset) = find_v2_app_marker_offset(binary)? else {
+        return Ok(None);
+    };
+    Ok(binary.get(mode_offset).copied())
+}
+
+/// Patch the unique loaded v2 app-mode marker in `binary` to
+/// [`V2_APP_MODE_SEALED`], returning `Ok(true)` if a marker was patched or
+/// `Ok(false)` if the binary carries no marker (for example, a pre-0.10 runtime).
+///
+/// # Errors
+/// Returns [`V2AppMarkerError`] if multiple markers exist or the mode byte is
+/// invalid.
+pub fn seal_v2_app_marker(binary: &mut [u8]) -> Result<bool, V2AppMarkerError> {
+    let Some(mode_offset) = find_v2_app_marker_offset(binary)? else {
+        return Ok(false);
+    };
+    if let Some(slot) = binary.get_mut(mode_offset) {
+        *slot = V2_APP_MODE_SEALED;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 /// Locate the unique 32-byte runtime bytecode fingerprint embedded inside a

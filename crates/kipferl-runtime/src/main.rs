@@ -45,7 +45,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use kipferl_format::{
     V2_PAYLOAD_MAGIC, V2_TRAILER_SIZE, V2Payload, V2Trailer, V2TrailerError, elf64_image_end,
@@ -62,6 +62,28 @@ const RUN_PAYLOAD_FLAG: &str = "--run-payload";
 #[used]
 static RUN_PAYLOAD_CAPABILITY: &[u8; 22] = b"KIPFERL_RUN_PAYLOAD_V2";
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[repr(C)]
+struct SealedAppMarker {
+    prefix: [u8; 16],
+    mode: AtomicU8,
+    suffix: [u8; 7],
+}
+
+/// Loaded `.data` marker patched from `0` to `1` by `kipferl build` (before
+/// Mach-O signing) so a packaged app never falls back to open interpreter mode
+/// if its payload is unreadable, stripped, truncated, or `/proc` is absent.
+#[used]
+static APP_MODE_MARKER: SealedAppMarker = SealedAppMarker {
+    prefix: kipferl_format::V2_APP_MARKER_PREFIX,
+    mode: AtomicU8::new(kipferl_format::V2_APP_MODE_INTERPRETER),
+    suffix: kipferl_format::V2_APP_MARKER_SUFFIX,
+};
+
+fn is_sealed_app() -> bool {
+    let marker = std::hint::black_box(&APP_MODE_MARKER);
+    marker.mode.load(Ordering::Relaxed) != kipferl_format::V2_APP_MODE_INTERPRETER
+}
 
 #[cfg(target_os = "macos")]
 #[used]
@@ -484,27 +506,47 @@ fn execute_and_classify(vm: &Vm, source: &str, filename: &str) -> Result<Process
 
 #[cfg(target_os = "macos")]
 fn detect_embedded_app(_argv0: Option<&str>) -> Result<EmbeddedApp, String> {
+    let sealed = is_sealed_app();
     // SAFETY: `_dyld_get_image_header(0)` returns the main executable's
     // Mach-O header mapped by dyld, and `getsectiondata` returns a read-only
     // slice inside that image when `__KIPFERL,__payload` is present.
     let section = unsafe {
         let header = _dyld_get_image_header(0);
         if header.is_null() {
-            return Ok(EmbeddedApp::None);
+            None
+        } else {
+            let mut size = 0_usize;
+            let ptr = getsectiondata(
+                header,
+                c"__KIPFERL".as_ptr(),
+                c"__payload".as_ptr(),
+                &raw mut size,
+            );
+            if ptr.is_null() || size == 0 {
+                None
+            } else {
+                Some(std::slice::from_raw_parts(ptr, size))
+            }
         }
-        let mut size = 0_usize;
-        let ptr = getsectiondata(
-            header,
-            c"__KIPFERL".as_ptr(),
-            c"__payload".as_ptr(),
-            &raw mut size,
-        );
-        if ptr.is_null() || size == 0 {
-            return Ok(EmbeddedApp::None);
+    };
+    let Some(section) = section else {
+        if sealed {
+            return Err(
+                "embedded Kipferl application payload section is missing \
+                 (the binary may have been stripped or corrupted)"
+                    .to_owned(),
+            );
         }
-        std::slice::from_raw_parts(ptr, size)
+        return Ok(EmbeddedApp::None);
     };
     if section == kipferl_format::V2_MACHO_PLACEHOLDER {
+        if sealed {
+            return Err(
+                "embedded Kipferl application payload is missing \
+                 (the binary still contains an unbuilt placeholder section)"
+                    .to_owned(),
+            );
+        }
         return Ok(EmbeddedApp::None);
     }
     V2Payload::decode(section)
@@ -514,14 +556,28 @@ fn detect_embedded_app(_argv0: Option<&str>) -> Result<EmbeddedApp, String> {
 
 #[cfg(not(target_os = "macos"))]
 fn detect_embedded_app(argv0: Option<&str>) -> Result<EmbeddedApp, String> {
-    let Some(mut file) = open_self_executable(argv0)? else {
+    let sealed = is_sealed_app();
+    let privileged = is_privileged_process();
+    let Some(mut file) = open_self_executable(argv0, privileged)? else {
+        if sealed {
+            return Err(
+                "cannot read embedded Kipferl application payload from this executable \
+                 (check file read permissions or /proc availability)"
+                    .to_owned(),
+            );
+        }
+        if privileged {
+            return Err(
+                "refusing to run without a readable executable while running privileged".to_owned(),
+            );
+        }
         return Ok(EmbeddedApp::None);
     };
-    read_embedded_elf_app(&mut file)
+    read_embedded_elf_app(&mut file, sealed)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn open_self_executable(argv0: Option<&str>) -> Result<Option<File>, String> {
+fn open_self_executable(argv0: Option<&str>, privileged: bool) -> Result<Option<File>, String> {
     // Primary path: kernel-resolved executable inode (no TOCTOU, safe under sudo,
     // works across symlinks, PATH lookup, renames, and directory changes).
     if let Ok(file) = File::open("/proc/self/exe") {
@@ -530,7 +586,6 @@ fn open_self_executable(argv0: Option<&str>) -> Result<Option<File>, String> {
 
     // Fallback when `/proc` is unavailable (e.g., minimal containers/chroots).
     // Never trust a reopened untrusted path when running privileged.
-    let privileged = is_privileged_process();
     if let Some(execfn) = auxval_execfn()
         && let Some(file) = open_fallback_candidate(&execfn, privileged)?
     {
@@ -630,7 +685,10 @@ fn open_fallback_candidate(path: &Path, privileged: bool) -> Result<Option<File>
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_embedded_elf_app<R: Read + Seek>(reader: &mut R) -> Result<EmbeddedApp, String> {
+fn read_embedded_elf_app<R: Read + Seek>(
+    reader: &mut R,
+    sealed: bool,
+) -> Result<EmbeddedApp, String> {
     let file_size = reader
         .seek(SeekFrom::End(0))
         .map_err(|error| format!("cannot inspect executable size: {}", error_text(&error)))?;
@@ -679,6 +737,15 @@ fn read_embedded_elf_app<R: Read + Seek>(reader: &mut R) -> Result<EmbeddedApp, 
     // that were truncated inside their appended v2 payload.
     if has_truncated_v2_payload(reader, file_size)? {
         return Err("embedded Kipferl v2 payload is truncated or corrupted".to_owned());
+    }
+
+    if sealed {
+        return Err(
+            "embedded Kipferl application payload is missing \
+             (the binary may have been stripped or truncated; \
+             do not run `strip` on a packaged Kipferl app)"
+                .to_owned(),
+        );
     }
 
     Ok(EmbeddedApp::None)
@@ -826,9 +893,14 @@ mod tests {
         let bare = minimal_elf(256);
         let mut cursor = Cursor::new(&bare);
         assert!(matches!(
-            read_embedded_elf_app(&mut cursor).expect("bare elf"),
+            read_embedded_elf_app(&mut cursor, false).expect("bare elf"),
             EmbeddedApp::None
         ));
+        let mut cursor = Cursor::new(&bare);
+        let sealed_err = read_embedded_elf_app(&mut cursor, true)
+            .err()
+            .expect("sealed bare elf must fail");
+        assert!(sealed_err.contains("stripped"), "{sealed_err}");
 
         let payload = V2Payload {
             entry_filename: "app.py".to_owned(),
@@ -849,7 +921,7 @@ mod tests {
         app.extend_from_slice(&trailer);
 
         let mut cursor = Cursor::new(&app);
-        match read_embedded_elf_app(&mut cursor).expect("valid v2") {
+        match read_embedded_elf_app(&mut cursor, true).expect("valid v2") {
             EmbeddedApp::Found(decoded) => assert_eq!(decoded, payload),
             EmbeddedApp::None => panic!("expected embedded payload"),
         }
@@ -879,7 +951,7 @@ mod tests {
         // Truncated inside the payload (trailer completely gone).
         let truncated = &app[..256 + encoded.len() - 5];
         let mut cursor = Cursor::new(truncated);
-        let err = read_embedded_elf_app(&mut cursor)
+        let err = read_embedded_elf_app(&mut cursor, true)
             .err()
             .expect("truncated must fail");
         assert!(err.contains("truncated"), "{err}");
@@ -888,7 +960,7 @@ mod tests {
         let mut corrupted = app.clone();
         corrupted[256 + encoded.len() - 1] ^= 0xff;
         let mut cursor = Cursor::new(&corrupted);
-        let err = read_embedded_elf_app(&mut cursor)
+        let err = read_embedded_elf_app(&mut cursor, true)
             .err()
             .expect("corrupted must fail");
         assert!(err.contains("checksum"), "{err}");
@@ -898,7 +970,7 @@ mod tests {
         let offset_pos = bad_trailer.len() - 24;
         bad_trailer[offset_pos] ^= 1;
         let mut cursor = Cursor::new(&bad_trailer);
-        let err = read_embedded_elf_app(&mut cursor)
+        let err = read_embedded_elf_app(&mut cursor, true)
             .err()
             .expect("bad trailer must fail");
         assert!(err.contains("trailer"), "{err}");
@@ -923,13 +995,18 @@ mod tests {
 
     fn build_v2_binary(runtime: &[u8], payload: &V2Payload, destination: &std::path::Path) {
         use std::os::unix::fs::PermissionsExt;
+        let mut sealed = runtime.to_vec();
+        assert!(
+            kipferl_format::seal_v2_app_marker(&mut sealed).expect("seal v2 app marker"),
+            "runtime binary must contain the v2 app-mode marker"
+        );
         let encoded = payload.encode().expect("encode v2 payload");
         let trailer = V2Trailer {
-            payload_offset: u64::try_from(runtime.len()).expect("runtime size fits u64"),
+            payload_offset: u64::try_from(sealed.len()).expect("runtime size fits u64"),
             payload_size: u64::try_from(encoded.len()).expect("payload size fits u64"),
         }
         .encode();
-        let bytes = [runtime, &encoded, &trailer].concat();
+        let bytes = [sealed.as_slice(), &encoded, &trailer].concat();
         std::fs::write(destination, bytes).expect("write v2 binary");
         std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o755))
             .expect("chmod +x");

@@ -462,17 +462,31 @@ fn build_universal(
     write_run_hint(stdout, output_display, true)
 }
 
+fn seal_runtime_for_app(runtime: &[u8]) -> io::Result<Vec<u8>> {
+    let mut sealed = runtime.to_vec();
+    let patched = kipferl_format::seal_v2_app_marker(&mut sealed)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if !patched && find_runtime_bytecode_fingerprint(runtime).is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "runtime binary is missing the Kipferl v2 app-mode marker",
+        ));
+    }
+    Ok(sealed)
+}
+
 fn write_v2_macos_executable(
     output_path: &Path,
     runtime: &[u8],
     encoded_payload: &[u8],
     inputs: &[PathBuf],
 ) -> io::Result<usize> {
+    let sealed_runtime = seal_runtime_for_app(runtime)?;
     let identifier = output_path
         .file_stem()
         .and_then(|name| name.to_str())
         .unwrap_or("kipferl-app");
-    let signed = macho::inject_and_sign(runtime, encoded_payload, identifier, |chunk| {
+    let signed = macho::inject_and_sign(&sealed_runtime, encoded_payload, identifier, |chunk| {
         Sha256::digest(chunk).into()
     })
     .map_err(|error| match error {
@@ -496,6 +510,7 @@ fn write_v2_elf_executable(
     encoded_payload: &[u8],
     inputs: &[PathBuf],
 ) -> io::Result<usize> {
+    let sealed_runtime = seal_runtime_for_app(runtime)?;
     let size = |length| {
         u64::try_from(length).map_err(|_| {
             io::Error::new(
@@ -505,12 +520,16 @@ fn write_v2_elf_executable(
         })
     };
     let trailer = V2Trailer {
-        payload_offset: size(runtime.len())?,
+        payload_offset: size(sealed_runtime.len())?,
         payload_size: size(encoded_payload.len())?,
     }
     .encode();
-    write_executable(output_path, &[runtime, encoded_payload, &trailer], inputs)?;
-    [runtime.len(), encoded_payload.len(), trailer.len()]
+    write_executable(
+        output_path,
+        &[&sealed_runtime, encoded_payload, &trailer],
+        inputs,
+    )?;
+    [sealed_runtime.len(), encoded_payload.len(), trailer.len()]
         .into_iter()
         .try_fold(0_usize, |total, part| {
             total

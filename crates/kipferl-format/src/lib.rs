@@ -24,11 +24,13 @@ pub mod macho;
 pub mod v2;
 
 pub use v2::{
-    BYTECODE_FINGERPRINT_MAGIC, BYTECODE_FINGERPRINT_RECORD_SIZE, V2_MACHO_PLACEHOLDER,
-    V2_MACHO_SECTION, V2_MACHO_SEGMENT, V2_PAYLOAD_HEADER_SIZE, V2_PAYLOAD_MAGIC,
-    V2_PAYLOAD_VERSION, V2_TRAILER_MAGIC, V2_TRAILER_SIZE, V2AssetFile, V2Bytecode, V2Module,
-    V2Payload, V2PayloadError, V2Trailer, V2TrailerError, crc32_ieee, elf64_image_end,
-    find_runtime_bytecode_fingerprint,
+    BYTECODE_FINGERPRINT_MAGIC, BYTECODE_FINGERPRINT_RECORD_SIZE, V2_APP_MARKER_PREFIX,
+    V2_APP_MARKER_SIZE, V2_APP_MARKER_SUFFIX, V2_APP_MODE_INTERPRETER, V2_APP_MODE_SEALED,
+    V2_MACHO_PLACEHOLDER, V2_MACHO_SECTION, V2_MACHO_SEGMENT, V2_PAYLOAD_HEADER_SIZE,
+    V2_PAYLOAD_MAGIC, V2_PAYLOAD_VERSION, V2_TRAILER_MAGIC, V2_TRAILER_SIZE, V2AppMarkerError,
+    V2AssetFile, V2Bytecode, V2Module, V2Payload, V2PayloadError, V2Trailer, V2TrailerError,
+    crc32_ieee, elf64_image_end, find_runtime_bytecode_fingerprint, read_v2_app_marker,
+    seal_v2_app_marker,
 };
 
 use core::error::Error;
