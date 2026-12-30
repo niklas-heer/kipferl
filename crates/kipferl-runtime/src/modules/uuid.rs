@@ -1,26 +1,21 @@
 use crate::native::{NativeModule, NativeModuleKind, Value, execute_module};
 
 const COMPATIBILITY_SOURCE: &str = r#"
-import random
+from random import _kipferl_secure_word
 
 
 class UUID:
     def __init__(self, hex):
         if not isinstance(hex, str):
             raise TypeError("UUID() argument must be a string")
-        compact = hex.replace("-", "")
+        compact = hex.replace("urn:", "").replace("uuid:", "").strip("{}").replace("-", "")
         if len(compact) != 32:
-            raise ValueError("invalid UUID string length")
-        values = []
-        index = 0
-        while index < 32:
-            try:
-                values.append(int(compact[index:index + 2], 16))
-            except Exception:
-                raise ValueError("invalid UUID string")
-            index += 2
+            raise ValueError("badly formed hexadecimal UUID string")
+        for digit in compact:
+            if digit not in "0123456789abcdefABCDEF":
+                raise ValueError(f"invalid literal for int() with base 16: {compact!r}")
         self._hex = compact.lower()
-        self._bytes = bytes(values)
+        self._bytes = bytes([int(compact[index:index + 2], 16) for index in range(0, 32, 2)])
 
     def __str__(self):
         value = self._hex
@@ -37,7 +32,10 @@ class UUID:
 
     @property
     def version(self):
-        return int(self._hex[12], 16)
+        # Only the variant of RFC 4122 has a version.
+        if self._hex[16] in "89ab":
+            return int(self._hex[12], 16)
+        return None
 
     @property
     def hex(self):
@@ -49,13 +47,14 @@ class UUID:
 
     @property
     def int(self):
-        return int(self._hex[:15], 16)
+        # Most values need more than 64 bits, for which int() raises OverflowError.
+        return int(self._hex, 16)
 
 
 def uuid4():
     values = []
     for _ in range(16):
-        values.append(random.getrandbits(8))
+        values.append(_kipferl_secure_word() & 255)
     values[6] = (values[6] & 15) | 64
     values[8] = (values[8] & 63) | 128
     digits = "0123456789abcdef"
