@@ -17,6 +17,6 @@ try:
 except sqlite3.OperationalError as error:
     print(type(error).__name__, error.args)
 connection.close()
-for name in os.listdir("."):
+for name in sorted(os.listdir(".")):
     if name.endswith(".db"):
         os.remove(name)

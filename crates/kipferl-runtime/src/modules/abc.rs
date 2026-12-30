@@ -6,7 +6,9 @@ use std::collections::HashSet;
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::py_api::{self, Args, Obj, Py, PyResult, bind, callback, is_subclass, type_error};
+use super::py_api::{
+    self, Args, Obj, Py, PyResult, Raised, bind, callback, is_subclass, type_error,
+};
 use crate::native::{NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -57,19 +59,31 @@ fn stands_in_for(class: ffi::py_Type) -> PyResult<Option<ffi::py_Type>> {
     Ok(held.and_then(|held| held.as_type()))
 }
 
+/// The verdict of [`check`] for a tuple of classes.
+fn check_any(derived: ffi::py_Type, bases: &[Obj]) -> PyResult<Option<bool>> {
+    let mut known = true;
+    for base in bases {
+        match check(derived, base)? {
+            Some(true) => return Ok(Some(true)),
+            Some(false) => {}
+            None => known = false,
+        }
+    }
+    Ok(known.then_some(false))
+}
+
 /// Whether `derived` counts as `base`, or nothing if only the original
 /// function knows, as for unions and wrong arguments.
 fn check(derived: ffi::py_Type, base: &Obj) -> PyResult<Option<bool>> {
     if let Some(bases) = base.sequence() {
-        let mut known = true;
-        for base in bases {
-            match check(derived, &base)? {
-                Some(true) => return Ok(Some(true)),
-                Some(false) => {}
-                None => known = false,
-            }
+        // SAFETY: the VM is active; a failed call leaves `RecursionError` pending.
+        if !unsafe { ffi::py_enterrecursion(1, 0, c" in __instancecheck__".as_ptr()) } {
+            return Err(Raised);
         }
-        return Ok(known.then_some(false));
+        let verdict = check_any(derived, &bases);
+        // SAFETY: this ends the call that was counted above.
+        unsafe { ffi::py_leaverecursion(1, 0) };
+        return verdict;
     }
     let Some(base_type) = base.as_type() else {
         return Ok(None);
