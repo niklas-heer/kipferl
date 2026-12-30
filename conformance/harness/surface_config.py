@@ -54,7 +54,6 @@ INSTANCES = {
     "io.FileIO": "open('/dev/null', 'rb', 0)",
     "io.TextIOWrapper": "open('/dev/null')",
     "itertools.chain": "itertools.chain()",
-    "io.TextIOWrapper.seek": "for /dev/null CPython gives back the position that was asked for",
     "itertools.count": "itertools.count()",
     "itertools.cycle": "itertools.cycle([])",
     "itertools.repeat": "itertools.repeat(1)",
@@ -271,6 +270,7 @@ SAFE_CALLS = {
 }
 NEVER_RANDOM = {
     "abc.get_cache_token",  # any number that changes with a registration
+    "logging.Logger.findCaller", "logging.RootLogger.findCaller",  # they give the place in the source of the library
     "builtins.__import__", "builtins.hash", "builtins.id", "builtins.open", "builtins.print", "enum.global_enum", "io.FileIO", "io.open", "io.open_code", "logging.basicConfig",
     "tarfile.TarFile.makefifo", "tarfile.TarFile.makedev", "uuid.getnode", "uuid.uuid1", "uuid.uuid4",
 }
@@ -278,6 +278,7 @@ NEVER_RANDOM = {
 FILE_NUMBERS = {"configparser", "fileinput", "gzip", "io", "linecache", "optparse", "os", "pathlib", "tarfile", "tomllib", "xml.etree.ElementTree", "zipfile"}
 # Accepted differences that random calls find again and again, each with a reason.
 KNOWN_CALLS = {
+    "builtins.TextFile.seek": "for /dev/null CPython gives back the position that was asked for",
     "builtins.dir": "the special methods of built-in types are not all the same",
     "builtins.vars": "Kipferl shows the names of a built-in class as a dict, CPython as a read-only mapping",
     "gzip.GzipFile.seek": "CPython gives the position without the bytes that it still holds back",
