@@ -725,7 +725,8 @@ fn check_syntax(vm: &Vm, paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
+#[cfg(not(target_os = "macos"))]
 mod tests {
     use std::io::Cursor;
 
@@ -738,7 +739,8 @@ mod tests {
         elf[0..4].copy_from_slice(b"\x7fELF");
         elf[4] = 2;
         elf[5] = 1;
-        let shoff = u64::try_from(size - 64).expect("shoff fits");
+        let sections = size.checked_sub(64).expect("room for a section header");
+        let shoff = u64::try_from(sections).expect("shoff fits");
         elf[40..48].copy_from_slice(&shoff.to_le_bytes());
         elf[58..60].copy_from_slice(&64_u16.to_le_bytes());
         elf[60..62].copy_from_slice(&1_u16.to_le_bytes());
@@ -853,13 +855,62 @@ mod tests {
             payload_size: u64::try_from(encoded.len()).expect("payload size fits u64"),
         }
         .encode();
-        let mut bytes = Vec::with_capacity(runtime.len() + encoded.len() + trailer.len());
-        bytes.extend_from_slice(runtime);
-        bytes.extend_from_slice(&encoded);
-        bytes.extend_from_slice(&trailer);
+        let bytes = [runtime, &encoded, &trailer].concat();
         std::fs::write(destination, bytes).expect("write v2 binary");
         std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o755))
             .expect("chmod +x");
+    }
+
+    /// An app with runtime marker bytes in its script, a large payload and a
+    /// bundled module.
+    fn marker_payload() -> V2Payload {
+        let big_padding = "# KPFRL002 KPFRLP02 MCHARM01\n".repeat(20_000);
+        V2Payload {
+            entry_filename: "orig/my_tool.py".to_owned(),
+            entry_source: format!(
+                "{big_padding}import sys, helper\nprint('ARGS:' + '|'.join(sys.argv[1:]))\nprint('MOD:' + helper.TAG)\nprint('FILE:' + __file__)\n"
+            ),
+            modules: vec![kipferl_format::V2Module {
+                name: "helper".to_owned(),
+                filename: "orig/helper.py".to_owned(),
+                is_package: false,
+                source: "TAG = 'KPFRL002-in-module'\n".to_owned(),
+            }],
+            asset_directories: Vec::new(),
+            asset_files: Vec::new(),
+            bytecode: None,
+        }
+    }
+
+    fn emit_bytecode(
+        runtime: &std::path::Path,
+        filename: &str,
+        source: &str,
+    ) -> ([u8; 32], Vec<u8>) {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+
+        let mut child = Command::new(runtime)
+            .args(["--emit-bytecode", filename])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn --emit-bytecode");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(source.as_bytes())
+            .expect("write source");
+        let out = child.wait_with_output().expect("wait --emit-bytecode");
+        assert!(
+            out.status.success(),
+            "emit-bytecode failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let fp: [u8; 32] = out.stdout[..32].try_into().expect("32-byte fingerprint");
+        (fp, out.stdout[32..].to_vec())
     }
 
     struct TempDirGuard(std::path::PathBuf);
@@ -888,7 +939,7 @@ mod tests {
     }
 
     #[test]
-    fn v2_end_to_end_flags_markers_symlinks_path_rename_cwd_readonly_home_and_corruption() {
+    fn v2_apps_run_with_runtime_flags_a_read_only_home_a_symlink_and_another_name() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         use std::process::Command;
 
@@ -898,24 +949,7 @@ mod tests {
         let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
         let work = TempDirGuard::new("matrix");
 
-        // 1. Arguments resembling runtime flags, marker bytes inside script,
-        //    large payload, bundled modules (no temp dir), and read-only HOME.
-        let big_padding = "# KPFRL002 KPFRLP02 MCHARM01\n".repeat(20_000);
-        let payload = V2Payload {
-            entry_filename: "orig/my_tool.py".to_owned(),
-            entry_source: format!(
-                "{big_padding}import sys, helper\nprint('ARGS:' + '|'.join(sys.argv[1:]))\nprint('MOD:' + helper.TAG)\nprint('FILE:' + __file__)\n"
-            ),
-            modules: vec![kipferl_format::V2Module {
-                name: "helper".to_owned(),
-                filename: "orig/helper.py".to_owned(),
-                is_package: false,
-                source: "TAG = 'KPFRL002-in-module'\n".to_owned(),
-            }],
-            asset_directories: Vec::new(),
-            asset_files: Vec::new(),
-            bytecode: None,
-        };
+        let payload = marker_payload();
         let app_bin = work.0.join("my_tool");
         build_v2_binary(&runtime, &payload, &app_bin);
 
@@ -971,9 +1005,23 @@ mod tests {
             .expect("run renamed binary via PATH");
         assert!(out.status.success());
         assert!(String::from_utf8_lossy(&out.stdout).contains("ARGS:-c|hello\n"));
+    }
+
+    #[test]
+    fn v2_apps_reject_a_truncated_or_corrupted_payload() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let Some(runtime_path) = locate_runtime_binary() else {
+            return;
+        };
+        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
+        let work = TempDirGuard::new("damaged");
+        let app_bin = work.0.join("my_tool");
+        build_v2_binary(&runtime, &marker_payload(), &app_bin);
 
         // Truncated payload (cut off trailer and tail of payload).
-        let full_bytes = std::fs::read(&renamed).expect("read renamed binary");
+        let full_bytes = std::fs::read(&app_bin).expect("read app binary");
         let truncated_path = work.0.join("truncated-cli");
         std::fs::write(&truncated_path, &full_bytes[..full_bytes.len() - 40])
             .expect("write truncated");
@@ -1006,8 +1054,18 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
 
-        // Original filename and line numbers in tracebacks.
+    #[test]
+    fn v2_tracebacks_show_original_filenames_and_lines() {
+        use std::process::Command;
+
+        let Some(runtime_path) = locate_runtime_binary() else {
+            return;
+        };
+        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
+        let work = TempDirGuard::new("traceback");
+
         let trace_payload = V2Payload {
             entry_filename: "sub/entry.py".to_owned(),
             entry_source: "import boom\n\nboom.fail()\n".to_owned(),
@@ -1028,8 +1086,18 @@ mod tests {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("File \"sub/entry.py\", line 3"), "{stderr}");
         assert!(stderr.contains("File \"boom.py\", line 2"), "{stderr}");
+    }
 
-        // Bundled assets extracted & cleaned up on SystemExit(7).
+    #[test]
+    fn v2_apps_extract_assets_and_remove_them_after_system_exit() {
+        use std::process::Command;
+
+        let Some(runtime_path) = locate_runtime_binary() else {
+            return;
+        };
+        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
+        let work = TempDirGuard::new("assets");
+
         let asset_payload = V2Payload {
             entry_filename: "app.py".to_owned(),
             entry_source: "import os, sys\ndir_path = os.path.dirname(__file__)\nwith open(os.path.join(dir_path, 'data.txt'), 'r') as f:\n    print(dir_path)\n    print(f.read())\nsys.exit(7)\n".to_owned(),
@@ -1058,9 +1126,20 @@ mod tests {
             !std::path::Path::new(extracted_dir).exists(),
             "temp asset dir {extracted_dir} must be cleaned up after SystemExit"
         );
+    }
 
-        // Fast exit preserves SystemExit codes/messages, uncaught stdout-before-stderr
-        // ordering, and atexit flushing of unclosed buffered files.
+    /// Fast exit keeps `SystemExit` codes and messages, prints stdout before the
+    /// traceback of an uncaught error, and flushes unclosed files.
+    #[test]
+    fn v2_apps_keep_exit_codes_messages_and_buffered_output() {
+        use std::process::Command;
+
+        let Some(runtime_path) = locate_runtime_binary() else {
+            return;
+        };
+        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
+        let work = TempDirGuard::new("exit");
+
         let flushed_file = work.0.join("atexit_flushed.txt");
         let exit_payload = V2Payload {
             entry_filename: "exit_check.py".to_owned(),
@@ -1108,8 +1187,7 @@ mod tests {
 
     #[test]
     fn v2_precompiled_bytecode_keeps_tracebacks_and_rejects_mismatched_builds() {
-        use std::io::Write as _;
-        use std::process::{Command, Stdio};
+        use std::process::Command;
 
         let Some(runtime_path) = locate_runtime_binary() else {
             return;
@@ -1124,34 +1202,10 @@ mod tests {
             kipferl_runtime::precompiled::RUNTIME_BYTECODE_FINGERPRINT
         );
 
-        let emit_bc = |filename: &str, source: &str| -> ([u8; 32], Vec<u8>) {
-            let mut child = Command::new(&runtime_path)
-                .args(["--emit-bytecode", filename])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("spawn --emit-bytecode");
-            child
-                .stdin
-                .as_mut()
-                .expect("stdin")
-                .write_all(source.as_bytes())
-                .expect("write source");
-            let out = child.wait_with_output().expect("wait --emit-bytecode");
-            assert!(
-                out.status.success(),
-                "emit-bytecode failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let fp: [u8; 32] = out.stdout[..32].try_into().expect("32-byte fingerprint");
-            (fp, out.stdout[32..].to_vec())
-        };
-
         let entry_source = "import mod_a\n\ndef run():\n    return mod_a.boom()\n\nrun()\n";
         let mod_source = "def boom():\n    data = b'bytes-const'\n    raise ValueError('from-' + data.decode())\n";
-        let (fp, entry_bc) = emit_bc("src/main_bc.py", entry_source);
-        let (mod_fp, mod_bc) = emit_bc("src/mod_a.py", mod_source);
+        let (fp, entry_bc) = emit_bytecode(&runtime_path, "src/main_bc.py", entry_source);
+        let (mod_fp, mod_bc) = emit_bytecode(&runtime_path, "src/mod_a.py", mod_source);
         assert_eq!(fp, found_fp);
         assert_eq!(mod_fp, found_fp);
 
@@ -1171,7 +1225,7 @@ mod tests {
             bytecode: Some(kipferl_format::V2Bytecode {
                 runtime_fingerprint: fp,
                 entry: entry_bc.clone(),
-                modules: vec![mod_bc.clone()],
+                modules: vec![mod_bc],
             }),
         };
         let ok_bin = work.0.join("bc-trace");
