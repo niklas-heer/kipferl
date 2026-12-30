@@ -4,7 +4,7 @@
 import os
 
 os.replace("new.txt", "old.txt")
-print(os.listdir("."), open("old.txt").read())
+print(sorted(os.listdir(".")), open("old.txt").read())
 try:
     os.replace("missing", "other")
 except FileNotFoundError as error:

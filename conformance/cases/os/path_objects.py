@@ -9,7 +9,7 @@ class Location:
 
 
 os.mkdir(Location())
-print(os.fspath(Location()), os.path.join(Path("a"), "b"), os.path.exists(Location()), os.listdir(Path(".")))
+print(os.fspath(Location()), os.path.join(Path("a"), "b"), os.path.exists(Location()), sorted(os.listdir(Path("."))))
 try:
     os.fspath(1)
 except TypeError as error:
