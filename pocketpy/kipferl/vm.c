@@ -130,9 +130,9 @@ static bool k_class_entry(py_Ref key, py_Ref value, void* ctx) {
         ti->qualname = py_namev(py_tosv(value));
         return true;
     }
-    // only a module that the class names itself is stored
+    // Only a module that the class names itself is stored, or one that hides the name of a base
     if(k_name_is(name, "__module__") && py_isstr(value) &&
-       c11__sveq(py_tosv(value), k_module_of_type(ti))) {
+       c11__sveq(py_tosv(value), k_module_of_type(ti)) && !py_tpfindname(ti->index, name)) {
         return true;
     }
     k_adopt(value, body->cls->_obj);

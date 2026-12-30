@@ -1,7 +1,7 @@
 # behaviour: sqlite3.connect.autocommit-option-controls-transactions
 # profiles: full
 # known-failure: connect() rejects autocommit=True and False with NotSupportedError
-# known-signature: NotSupportedError: Kipferl does not support the autocommit option of connect(), use isolation_level=None
+# known-signature: sqlite3.NotSupportedError: Kipferl does not support the autocommit option of connect(), use isolation_level=None
 import sqlite3
 
 connection = sqlite3.connect(":memory:", autocommit=True)

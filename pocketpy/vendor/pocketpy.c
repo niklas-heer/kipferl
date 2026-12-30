@@ -29468,10 +29468,9 @@ static void c11_sbuf__write_exc(c11_sbuf* self, py_Ref exc) {
         c11_sbuf__write_char(self, '\n');
     }
 
-    const char* name = py_tpname(exc->type);
     char* message = safe_stringify_exception(exc);
 
-    c11_sbuf__write_cstr(self, name);
+    k_write_type_name(self, pk_typeinfo(exc->type), true);  // kipferl patch
     // kipferl patch: an error without a message ends with its name
     if(message[0]) c11_sbuf__write_cstr(self, ": ");
     c11_sbuf__write_cstr(self, message);

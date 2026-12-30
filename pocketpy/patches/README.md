@@ -1014,3 +1014,8 @@ see the scope of its caller.
   built-in objects again.
 - `globals()`, `vars()` and `locals()` at the top of a module, and `module.__dict__`, are one object. Each module keeps
   it, and the garbage collector marks it.
+
+## 0066: the module in the name of an uncaught exception
+
+`0066-exception-module.patch` writes `configparser.NoSectionError` instead of `NoSectionError` at the end of a traceback, as
+CPython does. Built-in exceptions and those of the program itself have no module. The names in `repr(type)` did not change.

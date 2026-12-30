@@ -18,9 +18,14 @@ static c11_sv k_module_of_type(py_TypeInfo* ti) {
     return (c11_sv){"builtins", 8};
 }
 
-// The name of a type as in its repr: with the module, unless the type is built in
-static void k_write_type_name(c11_sbuf* buf, py_TypeInfo* ti) {
+// The name of a type as in its repr: with the module, unless the type is built in. The name of an
+// exception in a traceback has no module either if the class is in the program itself.
+static void k_write_type_name(c11_sbuf* buf, py_TypeInfo* ti, bool in_traceback) {
     c11_sv module = k_module_of_type(ti);
+    if(in_traceback) {
+        if(c11__sveq2(module, "__main__")) module.size = 0;
+        else if(module.size == 0) module = (c11_sv){"<unknown>", 9};
+    }
     if(module.size > 0 && !c11__sveq2(module, "builtins")) {
         c11_sbuf__write_sv(buf, module);
         c11_sbuf__write_char(buf, '.');
@@ -112,7 +117,7 @@ static bool type__repr__(int argc, py_Ref argv) {
     c11_sbuf buf;
     c11_sbuf__ctor(&buf);
     c11_sbuf__write_cstr(&buf, "<class '");
-    k_write_type_name(&buf, py_touserdata(argv));
+    k_write_type_name(&buf, py_touserdata(argv), false);
     c11_sbuf__write_cstr(&buf, "'>");
     return c11_sbuf__py_submit(&buf, py_retval());
 }
@@ -125,7 +130,7 @@ static bool object__repr__(int argc, py_Ref argv) {
     c11_sbuf buf;
     c11_sbuf__ctor(&buf);
     c11_sbuf__write_char(&buf, '<');
-    k_write_type_name(&buf, pk_typeinfo(argv->type));
+    k_write_type_name(&buf, pk_typeinfo(argv->type), false);
     pk_sprintf(&buf, " object at %p>", k_address(argv));
     return c11_sbuf__py_submit(&buf, py_retval());
 }

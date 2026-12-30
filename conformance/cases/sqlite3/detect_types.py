@@ -1,7 +1,7 @@
 # behaviour: sqlite3.connect.detect-types-converts-columns
 # profiles: full
 # known-failure: connect() rejects detect_types with NotSupportedError
-# known-signature: NotSupportedError: Kipferl does not support the detect_types option of connect()
+# known-signature: sqlite3.NotSupportedError: Kipferl does not support the detect_types option of connect()
 import sqlite3
 
 connection = sqlite3.connect(":memory:", detect_types=1)

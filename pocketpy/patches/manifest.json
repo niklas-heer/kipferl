@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 60,
+  "patchset_version": 61,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -511,6 +511,10 @@
     {
       "id": "0065-names-of-a-scope",
       "file": "pocketpy/patches/0065-names-of-a-scope.patch"
+    },
+    {
+      "id": "0066-exception-module",
+      "file": "pocketpy/patches/0066-exception-module.patch"
     }
   ]
 }

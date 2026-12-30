@@ -151,7 +151,7 @@ static bool k_write_union_member(c11_sbuf* buf, py_Ref member, bool is_typing) {
     } else if(!is_typing && py_totype(member) == tp_NoneType) {
         c11_sbuf__write_cstr(buf, "None");
     } else {
-        k_write_type_name(buf, py_touserdata(member));
+        k_write_type_name(buf, py_touserdata(member), false);
     }
     return true;
 }
