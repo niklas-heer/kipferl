@@ -403,7 +403,7 @@ fn code_without_strings(source: &str) -> io::Result<String> {
     String::from_utf8(code).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn prepare_cached_file(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
+pub fn prepare_cached_file(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     let valid = match fs::symlink_metadata(path) {
         Ok(metadata) => {
             metadata.file_type().is_file()

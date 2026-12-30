@@ -486,7 +486,8 @@ fn build_universal(
         runtime.as_ref(),
         analysis.profile,
         current_directory,
-    );
+        stderr,
+    )?;
     let encoded_payload = payload
         .encode()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -610,52 +611,176 @@ fn write_run_hint(stdout: &mut dyn Write, output: &str, leading_blank: bool) -> 
     }
 }
 
+#[derive(Debug)]
+enum PrecompileError {
+    NoTargetFingerprint,
+    NoMatchingHostRuntime,
+    Io(io::Error),
+    CompileFailed(String),
+}
+
+struct EmbeddedHostRuntime<'a> {
+    bytes: &'a [u8],
+    cache_dir_name: String,
+    binary_name: &'static str,
+}
+
+struct EphemeralDirGuard {
+    directory: Option<PathBuf>,
+    ephemeral_parent: Option<PathBuf>,
+}
+
+impl Drop for EphemeralDirGuard {
+    fn drop(&mut self) {
+        if let Some(directory) = self.directory.take() {
+            let _ = fs::remove_dir_all(directory);
+        }
+        if let Some(parent) = self.ephemeral_parent.take() {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+}
+
 /// Precompile `payload`'s entry script and bundled modules when a runnable host
 /// runtime binary matches the exact `KPFRLBC1` bytecode fingerprint of
-/// `target_runtime`. Falls back cleanly to source-only execution otherwise.
+/// `target_runtime`. Warns and falls back cleanly to source-only execution when
+/// compilation is unavailable.
 fn maybe_precompile_v2_payload(
     payload: &V2Payload,
     target_runtime: &[u8],
     profile: RuntimeProfile,
     current_directory: &Path,
-) -> V2Payload {
-    let mut result = payload.clone();
+    stderr: &mut dyn Write,
+) -> io::Result<V2Payload> {
     let Some(target_fp) = find_runtime_bytecode_fingerprint(target_runtime) else {
-        return result;
+        return Ok(payload.clone());
     };
-    let Some(compiler_bin) = find_matching_host_runtime(&target_fp, profile, current_directory)
-    else {
-        return result;
-    };
-    let Some(entry_bc) = emit_bytecode_with_runtime(
-        &compiler_bin,
-        &target_fp,
-        &payload.entry_filename,
-        &payload.entry_source,
-    ) else {
-        return result;
-    };
-    let mut module_bytecodes = Vec::with_capacity(payload.modules.len());
-    for module in &payload.modules {
-        let bc =
-            emit_bytecode_with_runtime(&compiler_bin, &target_fp, &module.filename, &module.source)
-                .unwrap_or_default();
-        module_bytecodes.push(bc);
+    let embedded = matching_embedded_host_runtimes(&target_fp);
+    let cache_environment = kipferl_loader::CacheEnvironment::from_process();
+    match precompile_v2_payload_with_embedded(
+        payload,
+        target_runtime,
+        profile,
+        current_directory,
+        SOURCE_TREE_COMPONENTS,
+        &cache_environment,
+        &embedded,
+    ) {
+        Ok(compiled) => Ok(compiled),
+        Err(error) => {
+            warn_precompile_skipped(stderr, &error)?;
+            Ok(payload.clone())
+        }
     }
-    result.bytecode = Some(V2Bytecode {
-        runtime_fingerprint: target_fp,
-        entry: entry_bc,
-        modules: module_bytecodes,
-    });
-    result
 }
 
-fn find_matching_host_runtime(
+fn matching_embedded_host_runtimes(target_fp: &[u8; 32]) -> Vec<EmbeddedHostRuntime<'static>> {
+    let mut runtimes = Vec::new();
+    if let Ok(full) = run_command::embedded_runtime()
+        && !full.is_empty()
+        && find_runtime_bytecode_fingerprint(full) == Some(*target_fp)
+    {
+        runtimes.push(EmbeddedHostRuntime {
+            bytes: full,
+            cache_dir_name: format!("kipferl-run-{:016x}", embedded_runtime::full_key()),
+            binary_name: "pocketpy-kipferl",
+        });
+        return runtimes;
+    }
+    if let Ok(core) = embedded_runtime::core()
+        && !core.is_empty()
+        && find_runtime_bytecode_fingerprint(core) == Some(*target_fp)
+    {
+        runtimes.push(EmbeddedHostRuntime {
+            bytes: core,
+            cache_dir_name: format!("kipferl-build-{:016x}", run_command::stable_hash(core)),
+            binary_name: "pocketpy-kipferl-core",
+        });
+    }
+    runtimes
+}
+
+fn precompile_v2_payload_with_embedded(
+    payload: &V2Payload,
+    target_runtime: &[u8],
+    profile: RuntimeProfile,
+    current_directory: &Path,
+    allow_source_tree: bool,
+    cache_environment: &kipferl_loader::CacheEnvironment,
+    embedded_runtimes: &[EmbeddedHostRuntime<'_>],
+) -> Result<V2Payload, PrecompileError> {
+    let Some(target_fp) = find_runtime_bytecode_fingerprint(target_runtime) else {
+        return Err(PrecompileError::NoTargetFingerprint);
+    };
+    let mut last_error: Option<PrecompileError> = None;
+
+    for (candidate, bytes) in
+        override_host_runtime_candidates(&target_fp, profile, current_directory, allow_source_tree)
+    {
+        match compile_v2_payload_with_binary(&candidate, payload, &target_fp) {
+            Ok(compiled) => return Ok(compiled),
+            Err(error @ PrecompileError::CompileFailed(_)) => return Err(error),
+            Err(PrecompileError::Io(error))
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    && fs::metadata(&candidate)
+                        .is_ok_and(|meta| (meta.permissions().mode() & 0o100) == 0) =>
+            {
+                let staged = EmbeddedHostRuntime {
+                    bytes: &bytes,
+                    cache_dir_name: format!(
+                        "kipferl-build-{:016x}",
+                        run_command::stable_hash(&bytes)
+                    ),
+                    binary_name: "pocketpy-kipferl",
+                };
+                match compile_with_staged_runtime(cache_environment, &staged, payload, &target_fp) {
+                    Ok(compiled) => return Ok(compiled),
+                    Err(error @ PrecompileError::CompileFailed(_)) => return Err(error),
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    let mut matched_embedded = false;
+    for embedded in embedded_runtimes {
+        if find_runtime_bytecode_fingerprint(embedded.bytes) != Some(target_fp) {
+            continue;
+        }
+        matched_embedded = true;
+        match compile_with_staged_runtime(cache_environment, embedded, payload, &target_fp) {
+            Ok(compiled) => return Ok(compiled),
+            Err(error @ PrecompileError::CompileFailed(_)) => return Err(error),
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    // Only consult cached runtimes under HOME when the embedded host runtime
+    // itself did not match `target_fp`, so builds with the CLI's own runtimes
+    // stay bit-for-bit independent of what is in `~/.kipferl/runtimes`.
+    if !matched_embedded {
+        for (candidate, _) in cached_host_runtime_candidates(&target_fp, profile) {
+            match compile_v2_payload_with_binary(&candidate, payload, &target_fp) {
+                Ok(compiled) => return Ok(compiled),
+                Err(error @ PrecompileError::CompileFailed(_)) => return Err(error),
+                Err(error) => last_error = Some(error),
+            }
+        }
+    }
+
+    Err(last_error.unwrap_or(PrecompileError::NoMatchingHostRuntime))
+}
+
+fn override_host_runtime_candidates(
     target_fp: &[u8; 32],
     profile: RuntimeProfile,
     current_directory: &Path,
-) -> Option<PathBuf> {
-    let host = Target::host().ok()?;
+    allow_source_tree: bool,
+) -> Vec<(PathBuf, Vec<u8>)> {
+    let Ok(host) = Target::host() else {
+        return Vec::new();
+    };
     let primary_name = host.runtime_filename(profile);
     let fallback_profile = match profile {
         RuntimeProfile::Core => RuntimeProfile::Full,
@@ -664,21 +789,52 @@ fn find_matching_host_runtime(
     let fallback_name = host.runtime_filename(fallback_profile);
 
     let mut candidates = Vec::new();
-    if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR") {
+    if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
         let dir = PathBuf::from(directory);
         candidates.push(dir.join(primary_name));
         candidates.push(dir.join(fallback_name));
         candidates.push(dir.join("pocketpy-kipferl"));
     }
     for name in [primary_name, fallback_name] {
-        if let Some(source_path) =
-            source_tree_component(name, current_directory, SOURCE_TREE_COMPONENTS)
+        if let Some(source_path) = source_tree_component(name, current_directory, allow_source_tree)
         {
             candidates.push(source_path);
         }
-        candidates.push(runtime_cache_directory().join(name));
     }
+    filter_matching_fingerprint_paths(candidates, target_fp)
+}
 
+fn cached_host_runtime_candidates(
+    target_fp: &[u8; 32],
+    profile: RuntimeProfile,
+) -> Vec<(PathBuf, Vec<u8>)> {
+    let Ok(host) = Target::host() else {
+        return Vec::new();
+    };
+    let cache_dir = runtime_cache_directory();
+    let expected_uid = kipferl_loader::cache_dir::effective_user();
+    if validate_runtime_cache_directory(&cache_dir, expected_uid).is_err() {
+        return Vec::new();
+    }
+    let primary_name = host.runtime_filename(profile);
+    let fallback_profile = match profile {
+        RuntimeProfile::Core => RuntimeProfile::Full,
+        RuntimeProfile::Full => RuntimeProfile::Core,
+    };
+    let fallback_name = host.runtime_filename(fallback_profile);
+    let candidates = [primary_name, fallback_name]
+        .into_iter()
+        .map(|name| cache_dir.join(name))
+        .filter(|path| is_owned_regular_file(path, expected_uid).unwrap_or(false))
+        .collect();
+    filter_matching_fingerprint_paths(candidates, target_fp)
+}
+
+fn filter_matching_fingerprint_paths(
+    candidates: Vec<PathBuf>,
+    target_fp: &[u8; 32],
+) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut matching = Vec::new();
     for candidate in candidates {
         if !candidate.is_file() {
             continue;
@@ -687,10 +843,85 @@ fn find_matching_host_runtime(
             continue;
         };
         if find_runtime_bytecode_fingerprint(&bytes) == Some(*target_fp) {
-            return Some(candidate);
+            matching.push((candidate, bytes));
         }
     }
-    None
+    matching
+}
+
+fn compile_with_staged_runtime(
+    environment: &kipferl_loader::CacheEnvironment,
+    runtime: &EmbeddedHostRuntime<'_>,
+    payload: &V2Payload,
+    target_fp: &[u8; 32],
+) -> Result<V2Payload, PrecompileError> {
+    let mut non_io_error: Option<PrecompileError> = None;
+    let outcome = environment.with_parent(|parent| {
+        let expected_dir = parent.join(&runtime.cache_dir_name);
+        let directory = environment.private_directory(parent, &runtime.cache_dir_name)?;
+        let ephemeral_parent = parent
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("kipferl-private-"));
+        let _cleanup = EphemeralDirGuard {
+            directory: (directory != expected_dir || ephemeral_parent).then(|| directory.clone()),
+            ephemeral_parent: ephemeral_parent.then(|| parent.to_path_buf()),
+        };
+        let binary_path = directory.join(runtime.binary_name);
+        run_command::prepare_cached_file(&binary_path, runtime.bytes, 0o755)?;
+        match compile_v2_payload_with_binary(&binary_path, payload, target_fp) {
+            Ok(compiled) => Ok(Some(compiled)),
+            // Return I/O failures (such as EACCES on a noexec mount) to
+            // `with_parent` so it can fall back to the next cache location.
+            Err(PrecompileError::Io(error)) => Err(error),
+            Err(other) => {
+                non_io_error = Some(other);
+                Ok(None)
+            }
+        }
+    });
+    match outcome {
+        Ok(Some(compiled)) => Ok(compiled),
+        Ok(None) => Err(non_io_error.unwrap_or(PrecompileError::NoMatchingHostRuntime)),
+        Err(error) => Err(PrecompileError::Io(error)),
+    }
+}
+
+fn compile_v2_payload_with_binary(
+    compiler_bin: &Path,
+    payload: &V2Payload,
+    target_fp: &[u8; 32],
+) -> Result<V2Payload, PrecompileError> {
+    let entry_bc = emit_bytecode_with_runtime(
+        compiler_bin,
+        target_fp,
+        &payload.entry_filename,
+        &payload.entry_source,
+    )?;
+    // Preserve exact positional correspondence with `payload.modules`;
+    // left-out optional modules share `__kipferl_bundle_runtime.py` as their
+    // filename and are identified by module name at runtime.
+    let mut module_bytecodes = Vec::with_capacity(payload.modules.len());
+    for module in &payload.modules {
+        let bc = match emit_bytecode_with_runtime(
+            compiler_bin,
+            target_fp,
+            &module.filename,
+            &module.source,
+        ) {
+            Ok(bytes) => bytes,
+            Err(PrecompileError::Io(error)) => return Err(PrecompileError::Io(error)),
+            Err(_) => Vec::new(),
+        };
+        module_bytecodes.push(bc);
+    }
+    let mut result = payload.clone();
+    result.bytecode = Some(V2Bytecode {
+        runtime_fingerprint: *target_fp,
+        entry: entry_bc,
+        modules: module_bytecodes,
+    });
+    Ok(result)
 }
 
 fn emit_bytecode_with_runtime(
@@ -698,30 +929,71 @@ fn emit_bytecode_with_runtime(
     expected_fp: &[u8; 32],
     filename: &str,
     source: &str,
-) -> Option<Vec<u8>> {
+) -> Result<Vec<u8>, PrecompileError> {
     let mut child = Command::new(runtime_binary)
         .args(["--emit-bytecode", filename])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .ok()?;
+        .map_err(PrecompileError::Io)?;
     if let Some(mut stdin) = child.stdin.take()
-        && stdin.write_all(source.as_bytes()).is_err()
+        && let Err(error) = stdin.write_all(source.as_bytes())
+        && error.kind() != io::ErrorKind::BrokenPipe
     {
         let _ = child.kill();
         let _ = child.wait();
-        return None;
+        return Err(PrecompileError::Io(error));
     }
-    let output = child.wait_with_output().ok()?;
-    if !output.status.success() || output.stdout.len() <= 32 {
-        return None;
+    let output = child.wait_with_output().map_err(PrecompileError::Io)?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let message = if detail.is_empty() {
+            format!("compiler exited with {}", output.status)
+        } else {
+            detail
+        };
+        return Err(PrecompileError::CompileFailed(message));
     }
-    let (fp, bytecode) = output.stdout.split_at_checked(32)?;
-    if fp != expected_fp || bytecode.is_empty() {
-        return None;
+    let Some((fp, bytecode)) = output.stdout.split_at_checked(32) else {
+        return Err(PrecompileError::CompileFailed(
+            "compiler returned truncated bytecode".to_owned(),
+        ));
+    };
+    if fp != expected_fp {
+        return Err(PrecompileError::NoMatchingHostRuntime);
     }
-    Some(bytecode.to_vec())
+    if bytecode.is_empty() {
+        return Err(PrecompileError::CompileFailed(
+            "compiler returned empty bytecode".to_owned(),
+        ));
+    }
+    Ok(bytecode.to_vec())
+}
+
+fn warn_precompile_skipped(stderr: &mut dyn Write, error: &PrecompileError) -> io::Result<()> {
+    match error {
+        PrecompileError::NoTargetFingerprint => Ok(()),
+        PrecompileError::NoMatchingHostRuntime => writeln!(
+            stderr,
+            "{YELLOW}Warning:{RESET} Could not precompile bytecode: no host runtime matches the target runtime's bytecode fingerprint; the binary will compile Python source at startup."
+        ),
+        PrecompileError::Io(io_error) => {
+            let hint = if io_error.kind() == io::ErrorKind::PermissionDenied {
+                "; check that the cache or temporary directory is writable and executable (not mounted noexec)"
+            } else {
+                ""
+            };
+            writeln!(
+                stderr,
+                "{YELLOW}Warning:{RESET} Could not precompile bytecode ({io_error}{hint}); the binary will compile Python source at startup."
+            )
+        }
+        PrecompileError::CompileFailed(detail) => writeln!(
+            stderr,
+            "{YELLOW}Warning:{RESET} Could not precompile bytecode ({detail}); the binary will compile Python source at startup."
+        ),
+    }
 }
 
 fn runtime_for(
@@ -1370,5 +1642,243 @@ mod tests {
         assert_eq!(link_err.kind(), std::io::ErrorKind::PermissionDenied);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn make_fingerprint_record(fp: [u8; 32]) -> Vec<u8> {
+        let mut record = Vec::with_capacity(kipferl_format::BYTECODE_FINGERPRINT_RECORD_SIZE);
+        record.extend_from_slice(&kipferl_format::BYTECODE_FINGERPRINT_MAGIC);
+        record.extend_from_slice(&fp);
+        let crc = kipferl_format::crc32_ieee(&record);
+        record.extend_from_slice(&crc.to_le_bytes());
+        record
+    }
+
+    fn make_stub_compiler_runtime(fp: [u8; 32]) -> Vec<u8> {
+        // Portable POSIX sh script that emits the 32-byte fingerprint followed
+        // by deterministic synthetic bytecode keyed by filename and stdin, and
+        // embeds a valid KPFRLBC1 fingerprint record in a trailing comment.
+        let mut octals = String::new();
+        for byte in fp {
+            use std::fmt::Write as _;
+            let _ = write!(&mut octals, "\\{byte:03o}");
+        }
+        let mut bytes = format!(
+            "#!/bin/sh\nif [ \"$1\" != \"--emit-bytecode\" ]; then exit 2; fi\nprintf '{octals}'\nprintf 'BC:%s:' \"$2\"\ncat\nexit 0\n# "
+        )
+        .into_bytes();
+        bytes.extend_from_slice(&make_fingerprint_record(fp));
+        bytes.push(b'\n');
+        bytes
+    }
+
+    fn sample_payload_with_shared_filenames() -> super::V2Payload {
+        super::V2Payload {
+            entry_filename: "app.py".to_owned(),
+            entry_source: "print('hello')\n".to_owned(),
+            modules: vec![
+                kipferl_format::V2Module {
+                    name: "nope".to_owned(),
+                    filename: "__kipferl_bundle_runtime.py".to_owned(),
+                    is_package: false,
+                    source: "raise ModuleNotFoundError(\"No module named 'nope'\", name='nope')\n"
+                        .to_owned(),
+                },
+                kipferl_format::V2Module {
+                    name: "nope.inner".to_owned(),
+                    filename: "__kipferl_bundle_runtime.py".to_owned(),
+                    is_package: false,
+                    source: "raise ModuleNotFoundError(\"No module named 'nope.inner'\", name='nope.inner')\n"
+                        .to_owned(),
+                },
+                kipferl_format::V2Module {
+                    name: "helpers".to_owned(),
+                    filename: "pkg/helpers.py".to_owned(),
+                    is_package: false,
+                    source: "VALUE = 42\n".to_owned(),
+                },
+            ],
+            asset_directories: Vec::new(),
+            asset_files: Vec::new(),
+            bytecode: None,
+        }
+    }
+
+    #[test]
+    fn embedded_precompilation_is_deterministic_across_home_and_cache_states() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "kipferl-precompile-embedded-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let empty_home = root.join("empty-home");
+        let readonly_home = root.join("readonly-home");
+        let tmp_dir = root.join("tmp");
+        fs::create_dir_all(&empty_home).expect("create empty home");
+        fs::create_dir_all(&readonly_home).expect("create readonly home");
+        fs::create_dir_all(&tmp_dir).expect("create tmp dir");
+        fs::set_permissions(&readonly_home, fs::Permissions::from_mode(0o500))
+            .expect("chmod readonly home");
+
+        let fp = [0x42_u8; 32];
+        let stub = make_stub_compiler_runtime(fp);
+        let payload = sample_payload_with_shared_filenames();
+        let embedded = [super::EmbeddedHostRuntime {
+            bytes: &stub,
+            cache_dir_name: "kipferl-test-embedded".to_owned(),
+            binary_name: "pocketpy-kipferl",
+        }];
+        let me = kipferl_loader::cache_dir::effective_user();
+
+        let compile_with = |home: Option<std::path::PathBuf>, target: &[u8]| {
+            let env = kipferl_loader::CacheEnvironment {
+                override_parent: None,
+                xdg_cache_home: None,
+                home,
+                temp_directory: tmp_dir.clone(),
+                effective_user: me,
+            };
+            super::precompile_v2_payload_with_embedded(
+                &payload,
+                target,
+                super::RuntimeProfile::Core,
+                &root,
+                false,
+                &env,
+                &embedded,
+            )
+        };
+
+        let compiled_empty = compile_with(Some(empty_home.clone()), &stub)
+            .expect("empty HOME must precompile using embedded host runtime");
+        let bc = compiled_empty.bytecode.as_ref().expect("bytecode present");
+        assert_eq!(bc.runtime_fingerprint, fp);
+        assert_eq!(bc.modules.len(), payload.modules.len());
+        assert_ne!(bc.modules.first(), bc.modules.get(1));
+
+        // Second run with the now-populated cache gives identical encoded bytes.
+        let compiled_warm =
+            compile_with(Some(empty_home), &stub).expect("warm cache must precompile identically");
+        assert_eq!(
+            compiled_empty.encode().expect("encode empty"),
+            compiled_warm.encode().expect("encode warm")
+        );
+
+        // Read-only HOME and missing HOME fall back to temp_directory and give identical bytes.
+        let compiled_ro = compile_with(Some(readonly_home.clone()), &stub)
+            .expect("read-only HOME must fall back to temp_directory");
+        let compiled_none =
+            compile_with(None, &stub).expect("missing HOME must fall back to temp_directory");
+        assert_eq!(
+            compiled_empty.encode().expect("encode empty"),
+            compiled_ro.encode().expect("encode ro")
+        );
+        assert_eq!(
+            compiled_empty.encode().expect("encode empty"),
+            compiled_none.encode().expect("encode none")
+        );
+
+        // Cross-target binary sharing the same KPFRLBC1 fingerprint precompiles identically.
+        let mut cross_target = b"\xcf\xfa\xed\xfeCROSS_TARGET".to_vec();
+        cross_target.extend_from_slice(&make_fingerprint_record(fp));
+        let compiled_cross = compile_with(None, &cross_target)
+            .expect("cross target with matching fingerprint must precompile");
+        assert_eq!(
+            compiled_empty.encode().expect("encode empty"),
+            compiled_cross.encode().expect("encode cross")
+        );
+
+        let _ = fs::set_permissions(&readonly_home, fs::Permissions::from_mode(0o700));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn embedded_precompilation_warns_clearly_on_mismatch_or_unexecutable_cache() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root =
+            std::env::temp_dir().join(format!("kipferl-precompile-errors-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let unwritable = root.join("unwritable");
+        fs::create_dir_all(&unwritable).expect("create unwritable dir");
+        fs::set_permissions(&unwritable, fs::Permissions::from_mode(0o500)).expect("chmod 0o500");
+
+        let fp = [0x55_u8; 32];
+        let other_fp = [0x77_u8; 32];
+        let stub = make_stub_compiler_runtime(fp);
+        let payload = sample_payload_with_shared_filenames();
+        let embedded = [super::EmbeddedHostRuntime {
+            bytes: &stub,
+            cache_dir_name: "kipferl-test-err".to_owned(),
+            binary_name: "pocketpy-kipferl",
+        }];
+        let me = kipferl_loader::cache_dir::effective_user();
+
+        // 1. Cross-target with mismatched fingerprint refuses to use embedded compiler.
+        let mut mismatched_target = b"OTHER_TARGET".to_vec();
+        mismatched_target.extend_from_slice(&make_fingerprint_record(other_fp));
+        let env_mismatch = kipferl_loader::CacheEnvironment {
+            override_parent: None,
+            xdg_cache_home: None,
+            home: None,
+            temp_directory: root.clone(),
+            effective_user: me,
+        };
+        let err = super::precompile_v2_payload_with_embedded(
+            &payload,
+            &mismatched_target,
+            super::RuntimeProfile::Core,
+            &root,
+            false,
+            &env_mismatch,
+            &embedded,
+        )
+        .expect_err("mismatched fingerprint must not compile");
+        let mut stderr = Vec::new();
+        super::warn_precompile_skipped(&mut stderr, &err).expect("write mismatch warning");
+        let warning = String::from_utf8(stderr).expect("utf8 warning");
+        assert!(warning.contains("bytecode fingerprint"), "{warning}");
+
+        // 2. Unwritable cache/temp environment (mode 0500) returns an IO error and warns cleanly.
+        let env_ro = kipferl_loader::CacheEnvironment {
+            override_parent: Some(unwritable.clone()),
+            xdg_cache_home: None,
+            home: None,
+            temp_directory: unwritable.clone(),
+            effective_user: me,
+        };
+        let io_err = super::precompile_v2_payload_with_embedded(
+            &payload,
+            &stub,
+            super::RuntimeProfile::Core,
+            &root,
+            false,
+            &env_ro,
+            &embedded,
+        )
+        .expect_err("unwritable cache must fail precompilation cleanly");
+        let mut stderr = Vec::new();
+        super::warn_precompile_skipped(&mut stderr, &io_err).expect("write io warning");
+        let warning = String::from_utf8(stderr).expect("utf8 warning");
+        assert!(
+            warning.contains("Could not precompile bytecode"),
+            "{warning}"
+        );
+        assert!(warning.contains("noexec"), "{warning}");
+
+        // 3. Direct non-executable binary (same EACCES as a noexec mount) fails with IO PermissionDenied.
+        let nonexec = root.join("nonexec-runtime");
+        fs::write(&nonexec, &stub).expect("write nonexec runtime");
+        fs::set_permissions(&nonexec, fs::Permissions::from_mode(0o600)).expect("chmod 0o600");
+        let noexec_err = super::compile_v2_payload_with_binary(&nonexec, &payload, &fp)
+            .expect_err("non-executable binary must return PermissionDenied");
+        let mut stderr = Vec::new();
+        super::warn_precompile_skipped(&mut stderr, &noexec_err).expect("write noexec warning");
+        let warning = String::from_utf8(stderr).expect("utf8 warning");
+        assert!(warning.contains("noexec"), "{warning}");
+
+        let _ = fs::set_permissions(&unwritable, fs::Permissions::from_mode(0o700));
+        let _ = fs::remove_dir_all(&root);
     }
 }
