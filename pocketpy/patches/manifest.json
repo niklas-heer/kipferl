@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 37,
+  "patchset_version": 38,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -164,7 +164,11 @@
         "kipferl patch: CPython writes an exponent from 1e16 on; %g does so from 10**precision on",
         "kipferl patch: int() removes a prefix itself",
         "kipferl patch: a few natives take their last argument by name",
-        "kipferl patch: round(x, None) is round(x)"
+        "kipferl patch: round(x, None) is round(x)",
+        "kipferl patch: allow non-sanitizer musl runtimes to install a custom allocator before py_initialize",
+        "kipferl patch: skip redundant checksum for read-only precompiled stdlib bytecode",
+        "kipferl patch: reserve stdc type slots without constructing unused types at startup",
+        "kipferl patch: decompress LZ4-compressed build-time precompiled stdlib bytecode in C"
       ]
     }
   ],
@@ -336,6 +340,10 @@
     {
       "id": "0042-number-text",
       "file": "pocketpy/patches/0042-number-text.patch"
+    },
+    {
+      "id": "0043-musl-allocator-and-lz4-bytecode",
+      "file": "pocketpy/patches/0043-musl-allocator-and-lz4-bytecode.patch"
     }
   ]
 }

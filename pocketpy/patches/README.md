@@ -687,3 +687,22 @@ argument by name. `int()` accepts every base from 2 to 36, the base 0 and both
 cases of a prefix. The text of a float follows CPython from 1e15 to 1e17 and
 for the smallest numbers: `1e15` is `1000000000000000.0`, and `5e-324` is no
 longer `4.94065645841247e-324`.
+
+### Musl allocator hook and compressed precompiled stdlib bytecode
+
+`0043-musl-allocator-and-lz4-bytecode.patch` adds four startup and size
+improvements without changing `pocketpy.h`:
+
+- `py_set_allocator(malloc_fn, realloc_fn, free_fn)` lets non-sanitizer Linux
+  musl runtimes install a faster allocator (such as `mimalloc`) before
+  `py_initialize()`. Under ASan, TSan, MSan, glibc, macOS, or Windows,
+  `PK_MALLOC`/`PK_REALLOC`/`PK_FREE` remain direct `malloc`/`realloc`/`free`
+  and `py_set_allocator` is a no-op.
+- `VM__ctor` reserves the `tp_stdc_Memory..tp_stdc_Bool` type slots as `NULL`
+  instead of constructing the unimportable `stdc` module and its types on
+  every launch.
+- `CodeObject__loads_ex(..., verify_checksum, ...)` skips the per-load 32-bit
+  checksum scan for trusted read-only stdlib bytecode already verified at
+  build time and stored in `.rodata`.
+- `py_execo_trusted_lz4` decompresses LZ4-block-compressed build-time stdlib
+  bytecode in ~50 lines of bounds-checked C11 before deserializing it.
