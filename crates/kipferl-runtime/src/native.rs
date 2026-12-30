@@ -134,7 +134,15 @@ fn materialize_module(
             NativeModuleKind::Create => {
                 let existing = ffi::py_getmodule(module.name.as_ptr());
                 if existing.is_null() {
-                    ffi::py_newmodule(module.name.as_ptr())
+                    if module
+                        .name
+                        .to_str()
+                        .is_ok_and(|name| is_package_prefix(all_modules, name))
+                    {
+                        py_newpackage(module.name.as_ptr())
+                    } else {
+                        ffi::py_newmodule(module.name.as_ptr())
+                    }
                 } else {
                     existing
                 }
