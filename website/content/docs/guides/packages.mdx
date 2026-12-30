@@ -179,7 +179,7 @@ more. One change breaks existing scripts:
   operation that overflows raises first.
 - Write the limits as `sys.maxsize` and `-sys.maxsize - 1`: `2**63 - 1` and
   `-2**63` compute `2**63` first and raise. Integer literals beyond 64 bits,
-  such as `0xFFFFFFFFFFFFFFFF`, are a `SyntaxError`.
+  such as `0xFFFFFFFFFFFFFFFF`, raise `OverflowError` when the line runs.
 - `int()`, `round()` and `math.floor`/`ceil`/`trunc` raise `OverflowError`
   instead of `ValueError` for infinities and floats beyond 64 bits.
   `OverflowError` is not a `ValueError`, so widen handlers that caught

@@ -24,10 +24,10 @@ After `mise run website-check`, run these commands from `website/` and leave the
 
 ```sh
 mise exec -- bunx playwright install chromium webkit
-mise exec -- bun run start --hostname 127.0.0.1
+mise exec -- bunx serve@14.2.5 out -l tcp://127.0.0.1:3000
 ```
 
-In another terminal, run `mise exec -- bun run test:browser` from `website/`. Set `PORT` in both terminals to use a port other than 3000. The suite checks all nine examples, playback, keyboard controls, touch, search, accessibility and privacy signals. It simulates the production hosts using local files. After deployment, run `node tests/walkthrough.mjs --live` for the public UI checks. Both modes block real counts.
+In another terminal, run `mise exec -- bun run test:browser` from `website/`. To use another port, change it in the `serve` command and set `PORT` for the tests. The suite checks all nine examples, playback, keyboard controls, touch, search, accessibility and privacy signals. It simulates the production hosts using local files. After deployment, run `node tests/walkthrough.mjs --live` for the public UI checks. Both modes block real counts.
 
 See [daily totals](counters/README.md) for the action relay, deployment order and rollback.
 
