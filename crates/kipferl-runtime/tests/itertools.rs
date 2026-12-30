@@ -59,7 +59,7 @@ fn preserves_itertools_binding_restriction_and_predicate_errors() {
     for (source, expected) in [
         (
             "import itertools; itertools.count(1, 2, 3)",
-            "TypeError: count() takes from 0 to 2 positional arguments but 3 were given",
+            "TypeError: count() takes at most 2 arguments (3 given)",
         ),
         (
             "import itertools; itertools.cycle()",
@@ -71,7 +71,7 @@ fn preserves_itertools_binding_restriction_and_predicate_errors() {
         ),
         (
             "import itertools; itertools.repeat()",
-            "TypeError: repeat() missing 1 required positional argument: 'object'",
+            "TypeError: repeat() missing required argument 'object' (pos 1)",
         ),
         (
             "import itertools; list(itertools.chain([1], 2))",
