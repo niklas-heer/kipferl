@@ -222,6 +222,14 @@ edits. The entries marked "Breaking" name them.
 - Imports follow `sys.modules`. A program can replace a module, remove it to load
   it again, or block it with `None`. This was ignored without a message. A
   built-in module cannot load twice, so you get the same one back.
+- `pickle` refuses `os.environ`, code objects and other objects that Python
+  refuses. It can write methods such as `dict.fromkeys`.
+- A subclass of `random.Random` with its own `random()` or `getrandbits()` changes
+  all methods that depend on it.
+- `operator.length_hint()` knows the length of iterators of lists, tuples, text,
+  bytes, ranges and dicts.
+- `BlockingIOError` has `characters_written`, and `dict.get.__name__` is `get`
+  after you give the method another name.
 - `typing.NamedTuple("Point", [...])` works, and the class form has `_make()`,
   `index()` and comparisons. The function form always raised an error.
 - A subclass of `date`, `time`, `timedelta` or `ZoneInfo` can have attributes
