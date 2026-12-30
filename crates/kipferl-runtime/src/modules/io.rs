@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use kipferl_pocketpy_sys as ffi;
 
 use super::codec::{code_points, push_code_point};
-use super::file_types::{accept, exit, limit, write_lines};
+use super::file_types::{exit, limit, write_lines};
 use super::py_api::{
     Args, Py, PyResult, bind, callback, drop_state, method, module, new_object, new_type, property,
     raise_named, run_python_asset, type_error, type_object, value_error,
@@ -101,16 +101,12 @@ fn bind_all(value_type: ffi::py_Type, methods: &[(&'static CStr, Callback)]) {
     for (name, callback) in methods {
         method(value_type, name, *callback);
     }
-    let class = type_object(value_type);
-    bind(class, c"__init__(self, *args, **kwargs)", accept);
 }
 
 fn bind_bytes(value_type: ffi::py_Type) {
-    bind(
-        type_object(value_type),
-        c"__new__(cls, initial_bytes=b'')",
-        new_bytes,
-    );
+    let class = type_object(value_type);
+    bind(class, c"__new__(cls, *args, **kwargs)", new_bytes);
+    bind(class, c"__init__(self, initial_bytes=b'')", fill_bytes);
     bind_all(
         value_type,
         &[
@@ -142,10 +138,12 @@ fn bind_bytes(value_type: ffi::py_Type) {
 }
 
 fn bind_string(value_type: ffi::py_Type) {
+    let class = type_object(value_type);
+    bind(class, c"__new__(cls, *args, **kwargs)", new_string);
     bind(
-        type_object(value_type),
-        c"__new__(cls, initial_value='', newline='\\n')",
-        new_string,
+        class,
+        c"__init__(self, initial_value='', newline='\\n')",
+        fill_string,
     );
     bind_all(
         value_type,
@@ -224,11 +222,17 @@ callback!(new_bytes, |arguments| {
         .get(0)?
         .as_type()
         .ok_or_else(|| type_error("BytesIO.__new__ needs a class"))?;
+    let memory = Memory::new(Newline::LineFeed);
+    Ok(new_object(class, BytesState(Mutex::new(memory))).to_py())
+});
+
+callback!(fill_bytes, |arguments| {
     let mut memory = Memory::new(Newline::LineFeed);
     if let Some(initial) = arguments.some(1) {
         memory.data = initial.bytes_like()?;
     }
-    Ok(new_object(class, BytesState(Mutex::new(memory))).to_py())
+    *guard(&any_bytes(arguments)?.0) = memory;
+    Ok(Py::None)
 });
 
 fn byte_line(memory: &mut Memory<u8>, limit: Option<usize>) -> Vec<u8> {
@@ -452,6 +456,11 @@ callback!(new_string, |arguments| {
         .get(0)?
         .as_type()
         .ok_or_else(|| type_error("StringIO.__new__ needs a class"))?;
+    let memory = Memory::new(Newline::LineFeed);
+    Ok(new_object(class, TextState(Mutex::new(memory))).to_py())
+});
+
+callback!(fill_string, |arguments| {
     let newline = arguments
         .some(2)
         .map(|value| {
@@ -479,7 +488,8 @@ callback!(new_string, |arguments| {
         })?;
         memory.data = translate(newline, &text);
     }
-    Ok(new_object(class, TextState(Mutex::new(memory))).to_py())
+    *guard(&any_string(arguments)?.0) = memory;
+    Ok(Py::None)
 });
 
 fn text_line(memory: &mut Memory<u32>, limit: Option<usize>) -> Vec<u32> {
