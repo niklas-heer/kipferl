@@ -1004,3 +1004,13 @@ package. Built-in modules still come before all of them and need no file system 
 
 Different from CPython: built-in modules win over a file next to the script, and a folder without `__init__.py` is not
 a package.
+
+## 0065: names of a scope
+
+`0065-names-of-a-scope.patch` moves `dir()` from Python to C (`builtins_dir` in `pocketpy/kipferl/object.c`), where it can
+see the scope of its caller.
+
+- `dir()` lists the names that `locals()` has. `dir(value)` calls `__dir__`, sorts the names of a module and works for
+  built-in objects again.
+- `globals()`, `vars()` and `locals()` at the top of a module, and `module.__dict__`, are one object. Each module keeps
+  it, and the garbage collector marks it.

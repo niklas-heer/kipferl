@@ -434,3 +434,52 @@ static void k_type_register(void) {
     k_type_names_register();
     py_bindproperty(tp_type, "__doc__", type__doc__, type__doc__set);
 }
+
+static void k_add_names(py_Ref names, py_Ref object) {
+    NameDict* dict = PyObject__dict(object->_obj);
+    for(int i = 0; i < dict->used; i++) {
+        py_Name name = dict->items[i].key;
+        if(name) py_dict_setitem_by_str(names, py_name2str(name), py_None());
+    }
+}
+
+static void k_names_of(py_Ref object, py_Ref names) {
+    py_newdict(names);
+    if(object->is_ptr && object->_obj->slots == -1) k_add_names(names, object);
+    if(object->type == tp_module) return;
+    py_Type type = object->type == tp_type ? pk_typeinfo(py_totype(object))->base : object->type;
+    for(; type; type = pk_typeinfo(type)->base)
+        k_add_names(names, py_tpobject(type));
+}
+
+// dir(object), or the names that locals() has
+static bool builtins_dir(int argc, py_Ref argv) {
+    if(argc > 1) return TypeError("dir expected at most 1 argument, got %d", argc);
+    py_StackRef names = py_pushtmp();
+    if(argc == 0) {
+        py_newlocals(names);
+        if(names->type == tp_namedict) {
+            py_TValue module = *py_getslot(names, 0);
+            k_names_of(&module, names);
+        }
+    } else {
+        bool is_module = argv->type == tp_module;
+        py_Ref method = is_module ? py_getdict(argv, py_name("__dir__"))
+                                  : py_tpfindname(argv->type, py_name("__dir__"));
+        if(method) {
+            if(!py_call(method, is_module ? 0 : 1, argv)) return false;
+            *names = *py_retval();
+        } else {
+            k_names_of(argv, names);
+        }
+    }
+    if(!py_tpcall(tp_list, 1, names)) return false;
+    *names = *py_retval();
+    py_push(names);
+    bool is_found = py_pushmethod(py_name("sort"));
+    c11__rtassert(is_found);
+    if(!py_vectorcall(0, 0)) return false;
+    *py_retval() = *names;
+    py_pop();
+    return true;
+}
