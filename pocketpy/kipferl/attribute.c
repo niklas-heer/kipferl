@@ -117,19 +117,24 @@ static bool k_bind_method_object(py_StackRef method, py_Ref self) {
     return true;
 }
 
-// _kipferl_special(object, name): what the engine would call for a special method, or None. For
-// functions written in Python that are native ones in CPython.
+// Find what the engine would call for the special method `name` of `value`, without arguments for
+// `value` itself. Gives 1 with the method as the return value, 0 if there is none, or -1.
+PK_API int pk_find_special(py_Ref value, py_Name name) {
+    py_Ref found = py_tpfindname(value->type, name);
+    if(found == NULL || py_isnone(found)) return 0;
+    if(!k_is_plain_method(found)) return k_bind_attribute(found, value) ? 1 : -1;
+    py_newboundmethod(py_retval(), value, found);
+    return 1;
+}
+
+// _kipferl_special(object, name): the same or None, for functions written in Python that are
+// native ones in CPython
 static bool k_find_special(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     PY_CHECK_ARG_TYPE(1, tp_str);
-    py_Ref found = py_tpfindname(argv->type, py_namev(py_tosv(&argv[1])));
-    if(found == NULL || py_isnone(found)) {
-        py_newnone(py_retval());
-        return true;
-    }
-    if(!k_is_plain_method(found)) return k_bind_attribute(found, argv);
-    py_newboundmethod(py_retval(), argv, found);
-    return true;
+    int found = pk_find_special(argv, py_namev(py_tosv(&argv[1])));
+    if(found == 0) py_newnone(py_retval());
+    return found >= 0;
 }
 
 /************ the methods of a class ************/

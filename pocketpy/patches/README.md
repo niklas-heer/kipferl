@@ -993,12 +993,15 @@ instead of 31,700. No code used a negative type number. A method bound to a type
 ## 0064: the folders that imports search
 
 `0064-import-path.patch` stops imports from the current folder. `pocketpy/kipferl/import.c` looks for source files:
-first the packed modules of a built program, then the folders in `sys.path`, or in the `__path__` of the parent
-package. Built-in modules still come before all of them and need no file system call.
+the folders in `sys.path`, or in the `__path__` of the parent package. Built-in modules still come before all of them
+and need no file system call.
 
 - A script gets its own folder as `sys.path[0]`, and `-c` gets `''`, as in CPython.
-- A packed program (`kipferl build` and `kipferl run`) does not search its own folder or `''`. A module that is not
-  packed is missing, unless the program adds its folder to `sys.path`.
+- In a packed program (`kipferl build` and `kipferl run`), the packed modules stand for its own folder. A folder that the
+  program puts before its own one wins over them, and they win over every later folder. They come last if the program
+  removed its own folder from the list. A package from another folder has no packed parts.
+- A packed program does not search its own folder. A module that is not packed is missing, unless the program adds its
+  folder to `sys.path`. The current folder, also as `''`, is there only if the program adds it.
 - Only regular files are modules. A pipe or a folder named `name.py` is skipped.
 - The unused loader for shared libraries is gone.
 

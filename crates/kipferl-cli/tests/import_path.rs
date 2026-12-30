@@ -163,7 +163,7 @@ ModuleNotFoundError No module named 'folder/inner'
 }
 
 #[test]
-fn packed_modules_win_and_added_folders_work() {
+fn packed_modules_win_over_the_current_folder_and_later_folders() {
     let fixture = Fixture::new();
     let program = format!(
         "{ATTEMPT}
@@ -178,7 +178,7 @@ try:
 except ImportError as error:
     # the file of the package follows, and every form has another one
     print(type(error).__name__, str(error).partition(' (')[0])
-sys.path.insert(0, os.path.abspath('added'))
+sys.path.append(os.path.abspath('added'))
 sys.path.append('./relative')
 for name in ('extra', 'extra.more', 'last', 'late', 'pack.stray', 'pack.late', 'stray'):
     attempt(name)
@@ -297,8 +297,9 @@ pack.inner.fail()
         "project/src/pack/inner.py",
         "def fail():\n    raise ValueError('expected')\n",
     );
-    for folder in ["start", "links"] {
-        fixture.write(&format!("{folder}/stray.py"), STRAY);
+    for folder in ["start", "links", "out"] {
+        // `''` is the current folder, which this program adds itself.
+        fixture.write(&format!("{folder}/stray.py"), "WHERE = 'here'\n");
         fixture.write(&format!("{folder}/pack/__init__.py"), STRAY);
     }
     let kipferl = env!("CARGO_BIN_EXE_kipferl");
@@ -322,7 +323,7 @@ pack.inner.fail()
 {root}/out/src/pack/__init__.py ['{root}/out/src/pack']
 {root}/out/src/pack/inner.py
 ['{root}/out/src']
-ModuleNotFoundError No module named 'stray'
+stray here
 pack packed
 "
     );
@@ -418,6 +419,95 @@ except ImportError as error:
     let expected = "\
 ModuleNotFoundError No module named 'optional_thing' optional_thing
 plugins
+";
+    for (form, output) in fixture.every_form(&[]) {
+        assert_eq!(output, expected, "{form}");
+    }
+}
+
+#[test]
+fn packed_modules_have_the_place_of_the_program_in_the_path() {
+    let fixture = Fixture::new();
+    let program = format!(
+        "{ATTEMPT}
+def names():
+    import both, before, after, alone, current, damaged, later, pack.inner, pack.part, other.packed
+
+own = sys.path[0]
+sys.path[:] = ['plugins', own]
+for name in ('both', 'later', 'other', 'other.packed', 'other.inner'):
+    attempt(name)
+sys.path[:] = [own, 'plugins']
+attempt('after')
+sys.path[:] = [own, 'plugins', own]
+attempt('before')
+sys.path[:] = ['plugins']
+attempt('alone')
+attempt('pack')
+sys.path[:] = ['', own]
+attempt('current')
+sys.path[:] = ['plugins\\0', 5, None, own]
+attempt('damaged')
+sys.modules['pack'].__path__.insert(0, os.path.abspath('parts'))
+for name in ('pack.part', 'pack.inner', 'pack.only'):
+    attempt(name)
+"
+    );
+    fixture.write("project/app.py", &program);
+    for name in [
+        "both",
+        "before",
+        "after",
+        "alone",
+        "current",
+        "damaged",
+        "later",
+        "pack/__init__",
+        "pack/inner",
+        "pack/part",
+        "other/__init__",
+        "other/packed",
+    ] {
+        fixture.write(
+            &format!("project/{name}.py"),
+            &format!("WHERE = 'packed {name}'\n"),
+        );
+    }
+    // This `other` hides the whole package of the program.
+    for name in [
+        "current",
+        "parts/only",
+        "parts/part",
+        "plugins/after",
+        "plugins/alone",
+        "plugins/before",
+        "plugins/both",
+        "plugins/damaged",
+        "plugins/other/__init__",
+        "plugins/other/inner",
+    ] {
+        fixture.write(
+            &format!("start/{name}.py"),
+            &format!("WHERE = 'added {name}'\n"),
+        );
+    }
+    fixture.write("start/pack/__init__.py", STRAY);
+    fixture.write("start/both.py", STRAY);
+    let expected = "\
+both added plugins/both
+later packed later
+other added plugins/other/__init__
+ModuleNotFoundError No module named 'other.packed'
+other.inner added plugins/other/inner
+after packed after
+before packed before
+alone added plugins/alone
+pack packed pack/__init__
+current added current
+damaged packed damaged
+pack.part added parts/part
+pack.inner packed pack/inner
+pack.only added parts/only
 ";
     for (form, output) in fixture.every_form(&[]) {
         assert_eq!(output, expected, "{form}");
