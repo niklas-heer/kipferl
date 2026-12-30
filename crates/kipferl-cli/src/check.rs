@@ -1,0 +1,618 @@
+//! `kipferl check`: list everything in a program that Kipferl does not support.
+//!
+//! The answer comes from reading the source. Nothing of the program runs.
+mod advice;
+mod analysis;
+mod names;
+mod support;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use flate2::read::GzDecoder;
+use serde::Serialize;
+
+use crate::{project_config, run_command, syntax_check};
+use analysis::{Finding, Kind, Origin, Verdict};
+use support::Support;
+
+const RESET: &str = "\x1b[0m";
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+const RED: &str = "\x1b[31m";
+const GREEN: &str = "\x1b[32m";
+const YELLOW: &str = "\x1b[33m";
+
+/// The version of the JSON output. Change it only when a field changes its
+/// meaning or goes away; new fields keep the number.
+const JSON_VERSION: u32 = 1;
+const MAX_FILES: usize = 2000;
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const FAILED: u8 = 1;
+/// The check itself could not run.
+const NOT_CHECKED: u8 = 2;
+
+static STATUS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/conformance-status.json.gz"));
+const JSON_SCHEMA: &str = include_str!("../schemas/check-v1.schema.json");
+
+#[derive(Debug, Serialize)]
+struct Report {
+    schema_version: u32,
+    kipferl: &'static str,
+    /// The `CPython` version that the support data was measured against.
+    python: Option<String>,
+    files: Vec<String>,
+    summary: Summary,
+    findings: Vec<Located>,
+    untested: BTreeSet<String>,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct Summary {
+    invalid: usize,
+    unsupported: usize,
+    different: usize,
+    unknown: usize,
+    guarded: usize,
+    untested: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct Located {
+    file: String,
+    line: usize,
+    column: usize,
+    end_line: usize,
+    end_column: usize,
+    status: Verdict,
+    kind: Kind,
+    name: String,
+    reason: String,
+    suggestion: Option<String>,
+    guarded: bool,
+}
+
+#[derive(Default)]
+struct Options {
+    path: Option<String>,
+    status: Option<String>,
+    json: bool,
+    strict: bool,
+}
+
+pub fn execute(
+    arguments: &[String],
+    current_directory: &Path,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<u8> {
+    let mut options = Options::default();
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        match argument.as_str() {
+            "-h" | "--help" => {
+                write!(stdout, "{}", help())?;
+                return Ok(0);
+            }
+            "--schema" => {
+                write!(stdout, "{JSON_SCHEMA}")?;
+                return Ok(0);
+            }
+            "--json" => options.json = true,
+            "--strict" => options.strict = true,
+            "--status" => {
+                let Some(path) = rest.next() else {
+                    return failure(stderr, "--status requires a file");
+                };
+                options.status = Some(path.clone());
+            }
+            option if option.starts_with('-') => {
+                return failure(stderr, &format!("unknown option '{option}'"));
+            }
+            path if options.path.is_none() => options.path = Some(path.to_owned()),
+            extra => {
+                return failure(
+                    stderr,
+                    &format!("unexpected argument '{extra}'; name one file or directory"),
+                );
+            }
+        }
+    }
+    let report = match check(&options, current_directory) {
+        Ok(report) => report,
+        Err(error) => return failure(stderr, &error.to_string()),
+    };
+    if options.json {
+        serde_json::to_writer_pretty(&mut *stdout, &report)?;
+        writeln!(stdout)?;
+    } else {
+        write_text(&report, stdout)?;
+    }
+    let summary = &report.summary;
+    let mut problems = summary.invalid.saturating_add(summary.unsupported);
+    if options.strict {
+        problems = problems
+            .saturating_add(summary.different)
+            .saturating_add(summary.unknown);
+    }
+    Ok(if problems == 0 { 0 } else { FAILED })
+}
+
+fn failure(stderr: &mut dyn Write, message: &str) -> io::Result<u8> {
+    writeln!(stderr, "{RED}Error:{RESET} {message}")?;
+    Ok(NOT_CHECKED)
+}
+
+fn load_support(options: &Options, current_directory: &Path) -> io::Result<Support> {
+    if let Some(path) = &options.status {
+        let path = current_directory.join(path);
+        return Support::parse(&fs::read(&path).map_err(|error| named(&error, &path))?);
+    }
+    let mut json = Vec::new();
+    GzDecoder::new(STATUS).read_to_end(&mut json)?;
+    Support::parse(&json)
+}
+
+fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
+    let support = load_support(options, current_directory)?;
+    let mut program = Program::find(options.path.as_deref(), current_directory)?;
+    let mut report = Report {
+        schema_version: JSON_VERSION,
+        kipferl: crate::version(),
+        python: support.cpython.clone(),
+        files: Vec::new(),
+        summary: Summary::default(),
+        findings: Vec::new(),
+        untested: BTreeSet::new(),
+    };
+    let mut compiled = Vec::new();
+    let mut seen = BTreeSet::new();
+    while let Some(path) = program.queue.pop_front() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        if seen.len() > MAX_FILES {
+            return Err(io::Error::other(format!(
+                "more than {MAX_FILES} Python files; name a smaller directory"
+            )));
+        }
+        let source = read_source(&path)?;
+        let file = path
+            .strip_prefix(&program.shown_from)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+        let analysis = analysis::analyze(&source, &support, &|name| program.origin(name, &path));
+        if program.follow_imports {
+            for import in &analysis.imports {
+                program.queue.extend(program.local_file(import, &path));
+            }
+        }
+        let lines = Lines::new(&source);
+        let valid = !analysis
+            .findings
+            .iter()
+            .any(|finding| finding.verdict == Verdict::Invalid);
+        report.findings.extend(
+            analysis
+                .findings
+                .into_iter()
+                .map(|finding| lines.locate(finding, &file)),
+        );
+        report.untested.extend(analysis.untested);
+        if valid {
+            compiled.push((file.clone(), source));
+        }
+        report.files.push(file);
+    }
+    add_compiler_findings(&compiled, &mut report.findings)?;
+    report.files.sort();
+    report.findings.sort_by(|a, b| {
+        (&a.file, a.line, a.column, a.status).cmp(&(&b.file, b.line, b.column, b.status))
+    });
+    report.summary = summarize(&report);
+    Ok(report)
+}
+
+fn summarize(report: &Report) -> Summary {
+    let count = |verdict| {
+        report
+            .findings
+            .iter()
+            .filter(|finding| finding.status == verdict && !finding.guarded)
+            .count()
+    };
+    Summary {
+        invalid: count(Verdict::Invalid),
+        unsupported: count(Verdict::Unsupported),
+        different: count(Verdict::Different),
+        unknown: count(Verdict::Unknown),
+        guarded: report.findings.iter().filter(|f| f.guarded).count(),
+        untested: report.untested.len(),
+    }
+}
+
+fn read_source(path: &Path) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| named(&error, path))?;
+    if u64::try_from(bytes.len()).map_or(true, |length| length > MAX_FILE_BYTES) {
+        return Err(io::Error::other(format!(
+            "{}: Kipferl reads Python files of at most 1 MiB",
+            path.display()
+        )));
+    }
+    let source = String::from_utf8(bytes).map_err(|_| {
+        io::Error::other(format!("{}: Python source must be UTF-8", path.display()))
+    })?;
+    // Programs may still use `from kipferl import ...`, which Kipferl rewrites
+    // in place. Lines keep their numbers.
+    Ok(run_command::transform_source(&source).unwrap_or(source))
+}
+
+fn named(error: &io::Error, path: &Path) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+/// Ask Kipferl's own compiler as well. It stops at the first error of a file.
+/// Its answer matters only where the analysis has none.
+fn add_compiler_findings(
+    files: &[(String, String)],
+    findings: &mut Vec<Located>,
+) -> io::Result<()> {
+    let compile = |files: &[(String, String)]| {
+        syntax_check::check_sources(
+            files
+                .iter()
+                .map(|(_, source)| (Path::new("source.py"), source.as_str())),
+        )
+    };
+    // One process compiles many files, so split a group only when it fails.
+    let mut groups = vec![files];
+    while let Some(group) = groups.pop() {
+        let Err(error) = compile(group) else {
+            continue;
+        };
+        let [(name, source)] = group else {
+            let (left, right) = group.split_at(group.len() / 2);
+            groups.extend([right, left]);
+            continue;
+        };
+        let message = error.to_string();
+        let Some((line, reason)) = compiler_error(&message) else {
+            return Err(error);
+        };
+        let explained = findings
+            .iter()
+            .any(|known| known.file == *name && known.line == line && known.kind == Kind::Syntax);
+        if explained {
+            continue;
+        }
+        let text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
+        let indent = text.chars().take_while(|c| c.is_whitespace()).count();
+        findings.push(Located {
+            file: name.clone(),
+            line,
+            column: indent.saturating_add(1),
+            end_line: line,
+            end_column: text.trim_end().chars().count().saturating_add(1),
+            status: Verdict::Unsupported,
+            kind: Kind::Syntax,
+            name: "syntax".to_owned(),
+            reason: format!("Kipferl's compiler does not accept this valid Python: {reason}."),
+            suggestion: None,
+            guarded: false,
+        });
+    }
+    Ok(())
+}
+
+/// The line and the message of `SyntaxError: message` after `line 4`.
+fn compiler_error(output: &str) -> Option<(usize, &str)> {
+    let line = output
+        .lines()
+        .filter_map(|text| text.trim().strip_prefix("File ")?.rsplit_once(", line "))
+        .find_map(|(_, number)| number.parse().ok())?;
+    let reason = output
+        .lines()
+        .find_map(|text| text.strip_prefix("SyntaxError: "))?;
+    Some((line, reason))
+}
+
+/// The files to check and where their imports are found.
+struct Program {
+    queue: VecDeque<PathBuf>,
+    follow_imports: bool,
+    /// Directories that `import` searches, besides the one of the file itself.
+    roots: Vec<PathBuf>,
+    packages: Option<PathBuf>,
+    shown_from: PathBuf,
+}
+
+impl Program {
+    fn find(path: Option<&str>, current_directory: &Path) -> io::Result<Self> {
+        let current_directory = current_directory.canonicalize()?;
+        let start = path.map_or_else(
+            || current_directory.clone(),
+            |path| current_directory.join(path),
+        );
+        let start = start
+            .canonicalize()
+            .map_err(|error| named(&error, &start))?;
+        let directory = if start.is_dir() {
+            start.as_path()
+        } else {
+            start.parent().unwrap_or(&current_directory)
+        };
+        let config = project_config::discover(directory)?;
+        let mut roots = vec![directory.to_owned()];
+        let mut packages = None;
+        if let Some(config) = &config {
+            packages = Some(config.root.join(".kipferl/packages"));
+            roots.extend(config.root.join(&config.entry).parent().map(Path::to_owned));
+            roots.push(config.root.clone());
+        }
+        let mut queue = VecDeque::new();
+        if start.is_dir() {
+            // Without a name, the project around the current directory counts.
+            let root = match (&config, path) {
+                (Some(config), None) => config.root.clone(),
+                _ => start,
+            };
+            collect_files(&root, &mut queue)?;
+            if queue.is_empty() {
+                return Err(io::Error::other(format!(
+                    "no Python files in {}",
+                    root.display()
+                )));
+            }
+        } else {
+            queue.push_back(start.clone());
+        }
+        Ok(Self {
+            follow_imports: queue.len() == 1 && queue.front().is_some_and(|file| file.is_file()),
+            queue,
+            roots,
+            packages,
+            shown_from: current_directory,
+        })
+    }
+
+    fn origin(&self, module: &str, from: &Path) -> Origin {
+        if self.local_file(module, from).is_some() {
+            return Origin::Local;
+        }
+        let root = module.split('.').next().unwrap_or(module);
+        let installed = self.packages.as_ref().is_some_and(|packages| {
+            packages.join(root).is_dir() || packages.join(format!("{root}.py")).is_file()
+        });
+        if installed {
+            Origin::Package
+        } else {
+            Origin::Elsewhere
+        }
+    }
+
+    fn local_file(&self, module: &str, from: &Path) -> Option<PathBuf> {
+        let dots = module.bytes().take_while(|byte| *byte == b'.').count();
+        let relative = module.trim_start_matches('.').replace('.', "/");
+        let here = from.parent()?;
+        let find = |directory: &Path| {
+            let target = directory.join(&relative);
+            [target.with_extension("py"), target.join("__init__.py")]
+                .into_iter()
+                .find(|file| file.is_file() && file != from)
+        };
+        if dots > 0 {
+            return find(here.ancestors().nth(dots.saturating_sub(1))?);
+        }
+        std::iter::once(here)
+            .chain(self.roots.iter().map(PathBuf::as_path))
+            .find_map(find)
+    }
+}
+
+/// Every Python file below `directory`, without generated and hidden ones.
+fn collect_files(directory: &Path, files: &mut VecDeque<PathBuf>) -> io::Result<()> {
+    let mut entries = fs::read_dir(directory)
+        .map_err(|error| named(&error, directory))?
+        .collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // file_type does not follow symbolic links, so there are no cycles.
+        let kind = entry.file_type()?;
+        let skipped = name.starts_with('.')
+            || matches!(
+                name.as_ref(),
+                "__pycache__" | "node_modules" | "dist" | "build" | "venv"
+            );
+        if kind.is_dir() && !skipped {
+            collect_files(&entry.path(), files)?;
+        } else if kind.is_file() && name.ends_with(".py") {
+            files.push_back(entry.path());
+        }
+        if files.len() > MAX_FILES {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Turns byte offsets into lines and columns, both counted from one.
+struct Lines<'a> {
+    source: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(source: &'a str) -> Self {
+        let after_newline = source
+            .match_indices('\n')
+            .map(|(offset, _)| offset.saturating_add(1));
+        Self {
+            source,
+            starts: std::iter::once(0).chain(after_newline).collect(),
+        }
+    }
+
+    fn position(&self, offset: usize) -> (usize, usize) {
+        let line = self.starts.partition_point(|start| *start <= offset);
+        let start = self
+            .starts
+            .get(line.saturating_sub(1))
+            .copied()
+            .unwrap_or(0);
+        let column = self
+            .source
+            .get(start..offset)
+            .map_or(0, |text| text.chars().count());
+        (line, column.saturating_add(1))
+    }
+
+    fn locate(&self, finding: Finding, file: &str) -> Located {
+        let start = finding.range.start().to_usize();
+        let end = finding.range.end().to_usize();
+        // Point at the first line of a statement, not at its whole body.
+        let end = self
+            .source
+            .get(start..end)
+            .and_then(|text| text.find('\n'))
+            .map_or(end, |length| start.saturating_add(length));
+        let (line, column) = self.position(start);
+        let (end_line, end_column) = self.position(end);
+        Located {
+            file: file.to_owned(),
+            line,
+            column,
+            end_line,
+            end_column,
+            status: finding.verdict,
+            kind: finding.kind,
+            name: finding.name,
+            reason: finding.reason,
+            suggestion: finding.suggestion,
+            guarded: finding.guarded,
+        }
+    }
+}
+
+fn write_text(report: &Report, stdout: &mut dyn Write) -> io::Result<()> {
+    // The same gap often occurs many times, so show it once with all lines.
+    let mut groups: Vec<(&Located, Vec<usize>)> = Vec::new();
+    let mut index = BTreeMap::new();
+    for finding in report.findings.iter().filter(|finding| !finding.guarded) {
+        let key = (
+            &finding.file,
+            finding.status,
+            &finding.name,
+            &finding.reason,
+        );
+        let position = *index.entry(key).or_insert(groups.len());
+        match groups.get_mut(position) {
+            Some((_, lines)) => lines.push(finding.line),
+            None => groups.push((finding, Vec::new())),
+        }
+    }
+    for (finding, more) in groups {
+        let (color, label) = match finding.status {
+            Verdict::Invalid => (RED, "invalid"),
+            Verdict::Unsupported => (RED, "unsupported"),
+            Verdict::Different => (YELLOW, "different"),
+            Verdict::Unknown => (YELLOW, "unknown"),
+        };
+        writeln!(
+            stdout,
+            "{BOLD}{}:{}:{}{RESET} {color}{label}{RESET} {}",
+            finding.file, finding.line, finding.column, finding.reason
+        )?;
+        if let Some(suggestion) = &finding.suggestion {
+            writeln!(stdout, "    {suggestion}")?;
+        }
+        if !more.is_empty() {
+            let shown: Vec<_> = more.iter().take(10).map(ToString::to_string).collect();
+            let rest = if more.len() > shown.len() {
+                " and more"
+            } else {
+                ""
+            };
+            writeln!(
+                stdout,
+                "    {DIM}Also on line {}{rest}{RESET}",
+                shown.join(", ")
+            )?;
+        }
+    }
+    if report.findings.iter().any(|finding| !finding.guarded) {
+        writeln!(stdout)?;
+    }
+    write_summary(report, stdout)
+}
+
+fn write_summary(report: &Report, stdout: &mut dyn Write) -> io::Result<()> {
+    let summary = &report.summary;
+    let plural = |count: usize, one: &str, many: &str| {
+        format!("{count} {}", if count == 1 { one } else { many })
+    };
+    let files = plural(report.files.len(), "file", "files");
+    if summary.invalid > 0 || summary.unsupported > 0 {
+        let mut parts = Vec::new();
+        if summary.invalid > 0 {
+            parts.push(format!("{} not valid Python 3.12", summary.invalid));
+        }
+        if summary.unsupported > 0 {
+            parts.push(format!("{} unsupported", summary.unsupported));
+        }
+        writeln!(stdout, "{RED}✗{RESET} {files}: {}", parts.join(", "))?;
+    } else {
+        writeln!(stdout, "{GREEN}✓{RESET} {files}: nothing unsupported found")?;
+    }
+    if summary.different > 0 {
+        writeln!(
+            stdout,
+            "  {} from Python",
+            plural(summary.different, "use differs", "uses differ")
+        )?;
+    }
+    if summary.unknown > 0 {
+        writeln!(
+            stdout,
+            "  {} not be decided from the source",
+            plural(summary.unknown, "use could", "uses could")
+        )?;
+    }
+    if summary.guarded > 0 {
+        writeln!(
+            stdout,
+            "  {DIM}{} that the program handles itself (see --json){RESET}",
+            plural(summary.guarded, "finding", "findings")
+        )?;
+    }
+    if summary.untested > 0 {
+        writeln!(
+            stdout,
+            "  {DIM}{} here without a test against CPython yet (see --json){RESET}",
+            plural(summary.untested, "name is used", "names are used")
+        )?;
+    }
+    if report.python.is_none() {
+        writeln!(
+            stdout,
+            "  {YELLOW}This build has no conformance data, so only syntax and Kipferl's own modules were checked.{RESET}"
+        )?;
+    }
+    Ok(())
+}
+
+pub fn help() -> String {
+    format!(
+        "{BOLD}Kipferl check{RESET} - Find what Kipferl does not support, without running the app\n\n{DIM}USAGE:{RESET}\n    kipferl check [file.py | directory] [OPTIONS]\n\n{DIM}ARGUMENTS:{RESET}\n    [file.py]        Check a script and the local files it imports\n    [directory]      Check every Python file in it\n                     (default: the project around the current directory)\n\n{DIM}OPTIONS:{RESET}\n    --json           Print the result as JSON, for tools and coding agents\n    --schema         Print the JSON Schema of that output\n    --strict         Fail on differences and unknowns too\n    --status <file>  Use another conformance status file (Kipferl development)\n    -h, --help       Show this help\n\n{DIM}RESULTS:{RESET}\n    unsupported      Fails in Kipferl\n    different        Works, with a known difference from Python\n    unknown          Cannot be decided by reading the source\n    invalid          Not valid Python 3.12\n\n{DIM}EXIT STATUS:{RESET}\n    0  nothing unsupported found\n    1  something is unsupported or invalid\n    2  the check could not run\n\n{DIM}EXAMPLES:{RESET}\n    kipferl check\n    kipferl check app.py\n    kipferl check --json\n"
+    )
+}
+
+#[cfg(test)]
+mod tests;

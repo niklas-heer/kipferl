@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Output of kipferl check --json",
+  "description": "Version 1. New fields may be added. A field that changes its meaning or goes away gives a new version.",
+  "type": "object",
+  "required": ["schema_version", "kipferl", "python", "files", "summary", "findings", "untested"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "kipferl": { "type": "string", "description": "Version of Kipferl that made the report" },
+    "python": {
+      "type": ["string", "null"],
+      "description": "CPython version that Kipferl was compared with. null: this build has no conformance data"
+    },
+    "files": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "The checked files, relative to the current directory where possible"
+    },
+    "summary": {
+      "type": "object",
+      "description": "Number of findings by status. Guarded findings count only in guarded. The exit status is 1 when invalid or unsupported is not 0",
+      "required": ["invalid", "unsupported", "different", "unknown", "guarded", "untested"],
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Every occurrence, sorted by file, line and column",
+      "items": {
+        "type": "object",
+        "required": ["file", "line", "column", "end_line", "end_column", "status", "kind", "name", "reason", "suggestion", "guarded"],
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "column": { "type": "integer", "minimum": 1, "description": "In characters, from 1" },
+          "end_line": { "type": "integer", "minimum": 1 },
+          "end_column": { "type": "integer", "minimum": 1, "description": "The first column after the text" },
+          "status": {
+            "enum": ["invalid", "unsupported", "different", "unknown"],
+            "description": "invalid: not Python 3.12. unsupported: fails in Kipferl. different: works with a known difference. unknown: cannot be decided by reading the source"
+          },
+          "kind": {
+            "enum": ["syntax", "module", "name", "argument", "dynamic"],
+            "description": "dynamic: code or a name that exists only while the program runs"
+          },
+          "name": {
+            "type": "string",
+            "description": "Full name, such as asyncio, pathlib.Path.walk, subprocess.run(text=) or syntax.Nonlocal"
+          },
+          "reason": { "type": "string" },
+          "suggestion": { "type": ["string", "null"], "description": "What to use instead, when known" },
+          "guarded": {
+            "type": "boolean",
+            "description": "true: the program handles the gap itself, for example with except ImportError"
+          }
+        }
+      }
+    },
+    "untested": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Names used by the program that exist in Kipferl and have no passing comparison with CPython yet"
+    }
+  }
+}

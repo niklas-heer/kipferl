@@ -1,0 +1,466 @@
+{
+ "schema": 1,
+ "cpython": "3.12.14",
+ "symbols": {
+  "__future__": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "__future__.annotations": {
+   "kind": "constant",
+   "status": "missing"
+  },
+  "argparse": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "asyncio": {
+   "kind": "module",
+   "status": "missing"
+  },
+  "asyncio.run": {
+   "kind": "function",
+   "status": "missing"
+  },
+  "builtins": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "builtins.AttributeError": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.BaseException": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.Exception": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.ImportError": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.ModuleNotFoundError": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.ValueError": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.__import__": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.bytes": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.compile": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.dict": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.dict.get": {
+   "kind": "method",
+   "status": "verified"
+  },
+  "builtins.eval": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.exec": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.float": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.getattr": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.hasattr": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.input": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.int": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.len": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.list": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.memoryview": {
+   "kind": "class",
+   "status": "missing"
+  },
+  "builtins.open": {
+   "kind": "function",
+   "status": "different",
+   "reasons": [
+    "rejects the keywords encoding"
+   ],
+   "missing_keywords": [
+    "encoding"
+   ]
+  },
+  "builtins.print": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.repr": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.set": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.sorted": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "builtins.str": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "builtins.str.casefold": {
+   "kind": "method",
+   "status": "missing"
+  },
+  "builtins.str.split": {
+   "kind": "method",
+   "status": "verified"
+  },
+  "builtins.str.upper": {
+   "kind": "method",
+   "status": "verified"
+  },
+  "builtins.tuple": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "concurrent": {
+   "kind": "module",
+   "status": "missing"
+  },
+  "concurrent.futures": {
+   "kind": "module",
+   "status": "missing"
+  },
+  "concurrent.futures.ThreadPoolExecutor": {
+   "kind": "class",
+   "status": "missing"
+  },
+  "copy": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "csv": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "datetime": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "datetime.datetime": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "datetime.datetime.isoformat": {
+   "kind": "method",
+   "status": "verified"
+  },
+  "datetime.datetime.now": {
+   "kind": "class-method",
+   "status": "verified"
+  },
+  "decimal": {
+   "kind": "module",
+   "status": "missing"
+  },
+  "http": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "http.client": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "importlib": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "importlib.import_module": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "io": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "json": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "json.dumps": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "json.loads": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "math": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "msvcrt": {
+   "kind": "module",
+   "status": "missing"
+  },
+  "os": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "os.fork": {
+   "kind": "function",
+   "status": "missing"
+  },
+  "os.getcwd": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "os.name": {
+   "kind": "constant",
+   "status": "verified"
+  },
+  "os.path": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "os.path.basename": {
+   "kind": "function",
+   "status": "different",
+   "reasons": [
+    "rejects a Path"
+   ]
+  },
+  "os.path.join": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "os.walk": {
+   "kind": "function",
+   "status": "untested"
+  },
+  "pathlib": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "pathlib.Path": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "pathlib.Path.exists": {
+   "kind": "method",
+   "status": "verified"
+  },
+  "pathlib.Path.parent": {
+   "kind": "attribute",
+   "status": "verified"
+  },
+  "pathlib.Path.rglob": {
+   "kind": "method",
+   "status": "missing"
+  },
+  "pathlib.Path.walk": {
+   "kind": "method",
+   "status": "missing"
+  },
+  "re": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "statistics": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "subprocess": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "subprocess.CompletedProcess": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "subprocess.CompletedProcess.returncode": {
+   "kind": "attribute",
+   "status": "verified"
+  },
+  "subprocess.CompletedProcess.stdout": {
+   "kind": "attribute",
+   "status": "missing"
+  },
+  "subprocess.Popen": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "subprocess.run": {
+   "kind": "function",
+   "status": "different",
+   "reasons": [
+    "rejects the keywords text, check"
+   ],
+   "missing_keywords": [
+    "check",
+    "text"
+   ]
+  },
+  "syntax.AsyncFor": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.AsyncFunctionDef": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.AsyncWith": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.Await": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.ClassDef": {
+   "kind": "syntax",
+   "status": "verified"
+  },
+  "syntax.Constant": {
+   "kind": "syntax",
+   "status": "verified"
+  },
+  "syntax.Constant.int-over-64-bits": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.FormattedValue": {
+   "kind": "syntax",
+   "status": "verified"
+  },
+  "syntax.FormattedValue.debug-specifier": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.FunctionDef": {
+   "kind": "syntax",
+   "status": "verified"
+  },
+  "syntax.Match": {
+   "kind": "syntax",
+   "status": "verified"
+  },
+  "syntax.MatchAs": {
+   "kind": "syntax",
+   "status": "verified"
+  },
+  "syntax.MatchMapping": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.Nonlocal": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.TryStar": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "syntax.TypeAlias": {
+   "kind": "syntax",
+   "status": "missing"
+  },
+  "sys": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "sys.argv": {
+   "kind": "constant",
+   "status": "verified"
+  },
+  "sys.exit": {
+   "kind": "function",
+   "status": "verified"
+  },
+  "sys.platform": {
+   "kind": "constant",
+   "status": "verified"
+  },
+  "sys.version_info": {
+   "kind": "constant",
+   "status": "verified"
+  },
+  "tempfile": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "tempfile.TemporaryDirectory": {
+   "kind": "class",
+   "status": "verified"
+  },
+  "tempfile.TemporaryDirectory.name": {
+   "kind": "attribute",
+   "status": "verified"
+  },
+  "threading": {
+   "kind": "module",
+   "status": "missing"
+  },
+  "typing": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "typing.Any": {
+   "kind": "constant",
+   "status": "verified"
+  },
+  "typing.Protocol": {
+   "kind": "class",
+   "status": "missing"
+  },
+  "typing.TYPE_CHECKING": {
+   "kind": "constant",
+   "status": "verified"
+  },
+  "urllib": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "urllib.parse": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "urllib.request": {
+   "kind": "module",
+   "status": "missing"
+  }
+ }
+}

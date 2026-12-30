@@ -1,0 +1,871 @@
+//! Walks one parsed file and compares what it uses with what Kipferl supports.
+use std::collections::{BTreeMap, BTreeSet};
+
+use ruff_python_ast::visitor::{self, Visitor};
+use ruff_python_ast::{
+    Alias, Comprehension, ElifElseClause, ExceptHandler, Expr, ExprCall, ExprContext,
+    InterpolatedStringElement, Mod, Number, Operator, Pattern, PythonVersion, Stmt, StmtImportFrom,
+    TypeParam,
+};
+use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
+use ruff_text_size::{Ranged, TextRange};
+use serde::Serialize;
+
+use super::advice;
+use super::names::{Names, Value, defined_members};
+use super::support::{Status, Support};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    /// Not Python 3.12, so nothing else in the file was checked.
+    Invalid,
+    /// Fails in Kipferl.
+    Unsupported,
+    /// Works, with a known difference from Python.
+    Different,
+    /// Cannot be decided by reading the source.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    Syntax,
+    Module,
+    Name,
+    Argument,
+    Dynamic,
+}
+
+#[derive(Debug, Clone)]
+pub struct Finding {
+    pub range: TextRange,
+    pub verdict: Verdict,
+    pub kind: Kind,
+    /// `asyncio`, `pathlib.Path.walk` or `syntax.Nonlocal`.
+    pub name: String,
+    pub reason: String,
+    pub suggestion: Option<String>,
+    /// The program checks for this itself, for example with `except ImportError`.
+    pub guarded: bool,
+}
+
+/// How an imported module is found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// A file of the program.
+    Local,
+    /// Installed with `kipferl add`.
+    Package,
+    Elsewhere,
+}
+
+#[derive(Debug, Default)]
+pub struct Analysis {
+    pub findings: Vec<Finding>,
+    /// Modules the file imports, for following local ones. Relative imports
+    /// keep their leading dots.
+    pub imports: BTreeSet<String>,
+    /// Names used here that exist in Kipferl but have no conformance case yet.
+    pub untested: BTreeSet<String>,
+}
+
+pub fn analyze(source: &str, support: &Support, origin: &dyn Fn(&str) -> Origin) -> Analysis {
+    let options = ParseOptions::from(Mode::Module).with_target_version(PythonVersion::PY312);
+    let parsed = parse_unchecked(source, options);
+    let mut errors: Vec<_> = parsed
+        .errors()
+        .iter()
+        .map(|error| (error.location, error.error.to_string()))
+        .chain(
+            parsed
+                .unsupported_syntax_errors()
+                .iter()
+                .map(|error| (error.range, error.to_string())),
+        )
+        .collect();
+    errors.sort_by_key(|(range, _)| range.start());
+    let Mod::Module(module) = parsed.syntax() else {
+        return Analysis::default();
+    };
+    if let Some((range, reason)) = errors.into_iter().next() {
+        return Analysis {
+            findings: vec![Finding {
+                range,
+                verdict: Verdict::Invalid,
+                kind: Kind::Syntax,
+                name: "syntax".to_owned(),
+                reason,
+                suggestion: None,
+                guarded: false,
+            }],
+            ..Analysis::default()
+        };
+    }
+    let mut checker = Checker {
+        support,
+        origin,
+        names: Names::collect(&module.body, support),
+        members: defined_members(&module.body),
+        result: Analysis::default(),
+        scope: 0,
+        guards: 0,
+        unsupported_async: 0,
+    };
+    checker.visit_body(&module.body);
+    let mut result = checker.result;
+    result
+        .findings
+        .sort_by_key(|finding| (finding.range.start(), finding.verdict, finding.name.clone()));
+    result
+}
+
+struct Checker<'a> {
+    support: &'a Support,
+    origin: &'a dyn Fn(&str) -> Origin,
+    names: Names<'a>,
+    members: BTreeSet<String>,
+    result: Analysis,
+    scope: usize,
+    /// How many surrounding statements handle a missing feature.
+    guards: usize,
+    /// How many surrounding functions are already reported as `async def`.
+    unsupported_async: usize,
+}
+
+impl<'a> Checker<'a> {
+    fn report(
+        &mut self,
+        range: TextRange,
+        verdict: Verdict,
+        kind: Kind,
+        name: &str,
+        reason: String,
+    ) {
+        self.result.findings.push(Finding {
+            range,
+            verdict,
+            kind,
+            name: name.to_owned(),
+            suggestion: (verdict == Verdict::Unsupported)
+                .then(|| advice::suggest(name, self.support))
+                .flatten(),
+            reason,
+            guarded: self.guards > 0,
+        });
+    }
+
+    fn guarded(&mut self, walk: impl FnOnce(&mut Self)) {
+        self.guards = self.guards.saturating_add(1);
+        walk(self);
+        self.guards = self.guards.saturating_sub(1);
+    }
+
+    /// Look up a syntax element. Returns whether Kipferl can run it.
+    fn syntax(&mut self, node: &str, range: TextRange) -> bool {
+        let name = format!("syntax.{node}");
+        self.known(&name, Kind::Syntax, range)
+    }
+
+    /// Report a name that the conformance data describes. Returns false when
+    /// Kipferl lacks it.
+    fn known(&mut self, name: &str, kind: Kind, range: TextRange) -> bool {
+        let Some(entry) = self.support.get(name) else {
+            return true;
+        };
+        match entry.status {
+            Status::Missing => {
+                let what = describe(name, &entry.kind);
+                self.report(
+                    range,
+                    Verdict::Unsupported,
+                    kind,
+                    name,
+                    format!("Kipferl does not support {what} yet."),
+                );
+                return false;
+            }
+            Status::Different => {
+                // Rejected keywords matter only to calls that pass them.
+                let reasons: Vec<_> = entry
+                    .reasons
+                    .iter()
+                    .filter(|reason| {
+                        entry.missing_keywords.is_empty()
+                            || !reason.starts_with("rejects the keyword")
+                    })
+                    .map(String::as_str)
+                    .collect();
+                if !reasons.is_empty() {
+                    self.report(
+                        range,
+                        Verdict::Different,
+                        kind,
+                        name,
+                        format!(
+                            "{} differs from Python: {}.",
+                            describe(name, &entry.kind),
+                            reasons.join("; ")
+                        ),
+                    );
+                }
+            }
+            // Claims are about behaviours, never about a whole module.
+            Status::Unknown | Status::Untested if entry.kind != "module" => {
+                self.result.untested.insert(name.to_owned());
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Check an import. Returns whether its names can be looked up.
+    fn module(&mut self, name: &str, range: TextRange) -> bool {
+        self.result.imports.insert(name.to_owned());
+        if (self.origin)(name) == Origin::Local {
+            return false;
+        }
+        if self.support.get(name).is_some() {
+            // `import a.b` needs both, but the outermost gap explains both.
+            if let Some(parent) = self.support.missing_parent(name).map(str::to_owned) {
+                return self.known(&parent, Kind::Module, range);
+            }
+            return self.known(name, Kind::Module, range);
+        }
+        if (self.origin)(name) == Origin::Package {
+            return false;
+        }
+        if self.support.cpython.is_none() {
+            self.report(
+                range,
+                Verdict::Unknown,
+                Kind::Module,
+                name,
+                format!("This build of Kipferl has no data about the module {name}."),
+            );
+            return false;
+        }
+        let root = name.split('.').next().unwrap_or(name);
+        let reason = if root != name && self.support.get(root).is_some() {
+            format!("Neither Python 3.12 nor Kipferl has a module {name}.")
+        } else {
+            format!("The module {name} is not part of Kipferl and not a file of this program.")
+        };
+        self.report(range, Verdict::Unsupported, Kind::Module, name, reason);
+        false
+    }
+
+    fn import_from(&mut self, import: &'a StmtImportFrom) {
+        let module = import.module.as_deref().unwrap_or_default();
+        if import.level > 0 {
+            let dots = ".".repeat(usize::try_from(import.level).unwrap_or(1));
+            self.result.imports.insert(format!("{dots}{module}"));
+            for alias in &import.names {
+                let separator = if module.is_empty() { "" } else { "." };
+                self.result
+                    .imports
+                    .insert(format!("{dots}{module}{separator}{}", alias.name));
+            }
+            return;
+        }
+        let range = import
+            .module
+            .as_ref()
+            .map_or(import.range, |module| module.range);
+        if module == "__future__" {
+            // A future import is a request to the compiler.
+            for alias in &import.names {
+                self.known(
+                    &format!("__future__.{}", alias.name),
+                    Kind::Name,
+                    alias.range,
+                );
+            }
+        }
+        let searchable = self.module(module, range);
+        for alias in &import.names {
+            self.imported_name(module, alias, searchable);
+        }
+    }
+
+    fn imported_name(&mut self, module: &str, alias: &'a Alias, searchable: bool) {
+        let full = format!("{module}.{}", alias.name);
+        if !searchable {
+            // `from package import module` may name a file.
+            self.result.imports.insert(full);
+        } else if alias.name.as_str() == "*" || module == "__future__" {
+        } else if self.support.is(&full, "module") {
+            self.module(&full, alias.range);
+        } else {
+            self.name(&full, alias.range);
+        }
+    }
+
+    /// Check one name of a module or class that the data covers.
+    fn name(&mut self, full: &str, range: TextRange) {
+        if self.support.missing_parent(full).is_some() {
+            return;
+        }
+        if self.support.get(full).is_some() {
+            self.known(full, Kind::Name, range);
+            return;
+        }
+        let Some((owner, member)) = full.rsplit_once('.') else {
+            return;
+        };
+        let Some(entry) = self.support.get(owner) else {
+            return;
+        };
+        // Objects may have attributes that no list can contain.
+        if entry.kind != "module" || member.starts_with("__") {
+            return;
+        }
+        let native = entry.status == Status::Native;
+        let (verdict, reason) = if native {
+            (
+                Verdict::Unsupported,
+                format!("Kipferl's module {owner} has no name {member}."),
+            )
+        } else if member.starts_with('_') {
+            (
+                Verdict::Unknown,
+                format!("{full} is private in Python, so it is not checked."),
+            )
+        } else {
+            (
+                Verdict::Unknown,
+                format!("{owner} has no public name {member} in Python 3.12."),
+            )
+        };
+        self.report(range, verdict, Kind::Name, full, reason);
+    }
+
+    fn call(&mut self, call: &'a ExprCall) {
+        let Value::Named(name) = self.names.resolve(&call.func, self.scope) else {
+            return;
+        };
+        self.dynamic(call, &name);
+        if self.support.missing_parent(&name).is_some() {
+            return;
+        }
+        let Some(entry) = self.support.get(&name) else {
+            return;
+        };
+        if entry.status == Status::Missing {
+            return;
+        }
+        for keyword in &call.arguments.keywords {
+            let Some(argument) = &keyword.arg else {
+                if !entry.missing_keywords.is_empty() {
+                    let list = entry.missing_keywords.join(", ");
+                    self.report(
+                        keyword.range,
+                        Verdict::Unknown,
+                        Kind::Argument,
+                        &name,
+                        format!("Kipferl's {name} does not accept {list}. Whether this call passes one of them is decided at run time."),
+                    );
+                }
+                continue;
+            };
+            let rejected = entry
+                .missing_keywords
+                .iter()
+                .any(|missing| missing == argument.as_str());
+            let unlisted = entry
+                .keywords
+                .as_ref()
+                .is_some_and(|keywords| !keywords.iter().any(|known| known == argument.as_str()));
+            if rejected || unlisted {
+                self.report(
+                    TextRange::new(argument.start(), argument.end()),
+                    Verdict::Unsupported,
+                    Kind::Argument,
+                    &format!("{name}({argument}=)"),
+                    format!("Kipferl's {name} does not accept the argument {argument}."),
+                );
+            }
+        }
+    }
+
+    /// Code and names that exist only while the program runs.
+    fn dynamic(&mut self, call: &'a ExprCall, name: &str) {
+        let argument = |index: usize| call.arguments.args.get(index);
+        let text = |expression: Option<&Expr>| match expression {
+            Some(Expr::StringLiteral(text)) => Some(text.value.to_str().to_owned()),
+            _ => None,
+        };
+        let unknown = |checker: &mut Self, reason: String| {
+            checker.report(
+                call.func.range(),
+                Verdict::Unknown,
+                Kind::Dynamic,
+                name,
+                reason,
+            );
+        };
+        match name {
+            "importlib.import_module" | "builtins.__import__" => match text(argument(0)) {
+                Some(module) if !module.starts_with('.') => {
+                    self.module(&module, call.range());
+                }
+                _ => unknown(
+                    self,
+                    "The imported module is chosen at run time.".to_owned(),
+                ),
+            },
+            "builtins.exec" | "builtins.eval" | "builtins.compile" => {
+                unknown(self, "The code is known only at run time.".to_owned());
+            }
+            "builtins.getattr" => {
+                let Some(target) = argument(0) else { return };
+                let Value::Named(owner) = self.names.resolve(target, self.scope) else {
+                    return;
+                };
+                if !self.support.is(&owner, "module") {
+                    return;
+                }
+                match text(argument(1)) {
+                    // A default means that the program expects a gap.
+                    Some(member) if argument(2).is_some() => {
+                        self.guarded(|checker| {
+                            checker.name(&format!("{owner}.{member}"), call.range());
+                        });
+                    }
+                    Some(member) => self.name(&format!("{owner}.{member}"), call.range()),
+                    None => unknown(
+                        self,
+                        format!("The name taken from {owner} is chosen at run time."),
+                    ),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn attribute(&mut self, attribute: &'a ruff_python_ast::ExprAttribute) {
+        let member = attribute.attr.as_str();
+        let owner = match self.names.resolve(&attribute.value, self.scope) {
+            Value::Named(owner)
+                if self.support.is(&owner, "module") || self.support.is(&owner, "class") =>
+            {
+                owner
+            }
+            Value::Instance(class) => class,
+            Value::Named(_) => return,
+            Value::Unknown => {
+                if !self.members.contains(member)
+                    && let Some(full) = self.support.missing_member(member).map(str::to_owned)
+                {
+                    self.report(
+                        attribute.attr.range,
+                        Verdict::Unknown,
+                        Kind::Name,
+                        &full,
+                        format!("If this is {full}, Kipferl does not support it yet. The type of the object is not clear from the source."),
+                    );
+                }
+                return;
+            }
+        };
+        if (self.origin)(&owner) == Origin::Local {
+            return;
+        }
+        self.name(&format!("{owner}.{member}"), attribute.attr.range);
+    }
+
+    fn number(&mut self, expression: &'a Expr) {
+        let too_large = match expression {
+            Expr::NumberLiteral(literal) => {
+                matches!(&literal.value, Number::Int(value) if value.as_i64().is_none())
+            }
+            // `2**64` and `1 << 64` are the usual spellings of large constants.
+            Expr::BinOp(operation) => {
+                let value = |side: &Expr| match side {
+                    Expr::NumberLiteral(literal) => match &literal.value {
+                        Number::Int(value) => value.as_i64(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match (
+                    value(&operation.left),
+                    operation.op,
+                    value(&operation.right),
+                ) {
+                    (Some(base), Operator::Pow, Some(exponent)) => {
+                        base.unsigned_abs() > 1
+                            && u32::try_from(exponent).map_or(exponent > 0, |exponent| {
+                                base.checked_pow(exponent).is_none()
+                            })
+                    }
+                    (Some(base), Operator::LShift, Some(bits)) => {
+                        base != 0 && bits > i64::from(base.leading_zeros()).saturating_sub(1)
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        if too_large {
+            self.known(
+                "syntax.Constant.int-over-64-bits",
+                Kind::Syntax,
+                expression.range(),
+            );
+        }
+    }
+
+    fn conditional(&mut self, test: Option<&'a Expr>, body: &'a [Stmt]) {
+        match test {
+            Some(test) => {
+                self.visit_expr(test);
+                if self.is_type_checking(test) {
+                    return;
+                }
+                if self.asks_for_support(test) {
+                    self.guarded(|checker| checker.visit_body(body));
+                } else {
+                    self.visit_body(body);
+                }
+            }
+            None => self.visit_body(body),
+        }
+    }
+
+    /// `if TYPE_CHECKING:` never runs.
+    fn is_type_checking(&self, test: &Expr) -> bool {
+        self.names.resolve(test, self.scope) == Value::Named("typing.TYPE_CHECKING".to_owned())
+    }
+
+    /// Whether a condition looks at the platform, the version or a feature.
+    fn asks_for_support(&self, test: &'a Expr) -> bool {
+        struct Search<'b, 'a> {
+            checker: &'b Checker<'a>,
+            found: bool,
+        }
+        impl<'a> Visitor<'a> for Search<'_, 'a> {
+            fn visit_expr(&mut self, expression: &'a Expr) {
+                if let Value::Named(name) =
+                    self.checker.names.resolve(expression, self.checker.scope)
+                {
+                    self.found |= matches!(
+                        name.as_str(),
+                        "sys.version_info"
+                            | "sys.platform"
+                            | "sys.implementation"
+                            | "os.name"
+                            | "platform.system"
+                            | "builtins.hasattr"
+                    );
+                }
+                visitor::walk_expr(self, expression);
+            }
+        }
+        let mut search = Search {
+            checker: self,
+            found: false,
+        };
+        search.visit_expr(test);
+        search.found
+    }
+
+    fn handles_absence(&self, handlers: &'a [ExceptHandler]) -> bool {
+        handlers.iter().any(|handler| {
+            let ExceptHandler::ExceptHandler(handler) = handler;
+            let caught = |expression: &Expr| {
+                matches!(
+                    self.names.resolve(expression, self.scope),
+                    Value::Named(name) if matches!(
+                        name.as_str(),
+                        "builtins.ImportError"
+                            | "builtins.ModuleNotFoundError"
+                            | "builtins.AttributeError"
+                            | "builtins.Exception"
+                            | "builtins.BaseException"
+                    )
+                )
+            };
+            match handler.type_.as_deref() {
+                None => true,
+                Some(Expr::Tuple(types)) => types.elts.iter().any(caught),
+                Some(expression) => caught(expression),
+            }
+        })
+    }
+
+    fn statement_header(&mut self, statement: &'a Stmt) -> bool {
+        let range = statement.range();
+        let (node, range) = match statement {
+            Stmt::FunctionDef(function) => (
+                if function.is_async {
+                    "AsyncFunctionDef"
+                } else {
+                    "FunctionDef"
+                },
+                // The statement starts at its first decorator, which is not
+                // what the finding is about.
+                if function.decorator_list.is_empty() {
+                    TextRange::new(range.start(), function.name.end())
+                } else {
+                    function.name.range
+                },
+            ),
+            Stmt::ClassDef(class) => ("ClassDef", class.name.range),
+            Stmt::For(statement) if statement.is_async => ("AsyncFor", range),
+            Stmt::With(statement) if statement.is_async => ("AsyncWith", range),
+            Stmt::Try(statement) if statement.is_star => ("TryStar", range),
+            Stmt::Return(_) => ("Return", range),
+            Stmt::Delete(_) => ("Delete", range),
+            Stmt::TypeAlias(_) => ("TypeAlias", range),
+            Stmt::Assign(_) => ("Assign", range),
+            Stmt::AugAssign(_) => ("AugAssign", range),
+            Stmt::AnnAssign(_) => ("AnnAssign", range),
+            Stmt::For(_) => ("For", range),
+            Stmt::While(_) => ("While", range),
+            Stmt::If(_) => ("If", range),
+            Stmt::With(_) => ("With", range),
+            Stmt::Match(_) => ("Match", range),
+            Stmt::Raise(_) => ("Raise", range),
+            Stmt::Try(_) => ("Try", range),
+            Stmt::Assert(_) => ("Assert", range),
+            Stmt::Import(_) => ("Import", range),
+            Stmt::ImportFrom(_) => ("ImportFrom", range),
+            Stmt::Global(_) => ("Global", range),
+            Stmt::Nonlocal(_) => ("Nonlocal", range),
+            Stmt::Expr(_) => ("Expr", range),
+            Stmt::Pass(_) => ("Pass", range),
+            Stmt::Break(_) => ("Break", range),
+            Stmt::Continue(_) => ("Continue", range),
+            Stmt::IpyEscapeCommand(_) => return true,
+        };
+        if self.unsupported_async > 0 && node.starts_with("Async") {
+            return true;
+        }
+        self.syntax(node, range)
+    }
+}
+
+impl<'a> Visitor<'a> for Checker<'a> {
+    fn visit_stmt(&mut self, statement: &'a Stmt) {
+        let supported = self.statement_header(statement);
+        match statement {
+            Stmt::Import(import) => {
+                for alias in &import.names {
+                    self.module(alias.name.as_str(), alias.name.range);
+                }
+            }
+            Stmt::ImportFrom(import) => self.import_from(import),
+            Stmt::FunctionDef(function) => {
+                for decorator in &function.decorator_list {
+                    self.visit_decorator(decorator);
+                }
+                if let Some(parameters) = &function.type_params {
+                    self.visit_type_params(parameters);
+                }
+                self.visit_parameters(&function.parameters);
+                let outer = std::mem::replace(&mut self.scope, self.names.scope_of(function.range));
+                let nested = usize::from(function.is_async && !supported);
+                self.unsupported_async = self.unsupported_async.saturating_add(nested);
+                self.visit_body(&function.body);
+                self.unsupported_async = self.unsupported_async.saturating_sub(nested);
+                self.scope = outer;
+            }
+            Stmt::ClassDef(class) => {
+                for decorator in &class.decorator_list {
+                    self.visit_decorator(decorator);
+                }
+                if let Some(parameters) = &class.type_params {
+                    self.visit_type_params(parameters);
+                }
+                if let Some(arguments) = &class.arguments {
+                    self.visit_arguments(arguments);
+                }
+                let outer = std::mem::replace(&mut self.scope, self.names.scope_of(class.range));
+                self.visit_body(&class.body);
+                self.scope = outer;
+            }
+            Stmt::If(branch) => {
+                self.conditional(Some(&branch.test), &branch.body);
+                let platform = self.asks_for_support(&branch.test);
+                for clause in &branch.elif_else_clauses {
+                    if platform && clause.test.is_none() {
+                        self.guarded(|checker| checker.visit_body(&clause.body));
+                    } else {
+                        self.visit_elif_else_clause(clause);
+                    }
+                }
+            }
+            Stmt::Try(attempt) => {
+                if self.handles_absence(&attempt.handlers) {
+                    self.guarded(|checker| checker.visit_body(&attempt.body));
+                } else {
+                    self.visit_body(&attempt.body);
+                }
+                for handler in &attempt.handlers {
+                    self.visit_except_handler(handler);
+                }
+                self.visit_body(&attempt.orelse);
+                self.visit_body(&attempt.finalbody);
+            }
+            _ => visitor::walk_stmt(self, statement),
+        }
+    }
+
+    fn visit_elif_else_clause(&mut self, clause: &'a ElifElseClause) {
+        self.conditional(clause.test.as_ref(), &clause.body);
+    }
+
+    // Kipferl's compiler skips annotations, so a gap in them does no harm.
+    fn visit_annotation(&mut self, _annotation: &'a Expr) {}
+
+    fn visit_expr(&mut self, expression: &'a Expr) {
+        let range = expression.range();
+        let node = match expression {
+            Expr::BoolOp(_) => "BoolOp",
+            Expr::Named(_) => "NamedExpr",
+            Expr::BinOp(operation) if operation.op == Operator::MatMult => "MatMult",
+            Expr::BinOp(_) => "BinOp",
+            Expr::UnaryOp(_) => "UnaryOp",
+            Expr::Lambda(_) => "Lambda",
+            Expr::If(_) => "IfExp",
+            Expr::Dict(_) => "Dict",
+            Expr::Set(_) => "Set",
+            Expr::ListComp(_) => "ListComp",
+            Expr::SetComp(_) => "SetComp",
+            Expr::DictComp(_) => "DictComp",
+            Expr::Generator(_) => "GeneratorExp",
+            Expr::Await(_) if self.unsupported_async == 0 => "Await",
+            Expr::Yield(_) => "Yield",
+            Expr::YieldFrom(_) => "YieldFrom",
+            Expr::Compare(_) => "Compare",
+            Expr::Call(_) => "Call",
+            Expr::FString(_) => "JoinedStr",
+            Expr::StringLiteral(_)
+            | Expr::BytesLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::EllipsisLiteral(_) => "Constant",
+            Expr::Attribute(_) => "Attribute",
+            Expr::Subscript(_) => "Subscript",
+            Expr::Starred(_) => "Starred",
+            Expr::List(_) => "List",
+            Expr::Tuple(_) => "Tuple",
+            Expr::Slice(_) => "Slice",
+            _ => "",
+        };
+        if !node.is_empty() {
+            self.syntax(node, range);
+        }
+        self.number(expression);
+        match expression {
+            Expr::Name(name) if matches!(name.ctx, ExprContext::Load) => {
+                // Imported names were checked where they were imported.
+                if let Value::Named(full) = self.names.resolve(expression, self.scope)
+                    && full == format!("builtins.{}", name.id)
+                {
+                    self.known(&full, Kind::Name, range);
+                }
+            }
+            Expr::Attribute(attribute) => {
+                self.attribute(attribute);
+                self.visit_expr(&attribute.value);
+            }
+            Expr::Call(call) => {
+                self.call(call);
+                visitor::walk_expr(self, expression);
+            }
+            Expr::Lambda(lambda) => {
+                if let Some(parameters) = &lambda.parameters {
+                    self.visit_parameters(parameters);
+                }
+                let outer = std::mem::replace(&mut self.scope, self.names.scope_of(lambda.range));
+                self.visit_expr(&lambda.body);
+                self.scope = outer;
+            }
+            _ => visitor::walk_expr(self, expression),
+        }
+    }
+
+    fn visit_comprehension(&mut self, comprehension: &'a Comprehension) {
+        if comprehension.is_async && self.unsupported_async == 0 {
+            self.syntax("AsyncFor", comprehension.range);
+        }
+        visitor::walk_comprehension(self, comprehension);
+    }
+
+    fn visit_interpolated_string_element(&mut self, element: &'a InterpolatedStringElement) {
+        if let InterpolatedStringElement::Interpolation(field) = element
+            && self.syntax("FormattedValue", field.range)
+            && field.debug_text.is_some()
+        {
+            self.syntax("FormattedValue.debug-specifier", field.range);
+        }
+        visitor::walk_interpolated_string_element(self, element);
+    }
+
+    fn visit_pattern(&mut self, pattern: &'a Pattern) {
+        let node = match pattern {
+            Pattern::MatchValue(_) => "MatchValue",
+            Pattern::MatchSingleton(_) => "MatchSingleton",
+            Pattern::MatchSequence(_) => "MatchSequence",
+            Pattern::MatchMapping(_) => "MatchMapping",
+            Pattern::MatchClass(_) => "MatchClass",
+            Pattern::MatchStar(_) => "MatchStar",
+            Pattern::MatchAs(_) => "MatchAs",
+            Pattern::MatchOr(_) => "MatchOr",
+        };
+        self.syntax(node, pattern.range());
+        visitor::walk_pattern(self, pattern);
+    }
+
+    fn visit_type_param(&mut self, parameter: &'a TypeParam) {
+        let node = match parameter {
+            TypeParam::TypeVar(_) => "TypeVar",
+            TypeParam::TypeVarTuple(_) => "TypeVarTuple",
+            TypeParam::ParamSpec(_) => "ParamSpec",
+        };
+        self.syntax(node, parameter.range());
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ExceptHandler) {
+        self.syntax("ExceptHandler", handler.range());
+        visitor::walk_except_handler(self, handler);
+    }
+}
+
+/// How a person would say the name.
+fn describe(name: &str, kind: &str) -> String {
+    let Some(node) = name.strip_prefix("syntax.") else {
+        return match kind {
+            "module" => format!("the module {name}"),
+            _ => name.trim_start_matches("builtins.").to_owned(),
+        };
+    };
+    let known = BTreeMap::from([
+        ("AsyncFor", "async for"),
+        ("AsyncFunctionDef", "async def"),
+        ("AsyncWith", "async with"),
+        ("Await", "await"),
+        ("Constant.int-over-64-bits", "whole numbers over 64 bits"),
+        ("FormattedValue.debug-specifier", "f\"{name=}\""),
+        ("MatMult", "the @ operator"),
+        ("Match", "match"),
+        ("MatchClass", "class patterns in match"),
+        ("MatchMapping", "mapping patterns in match"),
+        ("MatchSequence", "sequence patterns in match"),
+        ("NamedExpr", "the := operator"),
+        ("Nonlocal", "nonlocal"),
+        ("ParamSpec", "type parameters"),
+        ("TryStar", "except*"),
+        ("TypeAlias", "the type statement"),
+        ("TypeVar", "type parameters"),
+        ("TypeVarTuple", "type parameters"),
+        ("YieldFrom", "yield from"),
+    ]);
+    known
+        .get(node)
+        .map_or_else(|| format!("the syntax {node}"), |text| (*text).to_owned())
+}

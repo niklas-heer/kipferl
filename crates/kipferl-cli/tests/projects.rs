@@ -182,6 +182,7 @@ fn completions_generate_sourceable_shell_scripts() {
         assert!(output.contains("offline"));
         assert!(output.contains("catalog"));
         assert!(output.contains("dry-run"));
+        assert!(output.contains("strict"));
         let script = temporary.0.join(format!("completion.{shell}"));
         fs::write(&script, output).unwrap();
         if let Ok(output) = Command::new(shell).arg("-n").arg(script).output() {

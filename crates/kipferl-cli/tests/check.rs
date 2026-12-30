@@ -1,0 +1,242 @@
+//! `kipferl check` as people and coding agents use it.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::Value;
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+/// A small status file, so that these tests do not depend on real gaps.
+const STATUS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/conformance-status.json"
+);
+
+struct Fixture(PathBuf);
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "Failure to create this isolated fixture or execute its child process must fail the test immediately"
+)]
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "kipferl-check-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+
+    fn write(&self, name: &str, source: &str) {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+
+    fn check_in(&self, directory: &str, arguments: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kipferl"))
+            .current_dir(self.0.join(directory))
+            .env("KIPFERL_CACHE_DIR", self.0.join(".cache"))
+            .env_remove("CLICOLOR_FORCE")
+            .env_remove("FORCE_COLOR")
+            .args(["check", "--status", STATUS])
+            .args(arguments)
+            .output()
+            .unwrap()
+    }
+
+    fn check(&self, arguments: &[&str]) -> Output {
+        self.check_in("", arguments)
+    }
+
+    fn json(&self, arguments: &[&str]) -> Value {
+        let mut all = vec!["--json"];
+        all.extend(arguments);
+        serde_json::from_slice(&self.check(&all).stdout).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn text_lists_everything_at_once_with_places_and_replacements() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "app.py",
+        "import subprocess\nimport requests\n\n\ndef count():\n    total = 0\n\n    def add():\n        nonlocal total\n        total += 1\n\n    add()\n    subprocess.run(['ls'], text=True)\n    subprocess.run(['ls'], text=True)\n",
+    );
+    let output = fixture.check(&["app.py"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "\
+app.py:2:8 unsupported The module requests is not part of Kipferl and not a file of this program.
+    Use http.client.
+app.py:9:9 unsupported Kipferl does not support nonlocal yet.
+    Keep the value in an object or a one-item list.
+app.py:13:28 unsupported Kipferl's subprocess.run does not accept the argument text.
+    Also on line 14
+
+✗ 1 file: 4 unsupported
+"
+    );
+}
+
+#[test]
+fn json_has_stable_fields_and_matches_its_schema() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "app.py",
+        "import os\ntry:\n    import asyncio\nexcept ImportError:\n    asyncio = None\nos.fork(); os.walk('.')\nexec('1')\n",
+    );
+    let report = fixture.json(&["app.py"]);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["python"], "3.12.14");
+    assert_eq!(report["files"], serde_json::json!(["app.py"]));
+    assert_eq!(report["untested"], serde_json::json!(["os.walk"]));
+    assert_eq!(
+        report["summary"],
+        serde_json::json!({"invalid": 0, "unsupported": 1, "different": 0, "unknown": 1, "guarded": 1, "untested": 1})
+    );
+    assert_eq!(
+        report["findings"][1],
+        serde_json::json!({
+            "file": "app.py", "line": 6, "column": 4, "end_line": 6, "end_column": 8,
+            "status": "unsupported", "kind": "name", "name": "os.fork",
+            "reason": "Kipferl does not support os.fork yet.", "suggestion": null, "guarded": false
+        })
+    );
+
+    let schema: Value =
+        serde_json::from_slice(&fixture.check(&["--schema"]).stdout).expect("schema is JSON");
+    let same_fields = |schema: &Value, value: &Value| {
+        let mut required: Vec<_> = schema["required"]
+            .as_array()
+            .expect("required")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut fields: Vec<_> = value
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        required.sort_unstable();
+        fields.sort_unstable();
+        assert_eq!(required, fields);
+    };
+    same_fields(&schema, &report);
+    same_fields(&schema["properties"]["summary"], &report["summary"]);
+    let finding = &schema["properties"]["findings"]["items"];
+    for value in report["findings"].as_array().expect("findings") {
+        same_fields(finding, value);
+        for field in ["status", "kind"] {
+            assert!(
+                finding["properties"][field]["enum"]
+                    .as_array()
+                    .expect("enum")
+                    .contains(&value[field])
+            );
+        }
+    }
+}
+
+#[test]
+fn the_exit_status_separates_gaps_from_a_failed_check() {
+    let fixture = Fixture::new();
+    fixture.write("good.py", "import os\nprint(os.getcwd())\n");
+    fixture.write("unsure.py", "exec('1')\n");
+    fixture.write("broken.py", "def f(:\n");
+    for (arguments, code) in [
+        (&["good.py"][..], 0),
+        (&["unsure.py"], 0),
+        (&["unsure.py", "--strict"], 1),
+        (&["broken.py"], 1),
+        (&["missing.py"], 2),
+        (&["--wrong"], 2),
+        (&["good.py", "unsure.py"], 2),
+    ] {
+        let output = fixture.check(arguments);
+        assert_eq!(output.status.code(), Some(code), "{arguments:?}");
+        assert_eq!(output.stderr.is_empty(), code != 2, "{arguments:?}");
+    }
+    assert!(text(&fixture.check(&["good.py"]).stdout).contains("nothing unsupported found"));
+}
+
+#[test]
+fn a_script_brings_its_local_modules_and_a_project_all_its_files() {
+    let fixture = Fixture::new();
+    fixture.write("kipferl.json", r#"{"entry": "src/app.py"}"#);
+    fixture.write("src/app.py", "import tools.files\nfrom helper import x\n");
+    fixture.write("src/helper.py", "import asyncio\n");
+    fixture.write("src/tools/__init__.py", "");
+    fixture.write(
+        "src/tools/files.py",
+        "from . import deep\nfrom .deep import y\n",
+    );
+    fixture.write("src/tools/deep.py", "import threading\n");
+    fixture.write("src/unused.py", "import decimal\n");
+    fixture.write("tests/test_app.py", "import helper\n");
+    fixture.write("dist/copy.py", "import asyncio\n");
+    fixture.write(".kipferl/packages/thing/__init__.py", "import asyncio\n");
+    fixture.write("src/uses.py", "import thing\n");
+
+    let names = |report: &Value| -> Vec<String> {
+        report["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .map(|finding| {
+                format!(
+                    "{} {}",
+                    finding["file"].as_str().unwrap_or_default(),
+                    finding["name"].as_str().unwrap_or_default()
+                )
+            })
+            .collect()
+    };
+    let script = fixture.json(&["src/app.py"]);
+    assert_eq!(
+        names(&script),
+        ["src/helper.py asyncio", "src/tools/deep.py threading"]
+    );
+    let project = fixture.json(&[]);
+    assert_eq!(
+        names(&project),
+        [
+            "src/helper.py asyncio",
+            "src/tools/deep.py threading",
+            "src/unused.py decimal"
+        ]
+    );
+    assert_eq!(project["files"].as_array().map(Vec::len), Some(8));
+    // Any directory of the project will do.
+    let nested = fixture.check_in("src/tools", &["--json"]);
+    let nested: Value = serde_json::from_slice(&nested.stdout).expect("JSON");
+    assert_eq!(nested["files"].as_array().map(Vec::len), Some(8));
+}
+
+#[test]
+fn the_check_never_runs_the_program() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "app.py",
+        "import os\nopen('RAN', 'w').close()\nimport helper\n",
+    );
+    fixture.write("helper.py", "open('RAN', 'w').close()\n");
+    fixture.check(&["app.py"]);
+    assert!(!fixture.0.join("RAN").exists());
+    assert!(Path::new(STATUS).is_file());
+}

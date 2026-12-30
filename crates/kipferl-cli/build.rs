@@ -46,6 +46,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         compress(&content, &output_directory.join(format!("{name}.json.gz")))?;
     }
+    // The conformance suite generates this file. A checkout without it gives a
+    // CLI whose `check` command says that it has no data.
+    let status = assets.join("../../../conformance/status.json");
+    println!("cargo:rerun-if-changed={}", status.display());
+    let status = match fs::read(&status) {
+        Ok(content) => content,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    compress(
+        &status,
+        &output_directory.join("conformance-status.json.gz"),
+    )?;
     fs::write(
         output_directory.join("embedded_runtime_keys.rs"),
         format!(
