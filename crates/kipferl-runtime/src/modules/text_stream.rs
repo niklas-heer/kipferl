@@ -231,9 +231,11 @@ impl TextState {
                 LineEnd::Missing(_) if complete => break (stream.unread().len(), 0),
                 LineEnd::Missing(searched) => {
                     from = searched;
-                    // A character never takes more than four bytes.
-                    if limit.is_some_and(|limit| searched > limit.saturating_mul(4)) {
-                        break (searched, 0);
+                    // Enough characters end the line without waiting for more.
+                    if let Some(limit) = limit
+                        && self.measure(stream.unread(), limit, false).is_some()
+                    {
+                        return self.read(stream, Some(limit));
                     }
                 }
             }

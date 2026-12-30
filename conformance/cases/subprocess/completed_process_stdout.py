@@ -1,6 +1,4 @@
 # behaviour: subprocess.CompletedProcess.stdout.holds-captured-bytes
-# known-failure: run() returns a dict
-# known-signature: AttributeError: 'dict' object has no attribute 'stdout'
 import subprocess
 
 done = subprocess.run(["printf", "one\\ntwo"], capture_output=True)
