@@ -73,7 +73,7 @@ assert heapq.nsmallest(0, 42) == []");
         ),
         (
             "import heapq; heapq.heapify([1, 'x'])",
-            "TypeError: unsupported operand type(s) for '<': 'str' and 'int'",
+            "TypeError: '<' not supported between instances of 'str' and 'int'",
         ),
     ] {
         let output = run(source);

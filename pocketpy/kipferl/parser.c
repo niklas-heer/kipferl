@@ -771,7 +771,9 @@ static KNode* k_parse_power(KC* c) {
     KNode* base = k_parse_primary(c);
     if(K_KIND(c) != KT_DSTAR) return base;
     c->pos++;
+    k_enter(c);
     KNode* exponent = k_parse_unary(c);
+    k_leave(c);
     KNode* n = k_node_from(c, KE_BINOP, base);
     n->op = KT_DSTAR;
     n->a = base;

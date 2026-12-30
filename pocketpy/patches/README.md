@@ -768,3 +768,29 @@ place. The code is in `kipferl/text.c`.
 
 `0047-bytes-default.patch` lets the fast signature parser read the default `b''`. The signatures of `bytes()` and
 `bytearray()` went through the whole compiler at each start.
+
+### A limit for nested C calls
+
+`0048-nested-call-limit.patch` counts C calls that call each other for nested values, and stops them with
+`RecursionError` at CPython's limit of 10000. Before, only the free C stack was a limit. A release
+build needs so little of it that `repr` of 50000 nested tuples used 4 GB of memory.
+
+- `repr`, `str`, formatting, comparisons, `isinstance` and `pickle.dumps` count like CPython 3.12.
+  They stop at the same depth and with the same text. CPython's limit does not depend on
+  `sys.setrecursionlimit()`. Nested hashes are not counted, as in CPython, but the C stack still
+  limits them.
+- `py_enterrecursion` and `py_leaverecursion` replace `py_checkstack` in the public API. They count
+  C calls, Python calls, or both.
+- The repr of a container writes to one buffer for all levels. Each level used to make a string of
+  its own, so memory grew with the square of the depth.
+- `pickle.dumps` of a list that contains itself ended the program. It raises `RecursionError` now.
+  CPython can pickle such a list.
+- Lists and tuples have `<`, `<=`, `>` and `>=`. Tuples had only `<`, and lists had none.
+- `isinstance` and `issubclass` accept nested tuples of classes, and `issubclass` accepts tuples.
+- The basic methods of `set` are native. `finally: names.discard(name)` failed at the recursion
+  limit, so `repr` of an `OrderedDict` could be cut off after a `RecursionError`.
+- Comparing two lists no longer reads freed memory when a comparison changes one of them.
+- A long chain of `**` is a `SyntaxError`, like other expressions that are nested too deeply. It
+  overflowed the C stack.
+
+The code is in `kipferl/stack.c`, `kipferl/object.c` and `kipferl/parser.c`.

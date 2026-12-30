@@ -226,8 +226,15 @@ unsafe extern "C" {
     pub fn py_call(f: py_Ref, argc: ::core::ffi::c_int, argv: py_Ref) -> bool;
 }
 unsafe extern "C" {
-    #[doc = " kipferl patch: raise `RecursionError` if little of the C stack or the value stack is left.\n `py_call` checks it. A native function that calls itself must check it too."]
-    pub fn py_checkstack() -> bool;
+    #[doc = " kipferl patch: count nested calls, and raise `RecursionError` if they are too deep. `py_call` does\n this. A native function that calls itself must do it too. `calls` counts C calls, which have a\n fixed limit. `frames` counts towards `sys.getrecursionlimit()`. `activity` ends the error text,\n for example \" in comparison\". Undo every success with `py_leaverecursion`."]
+    pub fn py_enterrecursion(
+        calls: ::core::ffi::c_int,
+        frames: ::core::ffi::c_int,
+        activity: *const ::core::ffi::c_char,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn py_leaverecursion(calls: ::core::ffi::c_int, frames: ::core::ffi::c_int);
 }
 unsafe extern "C" {
     #[doc = " Call a type to create a new instance."]

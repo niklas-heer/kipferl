@@ -227,41 +227,151 @@ static void k_write_bytes(c11_sbuf* buf, const unsigned char* data, int size) {
     c11_sbuf__write_char(buf, quote);
 }
 
-// The text of a set or a frozenset, whose members are the keys of the dict argv[1]
-static bool k_repr_set(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    PY_CHECK_ARG_TYPE(1, tp_dict);
-    const char* name = py_tpname(argv->type);
-    PyObject* object = argv->_obj;
+// The dict whose keys are the items of a set or a frozenset
+static py_Ref k_set_items(py_Ref self) {
+    py_Ref items = py_hasdict(self) ? py_getdict(self, py_name("_a")) : NULL;
+    if(items && py_istype(items, tp_dict)) return items;
+    TypeError("expected a set or a frozenset, got '%t'", self->type);
+    return NULL;
+}
+
+// Check the arguments of a set method that takes one item.
+static bool k_set_check(const char* name, int argc, py_Ref argv) {
+    if(argc != 2) {
+        return TypeError("set.%s() takes exactly one argument (%d given)", name, argc - 1);
+    }
+    return k_set_items(argv) != NULL;
+}
+
+// repr(set) and repr(frozenset)
+static bool k_write_set(c11_sbuf* buf, py_Ref self) {
+    py_Ref attribute = k_set_items(self);
+    if(!attribute) return false;
+    py_TValue items = *attribute;
+    const char* name = py_tpname(self->type);
+    PyObject* object = self->_obj;
     char text[128];
     snprintf(text, sizeof(text), "%.110s(...)", name);
-    if(!k_repr_enter(object, text)) return true;
-    Dict* members = py_touserdata(&argv[1]);
-    bool plain = strcmp(name, "set") == 0 && members->length > 0;
-    c11_sbuf buf;
-    c11_sbuf__ctor(&buf);
-    if(!plain) {
-        c11_sbuf__write_cstr(&buf, name);
-        c11_sbuf__write_char(&buf, '(');
+    if(!k_repr_enter(buf, object, text)) return true;
+    py_push(&items);
+    Dict* members = py_touserdata(&items);
+    // CPython makes a list of the items and prints that, which counts as a level
+    VM* vm = pk_current_vm;
+    bool ok = k_enter_call(vm, k_getting_repr);
+    if(ok) {
+        bool plain = strcmp(name, "set") == 0 && members->length > 0;
+        if(!plain) {
+            c11_sbuf__write_cstr(buf, name);
+            c11_sbuf__write_char(buf, '(');
+        }
+        bool is_empty = members->length == 0;
+        if(!is_empty) c11_sbuf__write_char(buf, '{');
+        bool is_first = true;
+        for(int i = 0; i < members->entries.length && ok; i++) {
+            DictEntry* entry = c11__at(DictEntry, &members->entries, i);
+            if(py_isnil(&entry->key)) continue;
+            if(!is_first) c11_sbuf__write_cstr(buf, ", ");
+            is_first = false;
+            ok = k_repr_append(buf, &entry->key);
+        }
+        if(!is_empty) c11_sbuf__write_char(buf, '}');
+        if(!plain) c11_sbuf__write_char(buf, ')');
+        k_leave_call(vm);
     }
-    if(members->length > 0) c11_sbuf__write_char(&buf, '{');
-    bool is_first = true;
+    k_repr_leave(object);
+    if(ok) py_pop();
+    return ok;
+}
+
+static bool k_repr_set(int argc, py_Ref argv) { return k_repr_method(argc, argv, k_write_set); }
+
+// hash(frozenset). The dict has the hash of each item, so nested sets need no recursion. The order
+// of the items must not matter.
+static bool k_hash_set(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    py_Ref items = k_set_items(argv);
+    if(!items) return false;
+    Dict* members = py_touserdata(items);
+    uint64_t hash = ((uint64_t)members->length + 1) * 1927868237;
     for(int i = 0; i < members->entries.length; i++) {
         DictEntry* entry = c11__at(DictEntry, &members->entries, i);
         if(py_isnil(&entry->key)) continue;
-        if(!is_first) c11_sbuf__write_cstr(&buf, ", ");
-        is_first = false;
-        if(!k_repr_append(&buf, &entry->key)) {
-            k_repr_leave(object);
-            c11_sbuf__dtor(&buf);
-            return false;
-        }
+        hash ^= (entry->hash ^ 89869747 ^ (entry->hash << 16)) * 3644798167;
     }
-    k_repr_leave(object);
-    if(!is_first) c11_sbuf__write_char(&buf, '}');
-    if(!plain) c11_sbuf__write_char(&buf, ')');
-    c11_sbuf__py_submit(&buf, py_retval());
+    hash ^= (hash >> 11) ^ (hash >> 25);
+    py_newint(py_retval(), (py_i64)(hash * 69069 + 907133923));
     return true;
+}
+
+// Finding an item in a set failed. A set has no hash, so look for an equal frozenset instead.
+static bool k_set_retry(py_Ref item) {
+    if(!py_isinstance(item, py_totype(py_getbuiltin(py_name("set"))))) return false;
+    if(!py_matchexc(tp_TypeError)) return false;
+    py_clearexc(NULL);
+    if(!py_call(py_getbuiltin(py_name("frozenset")), 1, item)) return false;
+    *item = *py_retval();
+    return true;
+}
+
+// These methods of a set are native, because code that ends with `finally: names.discard(name)` has
+// to work at the recursion limit too. A Python function would need one more call there.
+static bool set__add(int argc, py_Ref argv) {
+    if(!k_set_check("add", argc, argv)) return false;
+    py_TValue none;
+    py_newnone(&none);
+    if(!py_dict_setitem(k_set_items(argv), &argv[1], &none)) return false;
+    py_newnone(py_retval());
+    return true;
+}
+
+static bool set__discard(int argc, py_Ref argv) {
+    if(!k_set_check("discard", argc, argv)) return false;
+    while(py_dict_delitem(k_set_items(argv), &argv[1]) < 0) {
+        if(!k_set_retry(&argv[1])) return false;
+    }
+    py_newnone(py_retval());
+    return true;
+}
+
+static bool set__remove(int argc, py_Ref argv) {
+    if(!k_set_check("remove", argc, argv)) return false;
+    py_push(&argv[1]);
+    int found;
+    while((found = py_dict_delitem(k_set_items(argv), py_peek(-1))) < 0) {
+        if(!k_set_retry(py_peek(-1))) return false;
+    }
+    py_pop();
+    if(found == 0) return KeyError(&argv[1]);
+    py_newnone(py_retval());
+    return true;
+}
+
+static bool set__contains__(int argc, py_Ref argv) {
+    if(!k_set_check("__contains__", argc, argv)) return false;
+    int found;
+    while((found = py_dict_getitem(k_set_items(argv), &argv[1])) < 0) {
+        if(!k_set_retry(&argv[1])) return false;
+    }
+    py_newbool(py_retval(), found);
+    return true;
+}
+
+static bool set__len__(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    py_Ref items = k_set_items(argv);
+    if(!items) return false;
+    py_newint(py_retval(), py_dict_len(items));
+    return true;
+}
+
+static void k_bind_set_functions(py_Ref builtins) {
+    py_bindfunc(builtins, "_set_repr", k_repr_set);
+    py_bindfunc(builtins, "_set_hash", k_hash_set);
+    py_bindfunc(builtins, "_set_add", set__add);
+    py_bindfunc(builtins, "_set_discard", set__discard);
+    py_bindfunc(builtins, "_set_remove", set__remove);
+    py_bindfunc(builtins, "_set_contains", set__contains__);
+    py_bindfunc(builtins, "_set_len", set__len__);
 }
 
 static void k_type_register(void) {

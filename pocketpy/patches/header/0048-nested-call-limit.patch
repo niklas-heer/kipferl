@@ -1,0 +1,20 @@
+diff --git c/pocketpy/vendor/pocketpy.h w/pocketpy/vendor/pocketpy.h
+index 03b9344..70dff26 100644
+--- c/pocketpy/vendor/pocketpy.h
++++ w/pocketpy/vendor/pocketpy.h
+@@ -766,9 +766,12 @@ PK_API bool py_vectorcall(uint16_t argc, uint16_t kwargc) PY_RAISE PY_RETURN;
+ /// The result will be set to `py_retval()`.
+ /// The stack remains unchanged if successful.
+ PK_API bool py_call(py_Ref f, int argc, py_Ref argv) PY_RAISE PY_RETURN;
+-/// kipferl patch: raise `RecursionError` if little of the C stack or the value stack is left.
+-/// `py_call` checks it. A native function that calls itself must check it too.
+-PK_API bool py_checkstack(void) PY_RAISE;
++/// kipferl patch: count nested calls, and raise `RecursionError` if they are too deep. `py_call` does
++/// this. A native function that calls itself must do it too. `calls` counts C calls, which have a
++/// fixed limit. `frames` counts towards `sys.getrecursionlimit()`. `activity` ends the error text,
++/// for example " in comparison". Undo every success with `py_leaverecursion`.
++PK_API bool py_enterrecursion(int calls, int frames, const char* activity) PY_RAISE;
++PK_API void py_leaverecursion(int calls, int frames);
+ /// Call a type to create a new instance.
+ PK_API bool py_tpcall(py_Type type, int argc, py_Ref argv) PY_RAISE PY_RETURN;
+ 

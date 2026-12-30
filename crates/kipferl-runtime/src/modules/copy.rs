@@ -177,13 +177,29 @@ fn set_item(dict: Obj, key: Obj, value: Obj) -> PyResult<()> {
 
 /// Copy `value` and everything it contains. The caller roots the result.
 fn deepcopy_value(value: Obj, memo: Obj) -> PyResult<Obj> {
-    if is_shared(value) {
-        return Ok(value);
-    }
-    // SAFETY: the VM is active; a failed check leaves `RecursionError` pending.
-    if !unsafe { ffi::py_checkstack() } {
+    // CPython runs `deepcopy` in Python: four calls for an instance and two for anything else.
+    let shared = is_shared(value);
+    let is_builtin = shared
+        || value.is(ffi::py_PredefinedType_tp_list)
+        || value.is(ffi::py_PredefinedType_tp_tuple)
+        || value.is(ffi::py_PredefinedType_tp_dict);
+    let frames = if is_builtin { 2 } else { 4 };
+    // SAFETY: the VM is active; a failed call leaves `RecursionError` pending.
+    if !unsafe { ffi::py_enterrecursion(0, frames, c"".as_ptr()) } {
         return Err(Raised);
     }
+    let result = if shared {
+        Ok(value)
+    } else {
+        deepcopy_new(value, memo)
+    };
+    // SAFETY: this ends the call that was counted above.
+    unsafe { ffi::py_leaverecursion(0, frames) };
+    result
+}
+
+/// Copy a value that is not shared, unless `memo` has a copy.
+fn deepcopy_new(value: Obj, memo: Obj) -> PyResult<Obj> {
     if let Some(copied) = recall(memo, value)? {
         return Ok(copied);
     }
