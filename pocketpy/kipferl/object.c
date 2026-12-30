@@ -121,34 +121,92 @@ static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right) {
                      op == __pow__ ? "** or pow()" : pk_op2str(op), left, right);
 }
 
-static bool int__new__(int argc, py_Ref argv);
-static bool builtins_round(int argc, py_Ref argv);
 static bool k_no_init_subclass(int argc, py_Ref argv);
+static bool int__new__(int argc, py_Ref argv);
+static bool str__new__(int argc, py_Ref argv);
+static bool builtins_round(int argc, py_Ref argv);
+static bool builtins_compile(int argc, py_Ref argv);
+static bool builtins__import__(int argc, py_Ref argv);
 
-// Move the only keyword argument at `p1`, a pair of name and value, to the end of the positional
-// arguments, or raise TypeError
-static bool k_native_keyword(py_CFunction function, py_Ref argv, py_Ref p1, int kwargc) {
+// The most arguments of a native that takes keywords, with the class of a `__new__`
+#define K_NATIVE_ARGUMENTS 6
+
+// Move the keyword arguments of a native, pairs of name and value from `p1` on, to their positions
+// behind `argv`, which has room for K_NATIVE_ARGUMENTS values. A missing argument before the last
+// one becomes nil. Gives the number of arguments or -1 for an error.
+static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int kwargc) {
     static const struct {
         py_CFunction function;
         const char* name;
-        int position;
-    } keywords[] = {
-        {int__new__, "base", 2},
-        {builtins_round, "ndigits", 1},
+        int first;     // 1 after the class of a `__new__`
+        int required;  // arguments without a default
+        int count;
+        const char* parameters[K_NATIVE_ARGUMENTS];
+    } natives[] = {
+        {str__new__, "str", 1, 0, 3, {"object", "encoding", "errors"}},
+        {int__new__, "int", 1, 0, 2, {"", "base"}},
+        {builtins_round, "round", 0, 1, 2, {"number", "ndigits"}},
+        {builtins_compile, "compile", 0, 3, 6,
+         {"source", "filename", "mode", "flags", "dont_inherit", "optimize"}},
+        {builtins__import__, "__import__", 0, 1, 5,
+         {"name", "globals", "locals", "fromlist", "level"}},
     };
-    for(int i = 0; i < (int)(sizeof(keywords) / sizeof(keywords[0])); i++) {
-        if(function != keywords[i].function || kwargc != 1) continue;
-        if((py_Name)py_toint(p1) != py_name(keywords[i].name)) continue;
-        if(p1 - argv != keywords[i].position) break;
-        p1[0] = p1[1];
-        return true;
+    const int length = (int)(sizeof(natives) / sizeof(natives[0]));
+    int n = 0;
+    while(n < length && natives[n].function != function) n++;
+    if(n == length) {
+        if(function == k_no_init_subclass && py_istype(argv, tp_type)) {
+            py_TypeInfo* ti = py_touserdata(argv);
+            TypeError("%n.__init_subclass__() takes no keyword arguments",
+                      ti->qualname ? ti->qualname : ti->name);
+        } else {
+            TypeError("nativefunc does not accept keyword arguments");
+        }
+        return -1;
     }
-    if(function == k_no_init_subclass && py_istype(argv, tp_type)) {
-        py_TypeInfo* ti = py_touserdata(argv);
-        return TypeError("%n.__init_subclass__() takes no keyword arguments",
-                         ti->qualname ? ti->qualname : ti->name);
+    const char* name = natives[n].name;
+    int first = natives[n].first;
+    int positional = (int)(p1 - argv) - first;
+    int count = natives[n].count;
+    if(positional < 0) {
+        TypeError("%s.__new__(): not enough arguments", name);
+        return -1;
     }
-    return TypeError("nativefunc does not accept keyword arguments");
+    if(positional + kwargc > count) {
+        TypeError("%s() takes at most %d arguments (%d given)", name, count, positional + kwargc);
+        return -1;
+    }
+    py_TValue values[K_NATIVE_ARGUMENTS];
+    for(int i = 0; i < count; i++) py_newnil(&values[i]);
+    int last = positional;
+    const char* unknown = NULL;
+    for(int i = 0; i < kwargc; i++) {
+        const char* keyword = py_name2str((py_Name)py_toint(&p1[i * 2]));
+        int at = 0;
+        while(at < count && (!keyword[0] || strcmp(natives[n].parameters[at], keyword) != 0)) at++;
+        if(at == count) {
+            unknown = keyword;
+            continue;
+        }
+        if(at < positional) {
+            TypeError("argument for %s() given by name ('%s') and position (%d)", name, keyword, at + 1);
+            return -1;
+        }
+        values[at] = p1[i * 2 + 1];
+        if(at >= last) last = at + 1;
+    }
+    for(int i = positional; i < natives[n].required; i++) {
+        if(!py_isnil(&values[i])) continue;
+        TypeError("%s() missing required argument '%s' (pos %d)",
+                  name, natives[n].parameters[i], i + 1);
+        return -1;
+    }
+    if(unknown) {
+        TypeError("'%s' is an invalid keyword argument for %s()", unknown, name);
+        return -1;
+    }
+    for(int i = positional; i < last; i++) argv[first + i] = values[i];
+    return first + last;
 }
 
 static bool k_name_is(py_Name name, const char* text) { return strcmp(py_name2str(name), text) == 0; }

@@ -502,8 +502,14 @@ static bool k_call_long(VM* self, py_StackRef p) {
                 continue;
             }
             case tp_nativefunc: {
-                if(keywords) return TypeError("nativefunc does not accept keyword arguments");
                 int count = py_list_len(list);
+                if(keywords) {
+                    if(!py_dict_apply(&p[3], k_append_keyword, list)) return false;
+                    for(int i = 0; i < K_NATIVE_ARGUMENTS; i++) py_list_append(list, py_None());
+                    py_Ref argv = py_list_data(list);
+                    count = k_native_keywords(p->_cfunc, argv, argv + count, keywords);
+                    if(count < 0) return false;
+                }
                 if(!pk__check_receiver(p->extra, count, py_list_data(list))) return false;
                 if(!py_callcfunc(p->_cfunc, count, py_list_data(list))) return false;
                 self->stack.sp = p;

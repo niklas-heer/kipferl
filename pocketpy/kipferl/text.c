@@ -527,12 +527,13 @@ static bool k_bytes_from_iterable(py_Ref source) {
 static bool bytes__new__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(4);
     py_Ref source = &argv[1];
-    bool encoded = !py_isnone(&argv[2]) || !py_isnone(&argv[3]);
+    bool encoded = !py_isnone(&argv[2]);
     if(source->type == tp_str) {
         if(!encoded) return TypeError("string argument without an encoding");
         return py_call(py_tpfindname(tp_str, py_name("encode")), 3, source);
     }
     if(encoded) return TypeError("encoding without a string argument");
+    if(!py_isnone(&argv[3])) return TypeError("errors without a string argument");
     if(source->type == tp_bytes) {
         py_assign(py_retval(), source);
         return true;

@@ -586,21 +586,28 @@ static bool k_parse_float(char* text, double* out) {
     return true;
 }
 
+// The bytes object for a bytes or bytearray. Gives 1, 0 for another type or -1 for an error.
+static int k_to_bytes(py_Ref value, py_TValue* bytes) {
+    *bytes = *value;
+    if(value->type == tp_bytes) return 1;
+    // `bytearray` is a type of the Rust runtime
+    if(!k_name_is(pk_typeinfo(value->type)->name, "bytearray")) return 0;
+    py_Ref method = py_tpfindname(value->type, py_name("__bytes__"));
+    if(!method) return 0;
+    if(!py_call(method, 1, value)) return -1;
+    *bytes = *py_retval();
+    return 1;
+}
+
 // The text in `value`, a str, bytes or bytearray. Gives 1, 0 for another type or -1 for an error.
 static int k_text_of_number(py_Ref value, k_number_text* out) {
     if(value->type == tp_str) {
         k_read_number_text(out, py_tosv(value), false);
         return 1;
     }
-    py_TValue bytes = *value;
-    if(value->type != tp_bytes) {
-        // `bytearray` is a type of the Rust runtime
-        if(!k_name_is(pk_typeinfo(value->type)->name, "bytearray")) return 0;
-        py_Ref method = py_tpfindname(value->type, py_name("__bytes__"));
-        if(!method) return 0;
-        if(!py_call(method, 1, value)) return -1;
-        bytes = *py_retval();
-    }
+    py_TValue bytes;
+    int found = k_to_bytes(value, &bytes);
+    if(found != 1) return found;
     int size;
     const char* data = (const char*)py_tobytes(&bytes, &size);
     k_read_number_text(out, (c11_sv){data, size}, true);
@@ -649,6 +656,7 @@ static bool int__new__(int argc, py_Ref argv) {
         return true;
     }
     py_Ref value = &argv[1];
+    if(py_isnil(value)) return TypeError("int() missing string argument");
     py_i64 base = 10;
     if(argc == 2) {
         if(k_is_int(value, &result)) {

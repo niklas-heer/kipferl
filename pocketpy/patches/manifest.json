@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 54,
+  "patchset_version": 55,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -143,7 +143,6 @@
         "kipferl patch: a missing key without a default is an error",
         "kipferl patch: a long string and a short one are never the same object",
         "kipferl patch: int() removes a prefix itself",
-        "kipferl patch: a few natives take their last argument by name",
         "kipferl patch: round(x, None) is round(x)",
         "kipferl patch: allow non-sanitizer musl runtimes to install a custom allocator before py_initialize",
         "kipferl patch: skip redundant checksum for read-only precompiled stdlib bytecode",
@@ -230,7 +229,18 @@
         "kipferl patch: also for a class, see object.c",
         "kipferl patch: fromkeys(cls, iterable, value=None) fills an object of the class",
         "kipferl patch: CPython's error",
-        "kipferl patch: dict_keys, dict_values and dict_items"
+        "kipferl patch: dict_keys, dict_values and dict_items",
+        "kipferl patch: str(data, encoding, errors), where nil is an argument that was not given",
+        "kipferl patch: the exception that `frame` or one of its callers handles, or NULL. An entry without",
+        "kipferl patch: a few natives take arguments by name",
+        "kipferl patch: hex() and bin() take a bool or an object with __index__ and have CPython's texts",
+        "kipferl patch: a bool or an object with __index__, and the range of CPython",
+        "kipferl patch: a bytes or bytearray of length 1",
+        "kipferl patch: flags must be 0; dont_inherit and optimize change nothing here",
+        "kipferl patch: there are no traceback objects, so the last item is always None",
+        "kipferl patch: the exception that this frame or one of its callers handles, with a line break at",
+        "kipferl patch: the texts of add_note() follow the message",
+        "kipferl patch: also for the notes of an exception"
       ]
     }
   ],
@@ -470,6 +480,10 @@
     {
       "id": "0059-dict-views",
       "file": "pocketpy/patches/0059-dict-views.patch"
+    },
+    {
+      "id": "0060-native-arguments",
+      "file": "pocketpy/patches/0060-native-arguments.patch"
     }
   ]
 }

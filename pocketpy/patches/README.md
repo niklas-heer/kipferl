@@ -943,3 +943,16 @@ could not be compared. `0059-dict-views.patch` and `pocketpy/kipferl/view.c` mak
   side. Only results are hashed, so `items()` may contain lists.
 - A dict that changes its size in a loop raises "dictionary changed size during iteration".
 - `len()` of a dict iterator is a `TypeError`.
+
+## 0060: arguments of native functions, and tracebacks
+
+`0060-native-arguments.patch` lets more native functions take their arguments by name, and shows handled errors in full.
+
+- `str`, `round`, `compile` and `__import__` take keyword arguments. `k_native_keywords` in
+  `pocketpy/kipferl/object.c` has the table of names.
+- `hex()`, `bin()` and `chr()` accept a bool or an object with `__index__()`. `ord()` accepts a `bytes`
+  or `bytearray` of length 1.
+- Inside `except X as error:`, `traceback.format_exc()` returned None. `k_handled_exception` finds the
+  exception that the frame or one of its callers handles. `sys.exc_info()` uses it too.
+- `traceback.format_exception()` is new, and `traceback.print_exc()` has the argument `file`.
+- A traceback ends with the notes of `add_note()`.
