@@ -58,6 +58,9 @@ const MAX_SYNTAX_FILES: usize = 1024;
 const MAX_SYNTAX_BYTES: u64 = 128 * 1024 * 1024;
 const ELF_PREFIX_PROBE_BYTES: usize = 4096;
 const MAX_EMBEDDED_PAYLOAD_BYTES: u64 = 256 * 1024 * 1024;
+const RUN_PAYLOAD_FLAG: &str = "--run-payload";
+#[used]
+static RUN_PAYLOAD_CAPABILITY: &[u8; 22] = b"KIPFERL_RUN_PAYLOAD_V2";
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_os = "macos")]
@@ -92,13 +95,14 @@ struct TempAssetDir {
 
 impl TempAssetDir {
     fn extract(payload: &V2Payload) -> Result<Self, String> {
-        let base = env::temp_dir();
+        let base = resolve_temp_base()?;
         let root = create_private_temp_dir(&base).map_err(|error| {
             format!(
                 "cannot create temporary asset directory: {}",
                 error_text(&error)
             )
         })?;
+        let root = fs::canonicalize(&root).unwrap_or(root);
         let guard = Self { root };
         if let Some(entry_parent) = Path::new(&payload.entry_filename).parent()
             && !entry_parent.as_os_str().is_empty()
@@ -152,6 +156,23 @@ impl Drop for TempAssetDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+fn resolve_temp_base() -> Result<PathBuf, String> {
+    let base = env::temp_dir();
+    let absolute = if base.is_absolute() {
+        base
+    } else {
+        env::current_dir()
+            .map_err(|error| {
+                format!(
+                    "cannot determine current directory for temporary assets: {}",
+                    error_text(&error)
+                )
+            })?
+            .join(base)
+    };
+    Ok(fs::canonicalize(&absolute).unwrap_or(absolute))
 }
 
 fn create_private_temp_dir(parent: &Path) -> io::Result<PathBuf> {
@@ -358,6 +379,22 @@ fn parse_interpreter_invocation(arguments: &[String]) -> Result<InterpreterInvoc
 }
 
 fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
+    let _ = std::hint::black_box(RUN_PAYLOAD_CAPABILITY);
+    if let [_, flag, rest @ ..] = arguments
+        && flag == RUN_PAYLOAD_FLAG
+    {
+        let Some((payload_path, script_args)) = rest.split_first() else {
+            return Err("--run-payload requires a payload file path".to_owned());
+        };
+        let bytes = fs::read(payload_path)
+            .map_err(|error| format!("cannot read payload '{payload_path}': {}", error_text(&error)))?;
+        let payload = V2Payload::decode(&bytes)
+            .map_err(|error| format!("invalid Kipferl payload '{payload_path}': {error}"))?;
+        let mut argv = Vec::with_capacity(script_args.len().saturating_add(1));
+        argv.push(payload.entry_filename.clone());
+        argv.extend(script_args.iter().cloned());
+        return run_embedded_app(&payload, &argv);
+    }
     if let [_, flag, rest @ ..] = arguments
         && flag == "--version"
     {
@@ -1129,7 +1166,7 @@ mod tests {
             assert!(!out.status.success());
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(stderr.contains("File \"sub/entry.py\", line 3"), "{stderr}");
-            assert!(stderr.contains("File \"boom.py\", line 2"), "{stderr}");
+            assert!(stderr.contains("File \"sub/boom.py\", line 2"), "{stderr}");
         });
     }
 
@@ -1275,7 +1312,44 @@ mod tests {
             );
             assert!(stderr.contains("return mod_a.boom()"), "{stderr}");
             assert!(
-                stderr.contains("File \"mod_a.py\", line 3, in boom"),
+                stderr.contains("File \"src/mod_a.py\", line 3, in boom"),
+                "{stderr}"
+            );
+            assert!(stderr.contains("ValueError: from-bytes-const"), "{stderr}");
+
+            // Same subfolder module WITHOUT precompiled bytecode via `--run-payload`
+            // (verifies cross-compiled / `kipferl run` path preserves `src/mod_a.py`).
+            let source_only_payload = V2Payload {
+                entry_filename: "src/main_bc.py".to_owned(),
+                entry_source: "import mod_a\nprint('MOD_FILE', mod_a.__file__)\nmod_a.boom()\n"
+                    .to_owned(),
+                modules: vec![kipferl_format::V2Module {
+                    name: "mod_a".to_owned(),
+                    filename: "src/mod_a.py".to_owned(),
+                    is_package: false,
+                    source: mod_source.to_owned(),
+                }],
+                asset_directories: Vec::new(),
+                asset_files: Vec::new(),
+                bytecode: None,
+            };
+            let payload_file = work.join("source-only.kpf");
+            std::fs::write(
+                &payload_file,
+                source_only_payload.encode().expect("encode source payload"),
+            )
+            .expect("write source payload");
+            let out = Command::new(runtime_path)
+                .arg("--run-payload")
+                .arg(&payload_file)
+                .output()
+                .expect("run --run-payload source-only");
+            assert!(!out.status.success());
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stdout.contains("MOD_FILE src/mod_a.py\n"), "{stdout}");
+            assert!(
+                stderr.contains("File \"src/mod_a.py\", line 3, in boom"),
                 "{stderr}"
             );
             assert!(stderr.contains("ValueError: from-bytes-const"), "{stderr}");

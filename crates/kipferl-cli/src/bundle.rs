@@ -57,6 +57,10 @@ pub fn development_source(script: &Path) -> io::Result<String> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+pub fn development_payload(script: &Path) -> io::Result<V2Payload> {
+    Ok(collect(script, &[], true)?.v2_payload)
+}
+
 fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io::Result<Bundle> {
     if fs::symlink_metadata(script)?.file_type().is_symlink() {
         return Err(invalid("input scripts must not be symbolic links"));
@@ -570,17 +574,24 @@ impl Collector {
             )
         };
         Ok(format!(
-            "#!/usr/bin/env pocketpy-kipferl\n# Built with Kipferl: bundled local modules and application assets.\nimport os as _kipferl_os, tempfile as _kipferl_tempfile, shutil as _kipferl_shutil, base64 as _kipferl_base64, sys as _kipferl_sys\n_kipferl_cwd = _kipferl_os.getcwd()\n_kipferl_root = _kipferl_tempfile.mkdtemp()\nclass _KipferlResources:\n    def __enter__(self):\n        pass\n    def __exit__(self, *args):\n        _kipferl_os.chdir(_kipferl_cwd)\n        _kipferl_shutil.rmtree(_kipferl_root)\n        return False\nwith _KipferlResources():\n    for _kipferl_directory in [{directories}]:\n        _kipferl_os.makedirs(_kipferl_root + '/' + _kipferl_directory, exist_ok=True)\n    for _kipferl_name, _kipferl_data in {data}:\n        _kipferl_destination = _kipferl_root + '/' + _kipferl_name\n        _kipferl_parent = _kipferl_os.path.dirname(_kipferl_destination)\n        _kipferl_os.makedirs(_kipferl_parent, exist_ok=True)\n        with open(_kipferl_destination, 'wb') as _kipferl_file:\n            _kipferl_file.write(_kipferl_base64.b64decode(_kipferl_data))\n    _kipferl_os.chdir(_kipferl_root)\n    import {HELPER}\n    _kipferl_os.chdir(_kipferl_cwd)\n    __file__ = {file_expr}\n{argv}\n    __kipferl_source = {}\n    __kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\n    del __kipferl_source\n    exec(__kipferl_code)\n",
+            "#!/usr/bin/env pocketpy-kipferl\n# Built with Kipferl: bundled local modules and application assets.\nimport os as _kipferl_os, tempfile as _kipferl_tempfile, shutil as _kipferl_shutil, base64 as _kipferl_base64, sys as _kipferl_sys\n_kipferl_cwd = _kipferl_os.getcwd()\n_kipferl_root = _kipferl_os.path.abspath(_kipferl_tempfile.mkdtemp())\nclass _KipferlResources:\n    def __init__(self):\n        self.deferred = False\n    def cleanup(self):\n        if _kipferl_os.path.exists(_kipferl_root):\n            _kipferl_shutil.rmtree(_kipferl_root)\n    def __enter__(self):\n        try:\n            import atexit as _kipferl_atexit\n            _kipferl_atexit.register(self.cleanup)\n            self.deferred = True\n        except Exception:\n            self.deferred = False\n        return self\n    def __exit__(self, *args):\n        if not self.deferred:\n            self.cleanup()\n        return False\nwith _KipferlResources():\n    for _kipferl_directory in [{directories}]:\n        _kipferl_os.makedirs(_kipferl_root + '/' + _kipferl_directory, exist_ok=True)\n    for _kipferl_name, _kipferl_data in {data}:\n        _kipferl_destination = _kipferl_root + '/' + _kipferl_name\n        _kipferl_parent = _kipferl_os.path.dirname(_kipferl_destination)\n        _kipferl_os.makedirs(_kipferl_parent, exist_ok=True)\n        with open(_kipferl_destination, 'wb') as _kipferl_file:\n            _kipferl_file.write(_kipferl_base64.b64decode(_kipferl_data))\n    _kipferl_os.chdir(_kipferl_root)\n    import {HELPER}\n    _kipferl_os.chdir(_kipferl_cwd)\n    __file__ = {file_expr}\n{argv}\n    __kipferl_source = {}\n    __kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\n    del __kipferl_source\n    exec(__kipferl_code)\n",
             run_command::python_string(entry_source),
             run_command::python_string(&original)
         ))
     }
 
     fn build_v2_payload(&self, entry_source: &str) -> io::Result<V2Payload> {
-        let entry_filename = path_text(&self.entry)?;
+        let format_path = |path: &Path| -> io::Result<String> {
+            if self.development {
+                path_text(&self.root.join(path))
+            } else {
+                path_text(path)
+            }
+        };
+        let entry_filename = format_path(&self.entry)?;
         let mut modules = Vec::with_capacity(self.modules.len());
         for (name, module) in &self.modules {
-            let filename = path_text(&module.path)?;
+            let filename = format_path(&module.path)?;
             let is_package = module
                 .path
                 .file_name()
@@ -592,16 +603,20 @@ impl Collector {
                 source: module.raw_source.clone(),
             });
         }
-        let mut asset_directories = Vec::with_capacity(self.asset_directories.len());
-        for directory in &self.asset_directories {
-            asset_directories.push(path_text(directory)?);
-        }
-        let mut asset_files = Vec::with_capacity(self.assets.len());
-        for (path, data) in &self.assets {
-            asset_files.push(V2AssetFile {
-                path: path_text(path)?,
-                data: data.clone(),
-            });
+        let mut asset_directories = Vec::new();
+        let mut asset_files = Vec::new();
+        if !self.development {
+            asset_directories.reserve(self.asset_directories.len());
+            for directory in &self.asset_directories {
+                asset_directories.push(path_text(directory)?);
+            }
+            asset_files.reserve(self.assets.len());
+            for (path, data) in &self.assets {
+                asset_files.push(V2AssetFile {
+                    path: path_text(path)?,
+                    data: data.clone(),
+                });
+            }
         }
         Ok(V2Payload {
             entry_filename,

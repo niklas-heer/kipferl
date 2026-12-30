@@ -397,13 +397,7 @@ impl Vm {
         modules: &[V2Module],
         module_bytecodes: &[Vec<u8>],
     ) -> Result<(), precompiled::BytecodeError> {
-        let pairs: Vec<(String, Vec<u8>)> = modules
-            .iter()
-            .zip(module_bytecodes.iter())
-            .filter(|(_, bc)| !bc.is_empty())
-            .map(|(module, bc)| (module.source.clone(), bc.clone()))
-            .collect();
-        precompiled::set_bundled_module_bytecode(fingerprint, &pairs)
+        precompiled::attach_bundled_module_bytecode(fingerprint, modules, module_bytecodes)
     }
 
     /// Set Python's argument vector, copying every argument into the VM.
@@ -464,9 +458,9 @@ impl Vm {
     /// Register bundled Python modules to be served directly from memory on
     /// import, without extracting Python source files to disk.
     ///
-    /// When `asset_root` is provided (for apps carrying non-Python assets),
-    /// each module's `__file__` points inside `asset_root` while tracebacks
-    /// keep its original relative filename.
+    /// Each module keeps its stored filename (including any subfolder) in
+    /// tracebacks and `__file__` (or `"{asset_root}/{filename}"` when
+    /// `asset_root` is provided for apps carrying non-Python assets).
     pub fn set_bundled_modules(&self, modules: &[V2Module], asset_root: Option<&str>) {
         if modules.is_empty() {
             return;
@@ -479,19 +473,9 @@ impl Vm {
             } else {
                 format!("{slashed}.py")
             };
-            let source = asset_root.map_or_else(
-                || module.source.clone(),
-                |root| {
-                    format!(
-                        "__file__ = {}\n__kipferl_source = {}\n__kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\ndel __kipferl_source\nexec(__kipferl_code)\n",
-                        python_string_literal(&format!("{root}/{}", module.filename)),
-                        python_string_literal(&module.source),
-                        python_string_literal(&module.filename),
-                    )
-                },
-            );
-            files.insert(key, source);
+            files.insert(key, module.source.clone());
         }
+        precompiled::set_bundled_modules(modules, asset_root);
         // SAFETY: `self` proves the uniquely owned VM is active and `py_callbacks`
         // returns a valid pointer to the VM's `py_Callbacks` struct whose prefix
         // layout matches `PyCallbacks`.
@@ -524,7 +508,7 @@ impl Vm {
         let is_system_exit = unsafe { ffi::py_matchexc(system_exit_type) };
         if is_system_exit {
             let code = Self::extract_system_exit_code();
-            // SAFETY: the matched `SystemExit` is now fully handled.
+            // SAFETY: ensure no exception remains pending before exit callbacks run.
             unsafe { ffi::py_clearexc(ptr::null_mut()) };
             return ExceptionOutcome::SystemExit(code);
         }
@@ -547,25 +531,31 @@ impl Vm {
     fn extract_system_exit_code() -> u8 {
         let mut roots = native::RootFrame::new();
         let exception = roots.copy_returned();
-        let Ok(Some(args)) = native::optional_attribute(&mut roots, exception, c"args") else {
-            return 0;
+        // SAFETY: `exception` is rooted in `roots`; clear the pending
+        // `SystemExit` before evaluating `.code` or `str(code)` so property
+        // getters and `__str__` execute in a clean VM state.
+        unsafe { ffi::py_clearexc(ptr::null_mut()) };
+        let code = match native::optional_attribute(&mut roots, exception, c"code") {
+            Ok(Some(value)) => value,
+            Ok(None) => return 0,
+            Err(()) => {
+                native::clear_exception();
+                return 1;
+            }
         };
-        let Some(first) = args.tuple_item(0) else {
-            return 0;
-        };
-        if first.is_none() {
+        if code.is_none() {
             return 0;
         }
-        if let Some(flag) = first.boolean() {
+        if let Some(flag) = code.boolean() {
             return u8::from(flag);
         }
-        if let Some(number) = first.integer() {
+        if let Some(number) = code.integer() {
             return u8::try_from(number.rem_euclid(256)).unwrap_or(1);
         }
-        let message = first.string().unwrap_or_else(|| {
+        let message = code.string().unwrap_or_else(|| {
             if native::call_type(
                 native::predefined_type(ffi::py_PredefinedType_tp_str),
-                &[first],
+                &[code],
             ) {
                 roots.copy_returned().string().unwrap_or_default()
             } else {
@@ -615,15 +605,15 @@ impl Vm {
     /// Prepare a standalone process for exit without running `PocketPy`'s full
     /// garbage-collected heap teardown (`py_finalize`).
     ///
-    /// Restores terminal state, clears bundled module callbacks, flushes Rust
-    /// and C stdio streams, and marks the VM finalized. Returning normally
-    /// from `main` afterwards still executes registered `atexit` handlers and
-    /// caller-owned destructors (such as temporary asset cleanup).
+    /// Runs registered `atexit` callbacks while bundled modules and caller-owned
+    /// temporary assets are still intact, then clears bundled module callbacks,
+    /// flushes Rust and C stdio streams, and marks the VM finalized.
     pub fn shutdown_for_exit(self) {
+        modules::shutdown_all();
         if let Ok(mut guard) = BUNDLED_MODULES.lock() {
             *guard = None;
         }
-        modules::shutdown_all();
+        precompiled::clear_bundled_modules();
         flush_output_streams();
         VM_STATE.store(VM_FINALIZED, Ordering::Release);
         std::mem::forget(self);
@@ -661,27 +651,6 @@ pub fn flush_output_streams() {
     // SAFETY: fflush(NULL) flushes every remaining open C output stream;
     // PocketPy writes program output through C stdio.
     unsafe { libc::fflush(ptr::null_mut()) };
-}
-
-fn python_string_literal(value: &str) -> String {
-    let mut output = String::from("\"");
-    for character in value.chars() {
-        match character {
-            '\\' => output.push_str("\\\\"),
-            '\"' => output.push_str("\\\""),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            character if character.is_control() => {
-                output.push_str("\\x");
-                output.push(char::from_digit(u32::from(character) >> 4, 16).unwrap_or('0'));
-                output.push(char::from_digit(u32::from(character) & 15, 16).unwrap_or('0'));
-            }
-            character => output.push(character),
-        }
-    }
-    output.push('\"');
-    output
 }
 
 unsafe extern "C" fn bundled_importfile(path: *const c_char, data_size: *mut c_int) -> *mut c_char {
@@ -733,10 +702,11 @@ unsafe extern "C" fn bundled_importfile(path: *const c_char, data_size: *mut c_i
 
 impl Drop for Vm {
     fn drop(&mut self) {
+        modules::shutdown_all();
         if let Ok(mut guard) = BUNDLED_MODULES.lock() {
             *guard = None;
         }
-        modules::shutdown_all();
+        precompiled::clear_bundled_modules();
         // SAFETY: `Vm` is the unique process-wide owner and finalization occurs
         // exactly once. PocketPy documents finalization as irreversible.
         unsafe { ffi::py_finalize() };

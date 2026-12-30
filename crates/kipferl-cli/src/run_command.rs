@@ -16,6 +16,7 @@ const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
 const RED: &str = "\x1b[31m";
+const RUN_PAYLOAD_CAPABILITY: &[u8] = b"KIPFERL_RUN_PAYLOAD_V2";
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static CACHE_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
@@ -62,8 +63,8 @@ pub fn execute(
         return Ok(1);
     }
 
-    let runtime_path = match prepare_runtime() {
-        Ok(path) => path,
+    let (runtime_path, supports_payload) = match prepare_runtime_with_capabilities() {
+        Ok(result) => result,
         Err(error) => {
             writeln!(
                 stderr,
@@ -76,19 +77,34 @@ pub fn execute(
             return Ok(1);
         }
     };
-    let transformed_path = match prepare_transformed_script(&script_path) {
-        Ok(path) => path,
-        Err(error) => {
-            writeln!(
-                stderr,
-                "{RED}Error:{RESET} Cannot prepare '{script}': {error}"
-            )?;
-            return Ok(1);
-        }
-    };
+    let mut command = Command::new(&runtime_path);
+    if supports_payload {
+        let payload_path = match prepare_development_payload(&script_path) {
+            Ok(path) => path,
+            Err(error) => {
+                writeln!(
+                    stderr,
+                    "{RED}Error:{RESET} Cannot prepare '{script}': {error}"
+                )?;
+                return Ok(1);
+            }
+        };
+        command.arg("--run-payload").arg(payload_path);
+    } else {
+        let transformed_path = match prepare_transformed_script(&script_path) {
+            Ok(path) => path,
+            Err(error) => {
+                writeln!(
+                    stderr,
+                    "{RED}Error:{RESET} Cannot prepare '{script}': {error}"
+                )?;
+                return Ok(1);
+            }
+        };
+        command.arg(transformed_path);
+    }
 
-    let error = Command::new(&runtime_path)
-        .arg(transformed_path)
+    let error = command
         .args(script_arguments)
         .current_dir(current_directory)
         .exec();
@@ -107,13 +123,19 @@ pub fn help() -> String {
 }
 
 pub fn prepare_runtime() -> io::Result<PathBuf> {
+    prepare_runtime_with_capabilities().map(|(path, _)| path)
+}
+
+fn prepare_runtime_with_capabilities() -> io::Result<(PathBuf, bool)> {
     if let Some(directory) = std::env::var_os("KIPFERL_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
         let candidate = PathBuf::from(directory)
             .join(format!("pocketpy-kipferl-{}", embedded_runtime_target()));
         if candidate.is_file() {
             let bytes = fs::read(&candidate)?;
             if !bytes.is_empty() {
-                return cache_file("pocketpy-kipferl", &bytes, 0o755);
+                let supports_payload = runtime_supports_payload(&bytes);
+                let path = cache_file("pocketpy-kipferl", &bytes, 0o755)?;
+                return Ok((path, supports_payload));
             }
         }
     }
@@ -125,7 +147,24 @@ pub fn prepare_runtime() -> io::Result<PathBuf> {
         ));
     }
 
-    cache_file("pocketpy-kipferl", runtime, 0o755)
+    let supports_payload = runtime_supports_payload(runtime);
+    let path = cache_file("pocketpy-kipferl", runtime, 0o755)?;
+    Ok((path, supports_payload))
+}
+
+fn runtime_supports_payload(bytes: &[u8]) -> bool {
+    bytes
+        .windows(RUN_PAYLOAD_CAPABILITY.len())
+        .any(|window| window == RUN_PAYLOAD_CAPABILITY)
+}
+
+pub fn prepare_development_payload(script_path: &Path) -> io::Result<PathBuf> {
+    let payload = crate::bundle::development_payload(script_path)?;
+    let encoded = payload
+        .encode()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let name = format!("payload-{:016x}.kpf", stable_hash(&encoded));
+    cache_file(&name, &encoded, 0o600)
 }
 
 pub fn prepare_transformed_script(script_path: &Path) -> io::Result<PathBuf> {

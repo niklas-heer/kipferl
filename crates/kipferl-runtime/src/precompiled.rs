@@ -6,12 +6,14 @@
 //! this runtime binary. Bytecode whose fingerprint does not match is rejected
 //! before deserialization.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::path::Path;
 use std::ptr;
 use std::slice;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
+use kipferl_format::V2Module;
 use kipferl_pocketpy_sys as ffi;
 
 include!(concat!(env!("OUT_DIR"), "/precompiled_bytecode.rs"));
@@ -52,15 +54,29 @@ unsafe extern "C" {
     ) -> bool;
 }
 
-/// A precompiled bundled module registered for the lifetime of a v2 app process.
-pub struct BundledModuleBytecode {
-    pub source_len: usize,
-    pub hash_lo: u64,
-    pub hash_hi: u64,
-    pub bytecode: Vec<u8>,
+/// Metadata and optional precompiled bytecode for a bundled v2 module.
+struct BundledModuleInfo {
+    lookup_key: String,
+    source_len: usize,
+    hash_lo: u64,
+    hash_hi: u64,
+    file_path: CString,
+    display_filename: CString,
+    package_dir: Option<CString>,
+    bytecode: Option<Vec<u8>>,
 }
 
-static BUNDLED_BYTECODE: OnceLock<Vec<BundledModuleBytecode>> = OnceLock::new();
+struct PassthroughGuard;
+
+impl Drop for PassthroughGuard {
+    fn drop(&mut self) {
+        ACTIVE_PASSTHROUGH_SOURCE.store(0, Ordering::Relaxed);
+    }
+}
+
+static HAS_BUNDLED_MODULES: AtomicBool = AtomicBool::new(false);
+static BUNDLED_MODULES_META: Mutex<Option<Vec<Arc<BundledModuleInfo>>>> = Mutex::new(None);
+static ACTIVE_PASSTHROUGH_SOURCE: AtomicUsize = AtomicUsize::new(0);
 static PRECOMPILED_HITS: AtomicUsize = AtomicUsize::new(0);
 
 /// Error returned when precompiled bytecode cannot be accepted by this runtime.
@@ -103,6 +119,115 @@ pub fn hit_count() -> usize {
     PRECOMPILED_HITS.load(Ordering::Relaxed)
 }
 
+fn module_lookup_key(module: &V2Module) -> String {
+    let slashed = module.name.replace('.', "/");
+    if module.is_package {
+        format!("{slashed}/__init__.py")
+    } else {
+        format!("{slashed}.py")
+    }
+}
+
+/// Register bundled v2 module filename and package metadata so imports keep
+/// their original folder paths in `__file__`, `__path__`, and tracebacks
+/// whether or not the application carries extracted assets.
+pub(crate) fn set_bundled_modules(modules: &[V2Module], asset_root: Option<&str>) {
+    if modules.is_empty() {
+        clear_bundled_modules();
+        return;
+    }
+    let mut entries = Vec::with_capacity(modules.len());
+    for module in modules {
+        let lookup_key = module_lookup_key(module);
+        let file_path_str = asset_root.map_or_else(
+            || module.filename.clone(),
+            |root| format!("{root}/{}", module.filename),
+        );
+        let Ok(file_path) = CString::new(file_path_str.as_str()) else {
+            continue;
+        };
+        let Ok(display_filename) = CString::new(module.filename.as_str()) else {
+            continue;
+        };
+        let package_dir = if module.is_package {
+            Path::new(&file_path_str)
+                .parent()
+                .and_then(|parent| parent.to_str())
+                .filter(|parent| !parent.is_empty())
+                .and_then(|parent| CString::new(parent).ok())
+        } else {
+            None
+        };
+        let bytes = module.source.as_bytes();
+        let (hash_lo, hash_hi) = hash_source_128(bytes);
+        entries.push(Arc::new(BundledModuleInfo {
+            lookup_key,
+            source_len: bytes.len(),
+            hash_lo,
+            hash_hi,
+            file_path,
+            display_filename,
+            package_dir,
+            bytecode: None,
+        }));
+    }
+    if let Ok(mut guard) = BUNDLED_MODULES_META.lock() {
+        *guard = Some(entries);
+        HAS_BUNDLED_MODULES.store(true, Ordering::Release);
+    }
+}
+
+/// Clear bundled v2 module metadata after exit callbacks have completed.
+pub(crate) fn clear_bundled_modules() {
+    HAS_BUNDLED_MODULES.store(false, Ordering::Release);
+    if let Ok(mut guard) = BUNDLED_MODULES_META.lock() {
+        *guard = None;
+    }
+}
+
+/// Attach verified precompiled bytecode to already-registered bundled v2 modules.
+///
+/// # Errors
+/// Returns [`BytecodeError::FingerprintMismatch`] when `fingerprint` does not
+/// match [`RUNTIME_BYTECODE_FINGERPRINT`].
+pub(crate) fn attach_bundled_module_bytecode(
+    fingerprint: &[u8; 32],
+    modules: &[V2Module],
+    module_bytecodes: &[Vec<u8>],
+) -> Result<(), BytecodeError> {
+    verify_fingerprint(fingerprint)?;
+    if let Ok(mut guard) = BUNDLED_MODULES_META.lock()
+        && let Some(existing) = guard.as_mut()
+    {
+        for (module, bytecode) in modules.iter().zip(module_bytecodes.iter()) {
+            if bytecode.is_empty() {
+                continue;
+            }
+            let key = module_lookup_key(module);
+            let bytes = module.source.as_bytes();
+            let (hash_lo, hash_hi) = hash_source_128(bytes);
+            if let Some(slot) = existing.iter_mut().find(|entry| {
+                entry.lookup_key == key
+                    && entry.source_len == bytes.len()
+                    && entry.hash_lo == hash_lo
+                    && entry.hash_hi == hash_hi
+            }) {
+                *slot = Arc::new(BundledModuleInfo {
+                    lookup_key: slot.lookup_key.clone(),
+                    source_len: slot.source_len,
+                    hash_lo: slot.hash_lo,
+                    hash_hi: slot.hash_hi,
+                    file_path: slot.file_path.clone(),
+                    display_filename: slot.display_filename.clone(),
+                    package_dir: slot.package_dir.clone(),
+                    bytecode: Some(bytecode.clone()),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Register bundled v2 module bytecode after verifying its runtime fingerprint.
 ///
 /// # Errors
@@ -113,21 +238,34 @@ pub fn set_bundled_module_bytecode(
     modules: &[(String, Vec<u8>)],
 ) -> Result<(), BytecodeError> {
     verify_fingerprint(fingerprint)?;
-    let mut entries = Vec::new();
-    for (source, bytecode) in modules {
-        if bytecode.is_empty() {
-            continue;
+    if let Ok(mut guard) = BUNDLED_MODULES_META.lock()
+        && let Some(existing) = guard.as_mut()
+    {
+        for (source, bytecode) in modules {
+            if bytecode.is_empty() {
+                continue;
+            }
+            let bytes = source.as_bytes();
+            let (hash_lo, hash_hi) = hash_source_128(bytes);
+            for slot in existing.iter_mut() {
+                if slot.source_len == bytes.len()
+                    && slot.hash_lo == hash_lo
+                    && slot.hash_hi == hash_hi
+                {
+                    *slot = Arc::new(BundledModuleInfo {
+                        lookup_key: slot.lookup_key.clone(),
+                        source_len: slot.source_len,
+                        hash_lo: slot.hash_lo,
+                        hash_hi: slot.hash_hi,
+                        file_path: slot.file_path.clone(),
+                        display_filename: slot.display_filename.clone(),
+                        package_dir: slot.package_dir.clone(),
+                        bytecode: Some(bytecode.clone()),
+                    });
+                }
+            }
         }
-        let bytes = source.as_bytes();
-        let (hash_lo, hash_hi) = hash_source_128(bytes);
-        entries.push(BundledModuleBytecode {
-            source_len: bytes.len(),
-            hash_lo,
-            hash_hi,
-            bytecode: bytecode.clone(),
-        });
     }
-    let _ = BUNDLED_BYTECODE.set(entries);
     Ok(())
 }
 
@@ -213,6 +351,43 @@ pub(crate) fn compile_to_bytecode(source: &CStr, filename: &CStr) -> Option<Vec<
     Some(bytes)
 }
 
+unsafe fn set_module_file_and_path(
+    module: ffi::py_Ref,
+    file_path: &CStr,
+    package_dir: Option<&CStr>,
+) {
+    let bytes = file_path.to_bytes();
+    if let Ok(length) = c_int::try_from(bytes.len()) {
+        // SAFETY: `module` is a live module in the active VM; `tmp` stays
+        // rooted on the operand stack until popped after `py_setdict`.
+        unsafe {
+            let tmp = ffi::py_pushtmp();
+            let dst = ffi::py_newstrn(tmp, length);
+            ptr::copy_nonoverlapping(bytes.as_ptr(), dst.cast::<u8>(), bytes.len());
+            ffi::py_setdict(module, ffi::py_name(c"__file__".as_ptr()), tmp);
+            ffi::py_pop();
+        }
+    }
+    if let Some(dir) = package_dir {
+        let dir_bytes = dir.to_bytes();
+        if let Ok(length) = c_int::try_from(dir_bytes.len()) {
+            // SAFETY: both `list_slot` and `str_slot` are rooted on the VM
+            // operand stack while constructing `[package_dir]`.
+            unsafe {
+                let list_slot = ffi::py_pushtmp();
+                ffi::py_newlist(list_slot);
+                let str_slot = ffi::py_pushtmp();
+                let dst = ffi::py_newstrn(str_slot, length);
+                ptr::copy_nonoverlapping(dir_bytes.as_ptr(), dst.cast::<u8>(), dir_bytes.len());
+                ffi::py_list_append(list_slot, str_slot);
+                ffi::py_setdict(module, ffi::py_name(c"__path__".as_ptr()), list_slot);
+                ffi::py_pop();
+                ffi::py_pop();
+            }
+        }
+    }
+}
+
 unsafe extern "C" fn precompiled_exec_callback(
     source_ptr: *const c_char,
     filename_ptr: *const c_char,
@@ -227,11 +402,80 @@ unsafe extern "C" fn precompiled_exec_callback(
     {
         return false;
     }
+    let passthrough = ACTIVE_PASSTHROUGH_SOURCE.load(Ordering::Relaxed);
+    if passthrough != 0 && passthrough == source_ptr.addr() {
+        ACTIVE_PASSTHROUGH_SOURCE.store(0, Ordering::Relaxed);
+        return false;
+    }
+
     // SAFETY: `py_exec` passes valid NUL-terminated `source` and `filename`.
     let source_bytes = unsafe { CStr::from_ptr(source_ptr) }.to_bytes();
     let source_len = source_bytes.len();
 
-    // 1. Check build-time precompiled stdlib modules (zero-copy directly from `.rodata`).
+    // 1. Check bundled v2 module metadata (and optional bytecode) first so
+    //    `__file__`, `__path__`, and traceback filenames always reflect the
+    //    stored module path, even for tiny/empty modules or apps with assets.
+    if !module.is_null() && HAS_BUNDLED_MODULES.load(Ordering::Acquire) {
+        // SAFETY: `filename_ptr` is non-null and NUL-terminated per `py_exec`.
+        let filename_bytes = unsafe { CStr::from_ptr(filename_ptr) }.to_bytes();
+        let (hash_lo, hash_hi) = hash_source_128(source_bytes);
+        let matched = BUNDLED_MODULES_META.lock().ok().and_then(|guard| {
+            guard.as_ref().and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| {
+                        entry.lookup_key.as_bytes() == filename_bytes
+                            && entry.source_len == source_len
+                            && entry.hash_lo == hash_lo
+                            && entry.hash_hi == hash_hi
+                    })
+                    .cloned()
+            })
+        });
+        if let Some(entry) = matched {
+            // SAFETY: `module` is a live module object passed by `py_import`.
+            unsafe {
+                set_module_file_and_path(module, &entry.file_path, entry.package_dir.as_deref());
+            }
+            let ok = if let Some(bytecode) = &entry.bytecode
+                && let Ok(bc_len) = c_int::try_from(bytecode.len())
+            {
+                PRECOMPILED_HITS.fetch_add(1, Ordering::Relaxed);
+                // SAFETY: `entry` owns `bytecode` and `display_filename` for
+                // the duration of the call; `source_ptr` and `module` come
+                // directly from `py_exec`.
+                unsafe {
+                    py_execo_with_source(
+                        bytecode.as_ptr().cast(),
+                        bc_len,
+                        entry.display_filename.as_ptr(),
+                        source_ptr,
+                        module,
+                    )
+                }
+            } else {
+                ACTIVE_PASSTHROUGH_SOURCE.store(source_ptr.addr(), Ordering::Relaxed);
+                let _guard = PassthroughGuard;
+                // SAFETY: `source_ptr` and `module` come directly from `py_exec`,
+                // `display_filename` is NUL-terminated for the call, and
+                // `ACTIVE_PASSTHROUGH_SOURCE` lets the immediate re-entry fall
+                // through to PocketPy's compiler with the stored filename.
+                unsafe {
+                    ffi::py_exec(
+                        source_ptr,
+                        entry.display_filename.as_ptr(),
+                        ffi::py_CompileMode_EXEC_MODE,
+                        module,
+                    )
+                }
+            };
+            // SAFETY: `out_ok` is non-null and writable per `py_exec` contract.
+            unsafe { *out_ok = ok };
+            return true;
+        }
+    }
+
+    // 2. Check build-time precompiled stdlib modules (zero-copy directly from `.rodata`).
     let start = PRECOMPILED_ENTRIES.partition_point(|entry| entry.source_len < source_len);
     if let Some(tail) = PRECOMPILED_ENTRIES.get(start..)
         && tail.first().is_some_and(|e| e.source_len == source_len)
@@ -264,38 +508,6 @@ unsafe extern "C" fn precompiled_exec_callback(
                         comp_len,
                         raw_len,
                         filename_ptr,
-                        module,
-                    )
-                };
-                // SAFETY: `out_ok` is non-null and writable per `py_exec` contract.
-                unsafe { *out_ok = ok };
-                return true;
-            }
-        }
-    }
-
-    // 2. Check bundled v2 module bytecode (attaching source for exact traceback lines).
-    if let Some(bundled) = BUNDLED_BYTECODE.get()
-        && bundled.iter().any(|e| e.source_len == source_len)
-    {
-        let (hash_lo, hash_hi) = hash_source_128(source_bytes);
-        for entry in bundled {
-            if entry.source_len == source_len
-                && entry.hash_lo == hash_lo
-                && entry.hash_hi == hash_hi
-            {
-                let Ok(bc_len) = c_int::try_from(entry.bytecode.len()) else {
-                    return false;
-                };
-                PRECOMPILED_HITS.fetch_add(1, Ordering::Relaxed);
-                // SAFETY: `entry.bytecode` lives in `OnceLock` for process lifetime,
-                // and `source_ptr`/`filename_ptr`/`module` come directly from `py_exec`.
-                let ok = unsafe {
-                    py_execo_with_source(
-                        entry.bytecode.as_ptr().cast(),
-                        bc_len,
-                        filename_ptr,
-                        source_ptr,
                         module,
                     )
                 };
