@@ -890,13 +890,36 @@ mod tests {
     use super::{Kept, Py, attempt, builtin, module, predefined_type};
     use crate::Vm;
     use kipferl_pocketpy_sys as ffi;
+    use std::process::Command;
 
-    /// The VM belongs to one thread and starts once per process, so everything
-    /// that needs it is one test.
+    const TEST: &str = "modules::py_api::tests::values_without_a_dictionary_have_no_own_attributes";
+    const CHILD: &str = "KIPFERL_TEST_OWN_VM";
+
+    /// The VM starts once per process, and another unit test already does that.
+    /// This test therefore runs itself again in a process of its own.
     #[test]
     fn values_without_a_dictionary_have_no_own_attributes() {
+        if std::env::var_os(CHILD).is_some() {
+            check_dictionaries();
+            return;
+        }
+        let output = std::env::current_exe().and_then(|program| {
+            Command::new(program)
+                .args(["--exact", TEST])
+                .env(CHILD, "1")
+                .output()
+        });
+        let Ok(output) = output else {
+            panic!("the test program starts again: {output:?}");
+        };
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{report}");
+        assert!(report.contains("1 passed"), "{report}");
+    }
+
+    fn check_dictionaries() {
         let vm = Vm::initialize();
-        assert!(vm.is_ok(), "the unit tests start no other VM");
+        assert!(vm.is_ok(), "this process starts no other VM");
 
         for value in [
             Py::None,
