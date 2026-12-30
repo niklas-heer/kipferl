@@ -84,10 +84,26 @@ fn calls_custom_deepcopy_and_copy_hooks_and_propagates_errors() {
         "assert result == [[42], [42]] and result[0] is result[1]\n",
         "class CopyHook:\n",
         "    def __copy__(self): return 43\n",
-        "assert copy.deepcopy(CopyHook()) == 43\n",
-        "class Unknown: pass\n",
-        "unknown = Unknown()\n",
-        "assert copy.deepcopy(unknown) is unknown",
+        // deepcopy() has a hook of its own and does not use __copy__.
+        "assert type(copy.deepcopy(CopyHook())) is CopyHook\n",
+        "class Plain: pass\n",
+        "plain = Plain()\n",
+        "plain.items = [1]\n",
+        "twin = copy.deepcopy(plain)\n",
+        "assert twin is not plain and twin.items == [1]\n",
+        "assert twin.items is not plain.items\n",
+        "class Table(dict): pass\n",
+        "table = Table(a=[1])\n",
+        "table.note = 'x'\n",
+        "twin = copy.deepcopy(table)\n",
+        "assert type(twin) is Table and twin == table and twin.note == 'x'\n",
+        "assert twin['a'] is not table['a']\n",
+        "assert copy.copy(table)['a'] is table['a']\n",
+        "failure = OSError(2, 'missing')\n",
+        "assert copy.deepcopy(failure).args == (2, 'missing')\n",
+        "data = bytearray(b'ab')\n",
+        "assert copy.deepcopy(data) == data\n",
+        "assert copy.deepcopy(data) is not data",
     ));
     assert!(output.status.success(), "{}", diagnostic(&output));
 
@@ -101,12 +117,7 @@ fn calls_custom_deepcopy_and_copy_hooks_and_propagates_errors() {
             "TypeError: deepcopy() missing 1 required positional argument: 'x'",
         ),
         (
-            concat!(
-                "import copy\n",
-                "class Unsupported:\n",
-                "    def __init__(self): pass\n",
-                "copy.copy(Unsupported())",
-            ),
+            concat!("import copy\n", "copy.copy(x for x in [])",),
             "TypeError: object does not support copy",
         ),
         (

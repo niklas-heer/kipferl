@@ -1,10 +1,14 @@
-use std::ffi::{c_int, c_void};
+use std::ffi::{CString, c_void};
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::bytearray;
+use super::py_api::{
+    Kept, Obj, Py, PyResult, Raised, attempt, builtin, callback, object_type, type_error,
+    type_object,
+};
 use crate::native::{
-    Arguments, NativeModule, NativeModuleKind, NativeSignature, NativeTypeAlias, RootFrame, Value,
-    call, call_type, clear_exception, dict_apply, optional_attribute, return_value, type_error,
+    NativeModule, NativeModuleKind, NativeSignature, NativeTypeAlias, Value, predefined_type,
 };
 
 const SIGNATURES: &[NativeSignature] = &[
@@ -33,293 +37,340 @@ pub(super) const MODULE: NativeModule = NativeModule {
     initializer: None,
 };
 
-unsafe extern "C" fn copy(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
+callback!(copy, |arguments| {
+    let object = arguments.get(0)?;
+    if is_shared(object) || object.is(ffi::py_PredefinedType_tp_tuple) {
+        return Ok(object.to_py());
     }
-    let Some(object) = arguments.get(0) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
+    if object.is(ffi::py_PredefinedType_tp_list) {
+        let result = Kept::build(&Py::List(Vec::new()))?;
+        let mut index = 0;
+        while let Some(item) = object.value().list_item(index) {
+            result.get().value().list_append(item);
+            index = index.saturating_add(1);
+        }
+        return Ok(result.get().to_py());
+    }
+    if object.is(ffi::py_PredefinedType_tp_dict) {
+        let result = new_dict();
+        copy_items(object, &Copier::Shallow, |key, value| {
+            set_item(result.get(), key, value)
+        })?;
+        return Ok(result.get().to_py());
+    }
+    if let Some(hook) = object.lookup(c"__copy__")? {
+        return hook.call(&[]).map(Obj::to_py);
+    }
+    if let Some(result) = copy_instance(object, &Copier::Shallow)? {
+        return Ok(result.to_py());
+    }
+    // Native types such as `bytearray` copy through their constructor.
+    let class = type_object(object.type_id());
+    attempt_type_error(|| class.call(&[object.to_py()]))?
+        .map(Obj::to_py)
+        .ok_or_else(|| type_error("object does not support copy"))
+});
+
+callback!(deepcopy, |arguments| {
+    let memo = match arguments.some(1) {
+        Some(memo) if memo.is(ffi::py_PredefinedType_tp_dict) => Kept::new(memo),
+        Some(_) => return Err(type_error("deepcopy() needs a dict as its memo")),
+        None => new_dict(),
     };
-    if is_atomic(object) || object.is_type(ffi::py_PredefinedType_tp_tuple) {
-        return return_value(object);
-    }
+    deepcopy_value(arguments.get(0)?, memo.get()).map(Obj::to_py)
+});
 
-    if object.is_type(ffi::py_PredefinedType_tp_list) {
-        return shallow_list(object);
-    }
-    if object.is_type(ffi::py_PredefinedType_tp_dict) {
-        return shallow_dict(object);
-    }
-
-    if call_type(object.value_type(), &[object]) {
-        return true;
-    }
-    clear_exception();
-
-    let mut roots = RootFrame::new();
-    let method = match optional_attribute(&mut roots, object, c"__copy__") {
-        Ok(Some(method)) => method,
-        Ok(None) => return type_error(c"object does not support copy"),
-        Err(()) => return false,
-    };
-    if !call(method, &[]) {
-        return false;
-    }
-    let copied = roots.copy_returned();
-    return_value(copied)
+/// How the parts of an object are copied.
+enum Copier {
+    Shallow,
+    /// The dictionary from the identity of an object to its copy, which the
+    /// `__deepcopy__` methods share.
+    Deep(Obj),
 }
 
+impl Copier {
+    fn copy(&self, value: Obj) -> PyResult<Obj> {
+        match self {
+            Self::Shallow => Ok(value),
+            Self::Deep(memo) => deepcopy_value(value, *memo),
+        }
+    }
+
+    fn remember(&self, original: Obj, copied: Obj) -> PyResult<()> {
+        match self {
+            Self::Shallow => Ok(()),
+            Self::Deep(memo) => remember(*memo, original, copied),
+        }
+    }
+}
+
+/// Values that a copy shares with the original.
+fn is_shared(value: Obj) -> bool {
+    // SAFETY: the value is initialized. Numbers and singletons live in it.
+    let on_heap = unsafe { (*value.raw()).is_ptr };
+    !on_heap
+        || [
+            ffi::py_PredefinedType_tp_str,
+            ffi::py_PredefinedType_tp_bytes,
+            ffi::py_PredefinedType_tp_type,
+            ffi::py_PredefinedType_tp_function,
+            ffi::py_PredefinedType_tp_nativefunc,
+            ffi::py_PredefinedType_tp_boundmethod,
+            ffi::py_PredefinedType_tp_range,
+        ]
+        .into_iter()
+        .any(|shared| value.is(shared))
+}
+
+fn new_dict() -> Kept {
+    // SAFETY: the return register is writable and holds the dict afterwards.
+    Kept::new(unsafe {
+        ffi::py_newdict(ffi::py_retval());
+        Obj::read(ffi::py_retval())
+    })
+}
+
+/// The key of an object in the memo, which is what `id()` gives.
 #[expect(
-    clippy::expect_used,
-    reason = "The exact list type was checked and the loop uses its length; shallow copying only appends to a separate list and invokes no Python hooks."
+    clippy::cast_possible_wrap,
+    clippy::as_conversions,
+    reason = "id() reinterprets the address as a signed 64-bit integer too."
 )]
-fn shallow_list(source: Value) -> bool {
-    let mut roots = RootFrame::new();
-    let result = roots.list();
-    let length = source.list_len().expect("list checked");
-    for index in 0..length {
-        result.list_append(source.list_item(index).expect("valid list index"));
+fn identity(object: Obj) -> PyResult<Obj> {
+    // SAFETY: `is_shared` took every value that is not a heap object.
+    let address = unsafe { (*object.raw()).__bindgen_anon_1._obj }.addr();
+    Kept::build(&Py::Int(address as i64)).map(|key| key.get())
+}
+
+fn recall(memo: Obj, original: Obj) -> PyResult<Option<Obj>> {
+    let key = identity(original)?;
+    // SAFETY: the memo is a rooted dict and an integer key runs no hooks.
+    match unsafe { ffi::py_dict_getitem(memo.raw(), key.raw()) } {
+        0 => Ok(None),
+        // SAFETY: a hit initializes the return register.
+        1 => Ok(Some(unsafe { Obj::read(ffi::py_retval()) })),
+        _ => Err(Raised),
     }
-    return_value(result)
 }
 
-struct ShallowDictContext {
-    destination: Value,
+fn remember(memo: Obj, original: Obj, copied: Obj) -> PyResult<()> {
+    set_item(memo, identity(original)?, copied)?;
+    // Keep the original alive, so that no other object takes its identity.
+    let originals = if let Some(originals) = recall(memo, memo)? {
+        originals
+    } else {
+        let originals = Kept::build(&Py::List(Vec::new()))?;
+        set_item(memo, identity(memo)?, originals.get())?;
+        originals.get()
+    };
+    originals.value().list_append(original.value());
+    Ok(())
 }
 
-unsafe extern "C" fn shallow_dict_item(
+fn set_item(dict: Obj, key: Obj, value: Obj) -> PyResult<()> {
+    if dict.value().dict_set(key.value(), value.value()) {
+        Ok(())
+    } else {
+        Err(Raised)
+    }
+}
+
+/// Copy `value` and everything it contains. The caller roots the result.
+fn deepcopy_value(value: Obj, memo: Obj) -> PyResult<Obj> {
+    if is_shared(value) {
+        return Ok(value);
+    }
+    // SAFETY: the VM is active; a failed check leaves `RecursionError` pending.
+    if !unsafe { ffi::py_checkstack() } {
+        return Err(Raised);
+    }
+    if let Some(copied) = recall(memo, value)? {
+        return Ok(copied);
+    }
+    // A hook can change the container that holds this value.
+    let original = Kept::new(value);
+    if value.is(ffi::py_PredefinedType_tp_list) {
+        let result = Kept::build(&Py::List(Vec::new()))?;
+        remember(memo, value, result.get())?;
+        copy_sequence(value, result.get(), memo)?;
+        return Ok(result.get());
+    }
+    if value.is(ffi::py_PredefinedType_tp_tuple) {
+        return deepcopy_tuple(value, memo);
+    }
+    let copier = Copier::Deep(memo);
+    if value.is(ffi::py_PredefinedType_tp_dict) {
+        let result = new_dict();
+        remember(memo, value, result.get())?;
+        copy_items(value, &copier, |key, item| {
+            set_item(result.get(), key, item)
+        })?;
+        return Ok(result.get());
+    }
+    let result = if let Some(hook) = value.lookup(c"__deepcopy__")? {
+        hook.call(&[memo.to_py()])?
+    } else if let Some(result) = copy_instance(value, &copier)? {
+        return Ok(result);
+    } else if bytearray::is_bytearray(value.value()) {
+        type_object(value.type_id()).call(&[value.to_py()])?
+    } else {
+        // Modules, files and compiled patterns have no content to copy.
+        return Ok(original.get());
+    };
+    let result = Kept::new(result);
+    remember(memo, value, result.get())?;
+    Ok(result.get())
+}
+
+/// Append a deep copy of each item of `source` to `result`.
+fn copy_sequence(source: Obj, result: Obj, memo: Obj) -> PyResult<()> {
+    let mut index = 0;
+    while let Some(item) = source.item(index) {
+        let copied = deepcopy_value(item, memo)?;
+        result.value().list_append(copied.value());
+        index = index.saturating_add(1);
+    }
+    Ok(())
+}
+
+fn deepcopy_tuple(value: Obj, memo: Obj) -> PyResult<Obj> {
+    let copies = Kept::build(&Py::List(Vec::new()))?;
+    copy_sequence(value, copies.get(), memo)?;
+    // A tuple that contains itself through a list was copied on the way.
+    if let Some(copied) = recall(memo, value)? {
+        return Ok(copied);
+    }
+    let items = copies.get().sequence().unwrap_or_default();
+    let unchanged = value
+        .sequence()
+        .unwrap_or_default()
+        .iter()
+        .zip(&items)
+        .all(|(before, after)| before.value().is_identical(after.value()));
+    if unchanged {
+        return Ok(value);
+    }
+    let result = Kept::build(&Py::Tuple(items.into_iter().map(Obj::to_py).collect()))?;
+    remember(memo, value, result.get())?;
+    Ok(result.get())
+}
+
+unsafe extern "C" fn append_item(
     key: ffi::py_Ref,
     value: ffi::py_Ref,
     context: *mut c_void,
 ) -> bool {
-    // SAFETY: `dict_apply` supplies live entries and the synchronous context.
-    let context = unsafe { &mut *context.cast::<ShallowDictContext>() };
-    // SAFETY: both item refs remain valid because the source dictionary is not mutated.
-    let key = unsafe { Value::from_raw(key) };
-    // SAFETY: `dict_apply` keeps this value entry alive for the callback.
-    let value = unsafe { Value::from_raw(value) };
-    context.destination.dict_set(key, value)
-}
-
-fn shallow_dict(source: Value) -> bool {
-    let mut roots = RootFrame::new();
-    let destination = roots.dict();
-    let mut context = ShallowDictContext { destination };
-    if !dict_apply(source, shallow_dict_item, (&raw mut context).cast()) {
-        return false;
-    }
-    return_value(destination)
-}
-
-unsafe extern "C" fn deepcopy(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 2) {
-        return false;
-    }
-    let Some(object) = arguments.get(0) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
+    // SAFETY: `py_dict_apply` calls this synchronously with live entries and the
+    // rooted list of `copy_items`. Appending runs no Python code.
+    let (items, key, value) = unsafe {
+        (
+            &*context.cast::<Obj>(),
+            Value::from_raw(key),
+            Value::from_raw(value),
+        )
     };
-
-    let mut roots = RootFrame::new();
-    let originals = roots.list();
-    let copies = roots.list();
-    let hook_memo = roots.dict();
-    let mut memo = DeepCopyMemo {
-        originals,
-        copies,
-        hook_memo,
-    };
-    let Ok(result) = deepcopy_value(object, &mut memo, &mut roots) else {
-        return false;
-    };
-    return_value(result)
-}
-
-struct DeepCopyMemo {
-    originals: Value,
-    copies: Value,
-    hook_memo: Value,
-}
-
-impl DeepCopyMemo {
-    #[expect(
-        clippy::expect_used,
-        reason = "The private memo owns parallel VM lists; identity lookup cannot run user code or mutate either list."
-    )]
-    fn find(&self, object: Value) -> Option<Value> {
-        let length = self.originals.list_len().expect("memo list");
-        for index in 0..length {
-            let original = self.originals.list_item(index).expect("memo index");
-            if original.is_identical(object) {
-                return self.copies.list_item(index);
-            }
-        }
-        None
-    }
-
-    fn remember(&self, original: Value, copied: Value) {
-        self.originals.list_append(original);
-        self.copies.list_append(copied);
-    }
-}
-
-fn deepcopy_value(
-    object: Value,
-    memo: &mut DeepCopyMemo,
-    roots: &mut RootFrame,
-) -> Result<Value, ()> {
-    if is_atomic(object) {
-        return Ok(roots.copy(object));
-    }
-    if let Some(copied) = memo.find(object) {
-        return Ok(roots.copy(copied));
-    }
-    if object.is_type(ffi::py_PredefinedType_tp_tuple) {
-        return deepcopy_tuple(object, memo, roots);
-    }
-    if object.is_type(ffi::py_PredefinedType_tp_list) {
-        return deepcopy_list(object, memo, roots);
-    }
-    if object.is_type(ffi::py_PredefinedType_tp_dict) {
-        return deepcopy_dict(object, memo, roots);
-    }
-
-    if let Some(method) = optional_attribute(roots, object, c"__deepcopy__")? {
-        if !call(method, &[memo.hook_memo]) {
-            return Err(());
-        }
-        let result = roots.copy_returned();
-        memo.remember(object, result);
-        return Ok(result);
-    }
-    if let Some(method) = optional_attribute(roots, object, c"__copy__")? {
-        if !call(method, &[]) {
-            return Err(());
-        }
-        let result = roots.copy_returned();
-        memo.remember(object, result);
-        return Ok(result);
-    }
-
-    Ok(roots.copy(object))
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "The exact tuple type was checked; Python tuples cannot change size while recursive copy hooks run."
-)]
-fn deepcopy_tuple(
-    source: Value,
-    memo: &mut DeepCopyMemo,
-    roots: &mut RootFrame,
-) -> Result<Value, ()> {
-    let length = source.tuple_len().expect("tuple checked");
-    let destination = roots.tuple(length).ok_or_else(|| {
-        type_error(c"tuple is too large to copy");
-    })?;
-    memo.remember(source, destination);
-    for index in 0..length {
-        let item = source.tuple_item(index).expect("valid tuple index");
-        let mut item_roots = RootFrame::new();
-        let copied = deepcopy_value(item, memo, &mut item_roots)?;
-        if !destination.tuple_set(index, copied) {
-            return Err(());
-        }
-    }
-    Ok(destination)
-}
-
-fn deepcopy_list(
-    source: Value,
-    memo: &mut DeepCopyMemo,
-    roots: &mut RootFrame,
-) -> Result<Value, ()> {
-    let destination = roots.list();
-    memo.remember(source, destination);
-    let snapshot = roots.list();
-    let length = source.list_len().ok_or_else(|| {
-        type_error(c"deepcopy requires a list");
-    })?;
-    for index in 0..length {
-        let item = source.list_item(index).ok_or_else(|| {
-            type_error(c"list changed during deepcopy");
-        })?;
-        snapshot.list_append(item);
-    }
-    for index in 0..length {
-        let item = snapshot.list_item(index).ok_or_else(|| {
-            type_error(c"invalid deepcopy snapshot");
-        })?;
-        let mut item_roots = RootFrame::new();
-        let item = item_roots.copy(item);
-        let copied = deepcopy_value(item, memo, &mut item_roots)?;
-        destination.list_append(copied);
-    }
-    Ok(destination)
-}
-
-unsafe extern "C" fn snapshot_dict_item(
-    key: ffi::py_Ref,
-    value: ffi::py_Ref,
-    context: *mut c_void,
-) -> bool {
-    // SAFETY: dict_apply invokes this synchronously with live entries and a
-    // pointer to the rooted snapshot list. Appending cannot invoke Python.
-    let snapshot = unsafe { &*context.cast::<Value>() };
-    // SAFETY: the synchronous traversal keeps the key initialized.
-    let key = unsafe { Value::from_raw(key) };
-    // SAFETY: the synchronous traversal keeps the value initialized.
-    let value = unsafe { Value::from_raw(value) };
-    snapshot.list_append(key);
-    snapshot.list_append(value);
+    items.value().list_append(key);
+    items.value().list_append(value);
     true
 }
 
-fn deepcopy_dict(
-    source: Value,
-    memo: &mut DeepCopyMemo,
-    roots: &mut RootFrame,
-) -> Result<Value, ()> {
-    let destination = roots.dict();
-    memo.remember(source, destination);
-    let mut snapshot = roots.list();
-    if !dict_apply(source, snapshot_dict_item, (&raw mut snapshot).cast()) {
-        return Err(());
+/// Pass a copy of each key and value of `source`, a dict, to `store`.
+fn copy_items(
+    source: Obj,
+    copier: &Copier,
+    mut store: impl FnMut(Obj, Obj) -> PyResult<()>,
+) -> PyResult<()> {
+    let items = Kept::build(&Py::List(Vec::new()))?;
+    let mut list = items.get();
+    // SAFETY: the source is a dict or an instance of a subclass, and the callback
+    // only appends to the rooted list, which `list` keeps a copy of.
+    if !unsafe {
+        ffi::py_dict_apply(
+            source.raw(),
+            Some(append_item),
+            (&raw mut list).cast::<c_void>(),
+        )
+    } {
+        return Err(Raised);
     }
-    let length = snapshot.list_len().ok_or_else(|| {
-        type_error(c"invalid deepcopy snapshot");
-    })?;
-    for index in (0..length).step_by(2) {
-        let mut iteration = RootFrame::new();
-        let key = snapshot.list_item(index).ok_or_else(|| {
-            type_error(c"invalid deepcopy key");
-        })?;
-        let value = index
-            .checked_add(1)
-            .and_then(|index| snapshot.list_item(index))
-            .ok_or_else(|| {
-                type_error(c"invalid deepcopy value");
-            })?;
-        let key = iteration.copy(key);
-        let value = iteration.copy(value);
-        let key = deepcopy_value(key, memo, &mut iteration)?;
-        let value = deepcopy_value(value, memo, &mut iteration)?;
-        if !destination.dict_set(key, value) {
-            return Err(());
-        }
+    let mut index = 0_usize;
+    while let (Some(key), Some(value)) = (list.item(index), list.item(index.saturating_add(1))) {
+        let key = Kept::new(copier.copy(key)?);
+        let value = Kept::new(copier.copy(value)?);
+        store(key.get(), value.get())?;
+        index = index.saturating_add(2);
     }
-    Ok(destination)
+    Ok(())
 }
 
-fn is_atomic(value: Value) -> bool {
-    value.is_none()
-        || value.is_type(ffi::py_PredefinedType_tp_bool)
-        || value.is_type(ffi::py_PredefinedType_tp_int)
-        || value.is_type(ffi::py_PredefinedType_tp_float)
-        || value.is_type(ffi::py_PredefinedType_tp_str)
+/// Copy an instance of a class: its attributes, and the items of a subclass of
+/// `dict` or the arguments of an exception. `None` for other native types.
+fn copy_instance(object: Obj, copier: &Copier) -> PyResult<Option<Obj>> {
+    let class = type_object(object.type_id());
+    let is_dict = object.is_instance(predefined_type(ffi::py_PredefinedType_tp_dict));
+    let created = if object.is_instance(predefined_type(ffi::py_PredefinedType_tp_BaseException)) {
+        let arguments = Kept::new(object.attribute(c"args")?);
+        let arguments = Kept::new(copier.copy(arguments.get())?);
+        let arguments = arguments.get().sequence().unwrap_or_default();
+        class.call(&arguments.into_iter().map(Obj::to_py).collect::<Vec<_>>())?
+    } else if is_dict {
+        class.attribute(c"__new__")?.call(&[class.to_py()])?
+    } else {
+        // `object.__new__` refuses the classes that have native state.
+        let new = type_object(object_type()).attribute(c"__new__")?;
+        match attempt_type_error(|| new.call(&[class.to_py()]))? {
+            Some(created) => created,
+            None => return Ok(None),
+        }
+    };
+    let result = Kept::new(created);
+    copier.remember(object, result.get())?;
+
+    let is_set = [c"set", c"frozenset"]
+        .into_iter()
+        .filter_map(|name| builtin(name)?.as_type())
+        .any(|class| object.is_instance(class));
+    let attributes = Kept::new(object.attribute(c"__dict__")?);
+    if !attributes.get().is_none() {
+        let entries = Kept::new(attributes.get().call_method(c"items", &[])?);
+        let list = type_object(predefined_type(ffi::py_PredefinedType_tp_list));
+        let entries = Kept::new(list.call(&[entries.get().to_py()])?);
+        let mut index = 0;
+        while let Some(entry) = entries.get().item(index) {
+            index = index.saturating_add(1);
+            let (Some(name), Some(value)) = (entry.item(0), entry.item(1)) else {
+                continue;
+            };
+            let Some(name) = name.str_bytes().and_then(|name| CString::new(name).ok()) else {
+                continue;
+            };
+            // The members of a set are in an attribute of it, so they are copied.
+            let value = if is_set && value.is(ffi::py_PredefinedType_tp_dict) {
+                let members = new_dict();
+                copy_items(value, copier, |key, value| {
+                    set_item(members.get(), key, value)
+                })?;
+                members.get()
+            } else {
+                copier.copy(value)?
+            };
+            result.get().set_dict(&name, &value.to_py())?;
+        }
+    }
+    if is_dict {
+        copy_items(object, copier, |key, value| {
+            result
+                .get()
+                .call_method(c"__setitem__", &[key.to_py(), value.to_py()])
+                .map(|_| ())
+        })?;
+    }
+    Ok(Some(result.get()))
+}
+
+fn attempt_type_error(operation: impl FnOnce() -> PyResult<Obj>) -> PyResult<Option<Obj>> {
+    attempt(
+        predefined_type(ffi::py_PredefinedType_tp_TypeError),
+        operation,
+    )
 }

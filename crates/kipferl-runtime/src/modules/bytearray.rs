@@ -7,7 +7,7 @@ use kipferl_pocketpy_sys as ffi;
 
 use crate::native::{
     Arguments, RootFrame, Value, bind_type_signature, create_type_with_destructor, index_error,
-    return_bytes, return_value, type_error, type_object, value_error,
+    return_bytes, return_string, return_value, type_error, type_object, value_error,
 };
 
 static BYTEARRAY_TYPE: AtomicI16 = AtomicI16::new(0);
@@ -72,6 +72,10 @@ unsafe extern "C" fn bytearray_destructor(userdata: *mut c_void) {
     *state = ByteArrayState::EMPTY;
 }
 
+pub(super) fn is_bytearray(value: Value) -> bool {
+    value.value_type() == BYTEARRAY_TYPE.load(Ordering::Acquire)
+}
+
 pub(super) fn register() {
     // SAFETY: the builtins module is created by PocketPy initialization and
     // remains global for the VM lifetime.
@@ -91,6 +95,7 @@ pub(super) fn register() {
         bytearray_setitem,
     );
     bind_type_signature(value_type, c"__eq__(self, other)", bytearray_eq);
+    bind_type_signature(value_type, c"__repr__(self)", bytearray_repr);
     builtins.set_attribute(c"bytearray", type_object(value_type));
 }
 
@@ -304,6 +309,50 @@ fn normalized_slice(key: Value, length: usize) -> Option<(usize, usize)> {
         stop = start;
     }
     Some((usize::try_from(start).ok()?, usize::try_from(stop).ok()?))
+}
+
+unsafe extern "C" fn bytearray_repr(argc: c_int, stack: ffi::py_StackRef) -> bool {
+    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
+    let arguments = unsafe { Arguments::from_raw(argc, stack) };
+    if !arguments.require_arity(1, 1) {
+        return false;
+    }
+    let Some(instance) = arguments.get(0) else {
+        return type_error(c"missing native argument");
+    };
+    // SAFETY: method binding guarantees a bytearray receiver.
+    let bytes = unsafe { (&*instance.userdata::<ByteArrayState>()).as_slice() };
+    return_string(&repr(bytes))
+}
+
+/// `CPython` escapes the single quote here even between double quotes.
+fn repr(bytes: &[u8]) -> String {
+    let quote = if bytes.contains(&b'\'') && !bytes.contains(&b'"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut text = String::from("bytearray(b");
+    text.push(quote);
+    for &byte in bytes {
+        match byte {
+            b'\'' => text.push_str("\\'"),
+            b'\\' => text.push_str("\\\\"),
+            b'\t' => text.push_str("\\t"),
+            b'\n' => text.push_str("\\n"),
+            b'\r' => text.push_str("\\r"),
+            b' '..=b'~' => text.push(char::from(byte)),
+            _ => {
+                text.push_str("\\x");
+                for digit in [byte >> 4, byte & 0xf] {
+                    text.extend(char::from_digit(u32::from(digit), 16));
+                }
+            }
+        }
+    }
+    text.push(quote);
+    text.push(')');
+    text
 }
 
 unsafe extern "C" fn bytearray_eq(argc: c_int, stack: ffi::py_StackRef) -> bool {
