@@ -5,7 +5,7 @@ use kipferl_pocketpy_sys as ffi;
 use super::encoding_core::{self, HexDecodeError};
 use crate::native::{
     Arguments, NativeFunction, NativeModule, NativeModuleKind, NativeSignature, NativeTypeAlias,
-    RootFrame, Value, return_bytes, return_value, type_error, value_error,
+    RootFrame, Value, return_bytes, return_value, type_error, value_error, value_error_message,
 };
 
 const FUNCTIONS: &[NativeFunction] = &[
@@ -84,42 +84,50 @@ unsafe extern "C" fn b2a_base64(argc: c_int, stack: ffi::py_StackRef) -> bool {
         return false;
     };
     let mut output = encoding_core::base64_encode(&input, false);
-    if output.len() >= 8192 {
-        return value_error(c"data too large");
-    }
     output.push(b'\n');
     return_bytes(&output)
 }
 
 unsafe extern "C" fn a2b_base64(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Some(mut input) = one_bytes_or_string_argument(argc, stack) else {
+    let Some(input) = one_bytes_or_string_argument(argc, stack) else {
         return false;
     };
-    while input
-        .last()
-        .is_some_and(|byte| matches!(byte, b'\n' | b'\r' | b' ' | b'\t'))
-    {
-        input.pop();
+    if !input.is_ascii() && has_string_argument(argc, stack) {
+        return value_error(c"string argument should contain only ASCII characters");
     }
-    let Ok(output) = encoding_core::base64_decode(&input, false) else {
-        return value_error(c"Invalid base64-encoded string");
-    };
-    if output.len() > 8192 {
-        return value_error(c"data too large");
+    match encoding_core::base64_decode(&input, false) {
+        Ok(output) => return_bytes(&output),
+        Err(error) => value_error_message(&error.to_string()),
     }
-    return_bytes(&output)
+}
+
+/// Tell whether the first argument is a str, whose bytes must be ASCII.
+fn has_string_argument(argc: c_int, stack: ffi::py_StackRef) -> bool {
+    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
+    let arguments = unsafe { Arguments::from_raw(argc, stack) };
+    arguments.get(0).and_then(Value::string).is_some()
 }
 
 unsafe extern "C" fn crc32(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // The declaration binder supplies the default second argument. The Zig
-    // implementation intentionally ignores it, so only validate `data`.
     // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
     let arguments = unsafe { Arguments::from_raw(argc, stack) };
     let Some(input) = arguments.get(0).and_then(Value::bytes) else {
         return type_error(c"a bytes-like object is required");
     };
+    // The declaration binder supplies the default second argument.
+    let Some(value) = arguments.get(1).and_then(Value::integer) else {
+        let found = arguments.get(1).map_or(0, Value::value_type);
+        super::py_api::type_error(&format!(
+            "'{}' object cannot be interpreted as an integer",
+            super::py_api::type_name(found)
+        ));
+        return false;
+    };
+    let Ok(value) = u32::try_from(value & i64::from(u32::MAX)) else {
+        return value_error(c"crc32() argument 2 is out of range");
+    };
     let mut roots = RootFrame::new();
-    let checksum = roots.integer(i64::from(encoding_core::crc32(&input)));
+    let checksum = roots.integer(i64::from(encoding_core::crc32(&input, value)));
     return_value(checksum)
 }
 

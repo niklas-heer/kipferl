@@ -19,13 +19,16 @@ assert binascii.a2b_base64('YQ==\\n') == b'a'\n\
 assert binascii.b2a_base64(b'') == b'\\n'\n\
 assert binascii.crc32(b'') == 0\n\
 assert binascii.crc32(b'123456789') == 3421780262\n\
-assert binascii.crc32(b'123456789', []) == 3421780262");
+assert binascii.crc32(b'6789', binascii.crc32(b'12345')) == 3421780262\n\
+assert binascii.a2b_base64(b'YR==') == b'a'\n\
+assert len(binascii.b2a_base64(bytes([0] * 30000))) == 40001\n\
+assert len(binascii.a2b_base64(binascii.b2a_base64(bytes([0] * 30000)))) == 30000");
 
     assert!(output.status.success(), "{}", diagnostic(&output));
 }
 
 #[test]
-fn preserves_binascii_errors_and_buffer_limits() {
+fn reports_binascii_errors() {
     for (source, expected) in [
         (
             "import binascii; binascii.hexlify('x')",
@@ -40,16 +43,12 @@ fn preserves_binascii_errors_and_buffer_limits() {
             "ValueError: Non-hexadecimal digit found",
         ),
         (
-            "import binascii; binascii.a2b_base64(b'YR==')",
-            "ValueError: Invalid base64-encoded string",
+            "import binascii; binascii.a2b_base64(b'YWJ')",
+            "ValueError: Incorrect padding",
         ),
         (
-            "import binascii; binascii.b2a_base64(bytes([0] * 6142))",
-            "ValueError: data too large",
-        ),
-        (
-            "import base64, binascii; binascii.a2b_base64(base64.b64encode(bytes([0] * 8193)))",
-            "ValueError: data too large",
+            "import binascii; binascii.crc32(b'x', [])",
+            "TypeError: 'list' object cannot be interpreted as an integer",
         ),
         (
             "import binascii; binascii.crc32('x')",
