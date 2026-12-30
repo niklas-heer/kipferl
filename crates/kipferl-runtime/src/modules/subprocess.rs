@@ -795,9 +795,7 @@ mod tests {
     #[test]
     fn looks_in_the_path_of_the_child() {
         let environment = [c"A=1".to_owned(), c"PATH=/x::/y/".to_owned()];
-        let found = candidates(b"tool", Some(&environment))
-            .ok()
-            .expect("candidates");
+        let found = candidates(b"tool", Some(&environment)).expect("candidates");
         assert_eq!(
             found,
             [
@@ -806,9 +804,7 @@ mod tests {
                 c"/y/tool".to_owned()
             ]
         );
-        let found = candidates(b"./tool", Some(&environment))
-            .ok()
-            .expect("candidates");
+        let found = candidates(b"./tool", Some(&environment)).expect("candidates");
         assert_eq!(found, [c"./tool".to_owned()]);
     }
 
