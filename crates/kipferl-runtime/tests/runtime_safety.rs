@@ -207,28 +207,81 @@ print('raw memory access stays unavailable')
 }
 
 // `pkpy.TValue[int].__new__(list, address)` built a list whose object pointer
-// was the given integer, so any list operation read or wrote that address. The
-// concrete TValue types and stdc's memory types stayed reachable through
-// `object.__subclasses__()`, and pickle.loads copied raw values from its input.
+// was the given integer, so any list operation read or wrote that address.
+// Neither `TValue` nor `stdc` (nor its `Memory` and typed pointer classes) is
+// created at all, so none can be reached through imports, `object.__subclasses__`,
+// `type()`, or `__class__`, and `pickle.loads` rejects raw pointer payloads as
+// well as reserved/unloaded type slots.
 #[test]
 fn forged_values_are_not_scriptable() {
     let output = run(r"
-import pkpy, pickle
+import pkpy, pickle, sys
+
 assert not hasattr(pkpy, 'TValue')
-names = [c.__name__ for c in object.__subclasses__()]
-assert not [n for n in names if n.startswith('TValue')], names
-memory = [c for c in object.__subclasses__() if c.__name__ == 'Memory'][0]
-for c in memory.__subclasses__():
-    assert not hasattr(c, 'read') and not hasattr(c, 'write') and not hasattr(c, 'array'), c
+
+# `stdc` must not be importable by any import mechanism or present in sys.modules.
+def do_import_stmt():
+    import stdc
+    return stdc
+
+for loader in (do_import_stmt, lambda: __import__('stdc'), lambda: __import__('stdc', {}, {}, ['Memory'])):
     try:
-        c()
-        raise AssertionError('stdc value was created')
-    except TypeError:
+        loader()
+        raise AssertionError('stdc was importable')
+    except ImportError:
         pass
+assert 'stdc' not in sys.modules
+
+# Walk the entire reachable class graph from `object` (plus types of loaded
+# modules/builtins via `type()` and `__class__`) to verify neither `TValue*`
+# nor `stdc`'s `Memory` / raw C pointer classes exist anywhere in the VM.
+seen = set()
+stack = [object, type(object), type(object()), type(type)]
+for mod in list(sys.modules.values()):
+    stack.append(type(mod))
+    cls_attr = getattr(mod, '__class__', None)
+    if isinstance(cls_attr, type):
+        stack.append(cls_attr)
+_builtins = __import__('builtins')
+for attr in dir(_builtins):
+    obj = getattr(_builtins, attr)
+    stack.append(type(obj))
+    cls_attr = getattr(obj, '__class__', None)
+    if isinstance(cls_attr, type):
+        stack.append(cls_attr)
+    if isinstance(obj, type):
+        stack.append(obj)
+while stack:
+    cls = stack.pop()
+    if cls in seen:
+        continue
+    seen.add(cls)
+    for sub in cls.__subclasses__():
+        if sub not in seen:
+            stack.append(sub)
+
+stdc_names = {
+    'Memory', 'Char', 'UChar', 'Short', 'UShort', 'Int', 'UInt',
+    'Long', 'ULong', 'LongLong', 'ULongLong', 'Float', 'Double',
+    'Pointer', 'Bool',
+}
+bad_tvalue = [c.__name__ for c in seen if c.__name__.startswith('TValue')]
+assert not bad_tvalue, bad_tvalue
+bad_stdc = [
+    c.__name__ for c in seen
+    if c.__name__ in stdc_names and getattr(c, '__module__', None) in ('stdc', None)
+]
+assert not bad_stdc, bad_stdc
+assert not [c for c in seen if c.__name__ == 'Memory'], seen
+
+# Crafted pickles: raw forged pointers, malformed headers/streams, and pickles
+# targeting reserved NULL `stdc` type indices or unloaded `vmath` type slots.
 forged = b'PK99(list)\n0\n*' + bytes([99, 0, 1, 0, 0, 0, 0, 0, 16] + [0] * 15) + b'-'
+forged_stdc_slot = b'PK\n0\n\x1f\x2c\x00-'
+forged_unloaded_vmath = b'PK\n0\n*' + bytes([55, 0, 0, 0, 0, 0, 0, 0, 0] + [0] * 15) + b'-'
 for data in [forged, b'PK\n0\n\x1f\x15\x7f-', b'PK\n1\n\x00\x05-', b'PK\n0\n\x1d\x08ab',
              b'PK1(' + b'x' * 300 + b'.y)\n0\n-', b'PK\n0\n' + b'\x03' * 20000 + b'-',
-             b'PK\n0\n\x27\x17\x00\x00\x00\x01\x06-']:
+             b'PK\n0\n\x27\x17\x00\x00\x00\x01\x06-', forged_stdc_slot, forged_unloaded_vmath]:
     try:
         pickle.loads(data)
         raise AssertionError('malformed pickle was accepted')
@@ -250,7 +303,7 @@ print('value forging stays unavailable')
     assert_eq!(
         output.stdout,
         b"ValueError\nValueError\nValueError\nValueError\nImportError\nValueError\nValueError\n\
-value forging stays unavailable\n"
+ValueError\nValueError\nvalue forging stays unavailable\n"
     );
     assert!(output.stderr.is_empty(), "{output:?}");
 }

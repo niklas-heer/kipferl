@@ -326,13 +326,6 @@ pub fn bind_type_method(value_type: ffi::py_Type, name: &'static CStr, callback:
     unsafe { ffi::py_bindmethod(value_type, name.as_ptr(), Some(callback)) };
 }
 
-pub fn type_magic(value_type: ffi::py_Type, name: &'static CStr) -> Option<Value> {
-    // SAFETY: `value_type` identifies a live VM type and `name` has static
-    // storage. PocketPy returns a VM-global function or null when absent.
-    let raw = unsafe { ffi::py_tpfindmagic(value_type, ffi::py_name(name.as_ptr())) };
-    (!raw.is_null()).then_some(Value { raw })
-}
-
 pub struct Arguments {
     count: usize,
     values: ffi::py_StackRef,
@@ -381,6 +374,23 @@ pub struct Value {
 pub struct ValueSnapshot {
     raw: ffi::py_TValue,
 }
+
+unsafe extern "C" {
+    fn py_tpname(value_type: ffi::py_Type) -> *const c_char;
+}
+
+/// Mirror of the leading fields of `PocketPy`'s `PyObject` header so
+/// `Value::has_dict` can verify that a heap object owns an attribute
+/// dictionary (`slots == -1`) before touching `py_getdict` / `py_setdict`.
+#[repr(C)]
+struct ObjectHeader {
+    value_type: ffi::py_Type,
+    size: u8,
+    marks: u8,
+    slots: c_int,
+}
+
+const HAS_DICT: c_int = -1;
 
 impl Value {
     /// # Safety
@@ -657,16 +667,50 @@ impl Value {
         unsafe { ffi::py_dict_setitem(self.raw, key.raw, value.raw) }
     }
 
+    fn has_dict(self) -> bool {
+        // SAFETY: `self.raw` points to an initialized `py_TValue`. When
+        // `is_ptr` is true, `_obj` points to a live `PyObject` whose prefix
+        // layout matches `ObjectHeader`.
+        unsafe {
+            let value = &*self.raw;
+            if !value.is_ptr {
+                return false;
+            }
+            let header = value.__bindgen_anon_1._obj.cast::<ObjectHeader>();
+            !header.is_null() && (*header).slots == HAS_DICT
+        }
+    }
+
     pub fn attribute(self, name: &'static CStr) -> Option<Self> {
-        // SAFETY: `self` is initialized and `name` has static storage. The
-        // returned item remains valid until this object's dictionary changes.
+        if !self.has_dict() {
+            return None;
+        }
+        // SAFETY: `self` has an attribute dictionary and `name` has static
+        // storage. The returned item remains valid until this object's
+        // dictionary changes.
         let raw = unsafe { ffi::py_getdict(self.raw, ffi::py_name(name.as_ptr())) };
         (!raw.is_null()).then_some(Self { raw })
     }
 
-    pub fn set_attribute(self, name: &'static CStr, value: Self) {
-        // SAFETY: both values are initialized and `name` has static storage.
+    pub fn set_attribute(self, name: &'static CStr, value: Self) -> bool {
+        if !self.has_dict() {
+            // SAFETY: the VM is active; `type_name` is a static C string owned
+            // by PocketPy and `name` has static storage.
+            unsafe {
+                let type_name = py_tpname(ffi::py_typeof(self.raw));
+                let _ = ffi::py_exception(
+                    predefined_type(ffi::py_PredefinedType_tp_AttributeError),
+                    c"'%s' object has no attribute '%s'".as_ptr(),
+                    type_name,
+                    name.as_ptr(),
+                );
+            }
+            return false;
+        }
+        // SAFETY: `self` has an attribute dictionary, both values are
+        // initialized, and `name` has static storage.
         unsafe { ffi::py_setdict(self.raw, ffi::py_name(name.as_ptr()), value.raw) };
+        true
     }
 
     #[expect(
@@ -1171,6 +1215,7 @@ pub fn runtime_error(message: &'static CStr) -> bool {
     }
 }
 
+#[cfg(feature = "http")]
 pub fn os_error(message: &'static CStr) -> bool {
     // SAFETY: the VM is active during a callback. The format string and message
     // have static storage and match PocketPy's `%s` vararg contract.
@@ -1195,7 +1240,6 @@ pub fn value_error(message: &'static CStr) -> bool {
     }
 }
 
-#[cfg(feature = "formats")]
 pub fn value_error_message(message: &str) -> bool {
     let message = CString::new(message)
         .unwrap_or_else(|_| c"invalid value (error contains a NUL byte)".to_owned());
@@ -1231,5 +1275,97 @@ pub fn index_error(message: &'static CStr) -> bool {
             c"%s".as_ptr(),
             message.as_ptr(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use kipferl_pocketpy_sys as ffi;
+
+    use super::{RootFrame, Value, clear_exception, predefined_type, type_object};
+    use crate::Vm;
+
+    const TEST_NAME: &str =
+        "native::tests::value_attribute_and_set_attribute_guard_values_without_dict";
+    const CHILD_ENV: &str = "KIPFERL_TEST_NATIVE_ATTR_VM";
+
+    #[test]
+    fn value_attribute_and_set_attribute_guard_values_without_dict() {
+        if std::env::var_os(CHILD_ENV).is_some() {
+            check_value_dict_guards();
+            return;
+        }
+        let output = std::env::current_exe()
+            .and_then(|program| {
+                Command::new(program)
+                    .args(["--exact", TEST_NAME])
+                    .env(CHILD_ENV, "1")
+                    .output()
+            })
+            .expect("spawn child test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    fn check_value_dict_guards() {
+        let vm = Vm::initialize();
+        assert!(vm.is_ok(), "child test process starts a fresh VM");
+
+        let mut roots = RootFrame::new();
+        let value = roots.integer(42);
+        let mut non_dict_values = vec![
+            roots.none(),
+            roots.boolean(true),
+            roots.integer(7),
+            roots.list(),
+            roots.dict(),
+        ];
+        if let Some(text) = roots.string("hello") {
+            non_dict_values.push(text);
+        }
+        if let Some(tuple) = roots.tuple(0) {
+            non_dict_values.push(tuple);
+        }
+        assert_eq!(non_dict_values.len(), 7);
+        for target in non_dict_values {
+            assert!(
+                target.attribute(c"_kipferl_missing").is_none(),
+                "non-dict value must report no own attribute"
+            );
+            assert!(
+                !target.set_attribute(c"_kipferl_missing", value),
+                "non-dict value must refuse set_attribute"
+            );
+            // SAFETY: VM is active and `set_attribute` raised AttributeError.
+            let matched = unsafe {
+                ffi::py_matchexc(predefined_type(ffi::py_PredefinedType_tp_AttributeError))
+            };
+            assert!(matched, "non-dict set_attribute must raise AttributeError");
+            clear_exception();
+        }
+
+        // Modules, classes, and dict-backed instances own attribute dictionaries.
+        // SAFETY: the VM is active and `builtins` is always registered.
+        let builtins_raw = unsafe { ffi::py_getmodule(c"builtins".as_ptr()) };
+        assert!(!builtins_raw.is_null());
+        let builtins = Value { raw: builtins_raw };
+        let value_error = type_object(predefined_type(ffi::py_PredefinedType_tp_ValueError));
+        assert!(super::call_type(
+            predefined_type(ffi::py_PredefinedType_tp_ValueError),
+            &[],
+        ));
+        let instance = roots.copy_returned();
+        for target in [builtins, value_error, instance] {
+            assert!(target.set_attribute(c"_kipferl_native_attr_test", value));
+            let fetched = target.attribute(c"_kipferl_native_attr_test");
+            assert_eq!(fetched.and_then(Value::integer), Some(42));
+        }
     }
 }
