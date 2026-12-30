@@ -215,41 +215,168 @@ callback!(describe, |arguments| {
     Ok(Py::Str(message))
 });
 
-/// Descriptions where musl, which release builds link, differs from the glibc
-/// text that `CPython` shows on Linux.
+/// The text of glibc for each error number of Linux, which `CPython` shows. Release builds link musl,
+/// whose texts are different for most numbers. Linux does not use 41 and 58. The numbers are those of
+/// `asm-generic/errno.h`, which x86-64 and ARM64 use.
 #[cfg(target_os = "linux")]
-const GLIBC_MESSAGES: &[(c_int, &str)] = &[
-    (libc::EIO, "Input/output error"),
-    (libc::ECHILD, "No child processes"),
-    (libc::ENOMEM, "Cannot allocate memory"),
-    (libc::EBUSY, "Device or resource busy"),
-    (libc::EXDEV, "Invalid cross-device link"),
-    (libc::EMFILE, "Too many open files"),
-    (libc::ENFILE, "Too many open files in system"),
-    (libc::ENOTTY, "Inappropriate ioctl for device"),
-    (libc::ESPIPE, "Illegal seek"),
-    (libc::EDOM, "Numerical argument out of domain"),
-    (libc::ERANGE, "Numerical result out of range"),
-    (libc::ENAMETOOLONG, "File name too long"),
-    (libc::ELOOP, "Too many levels of symbolic links"),
-    (libc::ETIMEDOUT, "Connection timed out"),
-    (libc::EADDRINUSE, "Address already in use"),
-    (libc::EADDRNOTAVAIL, "Cannot assign requested address"),
-    (libc::EHOSTUNREACH, "No route to host"),
-    (libc::ENODATA, "No data available"),
+const LINUX_MESSAGES: [&str; 134] = [
+    "Success",
+    "Operation not permitted",
+    "No such file or directory",
+    "No such process",
+    "Interrupted system call",
+    "Input/output error",
+    "No such device or address",
+    "Argument list too long",
+    "Exec format error",
+    "Bad file descriptor",
+    "No child processes",
+    "Resource temporarily unavailable",
+    "Cannot allocate memory",
+    "Permission denied",
+    "Bad address",
+    "Block device required",
+    "Device or resource busy",
+    "File exists",
+    "Invalid cross-device link",
+    "No such device",
+    "Not a directory",
+    "Is a directory",
+    "Invalid argument",
+    "Too many open files in system",
+    "Too many open files",
+    "Inappropriate ioctl for device",
+    "Text file busy",
+    "File too large",
+    "No space left on device",
+    "Illegal seek",
+    "Read-only file system",
+    "Too many links",
+    "Broken pipe",
+    "Numerical argument out of domain",
+    "Numerical result out of range",
+    "Resource deadlock avoided",
+    "File name too long",
+    "No locks available",
+    "Function not implemented",
+    "Directory not empty",
+    "Too many levels of symbolic links",
+    "",
+    "No message of desired type",
+    "Identifier removed",
+    "Channel number out of range",
+    "Level 2 not synchronized",
+    "Level 3 halted",
+    "Level 3 reset",
+    "Link number out of range",
+    "Protocol driver not attached",
+    "No CSI structure available",
+    "Level 2 halted",
+    "Invalid exchange",
+    "Invalid request descriptor",
+    "Exchange full",
+    "No anode",
+    "Invalid request code",
+    "Invalid slot",
+    "",
+    "Bad font file format",
+    "Device not a stream",
+    "No data available",
+    "Timer expired",
+    "Out of streams resources",
+    "Machine is not on the network",
+    "Package not installed",
+    "Object is remote",
+    "Link has been severed",
+    "Advertise error",
+    "Srmount error",
+    "Communication error on send",
+    "Protocol error",
+    "Multihop attempted",
+    "RFS specific error",
+    "Bad message",
+    "Value too large for defined data type",
+    "Name not unique on network",
+    "File descriptor in bad state",
+    "Remote address changed",
+    "Can not access a needed shared library",
+    "Accessing a corrupted shared library",
+    ".lib section in a.out corrupted",
+    "Attempting to link in too many shared libraries",
+    "Cannot exec a shared library directly",
+    "Invalid or incomplete multibyte or wide character",
+    "Interrupted system call should be restarted",
+    "Streams pipe error",
+    "Too many users",
+    "Socket operation on non-socket",
+    "Destination address required",
+    "Message too long",
+    "Protocol wrong type for socket",
+    "Protocol not available",
+    "Protocol not supported",
+    "Socket type not supported",
+    "Operation not supported",
+    "Protocol family not supported",
+    "Address family not supported by protocol",
+    "Address already in use",
+    "Cannot assign requested address",
+    "Network is down",
+    "Network is unreachable",
+    "Network dropped connection on reset",
+    "Software caused connection abort",
+    "Connection reset by peer",
+    "No buffer space available",
+    "Transport endpoint is already connected",
+    "Transport endpoint is not connected",
+    "Cannot send after transport endpoint shutdown",
+    "Too many references: cannot splice",
+    "Connection timed out",
+    "Connection refused",
+    "Host is down",
+    "No route to host",
+    "Operation already in progress",
+    "Operation now in progress",
+    "Stale file handle",
+    "Structure needs cleaning",
+    "Not a XENIX named type file",
+    "No XENIX semaphores available",
+    "Is a named type file",
+    "Remote I/O error",
+    "Disk quota exceeded",
+    "No medium found",
+    "Wrong medium type",
+    "Operation canceled",
+    "Required key not available",
+    "Key has expired",
+    "Key has been revoked",
+    "Key was rejected by service",
+    "Owner died",
+    "State not recoverable",
+    "Operation not possible due to RF-kill",
+    "Memory page has hardware error",
 ];
 
 /// The operating system's description of an error number.
+#[cfg(target_os = "linux")]
 pub fn strerror(errno: c_int) -> String {
-    #[cfg(target_os = "linux")]
-    if let Some((_, message)) = GLIBC_MESSAGES.iter().find(|(code, _)| *code == errno) {
-        return (*message).to_owned();
-    }
+    usize::try_from(errno)
+        .ok()
+        .and_then(|index| LINUX_MESSAGES.get(index))
+        .filter(|message| !message.is_empty())
+        .map_or_else(
+            || format!("Unknown error {errno}"),
+            |message| (*message).to_owned(),
+        )
+}
+
+/// The operating system's description of an error number.
+#[cfg(not(target_os = "linux"))]
+pub fn strerror(errno: c_int) -> String {
     let message = io::Error::from_raw_os_error(errno).to_string();
     let message = message
         .rsplit_once(" (os error")
         .map_or(message.as_str(), |(text, _)| text);
-    if message.starts_with("No error information") || message.starts_with("Unknown error") {
+    if message.starts_with("Unknown error") {
         return format!("Unknown error {errno}");
     }
     message.to_owned()
@@ -364,4 +491,25 @@ fn raise_unicode(
             Ok(exception)
         });
     built.map_or_else(|_| raise(Error::Value, &message), raise_object)
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod tests {
+    use std::io;
+
+    /// The system's own text, which this build gets from glibc.
+    fn glibc(errno: i32) -> String {
+        let message = io::Error::from_raw_os_error(errno).to_string();
+        message
+            .rsplit_once(" (os error")
+            .map_or(message.as_str(), |(text, _)| text)
+            .to_owned()
+    }
+
+    #[test]
+    fn texts_are_those_of_glibc() {
+        for errno in (-1..134).chain([9999]) {
+            assert_eq!(super::strerror(errno), glibc(errno));
+        }
+    }
 }
