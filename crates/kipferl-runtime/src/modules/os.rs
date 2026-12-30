@@ -1232,8 +1232,9 @@ pub fn random_bytes(size: usize) -> PyResult<Vec<u8>> {
     let mut data = vec![0_u8; size];
     // The system limits one request to 256 bytes on every platform.
     for chunk in data.chunks_mut(256) {
-        // SAFETY: the chunk is writable for its length.
-        plain(|| unsafe { libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len()) })?;
+        // SAFETY: the chunk is writable for its length. The libc crate has no
+        // getentropy for musl, so this uses the declaration in random.
+        plain(|| unsafe { super::random::getentropy(chunk.as_mut_ptr().cast(), chunk.len()) })?;
     }
     Ok(data)
 }

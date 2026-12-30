@@ -8,7 +8,7 @@ use crate::native::{
 };
 
 unsafe extern "C" {
-    fn getentropy(buffer: *mut c_void, length: usize) -> c_int;
+    pub(super) fn getentropy(buffer: *mut c_void, length: usize) -> c_int;
 }
 
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
