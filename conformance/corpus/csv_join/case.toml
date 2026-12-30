@@ -1,0 +1,24 @@
+[[run]]
+name = "inner"
+argv = ["users.csv", "orders.csv", "--on", "id=user_id"]
+
+[[run]]
+name = "outer-to-file"
+argv = ["users.csv", "orders.csv", "--on", "id=user_id", "--how", "outer", "-o", "joined.csv"]
+outputs = ["joined.csv"]
+
+[[run]]
+name = "left"
+argv = ["users.csv", "orders.csv", "--on=id=user_id", "--how=left"]
+
+[[run]]
+name = "bad-how"
+argv = ["users.csv", "orders.csv", "--on", "id", "--how", "cross"]
+
+[[run]]
+name = "missing-column"
+argv = ["users.csv", "orders.csv", "--on", "email"]
+
+[[run]]
+name = "missing-file"
+argv = ["users.csv", "nothing.csv", "--on", "id"]

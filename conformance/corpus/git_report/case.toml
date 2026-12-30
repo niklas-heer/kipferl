@@ -1,0 +1,19 @@
+[[run]]
+name = "report"
+argv = ["repo"]
+setup = [["sh", "make_repo.sh"]]
+
+[[run]]
+name = "since"
+argv = ["--since", "2024-01-15", "--limit", "1", "repo"]
+setup = [["sh", "make_repo.sh"]]
+
+[[run]]
+name = "no-matches"
+argv = ["repo", "--since=2030-01-01"]
+setup = [["sh", "make_repo.sh"]]
+
+[[run]]
+name = "not-a-repository"
+argv = ["elsewhere"]
+files = { "elsewhere/file" = "x" }

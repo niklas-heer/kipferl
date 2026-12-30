@@ -1,0 +1,20 @@
+[[run]]
+name = "default"
+argv = ["project"]
+setup = [["ln", "-s", "src/main.py", "project/run.py"], ["chmod", "755", "project/build.sh"], ["mkdir", "project/empty"]]
+
+[[run]]
+name = "sizes-hidden-ignore"
+argv = ["project", "-a", "-s", "-I", "*.md", "-I", "sub*"]
+
+[[run]]
+name = "directories-level"
+argv = ["-d", "-L", "1", "project"]
+
+[[run]]
+name = "bad-level"
+argv = ["-L", "0", "project"]
+
+[[run]]
+name = "not-a-directory"
+argv = ["nothing"]

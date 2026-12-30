@@ -1,0 +1,24 @@
+[[run]]
+name = "problems"
+argv = []
+files.".env" = '''
+export DATABASE_URL="postgres://${DB_HOST}/app"
+API_TOKEN=change-me   # TODO
+DEBUG=
+DEBUG=true
+2FAST=yes
+just some text
+EXTRA='kept # as is'
+'''
+
+[[run]]
+name = "ok"
+argv = ["--env", "good.env"]
+
+[[run]]
+name = "strict"
+argv = ["--env", "good.env", "--strict"]
+
+[[run]]
+name = "missing-file"
+argv = ["--env", "prod.env"]

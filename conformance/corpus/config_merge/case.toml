@@ -1,0 +1,25 @@
+[[run]]
+name = "merge-all"
+argv = ["base.toml", "local.json", "site.ini"]
+
+[[run]]
+name = "overrides-flat"
+argv = ["base.toml", "--env-prefix", "APP", "--set", "server.port=9000", "--set", "new.deep.key=[1, 2]", "--flat"]
+env = { APP__SERVER__HOST = "example.com", APP__DEBUG = "true" }
+
+[[run]]
+name = "get"
+argv = ["base.toml", "local.json", "--get", "server.host"]
+
+[[run]]
+name = "missing-key"
+argv = ["base.toml", "--get", "server.nope.deeper"]
+
+[[run]]
+name = "broken-toml"
+argv = ["broken.toml"]
+files = { "broken.toml" = "a = 1\nb = = 2\n" }
+
+[[run]]
+name = "bad-assignment"
+argv = ["base.toml", "--set", "novalue"]

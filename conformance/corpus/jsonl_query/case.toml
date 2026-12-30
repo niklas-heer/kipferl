@@ -1,0 +1,25 @@
+[[run]]
+name = "where-select"
+argv = ["events.jsonl", "--where", "status>=400", "-w", "path =~ ^/api", "--select", "time,path,user.name"]
+
+[[run]]
+name = "group"
+argv = ["events.jsonl", "--group-by", "user.name", "--agg", "count", "--agg", "avg:ms", "--agg", "max:ms", "--sort=-count"]
+
+[[run]]
+name = "sort-limit-stdin"
+argv = ["--sort", "ms", "--limit", "3", "--select=ms,tags.0"]
+stdin_file = "events.jsonl"
+
+[[run]]
+name = "bad-line"
+argv = ["broken.jsonl"]
+files = { "broken.jsonl" = "{\"a\": 1}\n{oops}\n{\"a\": 2}\n" }
+
+[[run]]
+name = "bad-aggregate"
+argv = ["events.jsonl", "--group-by", "path", "--agg", "median:ms"]
+
+[[run]]
+name = "missing-file"
+argv = ["gone.jsonl"]

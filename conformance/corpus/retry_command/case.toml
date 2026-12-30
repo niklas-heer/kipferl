@@ -1,0 +1,31 @@
+[[run]]
+name = "succeeds-on-third"
+argv = ["-v", "--delay", "0.01", "--attempts", "4", "--", "sh", "flaky.sh", "3"]
+
+[[run]]
+name = "gives-up"
+argv = ["--delay", "0.01", "--attempts", "2", "--", "sh", "-c", "echo lost; exit 7"]
+
+[[run]]
+name = "stop-code-debug"
+argv = ["-vv", "--jitter", "0", "--delay", "0.01", "--stop-on", "9", "sh", "-c", "echo fatal >&2; exit 9"]
+
+[[run]]
+name = "timeout"
+argv = ["--timeout", "0.2", "--attempts", "1", "sleep", "10"]
+
+[[run]]
+name = "signal"
+argv = ["--attempts", "1", "--", "sh", "-c", "kill -TERM $$"]
+
+[[run]]
+name = "command-not-found"
+argv = ["--attempts", "2", "--", "no-such-command-here"]
+
+[[run]]
+name = "no-command"
+argv = ["--attempts", "2"]
+
+[[run]]
+name = "zero-attempts"
+argv = ["--attempts", "0", "true"]

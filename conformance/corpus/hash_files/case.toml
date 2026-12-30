@@ -1,0 +1,24 @@
+[[run]]
+name = "directory"
+argv = ["data"]
+
+[[run]]
+name = "blake2-to-file"
+argv = ["-a", "blake2b", "-j", "2", "-o", "sums.txt", "data/a.txt", "data/sub"]
+outputs = ["sums.txt"]
+
+[[run]]
+name = "check"
+argv = ["data", "--check", "manifest.txt"]
+
+[[run]]
+name = "missing-file"
+argv = ["-a", "md5", "data/a.txt", "data/nope.txt"]
+
+[[run]]
+name = "malformed-manifest"
+argv = ["data", "-c", "data/a.txt"]
+
+[[run]]
+name = "bad-algorithm"
+argv = ["-a", "crc32", "data"]

@@ -1,0 +1,17 @@
+[jobs.good]
+run = "echo fine"
+
+[jobs.bad]
+run = "echo broken; exit 3"
+
+[jobs.after-bad]
+run = "echo never"
+needs = ["bad", "good"]
+
+[jobs.hangs]
+run = "exec sleep 30"
+timeout = 0.2
+
+[jobs.after-skip]
+run = "echo never"
+needs = ["after-bad"]

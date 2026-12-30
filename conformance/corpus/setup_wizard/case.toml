@@ -1,0 +1,24 @@
+[[run]]
+name = "answers-with-mistakes"
+argv = ["out.json"]
+stdin = "My App\nmy-app\nA small demo\n7\n2\ny\nmaybe\nn\n\nabc\n80\n9000\n\n"
+outputs = ["out.json"]
+
+[[run]]
+name = "keep-existing"
+argv = []
+stdin = "\n"
+files = { "project.json" = "{}\n" }
+outputs = ["project.json"]
+
+[[run]]
+name = "discard"
+argv = []
+stdin = "demo\n\n\n\n\n\n\nno\n"
+outputs = ["project.json"]
+
+[[run]]
+name = "input-ends-early"
+argv = []
+stdin = "demo\nText\n"
+outputs = ["project.json"]

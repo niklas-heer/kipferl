@@ -1,0 +1,16 @@
+[[run]]
+name = "two-formats"
+argv = ["bank.csv", "card.csv", "--largest", "3"]
+
+[[run]]
+name = "budget"
+argv = ["bank.csv", "--budget", "food=100", "Transport=20.50"]
+
+[[run]]
+name = "bad-budget"
+argv = ["bank.csv", "--budget", "food"]
+
+[[run]]
+name = "only-header"
+argv = ["empty.csv"]
+files = { "empty.csv" = "date,text,amount\n" }

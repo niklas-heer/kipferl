@@ -1,0 +1,27 @@
+[[run]]
+name = "create-and-rotate"
+argv = ["site", "backups", "--days", "2", "--months", "2", "--now", "20240310-120000", "-v", "--exclude", "*.tmp"]
+outputs = ["backups/site-202[0-3]*", "backups/other*", "backups/site-202401*", "backups/site-202402*", "backups/site-2024030*"]
+archives = ["backups/site-20240310-120000.tar.gz"]
+
+[[run]]
+name = "dry-run"
+argv = ["site", "backups", "--days", "1", "--months", "1", "--dry-run"]
+outputs = ["backups/*"]
+
+[[run]]
+name = "new-folder"
+argv = ["site", "new/place", "--now", "20240101-000000"]
+archives = ["new/place/site-20240101-000000.tar.gz"]
+
+[[run]]
+name = "already-exists"
+argv = ["site", "backups", "--now", "20240309-080000"]
+
+[[run]]
+name = "no-source"
+argv = ["nothing", "backups"]
+
+[[run]]
+name = "bad-days"
+argv = ["site", "backups", "--days", "x"]

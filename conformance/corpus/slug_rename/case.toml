@@ -1,0 +1,26 @@
+[[run]]
+name = "rename"
+argv = ["files"]
+outputs = ["files/*", "files/.slug_rename.json"]
+files = { "files/Übergrößen & Co.TXT" = "1", "files/My Photo (1).JPG" = "2", "files/my-photo-1.jpg" = "3", "files/ok.md" = "4", "files/日本.txt" = "5", "files/Crème brûlée,  final.pdf" = "6", "files/.hidden File" = "7" }
+
+[[run]]
+name = "dry-run-underscore"
+argv = ["-n", "--separator", "_", "files"]
+outputs = ["files/*"]
+files = { "files/A b.txt" = "1", "files/It's done!.md" = "2" }
+
+[[run]]
+name = "undo"
+argv = ["files", "--undo"]
+outputs = ["files/*", "files/.slug_rename.json"]
+files = { "files/a-b.txt" = "1", "files/c.md" = "2", "files/.slug_rename.json" = "{\"A b.txt\": \"a-b.txt\", \"C!.md\": \"c.md\"}" }
+
+[[run]]
+name = "nothing-to-undo"
+argv = ["files", "--undo"]
+files = { "files/a.txt" = "1" }
+
+[[run]]
+name = "not-a-folder"
+argv = ["missing"]

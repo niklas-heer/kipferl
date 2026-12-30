@@ -1,0 +1,15 @@
+[[run]]
+name = "by-path"
+argv = ["src", "--today", "2024-06-01"]
+
+[[run]]
+name = "by-owner-excluded"
+argv = ["src", "--by", "owner", "--today", "2023-01-01", "--exclude", "*.sql", "src/web/*"]
+
+[[run]]
+name = "json-limit"
+argv = ["--json", "--max", "3", "src"]
+
+[[run]]
+name = "missing-root"
+argv = ["nowhere"]

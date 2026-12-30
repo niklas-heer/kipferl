@@ -1,0 +1,2 @@
+{"name": "démo", "version": 1.0, "tags": ["a", "x"], "nested": {"on": 1, "limit": 1.5, "extra": {"z": 1, "a": [1, 2]}},
+ "users": [{"id": 1}]}

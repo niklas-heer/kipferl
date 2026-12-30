@@ -1,0 +1,26 @@
+[[run]]
+name = "success"
+argv = ["jobs.toml"]
+
+[[run]]
+name = "failure-and-timeout"
+argv = ["-p", "2", "failing.toml"]
+
+[[run]]
+name = "dry-run"
+argv = ["--dry-run", "chain.toml"]
+files = { "chain.toml" = "[jobs.c]\nrun = 'true'\nneeds = ['b']\n[jobs.b]\nrun = 'true'\nneeds = ['a']\n[jobs.a]\nrun = 'true'\n" }
+
+[[run]]
+name = "cycle"
+argv = ["loop.toml"]
+files = { "loop.toml" = "[jobs.a]\nrun = 'true'\nneeds = ['a']\n" }
+
+[[run]]
+name = "unknown-dependency"
+argv = ["bad.toml"]
+files = { "bad.toml" = "[jobs.a]\nrun = 'true'\nneeds = ['zzz', 'b']\n" }
+
+[[run]]
+name = "missing-file"
+argv = ["none.toml"]

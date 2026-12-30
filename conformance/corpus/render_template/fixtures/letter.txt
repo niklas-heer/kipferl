@@ -1,0 +1,10 @@
+Dear ${user.name|upper},
+
+your order ${title|json} (${title|slug}) costs $$${total}.
+%for item in items
+  ${index}. ${item.name|title}: ${item.count}
+%end
+First tag: ${user.tags.0}, all tags: ${user.tags}
+
+Regards
+$sender
