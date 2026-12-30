@@ -1,13 +1,14 @@
 """Random values and sampling.
 
-seed requires an explicit integer or None. randrange, sample, getrandbits and
-string choice use OS randomness and are not controlled by seed; other listed
-functions use PocketPy's generator. getrandbits supports 0 through 62 bits.
+seed takes an integer or None and controls every function below. The same seed
+gives the same values on each run, but not the values CPython gives.
+Without a seed, randrange, sample, getrandbits and choice use OS randomness.
+getrandbits supports 0 through 62 bits.
 """
 
 from typing import Any, List, Optional, Tuple, Union
 
-def seed(value: Optional[int], /) -> None: ...
+def seed(a: Optional[int] = None) -> None: ...
 def random() -> float: ...
 def randint(a: int, b: int, /) -> int: ...
 def uniform(a: float, b: float, /) -> float: ...

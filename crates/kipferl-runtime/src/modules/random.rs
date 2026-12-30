@@ -18,9 +18,34 @@ const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
 
 const COMPATIBILITY_SOURCE: &str = r#"
 _rust_original_random_choice = choice
+_rust_original_random_seed = seed
+_rust_original_random_randint = randint
+_seeded = False
+
+
+def seed(a=None):
+    global _seeded
+    _rust_original_random_seed(a)
+    _seeded = a is not None
+
+
+def _word():
+    # A seeded program expects the same numbers in each run.
+    if _seeded:
+        return _rust_original_random_randint(0, 4611686018427387903)
+    return _kipferl_secure_word()
+
+
+def _check_integer(value):
+    if not isinstance(value, int):
+        raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
 
 
 def randrange(start, stop=None, step=1):
+    _check_integer(start)
+    if stop is not None:
+        _check_integer(stop)
+    _check_integer(step)
     if stop is None:
         stop = start
         start = 0
@@ -34,7 +59,7 @@ def randrange(start, stop=None, step=1):
         if start <= stop:
             raise ValueError("empty range for randrange()")
         count = (start - stop - 1) // (-step) + 1
-    return start + (_kipferl_secure_word() % count) * step
+    return start + (_word() % count) * step
 
 
 def choice(sequence):
@@ -65,7 +90,7 @@ def getrandbits(count):
         return 0
     if count > 62:
         raise ValueError("k too large (max 62)")
-    return _kipferl_secure_word() & ((1 << count) - 1)
+    return _word() & ((1 << count) - 1)
 "#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
