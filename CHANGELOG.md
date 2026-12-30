@@ -4,6 +4,131 @@ All notable user-facing changes are documented here.
 
 ## [Unreleased]
 
+Kipferl now follows CPython 3.12 much more closely, and tests that check this
+with every change. Some scripts that worked around the old behaviour need small
+edits. The entries marked "Breaking" name them.
+
+### Security
+
+- **Breaking: apps never read key presses from an inherited file descriptor.**
+  An app that was started with descriptor 3 open took its content as the
+  answers to menus and questions. Anything that starts your app could answer
+  for the user by accident.
+- `tarfile` has the extraction filters of CPython 3.12. Pass `filter="data"`
+  for every archive that you did not make yourself. As in CPython 3.12,
+  extraction without a filter trusts the archive and prints a
+  `DeprecationWarning`: such an archive can write outside the target folder.
+
+### Added
+
+- `kipferl check` reads a program and lists everything in it that Kipferl does
+  not support, with file, line and a suggestion where there is one. It runs
+  nothing. `--json` gives the result to editors, CI and coding agents.
+- `kipferl release` builds an app for macOS and Linux and writes everything
+  needed to share it: an archive for each platform, SHA-256 checksums, an
+  install script, a Homebrew formula and a text for the release page. With
+  `--github --confirm v1.0.0` it also creates the GitHub release with your own
+  `gh` login. It never replaces an existing release.
+- `kipferl.json` accepts `name`, `version`, `description`, `homepage`,
+  `license` and `repository`. `kipferl release` uses them.
+- [Tests against CPython 3.12](conformance/STATUS.md) for the modules and
+  built-ins that Kipferl offers. They run in CI, and the public list of
+  supported features and known differences is generated from their results.
+- Python syntax: `nonlocal`, `yield from`, every `match` pattern, `type`
+  statements, f-strings with `{x=}` and nested fields, default values that are
+  expressions, evaluated annotations, and several `*` and `**` arguments in one
+  call. Generators have `send()`, `throw()` and `close()`.
+- `frozenset`, `ascii()`, `oct()`, `iter(function, stop)`, `str.translate()`,
+  exception notes, and the missing methods of numbers, text, `bytes`,
+  `bytearray` and `tuple`. Programs can derive from every built-in exception.
+- `int | str` works in `isinstance()`, and `typing.get_args()` and
+  `typing.get_type_hints()` return what you wrote.
+- New modules: `abc`, `collections.abc`, `difflib`, `keyword`, `linecache`,
+  `reprlib`, `shlex`, `string`, `types`, `warnings` and `zoneinfo`. The full
+  runtime also has `calendar`, `fileinput`, `getopt`, `grp`, `optparse`,
+  `pprint`, `pwd` and `unicodedata`.
+- `sqlite3` has `rollback()`, `with connection:`, `executemany()`,
+  `executescript()`, named parameters, `sqlite3.Row` and shared databases in
+  memory.
+- `zipfile`, `tarfile` and `gzip` write archives, and `shutil.make_archive()`
+  makes ZIP and tar files.
+- `logging` has handlers, formatters, the logger tree and the place of the call.
+  `csv` has dialects and `csv.Sniffer`. `dataclasses` has `field()`, `order`,
+  `replace()` and `asdict()`. `enum` has `IntEnum`, `StrEnum`, `Flag` and
+  `IntFlag`.
+- `itertools` and `statistics` have every function of CPython 3.12.
+- kipferl.dev has a [changelog](https://www.kipferl.dev/changelog) with an Atom
+  feed.
+
+### Changed
+
+- **Breaking: `sqlite3` keeps changes only after `commit()`.** `close()` or the
+  end of the program discards the rest. Add `commit()`, use `with connection:`,
+  or pass `isolation_level=None` for the old behaviour. Errors are
+  `sqlite3.Error` classes instead of `RuntimeError`.
+- **Breaking: exceptions have CPython's hierarchy.** `PermissionError` is an
+  `OSError` and `KeyError` is a `LookupError`, so an `except` clause may catch
+  more than before. `struct.error`, `gzip.BadGzipFile` and `zipfile.BadZipFile`
+  are no longer a `ValueError`. A failed import raises `ModuleNotFoundError`,
+  which is still an `ImportError`.
+- **Breaking: positions in text count characters.** `find()`, `index()`,
+  `count()`, `ljust()` and `rjust()` counted bytes, so text with letters such
+  as "ä" gave other numbers. Remove any correction that you added for this.
+- **Breaking: `re` matches like CPython**, with lookaround, backreferences and
+  atomic groups. Bad patterns raise `re.error`.
+- **Breaking: `json.load()` and `json.dump()` take an open file**, not a file
+  name.
+- **Breaking: `csv.reader` and the functions of `itertools` return iterators**,
+  not lists. Use `list(...)` where you need a list. `reversed()` returns an
+  iterator too.
+- **Breaking: `xml.etree.ElementTree.tostring()` returns bytes.** Pass
+  `encoding="unicode"` for text.
+- **Breaking: `tomllib` and `toml` return dates and times as objects** instead
+  of text. `tomllib.load()` needs a file opened with `"rb"`.
+- **Breaking: `configparser` ignores the case of option names** and fills in
+  `%(name)s`. Write `%%` for a percent sign, or pass `interpolation=None`.
+- **Breaking: `random.seed()` gives the numbers of CPython 3.12**, so seeded
+  programs give other numbers than before.
+- **Breaking: small differences in built-ins are gone.** `dict.pop(key)` raises
+  `KeyError` for a missing key. `True == 1` is true. `set(None)` raises
+  `TypeError`. `|`, `&`, `-` and `^` of sets accept only sets. `copy.deepcopy()`
+  copies objects and sets. `math.sqrt(-1)` raises `ValueError` instead of
+  returning NaN. A comprehension does not leave its variable behind.
+- **Breaking: the smaller modules follow CPython too.** Look here if a script
+  behaves differently: `argparse`, `array`, `base64`, `binascii`, `collections`,
+  `dataclasses`, `datetime`, `functools`, `glob`, `hmac`, `http.client`, `io`,
+  `logging`, `os`, `pathlib`, `shutil`, `statistics`, `struct`, `subprocess`,
+  `tempfile`, `textwrap`, `time`, `urllib.parse`, `uuid` and `yaml`.
+- `kipferl build` accepts a missing module if the program handles it, for
+  example with `try` and `except ImportError`. If the import is inside a
+  function, the build gives a warning instead of an error.
+- After a build, Kipferl names up to five things in the program that it does
+  not support. `kipferl check` shows all of them.
+
+### Fixed
+
+- Endless recursion, deeply nested data, a container that contains itself and
+  functions with many variables raise an error or work. They could end the
+  program with a crash.
+- Loops free memory while they run. Building a text of 60,000 characters one by
+  one used 2 GB and now uses 70 MB.
+- `contextlib.contextmanager` passes exceptions to the generator, so its
+  `except` and `finally` blocks run.
+- `list.sort(reverse=True)` keeps the order of equal items, and `vars(obj)`
+  keeps the order of assignment.
+- `dict.keys()`, `values()` and `items()` can be read more than once and show
+  later changes.
+- `super()` in a class method passes on the right class. `Child.create()` could
+  make an object of the parent.
+- `gzip`, `tarfile` and `zipfile` report damaged data instead of returning a
+  part of it.
+- `toml` and `tomllib` keep the order of keys, and `toml` and `yaml` keep `inf`
+  and `nan`.
+- An uncaught exception prints only its traceback, and error texts match those
+  of CPython in many more places.
+- Commands no longer take an option as the value of the option before it.
+  `kipferl build app.py -o --yes` used to write a file named `--yes`.
+
 ## [0.9.7] - 2026-12-28
 
 ### Security
