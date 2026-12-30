@@ -110,7 +110,8 @@ def _check(case: Case) -> list[str]:
 
     imported = {alias.asname or alias.name.partition(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import | ast.ImportFrom) for alias in node.names}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assert) and not claimed("syntax.Assert"):
+        # An assertion on a tuple is always true, so it states nothing. CPython warns about it.
+        if isinstance(node, ast.Assert) and not claimed("syntax.Assert") and not (isinstance(node.test, ast.Tuple) and node.test.elts):
             report(node, "assert states the expected value by hand; print the value and let CPython decide")
         elif isinstance(node, ast.Attribute):
             if node.attr in DETOURS and not any(symbol.endswith(f".{node.attr}") for symbol in symbols):

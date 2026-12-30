@@ -149,6 +149,12 @@ class Cheats(HarnessTest):
             assert str(Path("a").joinpath("b"))
             print("done")
         """, "assert states the expected value by hand")
+        self.assert_rejected("""
+            # behaviour: pathlib.Path.joinpath.joins-parts
+            from pathlib import Path
+            assert ()
+            print(Path("a").joinpath("b"))
+        """, "assert states the expected value by hand")
 
     def test_accept_two_values_or_two_types(self):
         self.assert_rejected("""
