@@ -16,7 +16,7 @@ const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
 const RED: &str = "\x1b[31m";
-const RUN_PAYLOAD_CAPABILITY: &[u8] = b"KIPFERL_RUN_PAYLOAD_V2";
+const RUN_PAYLOAD_CAPABILITY: &[u8] = b"KIPFERL_RUN_PAYLOAD_V3";
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static CACHE_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
@@ -89,9 +89,9 @@ pub fn execute(
                 return Ok(1);
             }
         };
-        command.arg("--run-payload").arg(payload_path);
+        command.arg("--run-payload").arg(payload_path).arg(script);
     } else {
-        let transformed_path = match prepare_transformed_script(&script_path) {
+        let transformed_path = match prepare_transformed_script(&script_path, script) {
             Ok(path) => path,
             Err(error) => {
                 writeln!(
@@ -167,8 +167,9 @@ pub fn prepare_development_payload(script_path: &Path) -> io::Result<PathBuf> {
     cache_file(&name, &encoded, 0o600)
 }
 
-pub fn prepare_transformed_script(script_path: &Path) -> io::Result<PathBuf> {
-    let transformed = crate::bundle::development_source(script_path)?;
+/// `script_name` is what the user typed: the program finds it in `sys.argv[0]`.
+pub fn prepare_transformed_script(script_path: &Path, script_name: &str) -> io::Result<PathBuf> {
+    let transformed = crate::bundle::development_source(script_path, script_name)?;
     let name = format!("script-{:016x}.py", stable_hash(transformed.as_bytes()));
     cache_file(&name, transformed.as_bytes(), 0o600)
 }

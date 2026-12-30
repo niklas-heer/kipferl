@@ -217,9 +217,15 @@ pub fn inspect(script: &Path) -> io::Result<Contents> {
     Ok(gather(script, &[], Purpose::Inspect)?.contents())
 }
 
-pub fn development_source(script: &Path) -> io::Result<String> {
-    String::from_utf8(collect(script, &[], true)?.python)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+/// `script_name` is what the user typed. As in `CPython`, the program finds it
+/// in `sys.argv[0]`, and the whole path in `__file__`.
+pub fn development_source(script: &Path, script_name: &str) -> io::Result<String> {
+    let Gathered {
+        collector,
+        entry_source,
+        ..
+    } = gather(script, &[], Purpose::Development)?;
+    collector.bootstrap(&entry_source, script_name)
 }
 
 pub fn development_payload(script: &Path) -> io::Result<V2Payload> {
@@ -333,7 +339,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
                 .to_owned(),
         );
     }
-    let python = collector.bootstrap(&entry_source)?;
+    let python = collector.bootstrap(&entry_source, &script.to_string_lossy())?;
     let v2_payload = collector.build_v2_payload(&raw_entry_source)?;
     let mut preflight_warning = None;
     let mut syntax_warnings = Vec::new();
@@ -1040,7 +1046,7 @@ impl Collector {
         folders
     }
 
-    fn bootstrap(&self, entry_source: &str) -> io::Result<String> {
+    fn bootstrap(&self, entry_source: &str, script_name: &str) -> io::Result<String> {
         let original = if self.development {
             path_text(&self.root.join(&self.entry))?
         } else {
@@ -1049,7 +1055,10 @@ impl Collector {
         if self.modules.is_empty() && self.assets.is_empty() && self.asset_directories.is_empty() {
             let name = run_command::python_string(&original);
             let setup = if self.development {
-                format!("import sys\nsys.argv[0] = {name}\n__file__ = {name}\n")
+                format!(
+                    "import sys\nsys.argv[0] = {}\n__file__ = {name}\n",
+                    run_command::python_string(script_name)
+                )
             } else {
                 // The program has no other modules. Without this, it would also
                 // find those next to the file, or in the folder of a pipe.
@@ -1086,9 +1095,12 @@ impl Collector {
             .collect::<io::Result<Vec<_>>>()?
             .join(", ");
         let argv = if self.development {
-            "    _kipferl_sys.argv[0] = __file__\n"
+            format!(
+                "    _kipferl_sys.argv[0] = {}\n",
+                run_command::python_string(script_name)
+            )
         } else {
-            ""
+            String::new()
         };
         let file_expr = if self.development {
             run_command::python_string(&path_text(&self.root.join(&self.entry))?)

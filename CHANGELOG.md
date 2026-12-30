@@ -178,6 +178,8 @@ edits. The entries marked "Breaking" name them.
   `length_hint()` works for sets, dicts, bytes and ranges.
 - A `with` statement raises `TypeError` before its block runs if the object has
   no `__exit__`. `"%.3d" % 5` gives `005`, and `"ß".capitalize()` gives `Ss`.
+- `sys.argv[0]` is the name of the script as you typed it, also with
+  `kipferl run` and `kipferl dev`.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.
 - `dir()` without an argument lists the names of the current scope.
 - `os.link()` links a symbolic link itself. It followed the link before.

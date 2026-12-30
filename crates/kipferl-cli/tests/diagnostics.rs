@@ -76,7 +76,7 @@ fn script_identity_and_resource_paths_refer_to_original_source() {
     let work = Directory::new();
     fs::create_dir(work.0.join("project")).unwrap();
     fs::write(work.0.join("project/data.txt"), "the resource").unwrap();
-    fs::write(work.0.join("project/app.py"), "import os, sys\nassert sys.argv[0] == __file__\nwith open(os.path.join(os.path.dirname(__file__), 'data.txt'), 'r') as resource:\n    print(resource.read())\nprint(sys.argv[1])\n").unwrap();
+    fs::write(work.0.join("project/app.py"), "import os, sys\nassert sys.argv[0] == 'project/app.py', sys.argv\nassert __file__ == os.path.join(os.getcwd(), sys.argv[0]), __file__\nwith open(os.path.join(os.path.dirname(__file__), 'data.txt'), 'r') as resource:\n    print(resource.read())\nprint(sys.argv[1])\n").unwrap();
     let result = work.run(&["run", "project/app.py", "argument"]);
     assert!(result.status.success(), "{}", output(&result));
     assert_eq!(

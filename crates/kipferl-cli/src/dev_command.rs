@@ -157,7 +157,7 @@ fn watch(
     let mut child = Some(spawn_script(
         runtime_path,
         script_path,
-        &options.script_arguments,
+        options,
         current_directory,
         stdout,
     )?);
@@ -211,7 +211,7 @@ fn watch(
             child = match spawn_script(
                 runtime_path,
                 script_path,
-                &options.script_arguments,
+                options,
                 current_directory,
                 stdout,
             ) {
@@ -376,11 +376,12 @@ fn is_ignored(path: &Path) -> bool {
 fn spawn_script(
     runtime_path: &Path,
     script_path: &Path,
-    script_arguments: &[String],
+    options: &Options,
     current_directory: &Path,
     stdout: &mut dyn Write,
 ) -> io::Result<Child> {
-    let transformed_path = run_command::prepare_transformed_script(script_path)?;
+    let transformed_path =
+        run_command::prepare_transformed_script(script_path, &options.script.to_string_lossy())?;
     writeln!(
         stdout,
         "{CYAN}→{RESET} Running {BOLD}{}{RESET}",
@@ -389,7 +390,7 @@ fn spawn_script(
     stdout.flush()?;
     Command::new(runtime_path)
         .arg(transformed_path)
-        .args(script_arguments)
+        .args(&options.script_arguments)
         .current_dir(current_directory)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())

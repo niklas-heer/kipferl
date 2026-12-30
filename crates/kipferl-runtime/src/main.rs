@@ -66,7 +66,7 @@ const TEMP_LOCK_NAME: &str = ".lock";
 const TEMP_LOCK_MAGIC: &[u8; 10] = b"KPFRLTMP1\n";
 const MAX_STALE_SCAN_ENTRIES: usize = 512;
 #[used]
-static RUN_PAYLOAD_CAPABILITY: &[u8; 22] = b"KIPFERL_RUN_PAYLOAD_V2";
+static RUN_PAYLOAD_CAPABILITY: &[u8; 22] = b"KIPFERL_RUN_PAYLOAD_V3";
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[repr(C)]
@@ -668,9 +668,14 @@ fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
     if let [_, flag, rest @ ..] = arguments
         && flag == RUN_PAYLOAD_FLAG
     {
-        let Some((payload_path, script_args)) = rest.split_first() else {
+        // The arguments of the program start with its name as the user typed it,
+        // as in `sys.argv` of `CPython`.
+        let [payload_path, argv @ ..] = rest else {
             return Err("--run-payload requires a payload file path".to_owned());
         };
+        if argv.is_empty() {
+            return Err("--run-payload requires the name of the script".to_owned());
+        }
         let bytes = fs::read(payload_path).map_err(|error| {
             format!(
                 "cannot read payload '{payload_path}': {}",
@@ -679,10 +684,7 @@ fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
         })?;
         let payload = V2Payload::decode(&bytes)
             .map_err(|error| format!("invalid Kipferl payload '{payload_path}': {error}"))?;
-        let mut argv = Vec::with_capacity(script_args.len().saturating_add(1));
-        argv.push(payload.entry_filename.clone());
-        argv.extend(script_args.iter().cloned());
-        return run_embedded_app(&payload, None, &argv);
+        return run_embedded_app(&payload, None, argv);
     }
     if let [_, flag, rest @ ..] = arguments
         && flag == "--version"
@@ -1716,6 +1718,7 @@ mod tests {
             let out = Command::new(runtime_path)
                 .arg("--run-payload")
                 .arg(&payload_file)
+                .arg("app.py")
                 .output()
                 .expect("run --run-payload source-only");
             assert!(!out.status.success());
