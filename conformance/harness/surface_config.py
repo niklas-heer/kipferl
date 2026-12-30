@@ -286,6 +286,7 @@ KNOWN_CALLS = {
     "itertools.count": "count(True) starts with 1 in Kipferl, CPython gives the start value back as it is",
     "json.JSONEncoder.iterencode": "CPython sometimes gives a tuple, Kipferl always an iterator",
     "pickle.dumps": "Kipferl writes a format of its own",
+    "re.Match.expand": "a bytes template for a str match gives str in Kipferl. CPython gives bytes, or an error if the template names a group",
     "shutil.get_archive_formats": "bztar and xztar are missing",
     "shutil.get_unpack_formats": "bztar and xztar are missing",
 }
