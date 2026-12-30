@@ -25,8 +25,8 @@ RUNTIME_TOPICS = {"traceback", "exit-status", "argv", "stdin", "stdout", "stderr
 BEHAVIOUR = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*\.[a-z0-9_]+(-[a-z0-9_]+)+")
 HEADER_LINE = re.compile(r"#\s?([A-Za-z-]+)(?:\[([a-z,]+)\])?:\s*(.*)")
 SINGLE = {"argv", "stdin", "timeout", "targets", "profiles", "modes", "note"}
-KNOWN_LINE = re.compile(rb"#\s?known-(failure|signature)")
-MULTI = {"behaviour", "file", "env", "volatile", "known-failure", "known-signature"}
+KNOWN_LINE = re.compile(rb"#\s?known-(failure|signature|about)")
+MULTI = {"behaviour", "file", "env", "volatile", "known-failure", "known-signature", "known-about"}
 
 
 class CaseError(ValueError):
@@ -37,6 +37,7 @@ class CaseError(ValueError):
 class Known:
     reason: str = ""
     signature: str = ""
+    about: list[str] = field(default_factory=list)  # the names that the reason is about; empty means the one name that the case claims
 
 
 @dataclass
@@ -73,6 +74,10 @@ class Case:
     @property
     def hidden_lines(self) -> int:
         return self.source.count(b"\n") - self.program.count(b"\n")
+
+    def blamed(self, known: Known) -> list[str]:
+        """The names that a known failure says something about."""
+        return known.about or self.symbols
 
     def fingerprint(self) -> str:
         """Hash of everything that defines the case. The known-failure lines do not count."""
@@ -180,10 +185,10 @@ def parse(source: bytes, path: Path, name: str) -> Case:
             if not value:
                 raise CaseError(f"{where}: {key} needs text")
             entry = case.known.setdefault(selector, Known())
-            attribute = "reason" if key == "known-failure" else "signature"
+            attribute = {"known-failure": "reason", "known-signature": "signature", "known-about": "about"}[key]
             if getattr(entry, attribute):
                 raise CaseError(f"{where}: {key} appears twice for the same tags")
-            setattr(entry, attribute, value)
+            setattr(entry, attribute, [name.strip() for name in value.split(",") if name.strip()] if attribute == "about" else value)
     if not case.behaviours:
         raise CaseError(f"{name}: the header names no behaviour")
     for selector, entry in case.known.items():

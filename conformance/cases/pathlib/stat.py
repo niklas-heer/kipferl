@@ -2,6 +2,7 @@
 # file: in.txt "hello"
 # known-failure: there is no oct()
 # known-signature: NameError: name 'oct' is not defined
+# known-about: builtins.oct
 from pathlib import Path
 
 info = Path("in.txt").stat()

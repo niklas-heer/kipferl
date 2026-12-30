@@ -16,13 +16,14 @@ from .case import ROOT, Case
 from .execute import Program, python_program, run
 from .lint import RUNTIME_FACTS
 from .returned import RETURNED
-from .surface_config import DETAILED, FORWARDS, IGNORED, NEVER_CALL, PROTOCOLS, SAMPLES, SYNTAX
+from .surface_config import ALSO_PUBLIC, DETAILED, FORWARDS, IGNORED, INSTANCES, NEVER_CALL, PROTOCOLS, SAMPLES, SYNTAX
 
 SURFACE = ROOT / "conformance" / "surface"
 UNLISTED = "it exists, but its names are not listed, so nobody compared them"
 CALLABLE = ("function", "method", "class-method", "class")
 
-PRELUDE = '''
+NO_INSTANCE = "the class does not show it, and there is no instance to look at"
+PRELUDE = f"NO_INSTANCE = {NO_INSTANCE!r}\n" + '''
 class Zq:
     pass
 
@@ -37,6 +38,25 @@ def attempt(call):
     except BaseException as error:
         return type(error).__name__ + ": " + str(error)
     return ""
+
+def look(make, member, fallback):
+    try:
+        value = make()
+    except BaseException:
+        value = z
+    if value is not z:
+        try:
+            return member(value)
+        except AttributeError as error:
+            missing = error
+        try:
+            return fallback()
+        except AttributeError:
+            raise missing
+    try:
+        return fallback()
+    except BaseException as error:
+        raise LookupError(NO_INSTANCE)
 
 def probe(name, get, counts, keywords, bases):
     out(name, "begin", "")
@@ -61,8 +81,9 @@ def probe(name, get, counts, keywords, bases):
             pass
     for count in counts:
         out(name, "count " + str(count), attempt(lambda: get()(*([z] * count))))
-    for keyword in keywords:
-        out(name, "keyword " + keyword, attempt(lambda: get()(**{keyword: z})))
+    for keyword, before in keywords:
+        for count in before:
+            out(name, "keyword " + keyword + " " + str(count), attempt(lambda: get()(*([z] * count), **{keyword: z})))
 '''
 WRONG_COUNT = re.compile(r"^TypeError: (?!.*Zq)(?=.*argument).*(takes|expected|missing|require|too few|too many|at least|at most|given|no arguments|not found)", re.S)
 WRONG_KEYWORD = re.compile(r"^TypeError: .*((invalid|unexpected) keyword argument|(no|not accept|not support) keyword arguments?|positional-only arguments? passed|unexpected keyword)", re.S)
@@ -106,31 +127,34 @@ def _counts(entry: dict) -> list[int]:
 def _probe_line(name: str, surface: dict) -> str:
     entry = surface[name]
     owner, last = _owner(name, surface)
-    expression = name
+    get = f"lambda: {name}"
     if owner:
-        receiver = SAMPLES.get(owner)
-        needs_receiver = entry["kind"] in ("method", "attribute", "protocol")
-        if receiver and needs_receiver:
-            expression = f"({receiver}).{last}"
-        elif owner in RETURNED:
-            expression = f"type({RETURNED[owner]}).{last}"
+        on_class = f"type({RETURNED[owner]}).{last}" if owner in RETURNED else name
+        get = f"lambda: {on_class}"
+        if entry["kind"] in ("method", "attribute", "protocol"):
+            # An instance may have what its class does not show. Without an instance, nobody can call it missing.
+            receiver = SAMPLES.get(owner) or surface[owner].get("instance")
+            make = f"lambda: {receiver}" if receiver else "lambda: z"
+            get = f"lambda: look({make}, lambda it: it.{last}, lambda: {on_class})"
     counts, keywords = [], []
     bound = not owner or entry["kind"] in ("class", "class-method") or owner in SAMPLES
     if entry["kind"] in CALLABLE and name not in NEVER_CALL and bound:
         counts = _counts(entry)
         parameters = entry["parameters"] + surface.get(FORWARDS.get(name, ""), {}).get("parameters", [])
-        keywords = sorted({parameter for parameter, kind in parameters if kind in ("POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY") and parameter != "self"})
-        keywords.append(BOGUS)
+        named = {parameter: kind for parameter, kind in parameters if kind in ("POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY") and parameter != "self"}
+        # A runtime may ask for a missing argument before it looks at the keyword, so the arguments in front of it are passed too.
+        places = [parameter for parameter, kind in entry["parameters"] if kind.startswith("POSITIONAL") and parameter != "self"]
+        keywords = [(name, [places.index(name)] if name in places else counts) for name in sorted(named)] + [(BOGUS, counts)]
     bases = "".join(f'("{base}", lambda: {base}), ' for base in entry.get("bases", []))
-    return f"probe({name!r}, lambda: {expression}, {counts}, {keywords}, [{bases}])"
+    return f"probe({name!r}, {get}, {counts}, {keywords}, [{bases}])"
 
 
-def _imports(names: list[str]) -> str:
+def _imports(names: list[str], surface: dict) -> str:
     """Import what the probes mention. A missing module only fails its own probes."""
     wanted = {_module(name) for name in names}
     for name in names:
         owner = name.rpartition(".")[0]
-        for text in (SAMPLES.get(owner, ""), RETURNED.get(owner, "")):
+        for text in (SAMPLES.get(owner, ""), RETURNED.get(owner, ""), surface.get(owner, {}).get("instance", ""), *(f"{base}." for base in surface[name].get("bases", []))):
             wanted |= {module for module in DETAILED if re.search(rf"(?<![\w.]){re.escape(module)}\.", text)}
     return "".join(f"try:\n    import {module}\nexcept BaseException as error:\n    pass\n" for module in sorted(wanted))
 
@@ -140,7 +164,7 @@ def _run_probes(host: Host, names: list[str], surface: dict) -> dict[str, dict]:
     results: dict[str, dict] = {}
     remaining = sorted(names, key=lambda name: surface[name]["kind"] != "constant")  # a call may change a constant such as tempfile.tempdir
     while remaining:
-        source = PRELUDE + _imports(remaining) + "\n".join(_probe_line(name, surface) for name in remaining) + '\nout("end", "end", "")\n'
+        source = PRELUDE + _imports(remaining, surface) + "\n".join(_probe_line(name, surface) for name in remaining) + '\nout("end", "end", "")\n'
         status, lines = host.execute(source)
         for name, what, detail in lines:
             if what == "value":  # stays text, because an enum member is no literal
@@ -191,14 +215,32 @@ def probe_syntax(host: Host) -> dict[str, str]:
     return {name: ast.literal_eval(detail) for name, _, detail in lines}
 
 
+def _keyword(answers: list[str]) -> bool | None:
+    """Does the callable take this keyword? None if every answer is about something else."""
+    if any(WRONG_KEYWORD.match(answer) for answer in answers):
+        return False
+    return True if any(not WRONG_COUNT.match(answer) for answer in answers) else None
+
+
 def calls(entry: dict, result: dict) -> dict:
     """Turn raw probe answers into what the callable accepts."""
     counts = [int(what.split()[1]) for what, message in result.items() if what.startswith("count ") and not WRONG_COUNT.match(message)]
-    tried = [what.split()[1] for what in result if what.startswith("keyword ")]
-    accepted = [name for name in tried if not WRONG_KEYWORD.match(result[f"keyword {name}"])]
-    if not tried:
+    answers: dict[str, list[str]] = {}
+    for what, message in result.items():
+        if what.startswith("keyword "):
+            answers.setdefault(what.split()[1], []).append(message)
+    if not answers:
         return {}
-    return {"counts": sorted(counts), "keywords": sorted(name for name in accepted if name != BOGUS), "any_keyword": BOGUS in accepted}
+    bogus = answers.pop(BOGUS)
+    # Only a call that works proves that an invented keyword is accepted. An error about a value may come before the look at the keywords.
+    any_keyword = False if any(WRONG_KEYWORD.match(answer) for answer in bogus) else True if "" in bogus else None
+    taken = {name: _keyword(found) for name, found in answers.items()}
+    return {
+        "counts": sorted(counts),
+        "keywords": sorted(name for name, accepted in taken.items() if accepted is not False),
+        "undecided": sorted(name for name, accepted in taken.items() if accepted is None),
+        "any_keyword": any_keyword,
+    }
 
 
 def cpython_surface(python: str, jobs: int = 4) -> dict[str, dict]:
@@ -207,6 +249,8 @@ def cpython_surface(python: str, jobs: int = 4) -> dict[str, dict]:
         "ignored": sorted(IGNORED),
         "protocols": PROTOCOLS,
         "samples": SAMPLES,
+        "instances": INSTANCES,
+        "also_public": ALSO_PUBLIC,
         "returned": sorted(RETURNED),
         "host_facts": sorted(f"{module}.{name}" for module, names in RUNTIME_FACTS.items() for name in names),
     }
@@ -225,6 +269,9 @@ def cpython_surface(python: str, jobs: int = 4) -> dict[str, dict]:
             raise SystemExit(f"{name}: the probe fails in CPython itself ({result}). Add it to NEVER_CALL or fix its sample.")
         accepted = calls(entry, result)
         if accepted:
+            del accepted["undecided"]  # inspect knows these parameters
+            if entry["signature"] is not None and not any(kind == "VAR_KEYWORD" for _, kind in entry["parameters"]):
+                accepted["any_keyword"] = False
             entry["accepts"] = accepted
     for name, code in SYNTAX.items():
         if not any(type(node).__name__ == name for node in ast.walk(ast.parse(code))):
@@ -246,7 +293,7 @@ def dump_lines(entries: dict[str, dict]) -> str:
 class Judgement(NamedTuple):
     state: str  # missing, different, unknown or same
     reasons: list[str] = []
-    rejected: dict[str, list] = {}  # what CPython accepts and the runtime does not: keywords, counts
+    rejected: dict[str, list] = {}  # what CPython accepts and the runtime does not: keywords, counts. Also what could not be compared
 
 
 def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
@@ -259,6 +306,8 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
         last = name.rpartition(".")[2]
         if message.startswith(("AttributeError", "NameError")) and re.search(rf"'{re.escape(last)}'", message):
             return Judgement("missing")
+        if NO_INSTANCE in message:
+            return Judgement("unknown", [NO_INSTANCE])
         return Judgement("unknown", [f"the probe failed: {' '.join(message.split())[:120]}"])
     reasons: list[str] = []
     refused: dict[str, list] = {}
@@ -286,13 +335,18 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
             refused["rejected_counts"] = lost
         if gained:
             reasons.append("also accepts calls with " + _numbers(gained))
-        if actual["any_keyword"] and not expected["any_keyword"]:
+        if actual["any_keyword"] and expected["any_keyword"] is False:
             reasons.append("accepts keywords that do not exist")
+        undecided = [name for name in actual["undecided"] if name in expected["keywords"]]
+        if actual["any_keyword"] is None and expected["any_keyword"] is False:
+            undecided.append("keywords that do not exist")
+        if undecided:
+            refused["not_compared"] = undecided
     if reasons:
         return Judgement("different", reasons, refused)
     if entry["kind"] in CALLABLE and not (expected and actual):
         return Judgement("unknown", ["its parameters could not be compared"])
-    return Judgement("same")
+    return Judgement("same", [], refused)
 
 
 def judge_surface(surface: dict, host: Host, jobs: int = 4) -> tuple[dict[str, Judgement], dict[str, list[str]]]:
@@ -324,10 +378,18 @@ def judge_surface(surface: dict, host: Host, jobs: int = 4) -> tuple[dict[str, J
     for module, found in names.items():
         known = {name.rpartition(".")[2] for name in surface if name.rpartition(".")[0] == module}
         known |= {name[len(module) + 1 :].partition(".")[0] for name in surface if name.startswith(module + ".")}
+        known |= set(surface[module].get("undocumented", []))
         unknown = sorted(name for name in found if name not in known and module != "builtins")
         if unknown:
             extra[module] = unknown
     return judged, extra
+
+
+def require_listed(judged: dict[str, Judgement]) -> None:
+    """A module that Kipferl ships must be compared name by name. Otherwise a new module would count as unknown for ever."""
+    unlisted = sorted(name for name, found in judged.items() if UNLISTED in found.reasons)
+    if unlisted:
+        raise SystemExit(f"Kipferl ships {', '.join(unlisted)}, but nobody compares the names. Add each module to DETAILED in conformance/harness/surface_config.py and run the status again")
 
 
 def _numbers(values: list[int]) -> str:

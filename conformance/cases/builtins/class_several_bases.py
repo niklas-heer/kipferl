@@ -1,6 +1,7 @@
 # behaviour: builtins.isinstance.knows-every-base-of-a-class
 # known-failure: a class has only one base class
 # known-signature: TypeError: Kipferl does not support classes with several bases yet ('Duck' has 'Walker' and 'Swimmer')
+# known-about: syntax.ClassDef
 class Walker:
     def move(self):
         return "walks"

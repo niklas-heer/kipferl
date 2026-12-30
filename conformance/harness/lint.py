@@ -4,9 +4,12 @@ These rules read the file. prove.py adds the checks that need to run it.
 """
 
 import ast
+import functools
+import json
+import re
 from dataclasses import replace
 
-from .case import Case
+from .case import ROOT, Case
 
 # Reading any of these tells the case which runtime it is on.
 RUNTIME_FACTS = {
@@ -23,7 +26,7 @@ BROAD = {"Exception", "BaseException", "ImportError", "ModuleNotFoundError", "At
 
 def check(case: Case) -> list[str]:
     """Lint the case and the modules it brings along."""
-    problems = _check(case)
+    problems = _check(case) + _about(case)
     for name, content in case.files.items():
         if not name.endswith(".py"):
             continue
@@ -36,6 +39,37 @@ def check(case: Case) -> list[str]:
             main_guard = isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__"
             if isinstance(node, BRANCHES) and not main_guard:
                 problems.append(f"{name}: line {node.lineno}: a helper module may not branch, because nobody checks which way it goes. Move this into the case")
+    return problems
+
+
+# What an error message says is missing: a name, a module or an attribute.
+MISSING = re.compile(r"name '(\w+)' is not defined|No module named '([\w.]+)'|has no attribute '(\w+)'")
+CALLED = re.compile(r"(?<![\w.])([A-Za-z_][\w.]*)\(\)")
+
+
+@functools.cache
+def _python_names() -> frozenset[str]:
+    """Every name that CPython offers, from the generated list."""
+    return frozenset(json.loads((ROOT / "conformance/surface/cpython-3.12-linux.json").read_text()))
+
+
+def _about(case: Case) -> list[str]:
+    """`kipferl check` repeats the reason of a known failure for the names it is about, so it must not blame another name."""
+    problems = []
+    for tags, known in case.known.items():
+        header = f"known-about[{','.join(tags)}]" if tags else "known-about"
+        unknown = [name for name in known.about if name not in _python_names() and name not in case.symbols]
+        if unknown:
+            problems.append(f"{header}: CPython has no {', '.join(unknown)}. Write full names such as builtins.oct or syntax.ClassDef")
+        if known.about:
+            continue
+        parts = {part for symbol in case.symbols for part in (*symbol.split("."), *(symbol[: index.start()] for index in re.finditer(r"\.", symbol)))}
+        mentioned = [next(filter(None, found)) for found in MISSING.findall(known.signature)] + [name.rpartition(".")[2] for name in CALLED.findall(known.reason)]
+        others = sorted(set(mentioned) - parts)
+        if len(case.symbols) > 1:
+            problems.append(f"the case claims {len(case.symbols)} names. Say which of them the known failure is about with '# {header}: NAME, NAME'")
+        elif others:
+            problems.append(f"the known failure speaks of {', '.join(others)}, and the case claims {case.symbols[0]}. Say what it is about with '# {header}: NAME, NAME'")
     return problems
 
 

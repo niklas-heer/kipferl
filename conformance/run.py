@@ -36,12 +36,20 @@ def make_runtime(options, mode: str) -> runner.Runtime:
     return runner.Runtime(raw, cli, mode, options.profile)
 
 
+def core_runtime(path: str) -> runner.Runtime:
+    core = runner.Runtime(path, None, "raw")
+    if core.profile != "core":
+        raise SystemExit(f"{path} is not a core build")
+    return core
+
+
 def command_run(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py", description="Run each case under CPython and Kipferl and compare everything they do.")
     parser.add_argument("filters", nargs="*", help="part of an area, case name or behaviour")
     parser.add_argument("--mode", default="raw", help="raw, run, built, all, or a comma-separated list")
     parser.add_argument("--verbose", "-v", action="store_true", help="also show passing cases and the diff of known failures")
     parser.add_argument("--record-known", metavar="REASON", help="list the selected failing cases as known failures")
+    parser.add_argument("--about", default="", help="with --record-known: the names that the reason is about, if they are not what the case claims")
     parser.add_argument("--tags", default="", help="limit --record-known or --promote to tags such as core or built")
     parser.add_argument("--promote", action="store_true", help="remove the known-failure lines of cases that pass now")
     add_runtime_options(parser)
@@ -65,7 +73,7 @@ def command_run(arguments: list[str]) -> int:
                 else:
                     result.detail = "  the known failure has another tag, so nothing changed. Pass it with --tags."
             elif options.record_known and result.outcome in ("fail", "changed"):
-                edit.record_known(result.case, options.record_known, result.signature, options.tags)
+                edit.record_known(result.case, options.record_known, result.signature, options.tags, options.about)
                 result.outcome = "known"
         results += found
     for result in results:
@@ -129,7 +137,7 @@ def command_corpus(arguments: list[str]) -> int:
 
 def command_status(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py status", description="Write status.json and STATUS.md from a fresh run of every case and probe.")
-    parser.add_argument("--core-runtime", help="also test this core runtime")
+    parser.add_argument("--core-runtime", required=True, help="pocketpy-kipferl of the core profile")
     parser.add_argument("--check", action="store_true", help="write nothing; fail if the committed files differ from this run")
     parser.add_argument("--output", type=Path, help="write status.json here instead")
     add_runtime_options(parser)
@@ -144,13 +152,9 @@ def command_status(arguments: list[str]) -> int:
             return 1
         committed.parent.mkdir(exist_ok=True)
         committed.write_text(inventory.dump_lines(surface))
-    full = make_runtime(options, "raw")
-    runtimes = {full.profile: full}
-    if options.core_runtime:
-        core = runner.Runtime(options.core_runtime, None, "raw")
-        if core.profile != "core":
-            parser.error("--core-runtime is not a core build")
-        runtimes[core.profile] = core
+    runtimes = [make_runtime(options, "raw"), core_runtime(options.core_runtime), make_runtime(options, "run"), make_runtime(options, "built")]
+    if runtimes[0].profile != "full":
+        parser.error(f"{runtimes[0].source} is not a full build")
     built = status.build(surface, runtimes, baseline, options.jobs)
     if options.check:
         problems = status.drift(built, surface)
@@ -171,6 +175,7 @@ def command_ratchet(arguments: list[str]) -> int:
     parser.add_argument("--base", action="append", default=[], help="commit to compare with, may repeat (default: the last release with a status file)")
     parser.add_argument("--status", type=Path, default=status.STATUS, help="the status of the current tree")
     parser.add_argument("--lock-corpus", action="store_true", help="write corpus.lock.json for the corpus as it is now")
+    parser.add_argument("--core-runtime", help="pocketpy-kipferl of the core profile, for the old text of edited cases")
     add_runtime_options(parser)
     options = parser.parse_args(arguments)
     if options.lock_corpus:
@@ -181,10 +186,16 @@ def command_ratchet(arguments: list[str]) -> int:
     bases = list(dict.fromkeys([*options.base, *([release] if release else [])])) or [""]
     current = json.loads(options.status.read_text())
     baseline = runner.make_baseline(not options.no_cache)
-    runtime = make_runtime(options, "raw")
+    make = {
+        ("raw", "full"): lambda: make_runtime(options, "raw"),
+        ("raw", "core"): lambda: core_runtime(options.core_runtime) if options.core_runtime else None,
+        ("run", "full"): lambda: make_runtime(options, "run"),
+        ("built", "full"): lambda: make_runtime(options, "built"),
+    }
+    runtimes = ratchet.Runtimes(make)
     problems = []
     for base in bases:
-        found = ratchet.check(base, current, runtime, baseline, options.jobs)
+        found = ratchet.check(base, current, runtimes, baseline, options.jobs)
         problems += [problem for problem in found if problem not in problems]
         has_status = base and ratchet.show(base, "conformance/status.json") is not None
         print(f"compared with {base or 'nothing, because no release has a status file yet'}{'' if has_status or not base else ' (it has no status file yet)'}")
@@ -196,8 +207,14 @@ def command_ratchet(arguments: list[str]) -> int:
 def command_claims(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py claims", description="Reject hand-written compatibility claims and generated blocks that are out of date.")
     parser.add_argument("--write", action="store_true", help="update the generated blocks first")
+    parser.add_argument("--file", type=Path, action="append", default=[], help="check only this file, such as generated release notes; may repeat")
     options = parser.parse_args(arguments)
     current = status.load()
+    if options.file:
+        problems = [problem for path in options.file for problem in claims.check_text(path.as_posix(), path.read_text(), current, [])]
+        print(*problems, sep="\n")
+        print(f"{len(problems)} claims to fix" if problems else f"no hand-written claim in {', '.join(map(str, options.file))}")
+        return 1 if problems else 0
     if options.write:
         print(*(f"updated {name}" for name in claims.write(current)), sep="\n")
     problems = claims.check(current)
@@ -241,11 +258,10 @@ def command_gate(arguments: list[str]) -> int:
     if not options.runtime or not options.kipferl:
         parser.error("name the exact files with --runtime and --kipferl, so that the gate cannot test an old build")
     shared = ["--jobs", str(options.jobs), *(["--no-cache"] if options.no_cache else [])]
-    runtime = ["--runtime", options.runtime]
+    programs = ["--runtime", options.runtime, "--core-runtime", options.core_runtime, "--kipferl", options.kipferl]
     steps = {
-        "The committed status matches a fresh run": ["status", "--check", *runtime, "--core-runtime", options.core_runtime, *shared],
-        "Cases through kipferl run and as built apps": ["--mode", "run,built", "--kipferl", options.kipferl, *shared],
-        "Nothing was lost": ["ratchet", *(part for base in options.base for part in ("--base", base)), *runtime, *shared],
+        "Every case in every mode, and the committed status says the same": ["status", "--check", *programs, *shared],
+        "Nothing was lost": ["ratchet", *(part for base in options.base for part in ("--base", base)), *programs, *shared],
         "Claims come from the data": ["claims"],
     }
     rows = []

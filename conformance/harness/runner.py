@@ -14,7 +14,7 @@ from . import lint, trace
 from .case import CASES, ROOT, Case, CaseError, Known, discover, load
 from .compare import Difference, compare, normalise, render, signature
 from .execute import Cache, Observation, Program, digest, environment, find_python, python_program, run, to_json
-from .prove import prove
+from .prove import prove, walk
 
 BUILD_FAILED = "kipferl build failed: "
 REPEATS = {"raw": 4, "run": 1, "built": 1}
@@ -164,8 +164,13 @@ class Baseline:
         return result
 
     def plain(self, case: Case) -> dict:
+        """What the case does under CPython, without a verdict on the case itself."""
         observation, problem = self.observe(case)
-        return {"problems": [problem] if problem else [], "observation": observation, "path": [], "marked": "", "evidence": {}}
+        result = {"problems": [problem] if problem else [], "observation": observation, "path": [], "marked": "", "evidence": {}}
+        if not problem:
+            walked, found = walk(case, self.python)
+            result.update(path=walked["path"], marked=walked["marked"], problems=found if walked["slow"] else [])
+        return result
 
     @staticmethod
     def _problem(case: Case, left: Observation, right: Observation, unused: list[str]) -> str:
@@ -201,7 +206,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
     else:
         times = 20 if known and known.signature == UNSTABLE else REPEATS[runtime.mode]
         actual_status = _observe(case, program, expected, times, result)
-        if not result.signature and runtime.mode == "raw" and lint_case:
+        if not result.signature and runtime.mode == "raw":
             _follow(case, program, proof["path"], proof["marked"], result)
         if runtime.mode == "built":
             shutil.rmtree(Path(program.command[0]).parent, ignore_errors=True)  # an app contains a whole runtime

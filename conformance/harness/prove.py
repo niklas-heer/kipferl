@@ -61,22 +61,26 @@ def _undeclared(record: dict) -> list[str]:
     return [f"{name} is code that is not part of the case. Declare it with '# file:', so that it is checked and hashed" for name in record.get("foreign", [])]
 
 
+def walk(case: Case, python: str) -> tuple[dict, list[str]]:
+    """Run the copy with marks under CPython. Return its path and output, and what is wrong with the case."""
+    marked, points = trace.instrument(case.program, case.symbols)
+    observation, work = run(case, python_program(python), source=marked, hash_seed="0")
+    taken = trace.path(observation.stdout)
+    found = {"path": taken, "marked": _comparable(case, observation, work).stdout, "slow": observation.status == "timeout"}
+    if found["slow"]:
+        return found, [f"the copy with marks did not finish within {case.timeout:g} seconds under CPython. Let the case do less, or give it more time with '# timeout:'"]
+    return found, trace.unreached(points, taken, case.hidden_lines)
+
+
 def prove(case: Case, python: str, cache: Cache) -> dict:
     """Return {"problems": [...], "path": [...], "marked": stdout, "evidence": {symbol: {...}}}."""
     stored = cache.get(case, "proof")
     if stored is not None:
         return stored
     problems, evidence = [], {}
-    slow = False
-
-    marked, points = trace.instrument(case.program, case.symbols)
-    observation, marked_work = run(case, python_program(python), source=marked, hash_seed="0")
-    taken = trace.path(observation.stdout)
-    if observation.status == "timeout":
-        slow = True
-        problems.append(f"the copy with marks did not finish within {case.timeout:g} seconds under CPython. Let the case do less, or give it more time with '# timeout:'")
-    else:
-        problems += trace.unreached(points, taken, case.hidden_lines)
+    walked, found = walk(case, python)
+    slow = walked["slow"]
+    problems += found
 
     observed, work = run(case, python_program(python))
     plain = _comparable(case, observed, work)
@@ -124,7 +128,7 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
             if symbol_of(behaviour) == symbol and first in record.get("all_parameters", []) and first not in record["parameters"]:
                 problems.append(f"{behaviour} names the parameter {first}, but the case never passes it")
     problems = list(dict.fromkeys(problems))
-    result = {"problems": problems, "path": taken, "marked": _comparable(case, observation, marked_work).stdout, "evidence": evidence}
+    result = {"problems": problems, "path": walked["path"], "marked": walked["marked"], "evidence": evidence}
     if not slow:
         cache.put(case, "proof", result)
     return result

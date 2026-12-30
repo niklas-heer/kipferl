@@ -3,6 +3,7 @@
 # profiles: full
 # known-failure: the urllib.request module does not exist
 # known-signature: ModuleNotFoundError: No module named 'urllib.request'
+# known-about: urllib.request, urllib.request.urlopen, urllib.request.Request.get_method
 import urllib.request
 
 with urllib.request.urlopen("data:text/plain;charset=utf-8,hello%20there") as response:

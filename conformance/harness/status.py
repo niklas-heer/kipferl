@@ -5,13 +5,14 @@ from pathlib import Path
 
 from . import corpus as corpus_module
 from . import fuzz, inventory, runner
-from .case import ROOT, symbol_of
+from .case import MODES, ROOT, symbol_of
 from .execute import Program, pinned_version, python_program
 
 STATUS = ROOT / "conformance" / "status.json"
 PAGE = ROOT / "conformance" / "STATUS.md"
 SCHEMA = 1
 FUZZ_SEED, FUZZ_COUNT = 0, 500
+OUTCOMES = {"passing": "pass", "failing": "fail", "not_run": "not-applicable"}
 STATES = ("verified", "untested", "different", "unknown", "missing")
 
 
@@ -25,32 +26,34 @@ def surface_digest(surface: dict) -> str:
     return hashlib.sha256(inventory.dump_lines(surface).encode()).hexdigest()
 
 
-def build(surface: dict, runtimes: dict[str, runner.Runtime], baseline: runner.Baseline, jobs: int) -> dict:
-    """Run every case and every probe. `runtimes` maps a profile to its raw runtime."""
-    cases, broken = runner.select([])
-    if broken:
-        raise SystemExit("\n".join(result.detail for result in broken))
+def places(behaviour: dict) -> dict[tuple[str, str], str]:
+    """The result for each (mode, profile). `results` holds the raw mode, and `modes` the full profile through the CLI."""
+    return {("raw", profile): result for profile, result in behaviour["results"].items()} | {(mode, "full"): result for mode, result in behaviour.get("modes", {}).items()}
+
+
+def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Baseline, jobs: int) -> tuple[dict, dict, dict]:
+    """Run every case in every given mode. Return the sections `behaviours` and `cases`, and what CPython showed about each symbol."""
     behaviours: dict[str, dict] = {}
     case_entries: dict[str, dict] = {}
     evidence: dict[str, dict] = {}
     for case in cases:
         entry = {"sha256": case.fingerprint(), "behaviours": sorted(case.behaviours)}
         if case.known:
-            entry["known_failures"] = {"+".join(tags) or "all": {"reason": known.reason, "fails_as": known.signature} for tags, known in sorted(case.known.items())}
+            entry["known_failures"] = {"+".join(tags) or "all": {"reason": known.reason, "fails_as": known.signature, "about": case.blamed(known)} for tags, known in sorted(case.known.items())}
         case_entries[case.name] = entry
         for behaviour in case.behaviours:
             if behaviour in behaviours:
                 raise SystemExit(f"{case.name}: {behaviour} already belongs to {behaviours[behaviour]['case']}")
-            behaviours[behaviour] = {"case": case.name, "results": {}}
+            behaviours[behaviour] = {"case": case.name, "results": {}, "modes": {}}
     problems = []
-    for profile, runtime in runtimes.items():
+    for runtime in runtimes:
         results = {result.name: result for result in runner.run_all(cases, runtime, baseline, jobs)}
         for case in cases:
             result = results.get(case.name)
             if result is None:
                 outcome = "not-applicable"
             elif not result.good:
-                problems.append(f"{case.name} [{profile}]: {result.outcome}\n{result.detail}")
+                problems.append(f"{case.name} [{runtime.mode}, {runtime.profile}]: {result.outcome}\n{result.detail}")
                 continue
             else:
                 outcome = "pass" if result.outcome == "pass" else "fail"
@@ -59,19 +62,33 @@ def build(surface: dict, runtimes: dict[str, runner.Runtime], baseline: runner.B
                     if outcome == "pass":
                         evidence[symbol]["parameters"] |= set(proof["parameters"])
             for behaviour in case.behaviours:
-                behaviours[behaviour]["results"][profile] = outcome
+                if runtime.mode == "raw":
+                    behaviours[behaviour]["results"][runtime.profile] = outcome
+                else:
+                    behaviours[behaviour]["modes"][runtime.mode] = outcome
                 if result is not None:
                     behaviours[behaviour]["proof"] = result.evidence.get(symbol_of(behaviour), {}).get("proof", "")
     if problems:
         raise SystemExit("The status needs a green run. Fix these first, or list them with --record-known:\n" + "\n".join(problems))
+    return behaviours, case_entries, evidence
 
-    main = "full" if "full" in runtimes else next(iter(runtimes))
-    judged, extra = inventory.judge_surface(surface, inventory.Host(Program([runtimes[main].binary, "case.py"])), jobs)
+
+def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseline, jobs: int) -> dict:
+    """Run every case in every given mode, and every probe on the raw runtime with the most modules."""
+    cases, broken = runner.select([])
+    if broken:
+        raise SystemExit("\n".join(result.detail for result in broken))
+    behaviours, case_entries, evidence = run_cases(cases, runtimes, baseline, jobs)
+
+    raw = {runtime.profile: runtime for runtime in runtimes if runtime.mode == "raw"}
+    main = (raw.get("full") or raw["core"]).binary
+    judged, extra = inventory.judge_surface(surface, inventory.Host(Program([main, "case.py"])), jobs)
+    inventory.require_listed(judged)
     by_symbol: dict[str, list[str]] = {}
     for behaviour in behaviours:
         by_symbol.setdefault(symbol_of(behaviour), []).append(behaviour)
     # A fixed seed, so that the same source always gives the same answer. The nightly job tries other seeds.
-    fuzzed = fuzz.fuzz(python_program(baseline.python), Program([runtimes[main].binary, "case.py"]), FUZZ_SEED, FUZZ_COUNT, jobs=jobs)
+    fuzzed = fuzz.fuzz(python_program(baseline.python), Program([main, "case.py"]), FUZZ_SEED, FUZZ_COUNT, jobs=jobs)
     tried = {name: {key: entry[key] for key in ("tried", "different", "example") if key in entry} for name, entry in fuzzed.items()}
     for name, entry in tried.items():
         before = judged.get(name, inventory.Judgement(""))
@@ -79,16 +96,21 @@ def build(surface: dict, runtimes: dict[str, runner.Runtime], baseline: runner.B
             judged[name] = before._replace(state="different", reasons=[*before.reasons, f"fuzzing: {entry['example']['source'][:80]} gives another result"])
     symbols = {name: _symbol(name, judged.get(name), surface.get(name, {}), sorted(by_symbol.get(name, [])), behaviours, case_entries, evidence) for name in judged.keys() | by_symbol.keys()}
 
-    scripts = corpus_module.score([runtimes[main].binary], jobs=jobs)
+    scripts = corpus_module.score([main], jobs=jobs)
     return {
         "schema": SCHEMA,
         "python": pinned_version(),
         "evidence": [
-            {"target": runner.target_name(), "profile": profile, "mode": "raw", "kipferl": runtime.version, "sha256": runtime.digest} for profile, runtime in sorted(runtimes.items())
+            {"target": runner.target_name(), "profile": runtime.profile, "mode": runtime.mode, "kipferl": runtime.version, "sha256": runtime.digest}
+            for runtime in sorted(runtimes, key=lambda runtime: (MODES.index(runtime.mode), runtime.profile))
         ],
         "surface_sha256": surface_digest(surface),
         "summary": {
             "behaviours": {"passing": sum(_passes(entry) for entry in behaviours.values()), "failing": sum(not _passes(entry) for entry in behaviours.values())},
+            "modes": {
+                " ".join(place): {word: sum(places(entry).get(place) == result for entry in behaviours.values()) for word, result in OUTCOMES.items()}
+                for place in ((runtime.mode, runtime.profile) for runtime in runtimes)
+            },
             "symbols": {state: sum(entry["status"] == state for entry in symbols.values()) for state in STATES},
             "corpus": {"passing": sum(map(corpus_module.passes, scripts.values())), "scripts": len(scripts)},
         },
@@ -102,19 +124,24 @@ def build(surface: dict, runtimes: dict[str, runner.Runtime], baseline: runner.B
 
 
 def _passes(entry: dict) -> bool:
-    results = [value for value in entry["results"].values() if value != "not-applicable"]
+    results = [value for value in places(entry).values() if value != "not-applicable"]
     return bool(results) and all(value == "pass" for value in results)
 
 
 def _symbol(name: str, judgement, surface: dict, claimed: list[str], behaviours: dict, cases: dict, evidence: dict) -> dict:
     state, reasons, rejected = judgement or inventory.Judgement("unlisted", ["no inventory entry; the behaviours are the only evidence"])
-    failing = [item for item in claimed if not _passes(behaviours[item]) or cases[behaviours[item]["case"]].get("known_failures")]
+    failures = lambda item: cases[behaviours[item]["case"]].get("known_failures", {}).values()
+    failing = [item for item in claimed if not _passes(behaviours[item]) or failures(item)]
     passing = [item for item in claimed if item not in failing]
+    # A case may stop at something else that is missing. That is no difference of the name it was written for.
+    blamed = [item for item in failing if any(name in known["about"] for known in failures(item))]
+    elsewhere = sorted({known["reason"] for case, entry in cases.items() for known in entry.get("known_failures", {}).values() if name in known["about"] and not any(symbol_of(item) == name for item in entry["behaviours"])})
+    reasons = [*reasons, *elsewhere]
     if name.startswith("runtime."):
-        state, reasons = "same", []
+        state, reasons = "same", elsewhere
     if state == "missing":
         status = "missing"
-    elif failing or state == "different":
+    elif blamed or elsewhere or state == "different":
         status = "different"
     elif state in ("unknown", "unlisted"):
         status = "unknown"
@@ -149,9 +176,9 @@ def dump(status: dict) -> str:
     return "{\n" + ",\n".join(parts) + "\n}\n"
 
 
-def comparable(status: dict) -> dict:
-    """The part that must not drift. A rebuild changes the artifact's digest without changing behaviour."""
-    return {key: value for key, value in status.items() if key != "evidence"}
+def tested(status: dict) -> list[dict]:
+    """What was tested, without the digest. A rebuild changes the digest of a program and nothing else."""
+    return [{key: value for key, value in entry.items() if key != "sha256"} for entry in status["evidence"]]
 
 
 def _module_of(name: str, modules: list[str]) -> str:
@@ -168,9 +195,17 @@ def render(status: dict, surface: dict) -> str:
         "",
         f"The reference is CPython {status['python']}. Tested on:",
         "",
-        "| Target | Profile | Kipferl | Runtime SHA-256 |",
-        "| --- | --- | --- | --- |",
-        *(f"| {item['target']} | {item['profile']} | {item['kipferl']} | `{item['sha256'][:16]}` |" for item in status["evidence"]),
+        "| Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        *(
+            f"| {item['target']} | {item['mode']} | {item['profile']} | {item['kipferl']} | `{item['sha256'][:16]}` | "
+            + " | ".join(str(summary["modes"][f"{item['mode']} {item['profile']}"][word]) for word in OUTCOMES)
+            + " |"
+            for item in status["evidence"]
+        ),
+        "",
+        "`raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function",
+        "returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.",
         "",
         "## Summary",
         "",
@@ -192,6 +227,10 @@ def render(status: dict, surface: dict) -> str:
         for tags, known in cases[entry["case"]].get("known_failures", {}).items():
             where = "" if tags == "all" else f" (only {tags})"
             lines.append(f"| [`{name}`](cases/{entry['case']}.py) | {cell(known['reason'])}{where} | `` {cell(known['fails_as'][:110])} `` |")
+    skipped = {name: [" ".join(place) for place, result in sorted(places(entry).items()) if result == "not-applicable"] for name, entry in sorted(behaviours.items())}
+    if any(skipped.values()):
+        lines += ["", "## Behaviours that some modes do not test", ""]
+        lines += [f"- [`{name}`](cases/{behaviours[name]['case']}.py): not in {', '.join(found)}" for name, found in skipped.items() if found]
     lines += ["", "## Behaviours that match CPython", ""]
     groups: dict[str, list[str]] = {}
     for name, entry in sorted(behaviours.items()):
@@ -234,7 +273,12 @@ def drift(status: dict, surface: dict) -> list[str]:
     problems = []
     fresh = json.loads(dump(status))
     for section in fresh:
-        if section == "evidence" or committed.get(section) == fresh[section]:
+        if section == "evidence":
+            if tested(committed) != tested(fresh):
+                say = lambda status: "; ".join(" ".join(str(entry.get(key)) for key in ("target", "mode", "profile", "kipferl")) for entry in tested(status))
+                problems.append(f"the committed status is about other programs.\n  committed: {say(committed)}\n  measured:  {say(fresh)}")
+            continue
+        if committed.get(section) == fresh[section]:
             continue
         old, new = committed.get(section), fresh[section]
         if isinstance(new, dict) and isinstance(old, dict):

@@ -1,13 +1,16 @@
 """Inventory, claims, fuzzing and the known-failure list, each with an attempt to fool it."""
 
+import ast
+import json
 import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from .support import HarnessTest  # First, because it makes `harness` importable.
 
-from harness import claims, edit, fuzz, inventory, runner  # isort: skip
+from harness import claims, edit, fuzz, inventory, lint, runner, status  # isort: skip
 from harness.case import CaseError, parse
 from harness.execute import Program, python_program
 
@@ -26,8 +29,6 @@ class Inventory(HarnessTest):
         # Only the definition differs between the runtimes, so CPython can play both.
         source = inventory.PRELUDE + f"import json\n{definition}\n" + inventory._probe_line("json.f", surface)
         _, lines = inventory.Host(python_program(self.python)).execute(source)
-        import ast
-
         return inventory.judge_symbol("json.f", self.ENTRY, {what: ast.literal_eval(detail) for _, what, detail in lines})
 
     def test_same_signature(self):
@@ -39,6 +40,60 @@ class Inventory(HarnessTest):
     def test_swallow_every_keyword(self):
         self.assertIn("accepts keywords that do not exist", self.judge("json.f = lambda *a, **k: 0")[1])
 
+    def test_a_missing_argument_hides_no_keyword(self):
+        """Asking for a missing argument first says nothing about the keyword."""
+        rude = """
+def f(*a, **k):
+    if not a:
+        raise TypeError("f() missing 1 required positional argument: 'a'")
+    if len(a) > 1:
+        raise TypeError("f() takes 1 positional argument but 2 were given")
+    if "b" in k or "kf_no_such_parameter" in k:
+        raise TypeError("f() got an unexpected keyword argument")
+json.f = f
+"""
+        self.assertEqual(self.judge(rude), ("different", ["rejects the keywords b"], {"rejected_keywords": ["b"], "not_compared": ["a"]}))
+
+    def test_cpython_itself_takes_no_invented_keyword(self):
+        surface = json.loads(inventory.surface_path("linux").read_text())
+        wrong = [
+            name
+            for name, entry in surface.items()
+            if entry.get("accepts", {}).get("any_keyword") and entry["signature"] is not None and not any(kind == "VAR_KEYWORD" for _, kind in entry["parameters"])
+        ]
+        self.assertEqual(wrong, [])
+
+    def member(self, definition: str, instance: str | None) -> inventory.Judgement:
+        """Judge json.C.x, an attribute, on a class from `definition`."""
+        surface = {"json.C": {"kind": "class", **({"instance": instance} if instance else {})}, "json.C.x": {"kind": "attribute"}}
+        source = inventory.PRELUDE + f"import json\n{definition}\n" + inventory._probe_line("json.C.x", surface)
+        _, lines = inventory.Host(python_program(self.python)).execute(source)
+        return inventory.judge_symbol("json.C.x", surface["json.C.x"], {what: ast.literal_eval(detail) for _, what, detail in lines})
+
+    def test_an_attribute_may_live_on_the_instance(self):
+        on_instance = "class C:\n    def __init__(self): self.x = 1\njson.C = C"
+        nothing = "class C: pass\njson.C = C"
+        on_class = "class C:\n    x = 1\njson.C = C"
+        needs_more = "class C:\n    def __init__(self, a): self.x = 1\njson.C = C"
+        self.assertEqual(self.member(on_instance, "json.C()")[0], "same")
+        self.assertEqual(self.member(nothing, "json.C()")[0], "missing")
+        self.assertEqual(self.member(on_class, None)[0], "same")
+        # Without an instance, or when it cannot be made, the answer is open. A wrong "missing" is as bad as a wrong "works".
+        for source, instance in ((on_instance, None), (nothing, None), (needs_more, "json.C()")):
+            self.assertEqual(self.member(source, instance), ("unknown", [inventory.NO_INSTANCE], {}))
+
+    def test_a_shipped_module_must_be_listed(self):
+        judged = {"json": inventory.Judgement("same"), "shelve": inventory.Judgement("unknown", [inventory.UNLISTED])}
+        with self.assertRaisesRegex(SystemExit, "shelve"):
+            inventory.require_listed(judged)
+        inventory.require_listed({"json": judged["json"]})
+
+    def test_documented_names_outside_all_and_bases_of_a_module(self):
+        surface = json.loads(inventory.surface_path("linux").read_text())
+        self.assertIn("os.PathLike", surface)
+        self.assertEqual(surface["subprocess.CalledProcessError"]["bases"], ["subprocess.SubprocessError", "Exception", "BaseException"])
+        self.assertEqual(surface["os.stat_result"]["instance"], "os.stat('.')")
+
     def test_a_placeholder_is_not_a_function(self):
         self.assertEqual(self.judge("json.f = None")[0], "different")
 
@@ -49,6 +104,28 @@ class Inventory(HarnessTest):
     def test_an_alias_is_not_its_own_exception(self):
         entry = {"kind": "class", "name": "JSONDecodeError", "bases": ["ValueError"], "signature": None, "parameters": []}
         self.assertEqual(inventory.judge_symbol("json.JSONDecodeError", entry, {"kind": "class", "name": "ValueError"})[0], "different")
+
+
+class Drift(unittest.TestCase):
+    """The committed status must be about the program that the check runs."""
+
+    def problems(self, **changes) -> list[str]:
+        committed = status.load()
+        fresh = json.loads(json.dumps(committed))
+        fresh["evidence"][0].update(changes)
+        with mock.patch.object(status, "load", lambda: committed), mock.patch.object(status, "render", lambda *_: status.PAGE.read_text()):
+            return status.drift(fresh, {})
+
+    def test_a_rebuild_is_no_change(self):
+        self.assertEqual(self.problems(sha256="0" * 64), [])
+
+    def test_another_version_target_profile_or_mode(self):
+        for change in ({"kipferl": "9.9.9"}, {"target": "linux-aarch64"}, {"profile": "small"}, {"mode": "other"}):
+            with self.subTest(change):
+                found = self.problems(**change)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(next(iter(change.values())), found[0])
+                self.assertIn("the committed status is about other programs", found[0])
 
 
 class Claims(unittest.TestCase):
@@ -76,6 +153,14 @@ class Claims(unittest.TestCase):
             "Any Python script just works.",
             "Nine out of ten scripts run unchanged.",
             'label="compatibility checks" value="1,669 / 1,669"',
+            "No dependencies, full CPython compatibility.",
+            "No setup and full CPython compatibility.",
+            "Without a single dependency: fully compatible with Python.",
+            "There are no known gaps in its full CPython compatibility.",
+            "It does not need CPython but is fully compatible.",
+            "It isn't slow (and it is fully compatible).",
+            "You do not need anything else for full CPython compatibility.",
+            'description = "No runtime to install - runs all Python programs"',
         ):
             self.assertTrue(self.find(text), text)
 
@@ -83,6 +168,9 @@ class Claims(unittest.TestCase):
         for text in (
             "Kipferl is not fully compatible with CPython.",
             "We never claim full compatibility.",
+            "There is no full CPython compatibility.",
+            "There is no promise of full compatibility.",
+            "Kipferl isn\u2019t a drop-in replacement for Python.",
             "Kipferl does not behave exactly like CPython.",
             "It works like a shell script and starts as fast.",
             "Kipferl 0.10 needs Python 3.12 only for its tests.",
@@ -109,9 +197,9 @@ class Claims(unittest.TestCase):
         self.assertEqual(len(claims.check_record("old.md", f"{claim}\n{correction}", correction, STATUS)), 1)
         self.assertEqual(len(claims.check_record("old.md", claim, correction, STATUS)), 2)
 
-    def test_every_markdown_file_is_checked(self):
+    def test_every_public_file_is_checked(self):
         names = {path.relative_to(claims.ROOT).as_posix() for path in claims.files()}
-        self.assertLessEqual({"README.md", "PLAN.md", "CHANGELOG.md", "benchmarks/results.md"}, names)
+        self.assertLessEqual({"README.md", "PLAN.md", "CHANGELOG.md", "benchmarks/results.md", "Cargo.toml", "crates/kipferl-cli/Cargo.toml", "crates/kipferl-runtime/src/lib.rs", "mise.toml"}, names)
         self.assertFalse([name for name in names if name.startswith(("conformance/", "pocketpy/"))])
 
     def test_a_row_of_ratings_is_no_score(self):
@@ -157,7 +245,7 @@ class KnownFailures(HarnessTest):
         case = self.case(self.SOURCE)
         case.path = Path(self.folder.name) / "known.py"
         first = runner.judge(case, self.runtime, self.baseline)
-        edit.record_known(case, "run() returns a dict", signature or first.signature)
+        edit.record_known(case, "run() returns a dict", signature or first.signature, about="subprocess.run")
         return parse(case.path.read_bytes(), case.path, "area/known"), case
 
     def test_recording_does_not_change_the_fingerprint(self):
@@ -182,6 +270,39 @@ class KnownFailures(HarnessTest):
         self.assertEqual(runner.judge(case, self.runtime, self.baseline).outcome, "unexpected-pass")
         edit.promote(case)
         self.assertNotIn("known", case.path.read_text())
+
+    def test_a_reason_must_name_what_it_is_about(self):
+        """`kipferl check` shows the reason for these names, so a missing oct() may not count against Path.stat."""
+        header = "# behaviour: pathlib.Path.stat.reports-size\n# known-failure: {}\n# known-signature: {}\n"
+        one, two = header, "# behaviour: os.stat.reports-size\n" + header
+        wrong = "NameError: name 'oct' is not defined"
+        for text, words in {
+            one.format("there is a gap", wrong): "speaks of oct",
+            one.format("there is no oct()", "x"): "speaks of oct",
+            two.format("the size is wrong", "x"): "claims 2 names",
+            two.format("the size is wrong", "x") + "# known-about: os.stat, os.no_such_name\n": "CPython has no os.no_such_name",
+        }.items():
+            with self.subTest(text):
+                self.assertIn(words, " ".join(lint._about(parse(text.encode() + b"print(1)\n", Path("p.py"), "area/p"))))
+        for text in (one.format("the size is wrong", "x"), one.format("stat() gives a wrong size", "x"), one.format("there is no oct()", wrong) + "# known-about: builtins.oct\n"):
+            self.assertEqual(lint._about(parse(text.encode() + b"print(1)\n", Path("p.py"), "area/p")), [])
+
+    def test_a_failure_counts_against_the_names_it_is_about(self):
+        known = {"reason": "there is no oct()", "fails_as": "x", "about": ["builtins.oct"]}
+        cases = {"area/p": {"behaviours": ["pathlib.Path.stat.reports-size"], "known_failures": {"all": known}}}
+        behaviours = {"pathlib.Path.stat.reports-size": {"case": "area/p", "results": {"full": "fail"}}}
+        symbol = lambda name, claimed: status._symbol(name, inventory.Judgement("same"), {}, claimed, behaviours, cases, {})
+        self.assertEqual(symbol("pathlib.Path.stat", list(behaviours)), {"status": "untested", "kind": "pathlib", "failing": list(behaviours)})
+        self.assertEqual(symbol("builtins.oct", []), {"status": "different", "kind": "builtins", "reasons": ["there is no oct()"]})
+        known["about"] = ["pathlib.Path.stat"]
+        self.assertEqual(symbol("pathlib.Path.stat", list(behaviours))["status"], "different")
+
+    def test_recording_again_keeps_what_it_is_about(self):
+        known, _ = self.recorded()
+        edit.record_known(known, "another reason", "x")
+        self.assertIn("# known-about: subprocess.run\n", known.path.read_text())
+        edit.promote(parse(known.path.read_bytes(), known.path, "area/known"))
+        self.assertNotIn("known-", known.path.read_text())
 
     def test_a_reason_is_required(self):
         with self.assertRaises(CaseError):

@@ -5,8 +5,10 @@
 # volatile: cwd
 # known-failure[raw]: warnings show the file name as it was typed instead of the full path
 # known-signature[raw]: stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful'
+# known-about[raw]: warnings.warn
 # known-failure[built]: a built app shows the file name alone, because the path on the computer that built it says nothing on another one
 # known-signature[built]: stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful'
+# known-about[built]: warnings.warn
 import sys
 import warnings
 

@@ -25,5 +25,6 @@ build pocketpy-kipferl full -p kipferl-runtime
 suffix=$(uname -s | sed 's/Darwin/macos/; s/Linux/linux/')-$(uname -m | sed 's/arm64/aarch64/')
 install -m 755 "$gate/full" "crates/kipferl-cli/assets/pocketpy-kipferl-$suffix"
 install -m 755 "$gate/core" "crates/kipferl-cli/assets/pocketpy-kipferl-core-$suffix"
-build kipferl kipferl -p kipferl-cli
+# Every case unpacks or packs a runtime. Without optimization that takes most of the time. Debug assertions stay on.
+build kipferl kipferl -p kipferl-cli --config profile.dev.opt-level=1
 echo "built $gate/{full,core,kipferl}"

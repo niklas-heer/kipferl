@@ -34,6 +34,10 @@ target". We never say that a function, a module or Kipferl as a whole is fully c
    python3 conformance/run.py subprocess/run_text --record-known "run() returns a dict and has no text="
    ```
 
+   `kipferl check` shows the reason to people who use the names it is about. If the case stops at something else, such as a missing
+   `oct()` in a case about `Path.stat`, add `--about builtins.oct`. The lint asks for it when the case claims several names or when the
+   failure speaks of a name that the case does not claim.
+
 When a listed case passes, the runner asks you to promote it: `python3 conformance/run.py subprocess/run_text --promote`.
 
 ## Commands
@@ -87,6 +91,7 @@ The header is the block of comment lines at the top of the file. Lines that are 
 | `profiles` | `full` | `core`, `full` or both. Use `full` for modules that the core runtime leaves out |
 | `modes` | `raw` | `raw`, `run`, `built`. The default is all |
 | `known-failure`, `known-signature` | | Written by `--record-known`. `known-failure[core]` limits it to a tag |
+| `known-about` | `builtins.oct, syntax.ClassDef` | The names that the reason is about. The default is the one name that the case claims |
 
 How to name the symbol:
 
@@ -145,22 +150,30 @@ runtime or of a case, with builds of the same commit:
 
 ```sh
 bash conformance/build.sh
-python3 conformance/run.py status --runtime target/gate/full --core-runtime target/gate/core
+python3 conformance/run.py status --runtime target/gate/full --core-runtime target/gate/core --kipferl target/gate/kipferl
 ```
 
-The command refuses to write while a case fails that is not listed. `status --check` measures again and fails if the committed files say
-something else, so the file cannot describe an older runtime.
+It runs every case four times: raw with the full and with the core runtime, through `kipferl run`, and as a built app. It refuses to write
+while a case fails that is not listed. `status --check` measures again and fails if the committed files say something else, also about the
+version, the target, the profiles or the modes.
+
+What each mode proves:
+
+- `raw` starts the runtime itself. It compares the output, the exit status and the files, the way through the program and the kind of value
+  that the claimed function returns.
+- `run` is `kipferl run`, with the full runtime. It compares the output, the exit status and the files.
+- `built` is an app from `kipferl build`, which picks the core runtime when the program needs nothing more. It compares the same as `run`.
 
 | Key | Content |
 | --- | --- |
 | `schema` | 1. New optional fields keep the number. A changed or removed field raises it |
 | `python` | The CPython version that decides |
-| `evidence` | One entry per tested runtime: `target`, `profile`, `mode`, `kipferl` (its version) and `sha256`. The only part that `--check` ignores, because a rebuild changes the digest |
+| `evidence` | One entry per tested runtime: `target`, `profile`, `mode`, `kipferl` (its version) and `sha256`. `--check` ignores only the digest, because every rebuild changes it |
 | `surface_sha256` | Digest of `surface/cpython-3.12-linux.json`, the generated list of what CPython offers |
 | `summary` | The counts of the sections below |
-| `cases` | Per case: `sha256` of its text without the known-failure lines, `behaviours`, and `known_failures` with `reason` and `fails_as` for each tag |
-| `behaviours` | Per behaviour: `case`, `results` for each profile (`pass`, `fail`, `not-applicable`) and `proof`, how the harness showed that the case tests the symbol |
-| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `passing`, `failing` and `parameters_untested` |
+| `cases` | Per case: `sha256` of its text without the known-failure lines, `behaviours`, and `known_failures` with `reason`, `fails_as` and `about` for each tag |
+| `behaviours` | Per behaviour: `case`, `results` of the raw mode for each profile, `modes` with the results of `run` and `built` (each `pass`, `fail` or `not-applicable`), and `proof`, how the harness showed that the case tests the symbol |
+| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `passing`, `failing` and `parameters_untested` |
 | `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
 | `corpus` | Per script: `passes` and `sha256` |
 | `only_in_kipferl` | Public names that CPython does not have |
@@ -169,23 +182,28 @@ A symbol has one of five states:
 
 - `verified`: it exists, takes the same arguments, passes at least one behaviour and has no known difference. This proves those behaviours only.
 - `untested`: it exists and takes the same arguments. Nobody checked what it does.
-- `different`: a case, the comparison of the arguments or the fuzzer found a difference.
-- `unknown`: the inventory could not decide, for example because it has no object to call the method on.
-- `missing`: it is not there.
+- `different`: a case, the comparison of the arguments or the fuzzer found a difference. A case that fails because of another name does not
+  count here. It counts against the names in `about`.
+- `unknown`: the inventory could not decide, for example because it has no instance to look at.
+- `missing`: it is not there. For an attribute, that means neither on the class nor on an instance.
 
-The inventory compares arguments by calling, because Kipferl has no `inspect`. It does not compare default values.
+The inventory compares arguments by calling, because Kipferl has no `inspect`. It does not compare default values. `not_compared` lists the
+keywords that got no clear answer. A standard module that Kipferl ships has to be in `DETAILED` in `harness/surface_config.py`, or `status`
+fails.
 
 ## What a pull request must pass
 
 `run.py gate` runs these checks and goes on after a failure:
 
-1. **Status.** The committed files match a fresh run of every case, the inventory, the fuzzer with seed 0 and the corpus.
-2. **Modes.** Every case also passes through `kipferl run` and as a built app.
-3. **Ratchet.** Compared with the target branch and the last release that has a status file, nothing gets worse: no behaviour, no verified
-   symbol, no corpus script, no larger share of fuzz differences, no smaller inventory. The old text of an edited or deleted case runs
-   again, so nobody can weaken a case until it passes. The corpus and the harness may not change together with the runtime.
-4. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the examples and
-   every Markdown file outside `conformance/` and `pocketpy/`. Numbers belong between `<!-- conformance:summary -->` and
+1. **Status.** The committed files match a fresh run of every case in every mode, the inventory, the fuzzer with seed 0 and the corpus.
+2. **Ratchet.** Compared with the target branch and the last release that has a status file, nothing gets worse: no behaviour in any mode or
+   profile, no verified symbol, no corpus script, no larger share of fuzz differences, no smaller inventory. The old text of an edited or
+   deleted case runs again wherever it ran before. It has to pass where it passed, and take the same way through the program. Where it is a
+   known failure, it has to fail as before or get a new reason. So nobody can weaken a case until it passes. The corpus and the harness may
+   not change together with the runtime.
+3. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
+   the examples, the package descriptions and every Markdown file outside `conformance/` and `pocketpy/`. The release workflow checks its
+   generated notes with `run.py claims --file`. Numbers belong between `<!-- conformance:summary -->` and
    `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.
 
 The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs

@@ -1,5 +1,7 @@
 """List CPython's public surface. Runs as a script under the pinned CPython and prints JSON."""
 
+import abc
+import enum
 import importlib
 import inspect
 import json
@@ -30,10 +32,11 @@ def kind_of(value):
     return "function" if callable(value) else "constant"
 
 
-def public_names(module):
+def public_names(module, also):
     names = getattr(module, "__all__", None)
     if names is None:
         names = [name for name in dir(module) if not name.startswith("_") and not inspect.ismodule(getattr(module, name))]
+    names = [*names, *also]
     return sorted(name for name in set(names) if not keyword.iskeyword(name) and name.isidentifier())
 
 
@@ -50,6 +53,22 @@ def simple(value):
     if isinstance(value, SIMPLE):
         return True
     return type(value) is tuple and all(isinstance(item, SIMPLE) for item in value)
+
+
+def works(expression, scope):
+    try:
+        return eval(expression, scope) is not None
+    except BaseException:
+        return False
+
+
+def instance_of(path, value, config, scope):
+    """An expression that makes an instance, or None. The generated ones only build an exception or an enum member."""
+    if path in config["instances"]:
+        return config["instances"][path]
+    name = path.removeprefix("builtins.")
+    tries = [f"{name}('m')", f"{name}()"] if issubclass(value, BaseException) else [f"next(iter({name}))"] if isinstance(value, enum.EnumMeta) else []
+    return next((text for text in tries if works(text, scope)), None)
 
 
 def main():
@@ -84,8 +103,10 @@ def main():
 
     for module_name in config["detailed"]:
         module = importlib.import_module(module_name)
-        entries[module_name] = {"kind": "module"}
-        for name in public_names(module):
+        listed = public_names(module, config["also_public"].get(module_name, []))
+        # Names that CPython has and does not call public. A runtime that has them too has nothing of its own there.
+        entries[module_name] = {"kind": "module", "undocumented": sorted(name for name in dir(module) if not name.startswith("_") and name not in listed)}
+        for name in listed:
             if not hasattr(module, name):  # xml.__all__ names packages that are not imported
                 continue
             value = getattr(module, name)
@@ -94,8 +115,7 @@ def main():
             if kind == "module":
                 continue
             if kind == "class":
-                bases = [base.__name__ for base in value.__mro__[1:] if base.__module__ == "builtins" and base is not object]
-                add(path, "class", value, bases=bases, name=value.__name__)
+                add(path, "class", value, name=value.__name__)
                 owner = owners.setdefault(value, path)
                 if owner == path:
                     members(path, value)
@@ -108,11 +128,24 @@ def main():
                 add(path, "constant", **extra)
             else:
                 add(path, "function", value)
+    scope = {}
+    for module_name in config["detailed"]:
+        if module_name != "builtins":
+            scope[module_name.partition(".")[0]] = importlib.import_module(module_name.partition(".")[0])
+    unused = set(config["instances"]) - set(owners.values())
+    if unused:
+        sys.exit(f"INSTANCES names no class or only another name of one: {', '.join(sorted(unused))}")
+    for value, path in owners.items():
+        # Every public base counts, also one of the same module, such as subprocess.SubprocessError.
+        entries[path]["bases"] = [owners[base].removeprefix("builtins.") for base in value.__mro__[1:] if base in owners and base not in (object, abc.ABC)]
+        if path not in config["samples"]:
+            expression = instance_of(path, value, config, scope)
+            if expression:
+                entries[path]["instance"] = expression
+    for path, entry in entries.items():
+        if "same_as" in entry:
+            entry["bases"] = entries[entry["same_as"]]["bases"]
     for name, expression in config["samples"].items():
-        scope = {}
-        for module_name in config["detailed"]:
-            if module_name != "builtins":
-                scope[module_name.partition(".")[0]] = importlib.import_module(module_name.partition(".")[0])
         try:
             sample = eval(expression, scope)
         except Exception as error:

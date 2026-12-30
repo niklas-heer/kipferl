@@ -74,7 +74,7 @@ class Ratchet(HarnessTest):
         return subprocess.run([self.python, "-B", str(self.root / "conformance/run.py"), *arguments], capture_output=True, text=True, check=False)
 
     def ratchet(self):
-        done = self.run_tool("ratchet", "--base", "main~1", "--no-cache", "--runtime", self.runtime.source)
+        done = self.run_tool("ratchet", "--base", "main~1", "--no-cache", "--runtime", self.runtime.source, "--kipferl", self.cli, "--core-runtime", self.runtime.source)
         self.assertNotIn("Traceback", done.stderr, done.stderr)
         return done.stdout
 
@@ -134,6 +134,82 @@ class Ratchet(HarnessTest):
                 self.git("reset", "-q", "--soft", "main" if name == "area/out" else "main~1")
                 self.commit("weak")
                 self.assertIn("so the edit weakened it", self.ratchet())
+
+    def test_lose_a_mode(self):
+        """Each edit leaves the raw mode green. The status is measured here, so the edit itself must lead to the message."""
+        name = "pathlib.Path.joinpath.joins-parts"
+        self.measure("area/join", JOIN)
+        self.assertEqual(self.status["behaviours"][name]["modes"], {"run": "pass", "built": "pass"})
+        self.commit("every mode")
+        known = "# known-failure[{}]: this mode does not do it yet\n# known-signature[{}]: {}\nfrom"
+        edits = {
+            "modes: raw": ("# modes: raw\nfrom", {("run", "not tested"), ("built", "not tested")}),
+            "known-failure[built]": (known.format("built", "built", "stdout: x"), {("built", "fail")}),
+            "known-failure[run]": (known.format("run", "run", "stdout: x"), {("run", "fail")}),
+        }
+        for title, (header, lost) in edits.items():
+            with self.subTest(title):
+                broken = title.partition("[")[2].strip("]")
+                self.measure("area/join", JOIN.replace("from", header, 1), broken)
+                self.commit(title)
+                output = self.ratchet()
+                for mode, word in lost:
+                    self.assertIn(f"{name} passed at main~1 and is now {word} [{mode}, full]", output)
+                self.assertEqual(output.count(f"{name} passed at"), len(lost), output)
+                self.git("reset", "-q", "--soft", "main~1")
+
+    def measure(self, name: str, text: str, broken: str = "") -> None:
+        """Write the case and put what it proves into the status. `broken` names a mode whose program prints something else."""
+        from harness import runner, status
+        from harness.case import parse
+
+        self.write_case(name, text)
+        case = parse(text.encode(), self.root / f"conformance/cases/{name}.py", name)
+        cli = Path(self.cli)
+        wrong = cli.with_name("wrong-cli")
+        wrong.write_text(cli.read_text().replace("run) shift; exec", "run) shift; echo x; exec").replace("nexec", "necho x; exec"))
+        wrong.chmod(0o755)
+        runtimes = [self.runtime, *(runner.Runtime(None, str(wrong if mode == broken else cli), mode) for mode in ("run", "built"))]
+        if case.known:
+            for tags, known in case.known.items():
+                results = runner.run_all([case], next(runtime for runtime in runtimes if runtime.mode in tags), self.baseline, 1)
+                known.signature = results[0].signature
+        behaviours, cases, _ = status.run_cases([case], runtimes, self.baseline, 1)
+        self.status["behaviours"].update(behaviours)
+        self.status["cases"].update(cases)
+
+    def test_edit_the_body_of_a_known_failure(self):
+        """The case fails in one mode and proves something in another. An edit may not take that away unseen."""
+        behaviour = "subprocess.CompletedProcess.stdout.holds-bytes"
+        known = "# known-failure[raw]: run() returns a dict here\n# known-signature[raw]: AttributeError: x\n"
+        listed = {"raw": {"reason": "run() returns a dict here", "fails_as": "AttributeError: x"}}
+        self.write_case("area/out", STDOUT.replace("\nimport", f"\n{known}import", 1))
+        self.status["behaviours"][behaviour] = {"case": "area/out", "results": {"full": "fail"}, "modes": {"run": "fail", "built": "pass"}}
+        self.status["cases"]["area/out"] = {"sha256": self.fingerprint("area/out"), "behaviours": [behaviour], "known_failures": listed}
+        self.commit("known")
+        self.write_case("area/out", STDOUT.replace("\nimport", f"\n{known}import", 1).replace(".stdout)", ' and b"x")'))
+        self.status["cases"]["area/out"] = {"sha256": self.fingerprint("area/out"), "behaviours": [behaviour], "known_failures": listed}
+        self.commit("weak")
+        output = self.ratchet()
+        self.assertRegex(output, r"area/out was edited, and its text from main~1 fails now, so the edit weakened it.*\[built, full\]")
+        self.assertRegex(output, r"area/out was edited, and its text from main~1 fails in a new way, but the reason is the old one.*\[raw, full\]")
+
+    def test_the_old_text_must_take_the_same_path(self):
+        behaviour = "subprocess.run.returns-an-object"
+        old = f'''# behaviour: {behaviour}
+import subprocess
+
+done = subprocess.run(["printf", "x"], capture_output=True)
+print(done.stdout if hasattr(done, "stdout") else done["stdout"])
+'''
+        self.write_case("area/path", old)
+        self.status["behaviours"][behaviour] = {"case": "area/path", "results": {"full": "pass"}}
+        self.status["cases"]["area/path"] = {"sha256": self.fingerprint("area/path"), "behaviours": [behaviour]}
+        self.commit("old")
+        self.write_case("area/path", old.replace("print(", "print(0, "))
+        self.status["cases"]["area/path"]["sha256"] = self.fingerprint("area/path")
+        self.commit("new")
+        self.assertIn("so the edit weakened it: the output matches, but Kipferl takes another path", self.ratchet())
 
     def test_change_the_harness_together_with_the_runtime(self):
         with (self.root / "conformance/harness/lint.py").open("a") as file:

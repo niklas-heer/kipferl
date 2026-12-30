@@ -2,18 +2,85 @@
 
 from .returned import RETURNED
 
-# Modules listed name by name. Kipferl may not ship a standard module that is absent here: the inventory check fails.
+# Modules listed name by name. A standard module that Kipferl ships and that is absent here makes `run.py status` fail.
 DETAILED = """
-__future__ abc argparse array base64 binascii bisect builtins cmath collections collections.abc concurrent.futures configparser
+__future__ abc argparse array atexit base64 binascii bisect builtins cmath collections collections.abc concurrent.futures configparser
 contextlib copy csv dataclasses datetime decimal difflib dis enum errno fnmatch fractions functools gc getpass glob gzip hashlib heapq hmac html
 http http.client importlib inspect io itertools json keyword linecache logging math operator os os.path pathlib
-pickle platform posixpath pprint queue random re secrets shlex shutil signal sqlite3 stat statistics string struct subprocess sys tarfile
+pickle platform posixpath pprint queue random re reprlib secrets shlex shutil signal sqlite3 stat statistics string struct subprocess sys tarfile
 tempfile textwrap threading time tomllib traceback types typing unicodedata unittest urllib urllib.error urllib.parse
 urllib.request uuid warnings xml xml.etree xml.etree.ElementTree zipfile zlib zoneinfo
 """.split()
 
 # Not useful in a command-line program, or only for CPython's own tests. The names of posix are listed under os, as its documentation says.
 IGNORED = set("antigravity idlelib lib2to3 this turtle turtledemo test msilib nt ntpath winreg winsound msvcrt posix pydoc_data".split())
+
+# Documented names that the module leaves out of __all__.
+ALSO_PUBLIC = {
+    "configparser": ["Error"], "contextlib": ["AsyncContextDecorator"], "enum": ["show_flag_values"],
+    "http.client": ["HTTPMessage", "HTTPS_PORT", "HTTP_PORT", "parse_headers"],
+    "logging": ["logAsyncioTasks", "logMultiprocessing", "logProcesses", "logThreads"],
+    "os": ["PathLike", "supports_dir_fd", "supports_effective_ids", "supports_fd", "supports_follow_symlinks"],
+    "re": ["DEBUG"], "shutil": ["ReadError"], "subprocess": ["list2cmdline"], "tempfile": ["template"], "traceback": ["print_list"],
+    "warnings": ["WarningMessage"],
+}
+
+# Instances to look at. An attribute such as os.stat_result.st_mode may exist on the instance only. Their methods are never called.
+INSTANCES = {
+    "builtins.UnicodeDecodeError": "UnicodeDecodeError('utf-8', b'a', 0, 1, 'm')",
+    "builtins.UnicodeEncodeError": "UnicodeEncodeError('utf-8', 'a', 0, 1, 'm')",
+    "builtins.UnicodeTranslateError": "UnicodeTranslateError('a', 0, 1, 'm')",
+    "builtins.enumerate": "enumerate([])",
+    "builtins.filter": "filter(None, [])",
+    "builtins.map": "map(len, [])",
+    "builtins.memoryview": "memoryview(b'a')",
+    "builtins.object": "object()",
+    "builtins.property": "property(len)",
+    "builtins.reversed": "reversed([])",
+    "builtins.staticmethod": "staticmethod(len)",
+    "builtins.zip": "zip()",
+    "contextlib.nullcontext": "contextlib.nullcontext()",
+    "csv.DictWriter": "csv.DictWriter(io.StringIO(), ['a'])",
+    "dataclasses.Field": "dataclasses.field()",
+    "difflib.Match": "difflib.Match(0, 0, 0)",
+    "difflib.SequenceMatcher": "difflib.SequenceMatcher()",
+    "http.client.HTTPSConnection": "http.client.HTTPSConnection('127.0.0.1', 9)",
+    "inspect.Parameter": "inspect.signature(lambda a: a).parameters['a']",
+    "inspect.Signature": "inspect.signature(lambda a: a)",
+    "io.BufferedRandom": "open('/dev/null', 'r+b')",
+    "io.BufferedReader": "open('/dev/null', 'rb')",
+    "io.BufferedWriter": "open('/dev/null', 'wb')",
+    "io.FileIO": "open('/dev/null', 'rb', 0)",
+    "io.TextIOWrapper": "open('/dev/null')",
+    "itertools.chain": "itertools.chain()",
+    "itertools.count": "itertools.count()",
+    "itertools.cycle": "itertools.cycle([])",
+    "itertools.repeat": "itertools.repeat(1)",
+    "logging.LogRecord": "logging.LogRecord('n', 20, 'p', 1, 'm', (), None)",
+    "os.DirEntry": "next(os.scandir('.'))",
+    "os.stat_result": "os.stat('.')",
+    "os.statvfs_result": "os.statvfs('.')",
+    "os.terminal_size": "os.terminal_size((80, 24))",
+    "os.times_result": "os.times()",
+    "os.uname_result": "os.uname()",
+    "sqlite3.Row": "sqlite3.Row(sqlite3.connect(':memory:').cursor(), ())",
+    "tarfile.TarFile": "tarfile.TarFile(fileobj=io.BytesIO(), mode='w')",
+    "tarfile.TarInfo": "tarfile.TarInfo('n')",
+    "threading.Event": "threading.Event()",
+    "time.struct_time": "time.gmtime(0)",
+    "types.CodeType": "(lambda: None).__code__",
+    "types.MappingProxyType": "types.MappingProxyType({})",
+    "types.MethodType": "types.MethodType(len, 'a')",
+    "types.NotImplementedType": "NotImplemented",
+    "types.SimpleNamespace": "types.SimpleNamespace(a=1)",
+    "unittest.TestLoader": "unittest.TestLoader()",
+    "unittest.TestResult": "unittest.TestResult()",
+    "unittest.TestSuite": "unittest.TestSuite()",
+    "urllib.parse.ParseResult": "urllib.parse.urlparse('http://a/b')",
+    "urllib.parse.SplitResult": "urllib.parse.urlsplit('http://a/b')",
+    "zipfile.ZipFile": "zipfile.ZipFile(io.BytesIO(), 'w')",
+    "zipfile.ZipInfo": "zipfile.ZipInfo('n')",
+}
 
 # Expressions that make a receiver for method probes. Without one, a method's signature stays unknown.
 SAMPLES = {

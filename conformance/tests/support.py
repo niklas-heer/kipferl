@@ -33,6 +33,18 @@ sys.modules["__main__"] = main
 exec(compile(open(sys.argv[0]).read(), sys.argv[0], "exec"), main.__dict__)
 """
 
+# `kipferl run case.py ...` and `kipferl build case.py -o APP --mode universal`
+FAKE_CLI = """#!/bin/sh
+case "$1" in
+--version) echo Kipferl 0.0.1 ;;
+run) shift; exec RUNTIME "$@" ;;
+build)
+  /bin/cp "$2" "$4.py"
+  printf '#!/bin/sh\\nexec RUNTIME "%s" "$@"\\n' "$4.py" >"$4"
+  /bin/chmod +x "$4" ;;
+esac
+"""
+
 
 class HarnessTest(unittest.TestCase):
     @classmethod
@@ -47,6 +59,10 @@ class HarnessTest(unittest.TestCase):
         fake.chmod(0o755)
         cls.baseline = runner.Baseline(cls.python, Cache(cls.python, enabled=False))
         cls.runtime = runner.Runtime(str(fake), None, "raw", "full")
+        cli = folder / "fake-cli"
+        cli.write_text(FAKE_CLI.replace("RUNTIME", str(fake)))
+        cli.chmod(0o755)
+        cls.cli = str(cli)
 
     def case(self, source: str, name: str = "area/example"):
         text = textwrap.dedent(source).lstrip("\n").encode()

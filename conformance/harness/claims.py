@@ -13,11 +13,12 @@ from pathlib import Path
 
 from .case import ROOT
 
-PLACES = ("docs", "website/content", "website/src", "website/public", "stubs", "examples", "crates/kipferl-cli/src")
-# Every other Markdown file counts too, except vendored text and the text that explains this check.
+PLACES = ("docs", "website/content", "website/src", "website/public", "stubs", "examples", "crates", "scripts")
+# Every other Markdown file, manifest and shell script counts too, except vendored text and the text that explains this check.
 NOT_OURS = ("pocketpy/", "conformance/")
-SUFFIXES = {".md", ".mdx", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".html", ".txt", ".json", ".xml", ".svg", ".py", ".pyi", ".rs"}
-SKIP = {"node_modules", ".next", "out", ".source", "__pycache__"}
+EVERYWHERE = ("*.md", "*.mdx", "*Cargo.toml", "*pyproject.toml", "*package.json", "*.sh", "mise.toml")
+SUFFIXES = {".md", ".mdx", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".html", ".txt", ".json", ".xml", ".svg", ".py", ".pyi", ".rs", ".toml", ".yml", ".yaml", ".sh", ".rb"}
+SKIP = {"node_modules", "target", ".next", "out", ".source", "__pycache__"}
 ALLOWED = ROOT / "conformance" / "allowed-claims.toml"
 
 BLOCK = re.compile(r"(?P<open>(?:<!--|\{/\*)\s*conformance:(?P<kind>[a-z-]+)\s*(?:-->|\*/\}))(?P<body>.*?)(?P<close>(?:<!--|\{/\*)\s*/conformance\s*(?:-->|\*/\}))", re.S)
@@ -31,7 +32,14 @@ WORDS = re.compile(
     r"|\bidentical to (?:c?python)\b|\ball (?:c?python|compatibility|conformance) tests? pass|\bpasses (?:all|every)(?: \w+)? (?:tests?|checks?)",
     re.I,
 )
-NEGATED = re.compile(r"\b(?:not|never|no|isn't|aren't|without|cannot|doesn't|don't|nor|rather than)\b(?! (?:only|just|merely))[^.!?]{0,40}$", re.I)
+# A negation excuses a claim in the same clause only: "No dependencies, full compatibility" is a claim. "No" and "without" belong to the
+# next noun, so they have to stand right in front of the claim or of a word such as "promise".
+CLAUSE = re.compile(r"[.!?,;:()|\u2013\u2014\u2026]|\s-+\s|\b(?:and|but|yet|while|plus|with|so)\b", re.I)
+NEGATED = re.compile(
+    r"\b(?:(?:not|never|cannot|nor|rather than|\w+n['\u2019]t)\b(?! (?:only|just|merely|need|require|have to|worry))"
+    r"|(?:no|without)(?: (?:claims?|promises?|guarantees?|proof|evidence|hope|sign)(?: (?:of|for|that))?(?: [\w-]+){0,2})?\s*$)",
+    re.I,
+)
 NUMBERS = (
     re.compile(rf"(?<![-\w/])\d[\d,]*\s*(?:/|of|out of)\s*(?:the\s+)?\d[\d,]*\b(?!/)[^.\n]{{0,60}}\b{TOPIC}", re.I),
     re.compile(rf"\b{TOPIC}\b[^.\n]{{0,60}}\b\d[\d,]*\s*(?:/|of|out of)\s*(?:the\s+)?\d[\d,]*\b", re.I),
@@ -56,7 +64,7 @@ BLOCKS = {"summary": summary_block}
 
 
 def files() -> list[Path]:
-    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md", "*.mdx"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", *EVERYWHERE], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     found = {ROOT / name for name in listed.split("\0") if name and not name.startswith(NOT_OURS)}
     for place in PLACES:
         found |= {item for item in (ROOT / place).rglob("*") if item.suffix in SUFFIXES}
@@ -89,6 +97,11 @@ def check_record(name: str, text: str, correction: str, status: dict) -> list[st
     return problems if found else [f"{name}: the correction named in {ALLOWED.name} is gone", *problems]
 
 
+def negated(before: str) -> bool:
+    """Is there a "not" between the start of the clause and the claim that follows `before`?"""
+    return bool(NEGATED.search(CLAUSE.split(before)[-1]))
+
+
 def _plain(text: str) -> str:
     """Remove markup that could split a claim, and keep the length of every line's position."""
     text = re.sub(r"[*_`]|</?(?:b|i|em|strong|span|code)\b[^>]*>", "", text)
@@ -115,7 +128,7 @@ def check_text(name: str, text: str, status: dict, exceptions: list[dict]) -> li
         following = lines[number].strip() if number < len(lines) else ""
         joined = f"{line.rstrip()} {following}" if line.strip() and following else line
         previous = lines[number - 2].strip() + " " if number > 1 else ""
-        hits = {found[0] for found in WORDS.finditer(joined) if found.start() < len(line) and not NEGATED.search(previous + joined[: found.start()])}
+        hits = {found[0] for found in WORDS.finditer(joined) if found.start() < len(line) and not negated(previous + joined[: found.start()])}
         hits |= {found[0] for pattern in NUMBERS for found in pattern.finditer(joined) if found.start() < len(line)}
         problems += [f"{name}:{number}: hand-written claim: {' '.join(hit.split())[:110]!r}" for hit in sorted(hits, key=len)[:1]]
     return problems

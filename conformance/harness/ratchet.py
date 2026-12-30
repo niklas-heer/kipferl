@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import corpus, runner
 from .case import ROOT, CaseError, parse
+from .status import places
 
 RETIRED = ROOT / "conformance" / "retired.toml"
 LOCK = ROOT / "conformance" / "corpus.lock.json"
@@ -113,7 +114,20 @@ def check_judge(base: str) -> list[str]:
     return problems
 
 
-def check(base: str, current: dict, runtime: runner.Runtime, baseline: runner.Baseline, jobs: int) -> list[str]:
+class Runtimes:
+    """The program for each (mode, profile). Most runs need none, so each is prepared when it is needed."""
+
+    def __init__(self, make: dict):
+        self.make = make
+        self.ready: dict = {}
+
+    def get(self, place: tuple[str, str]) -> runner.Runtime | None:
+        if place not in self.ready:
+            self.ready[place] = self.make[place]() if place in self.make else None
+        return self.ready[place]
+
+
+def check(base: str, current: dict, runtimes: Runtimes, baseline: runner.Baseline, jobs: int) -> list[str]:
     """Return everything that is worse than at the base."""
     waivers = retired()
     problems = check_corpus(base, waivers)
@@ -131,9 +145,11 @@ def check(base: str, current: dict, runtime: runner.Runtime, baseline: runner.Ba
         if now is None:
             problems.append(f"{name} was removed. Restore the case, or give a reason in retired.toml")
             continue
-        for profile, result in entry["results"].items():
-            if result == "pass" and now["results"].get(profile) != "pass":
-                problems.append(f"{name} passed at {base} and is now {now['results'].get(profile, 'not tested')} [{profile}]")
+        for place, result in places(entry).items():
+            found = places(now).get(place, "not tested")
+            if result == "pass" and found != "pass" or result == "fail" and found in ("not-applicable", "not tested"):
+                before = "passed" if result == "pass" else "was tested"
+                problems.append(f"{name} {before} at {base} and is now {found.replace('not-applicable', 'not tested')} [{', '.join(place)}]")
     for name, entry in old["symbols"].items():
         if entry["status"] == "verified" and name not in waivers:
             now = current["symbols"].get(name, {"status": "not listed"})
@@ -161,27 +177,56 @@ def check(base: str, current: dict, runtime: runner.Runtime, baseline: runner.Ba
                     problems.append(f"{name} fails in a new way since {base}, but its reason is the old one. Say what is missing now")
         elif f"{CASES_PATH}{name}.py" in listed:
             changed.append((name, entry))
-    problems += _replay(base, changed, current, runtime, baseline, jobs, waivers)
+    problems += _replay(base, old, changed, current, runtimes, baseline, jobs, waivers)
     return problems
 
 
-def _replay(base: str, changed: list, current: dict, runtime: runner.Runtime, baseline: runner.Baseline, jobs: int, waivers: dict[str, str]) -> list[str]:
-    """Run the old text of every case that was edited or removed. It may break a newer lint rule, so only the comparison counts."""
-    problems, cases = [], []
+def _replay(base: str, old: dict, changed: list, current: dict, runtimes: Runtimes, baseline: runner.Baseline, jobs: int, waivers: dict[str, str]) -> list[str]:
+    """Run the old text of every case that was edited or removed. It may break a newer lint rule, so only the comparison counts.
+
+    It must pass wherever it passed before or passes now. Where it is still a known failure, it must fail the way it did.
+    """
+    problems: list[str] = []
+    waiting: dict[tuple[str, str], list] = {}
     with tempfile.TemporaryDirectory() as folder:
         for name, entry in changed:
             if all(behaviour in waivers for behaviour in entry["behaviours"]):
                 continue
-            try:
-                case = parse(show(base, f"{CASES_PATH}{name}.py") or b"", Path(folder) / "case.py", name)
-            except CaseError as error:
-                problems.append(f"{name} was edited, and its old text cannot be read any more: {error}")
+            text = show(base, f"{CASES_PATH}{name}.py") or b""
+            before, now = ({} for _ in range(2))
+            for behaviour in entry["behaviours"]:
+                before.update(places(old["behaviours"][behaviour]))
+                now.update({place: result for place, result in places(current["behaviours"].get(behaviour, {"results": {}})).items() if now.get(place) != "pass"})
+            explained = [known["reason"] for known in entry.get("known_failures", {}).values()]
+            after = next((current["behaviours"][behaviour]["case"] for behaviour in entry["behaviours"] if behaviour in current["behaviours"]), name)
+            new_reasons = [known["reason"] for known in current["cases"].get(after, {}).get("known_failures", {}).values()]
+            for place in sorted(before):
+                if before.get(place) not in ("pass", "fail"):
+                    continue  # it never ran there, so there is nothing to lose
+                must_pass = "pass" in (before[place], now.get(place))
+                if not must_pass and new_reasons != explained:
+                    continue  # the author looked at the failure again and gave another reason
+                try:
+                    case = parse(text, Path(folder) / "case.py", name)
+                except CaseError as error:
+                    problems.append(f"{name} was edited, and its old text cannot be read any more: {error}")
+                    break
+                if must_pass:
+                    case.known = {}
+                waiting.setdefault(place, []).append(case)
+        for place, cases in waiting.items():
+            runtime = runtimes.get(place)
+            if runtime is None:
+                problems.append(f"{', '.join(case.name for case in cases)}: edited, but there is no program to run the old text with [{', '.join(place)}]")
                 continue
-            if case.known and not any("pass" in current["behaviours"].get(behaviour, {"results": {}})["results"].values() for behaviour in entry["behaviours"]):
-                continue  # still a known failure
-            case.known = {}  # it counts as fixed now, so its old text must pass
-            cases.append(case)
-        for result in runner.run_all(cases, runtime, baseline, jobs, lint_cases=False):
-            if result.outcome != "pass":
-                problems.append(f"{result.name} was edited, and its text from {base} fails now, so the edit weakened it: {result.signature}")
+            for result in runner.run_all(cases, runtime, baseline, jobs, lint_cases=False):
+                if result.outcome in runner.GOOD or result.outcome == "unexpected-pass":
+                    continue
+                if result.outcome == "invalid":
+                    what = f"was edited, and CPython cannot run its text from {base}: {result.detail.strip()}"
+                elif result.case.known:
+                    what = f"was edited, and its text from {base} fails in a new way, but the reason is the old one: {result.signature}"
+                else:
+                    what = f"was edited, and its text from {base} fails now, so the edit weakened it: {result.signature}"
+                problems.append(f"{result.name} {what} [{', '.join(place)}]")
     return problems
