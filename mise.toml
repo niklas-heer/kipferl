@@ -67,7 +67,7 @@ description = "Build only the release runtime"
 run = "cargo build --locked --release -p kipferl-runtime"
 
 [tasks.compat]
-description = "Run the full CPython compatibility report"
+description = "Run the adapted CPython tests and write their report"
 depends = ["build"]
 run = "python3 tests/compat_runner.py --runtime target/release/pocketpy-kipferl --report"
 

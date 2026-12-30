@@ -345,7 +345,7 @@ jobs:
           --report artifacts/pocketpy-patch-verification.json
       - name: Build canonical runtime
         run: cargo build --locked --release -p kipferl-runtime
-      - name: Run full compatibility report
+      - name: Run the adapted CPython tests
         run: >-
           python3 tests/compat_runner.py
           --runtime target/release/pocketpy-kipferl
