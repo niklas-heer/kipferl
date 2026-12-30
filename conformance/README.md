@@ -202,7 +202,7 @@ What each mode proves:
 | `summary` | The counts of the sections below |
 | `cases` | Per case: `sha256` of its text without the known-failure lines, `behaviours`, and `known_failures` with `reason`, `fails_as`, `about` and the measured `effect` for each tag. `wrong_before` is the first wrong output before an error. See [Causes of differences](#causes-of-differences) |
 | `behaviours` | Per behaviour: `case`, `results` of the raw mode for each profile, `modes` with the results of `run` and `built` (each `pass`, `fail` or `not-applicable`), and `proof`, how the harness showed that the case tests the symbol |
-| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `passing`, `failing`, `parameters_untested`, `forms` and `forms_unchecked` (see [Forms of a call](#forms-of-a-call)) |
+| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `limits` (errors that name a limit of Kipferl), `passing`, `failing`, `parameters_untested`, `forms` and `forms_unchecked` (see [Forms of a call](#forms-of-a-call)) |
 | `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
 | `corpus` | Per script, started with `kipferl run`: `passes` and `sha256` |
 | `only_in_kipferl` | Public names that CPython does not have |
@@ -231,7 +231,9 @@ A symbol has one of five states:
 - `unknown`: the inventory could not decide, for example because it has no instance to look at.
 - `missing`: it is not there. For an attribute, that means neither on the class nor on an instance.
 
-An error that names a limit of Kipferl, such as "Kipferl can shuffle only a list", is a difference too, and it needs a cause.
+If an error of a single argument names a limit of Kipferl, such as "Kipferl's subprocess does not support user=", the form counts as refused. If
+every form of the call ends with such an error, the value of the harness is at fault: "Kipferl can shuffle only a list". Such a text stands in
+`limits`. The name keeps its state, but the limit needs a [cause](#causes-of-differences).
 
 The inventory compares arguments by calling, because Kipferl has no `inspect`. It does not compare default values. `not_compared` lists the
 keywords that got no clear answer. CPython has no signature for some functions, such as `min` and `itertools.product`. Their keywords are in

@@ -228,6 +228,7 @@ TEXT_EXAMPLES = {
 
 # Every example of a cause that is gone. It must not come back.
 FIXED = [
+    "slice(1, 9, 2).indices(5)",
     "e = SyntaxError('text', ('file', 1, 2, 'code'))\n[e.msg, e.lineno]",
     "e = UnicodeDecodeError('utf-8', b'a', 0, 1, 'why')\n[e.start, e.reason]",
     "OSError(2, 'text', None).args",
@@ -284,7 +285,6 @@ EXAMPLES = {
     "empty-annotations": ("class A: pass\nA.x: int = 1\n__annotations__",),
     "accepts-wrong-syntax": ("[5, 6, 7][w := 1:]",),
     "yield-in-annotation": ("def f():\n    x: (yield) = 1\n    return x\ntype(f()).__name__",),
-    "slice-indices": ("slice(1, 9, 2).indices(5)",),
     "none-type-call": ("type(None)()",),
     "slice-as-key": ("{slice(1): 2}[slice(1)]",),
     "empty-pop": ("{}.pop([], None)",),

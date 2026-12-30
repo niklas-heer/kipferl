@@ -247,12 +247,20 @@ def calls(entry: dict, result: dict) -> dict:
             answers.setdefault(what.split()[1], {})[what.split()[2]] = message
     if not answers:
         return {}
+    limit = lambda count, texts: bool(OWN_LIMIT.search(texts.get(str(count), "")))
+    plain = {what.split()[1]: message for what, message in result.items() if what.startswith("count ")}
+    asked = [count for count in counts if count in entry.get("accepts", {}).get("counts", counts)]
+    limited = bool(asked) and all(limit(count, plain) for count in asked)
+    if not limited:
+        counts = [count for count in counts if not limit(count, plain)]
     invented = answers.pop(BOGUS)
     bogus = list(invented.values())
     # Only a call that works proves that an invented keyword is accepted. An error about a value may come before the look at the keywords.
     any_keyword = False if any(WRONG_KEYWORD.match(answer) for answer in bogus) else True if "" in bogus else None
     taken = {name: _keyword(list(found.values()), [invented.get(count, "") for count in found]) for name, found in answers.items()}
+    taken |= {name: False for name, found in answers.items() if not limited and any(limit(count, found) and not limit(count, plain) for count in found)}
     return {
+        "limited": limited,
         "counts": sorted(counts),
         "keywords": sorted(name for name, accepted in taken.items() if accepted is not False),
         "undecided": sorted(name for name, accepted in taken.items() if accepted is None),
@@ -313,7 +321,8 @@ def dump_lines(entries: dict[str, dict]) -> str:
 
 TOO_FEW, A_VALUE = "takes too few arguments: ", "gives a value"  # never harmless: the function reads something that nobody passed
 LACKS = "says itself that something is missing: "
-# Kipferl raises such an error on purpose, whatever the arguments are. So the call is no evidence that this form works.
+# Kipferl raises such an error on purpose. If only some forms of a call end with it, Kipferl refuses these forms. If every form does, the object
+# that the probe passes is at fault: random.shuffle() takes a list. Then the name keeps its state, and `limits` needs a cause in differences.toml.
 OWN_LIMIT = re.compile(r"\bKipferl\b|unavailable on this platform")
 ALSO_ACCEPTS, ANY_KEYWORD = "also accepts calls with ", "accepts keywords that do not exist"
 
@@ -371,8 +380,9 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
             reasons.append(ALSO_ACCEPTS + _numbers(more))
         if actual["any_keyword"] and expected["any_keyword"] is False:
             reasons.append(ANY_KEYWORD)
-        limits = [message for what, message in result.items() if what.startswith(("count ", "keyword ")) and OWN_LIMIT.search(message)]
-        reasons += [LACKS + text for text in dict.fromkeys(" ".join(re.sub(r",? not over 'Zq'", "", text).split())[:150] for text in limits)]
+        if actual["limited"]:
+            limits = [message for what, message in result.items() if what.startswith("count ") and OWN_LIMIT.search(message)]
+            refused["limits"] = [LACKS + text for text in dict.fromkeys(" ".join(re.sub(r",? not over 'Zq'", "", text).split())[:150] for text in limits)]
         undecided = [name for name in actual["undecided"] if name in expected["keywords"]]
         if actual["any_keyword"] is None and expected["any_keyword"] is False:
             undecided.append("keywords that do not exist")

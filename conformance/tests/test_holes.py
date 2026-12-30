@@ -176,11 +176,14 @@ class Signatures(HarnessTest):
     """A name with one reason was never asked for another: abc.abstractproperty refused doc= and nobody said so."""
 
     def judge_name(self, name: str, definition: str) -> list[str]:
+        return self.judge(name, definition).reasons
+
+    def judge(self, name: str, definition: str) -> inventory.Judgement:
         surface = json.loads(inventory.surface_path("linux").read_text())
         module = name.rpartition(".")[0]
         source = f"{inventory.PRELUDE}import {module}\n{definition}\n" + inventory._probe_line(name, {module: surface[module], name: surface[name]})
         _, lines = inventory.Host(python_program(self.python)).execute(source)
-        return inventory.judge_symbol(name, surface[name], {what: inventory.ast.literal_eval(detail) for _, what, detail in lines}).reasons
+        return inventory.judge_symbol(name, surface[name], {what: inventory.ast.literal_eval(detail) for _, what, detail in lines})
 
     def test_all_reasons_add_up(self):
         for name, definition, first in (
@@ -198,12 +201,17 @@ class Signatures(HarnessTest):
         reasons = self.judge_name("types.ModuleType", "class ModuleType:\n    def __init__(self, *a, **b): raise TypeError('object.__new__(module) is not safe, use module.__new__() instead')\ntypes.ModuleType = ModuleType")
         self.assertTrue(any(reason == "rejects calls with 1 or 2 arguments" for reason in reasons), reasons)
 
-    def test_an_error_that_names_a_limit_of_kipferl_is_a_difference(self):
+    def test_an_error_that_names_a_limit_of_kipferl_needs_a_cause(self):
         """io.BufferedReader worked only over real files, said so, and no page did."""
-        for error in ("NotImplementedError('Kipferl supports only files')", "ValueError('Kipferl takes no seed')"):
-            reasons = self.judge_name("random.shuffle", f"def f(x): raise {error}\nrandom.shuffle = f")
-            self.assertTrue(any(reason.startswith(inventory.LACKS) for reason in reasons), reasons)
-            self.assertEqual(differences.least(reasons[0]), ERROR)
+        found = self.judge("random.shuffle", "def f(x): raise TypeError('Kipferl can shuffle only a list')\nrandom.shuffle = f")
+        self.assertEqual((found.state, found.rejected["limits"]), ("same", [f"{inventory.LACKS}TypeError: Kipferl can shuffle only a list"]))
+        self.assertEqual(differences.from_status({"cases": {}, "symbols": {"random.shuffle": {"status": "verified", **found.rejected}}}), {"random.shuffle": found.rejected["limits"]})
+        self.assertEqual(differences.least(found.rejected["limits"][0]), ERROR)
+
+    def test_a_single_argument_that_kipferl_refuses_is_a_refused_form(self):
+        definition = "def f(a=None, version=2):\n    if version != 2: raise ValueError('Kipferl supports only version 2')\nrandom.seed = f"
+        found = self.judge("random.seed", definition)
+        self.assertEqual((found.reasons, found.rejected.get("limits")), (["rejects the keywords version", "rejects calls with 2 arguments"], None))
 
 
 SYMBOLS = {"json": {"kind": "module", "status": "verified"}, "asyncio": {"kind": "module", "status": "missing"}, "threading": {"kind": "module", "status": "missing"}, "urllib.request": {"kind": "module", "status": "missing"}}
