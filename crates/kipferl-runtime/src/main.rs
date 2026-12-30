@@ -481,13 +481,56 @@ fn run() -> Result<ProcessOutcome, String> {
     // so an app's own `--version`, `-c`, or `--check-syntax` flags pass through.
     if let EmbeddedApp::Found(payload) = detect_embedded_app(arguments.first().map(String::as_str))?
     {
-        return run_embedded_app(&payload, &arguments);
+        // Extracted files have a private folder of their own.
+        let folder = if payload.has_assets() {
+            None
+        } else {
+            Some(executable_folder()?)
+        };
+        return run_embedded_app(&payload, folder, &arguments);
     }
 
     run_interpreter(&arguments)
 }
 
-fn run_embedded_app(payload: &V2Payload, arguments: &[String]) -> Result<ProcessOutcome, String> {
+/// The folder of the file that this process runs, with every link resolved.
+/// It must not depend on how somebody started the app or from where, because
+/// programs build import and data paths from it.
+#[cfg(target_os = "macos")]
+fn executable_folder() -> Result<String, String> {
+    folder_of_executable(env::current_exe().and_then(fs::canonicalize))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn executable_folder() -> Result<String, String> {
+    folder_of_executable(fs::read_link("/proc/self/exe").or_else(|error| {
+        // Without `/proc`, the kernel still says which file it opened.
+        auxval_execfn().map_or(Err(error), fs::canonicalize)
+    }))
+}
+
+fn folder_of_executable(executable: io::Result<PathBuf>) -> Result<String, String> {
+    let path = executable
+        .map_err(|error| format!("cannot find this executable: {}", error_text(&error)))?;
+    path.parent()
+        .filter(|folder| folder.is_absolute())
+        .and_then(Path::to_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!(
+                "cannot use the folder of this executable: '{}' is not an absolute UTF-8 path",
+                path.display()
+            )
+        })
+}
+
+/// Run a packed program. `folder` is where its files count as being, if they
+/// have relative names and are not extracted.
+fn run_embedded_app(
+    payload: &V2Payload,
+    folder: Option<String>,
+    arguments: &[String],
+) -> Result<ProcessOutcome, String> {
     let temp_assets = if payload.has_assets() {
         Some(TempAssetDir::extract(payload)?)
     } else {
@@ -495,11 +538,12 @@ fn run_embedded_app(payload: &V2Payload, arguments: &[String]) -> Result<Process
     };
 
     let vm = Vm::initialize().map_err(|error| error.to_string())?;
-    let asset_root = match &temp_assets {
-        Some(assets) => Some(assets.root_str()?),
-        None => None,
+    let root = match &temp_assets {
+        Some(assets) => Some(assets.root_str()?.to_owned()),
+        None => folder,
     };
-    vm.set_bundled_modules(&payload.modules, asset_root);
+    let root = root.as_deref().map(|root| root.trim_end_matches('/'));
+    vm.set_bundled_modules(&payload.modules, root);
 
     let python_arguments: Vec<CString> = if arguments.is_empty() {
         vec![
@@ -516,12 +560,15 @@ fn run_embedded_app(payload: &V2Payload, arguments: &[String]) -> Result<Process
     vm.set_argv(&python_arguments)
         .map_err(|error| error.to_string())?;
 
-    let main_file = asset_root.map_or_else(
+    let main_file = root.map_or_else(
         || payload.entry_filename.clone(),
         |root| format!("{root}/{}", payload.entry_filename),
     );
     vm.set_file(&main_file).map_err(|error| error.to_string())?;
-    let folder = main_file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let folder = Path::new(&main_file)
+        .parent()
+        .and_then(Path::to_str)
+        .unwrap_or("");
     vm.set_packed_program(folder)
         .map_err(|error| error.to_string())?;
 
@@ -630,7 +677,7 @@ fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
         let mut argv = Vec::with_capacity(script_args.len().saturating_add(1));
         argv.push(payload.entry_filename.clone());
         argv.extend(script_args.iter().cloned());
-        return run_embedded_app(&payload, &argv);
+        return run_embedded_app(&payload, None, &argv);
     }
     if let [_, flag, rest @ ..] = arguments
         && flag == "--version"
@@ -1091,13 +1138,15 @@ fn check_syntax(vm: &Vm, paths: &[String]) -> Result<(), String> {
 #[cfg(test)]
 #[cfg(not(target_os = "macos"))]
 mod tests {
-    use std::io::Cursor;
-    use std::path::Path;
+    use std::io::{self, Cursor};
+    use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
 
     use kipferl_format::{V2Payload, V2Trailer};
 
-    use super::{EmbeddedApp, read_embedded_elf_app, resolve_argv0_executable};
+    use super::{
+        EmbeddedApp, folder_of_executable, read_embedded_elf_app, resolve_argv0_executable,
+    };
 
     fn minimal_elf(size: usize) -> Vec<u8> {
         let mut elf = vec![0_u8; size];
@@ -1110,6 +1159,21 @@ mod tests {
         elf[58..60].copy_from_slice(&64_u16.to_le_bytes());
         elf[60..62].copy_from_slice(&1_u16.to_le_bytes());
         elf
+    }
+
+    #[test]
+    fn the_folder_of_the_executable_is_absolute_or_an_error() {
+        let folder = |path: &str| folder_of_executable(Ok(PathBuf::from(path)));
+        assert_eq!(folder("/opt/tools/app"), Ok("/opt/tools".to_owned()));
+        assert_eq!(folder("/opt/app (deleted)"), Ok("/opt".to_owned()));
+        assert_eq!(folder("/app"), Ok("/".to_owned()));
+        for path in ["app", "./app", "(unreachable)/app", "/", ""] {
+            let message = folder(path).expect_err(path);
+            assert!(message.contains("folder of this executable"), "{message}");
+        }
+        let missing = folder_of_executable(Err(io::Error::from_raw_os_error(libc::ENOENT)));
+        let message = missing.expect_err("no executable");
+        assert!(message.contains("No such file or directory"), "{message}");
     }
 
     #[test]
@@ -1368,7 +1432,9 @@ mod tests {
                 "{stdout}"
             );
             assert!(stdout.contains("MOD:KPFRL002-in-module\n"), "{stdout}");
-            assert!(stdout.contains("FILE:orig/my_tool.py\n"), "{stdout}");
+            let folder = std::fs::canonicalize(work).expect("resolve work folder");
+            let file = format!("FILE:{}/orig/my_tool.py\n", folder.display());
+            assert!(stdout.contains(&file), "{stdout}");
 
             // Symlink execution.
             let link_path = work.join("linked_tool");

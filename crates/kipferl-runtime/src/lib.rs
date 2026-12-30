@@ -487,10 +487,10 @@ impl Vm {
     /// Register bundled Python modules to be served directly from memory on
     /// import, without extracting Python source files to disk.
     ///
-    /// Each module keeps its stored filename (including any subfolder) in
-    /// tracebacks and `__file__` (or `"{asset_root}/{filename}"` when
-    /// `asset_root` is provided for apps carrying non-Python assets).
-    pub fn set_bundled_modules(&self, modules: &[V2Module], asset_root: Option<&str>) {
+    /// Tracebacks show the stored filename of each module, including any
+    /// subfolder. `__file__` is `"{root}/{filename}"`, or the filename alone
+    /// without a `root`.
+    pub fn set_bundled_modules(&self, modules: &[V2Module], root: Option<&str>) {
         if modules.is_empty() {
             return;
         }
@@ -504,7 +504,7 @@ impl Vm {
             };
             files.insert(key, module.source.clone());
         }
-        precompiled::set_bundled_modules(modules, asset_root);
+        precompiled::set_bundled_modules(modules, root);
         // SAFETY: `self` proves the uniquely owned VM is active and `py_callbacks`
         // returns a valid pointer to the VM's `py_Callbacks` struct whose prefix
         // layout matches `PyCallbacks`.

@@ -16,6 +16,12 @@ const MAX_FILES: usize = 1024;
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 const HELPER: &str = "__kipferl_bundle_runtime";
+/// Python files that `build` writes may meet an older runtime.
+const RUNTIME_CHECK: &str = concat!(
+    "if not hasattr(__import__('sys'), '_kipferl_packed_program'):\n    raise SystemExit('Error: this file needs the pocketpy-kipferl runtime of Kipferl ",
+    env!("CARGO_PKG_VERSION"),
+    " or newer')\n"
+);
 
 pub struct Bundle {
     pub(crate) python: Vec<u8>,
@@ -127,9 +133,6 @@ struct Collector {
     /// What this program lacks may be less important than it looks. The files
     /// around an import decide that, so all of them come first.
     missing: Vec<(Place, PathBuf, Missing)>,
-    /// Modules that the finished program must not find anywhere else, with the
-    /// error that Python raises for them.
-    absent: BTreeMap<String, String>,
     analysis_source: String,
 }
 
@@ -218,7 +221,6 @@ fn gather(script: &Path, explicit_assets: &[PathBuf], purpose: Purpose) -> io::R
         problems: (purpose == Purpose::Inspect).then(Vec::new),
         loads: Vec::new(),
         missing: Vec::new(),
-        absent: BTreeMap::new(),
         analysis_source: String::new(),
     };
     let project = collector.root.clone();
@@ -567,24 +569,16 @@ impl Collector {
         place: &Place,
         loads: &mut Vec<(String, bool)>,
     ) -> io::Result<()> {
-        let mut absent = name;
         for package in packages_of(name) {
             if builtin_modules::contains(package) {
                 continue;
             }
             if !self.add_module(package)? {
-                absent = package;
                 break;
             }
             self.record_load(place, package);
             loads.push((package.to_owned(), false));
         }
-        let message = run_command::python_string(&format!("No module named '{absent}'"));
-        let error = format!(
-            "ModuleNotFoundError({message}, name={})",
-            run_command::python_string(absent)
-        );
-        self.absent.insert(absent.to_owned(), error);
         Ok(())
     }
 
@@ -704,12 +698,6 @@ impl Collector {
                             "{}: unsupported import '{child}'; use a supported Kipferl submodule",
                             path.display()
                         ));
-                        let message = run_command::python_string(&format!(
-                            "cannot import name '{member}' from '{name}'"
-                        ));
-                        self.absent
-                            .entry(child.clone())
-                            .or_insert_with(|| format!("ImportError({message})"));
                         let missing = Missing { name: child, error };
                         self.missing.push((place.clone(), path.to_owned(), missing));
                     }
@@ -975,25 +963,20 @@ impl Collector {
             path_text(&self.entry)?
         };
         if self.modules.is_empty() && self.assets.is_empty() && self.asset_directories.is_empty() {
+            let name = run_command::python_string(&original);
             let setup = if self.development {
-                format!(
-                    "import sys\nsys.argv[0] = {}\n",
-                    run_command::python_string(&original)
-                )
+                format!("import sys\nsys.argv[0] = {name}\n__file__ = {name}\n")
             } else {
                 // The program has no other modules. Without this, it would also
                 // find those next to the file, or in the folder of a pipe.
-                let folder = self.entry.parent().unwrap_or_else(|| Path::new(""));
                 format!(
-                    "__import__('sys')._kipferl_packed_program({}, [])\n",
-                    run_command::python_string(&path_text(folder)?)
+                    "{RUNTIME_CHECK}__file__ = __import__('sys').path[0].rstrip('/') + '/' + {name}\n__import__('sys')._kipferl_packed_program(__import__('os').path.dirname(__file__), [])\n"
                 )
             };
             return Ok(format!(
-                "#!/usr/bin/env pocketpy-kipferl\n{setup}__file__ = {}\n__kipferl_source = {}\n__kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\ndel __kipferl_source\nexec(__kipferl_code)\n",
-                run_command::python_string(&original),
+                "#!/usr/bin/env pocketpy-kipferl\n{setup}__kipferl_source = {}\n__kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\ndel __kipferl_source\nexec(__kipferl_code)\n",
                 run_command::python_string(entry_source),
-                run_command::python_string(&original),
+                name,
             ));
         }
         let data = self.bootstrap_files(entry_source)?;
@@ -1032,7 +1015,7 @@ impl Collector {
             )
         };
         Ok(format!(
-            "#!/usr/bin/env pocketpy-kipferl\n# Built with Kipferl: bundled local modules and application assets.\nimport os as _kipferl_os, tempfile as _kipferl_tempfile, shutil as _kipferl_shutil, base64 as _kipferl_base64, sys as _kipferl_sys\n_kipferl_root = _kipferl_os.path.abspath(_kipferl_tempfile.mkdtemp())\nclass _KipferlResources:\n    def __init__(self):\n        self.deferred = False\n    def cleanup(self):\n        if _kipferl_os.path.exists(_kipferl_root):\n            _kipferl_shutil.rmtree(_kipferl_root)\n    def __enter__(self):\n        try:\n            import atexit as _kipferl_atexit\n            _kipferl_atexit.register(self.cleanup)\n            self.deferred = True\n        except Exception:\n            self.deferred = False\n        return self\n    def __exit__(self, *args):\n        if not self.deferred:\n            self.cleanup()\n        return False\nwith _KipferlResources():\n    for _kipferl_directory in [{directories}]:\n        _kipferl_os.makedirs(_kipferl_root + '/' + _kipferl_directory, exist_ok=True)\n    for _kipferl_name, _kipferl_data, _kipferl_exec in {data}:\n        _kipferl_destination = _kipferl_root + '/' + _kipferl_name\n        _kipferl_parent = _kipferl_os.path.dirname(_kipferl_destination)\n        _kipferl_os.makedirs(_kipferl_parent, exist_ok=True)\n        with open(_kipferl_destination, 'wb') as _kipferl_file:\n            _kipferl_file.write(_kipferl_base64.b64decode(_kipferl_data))\n        if _kipferl_exec:\n            _kipferl_os.chmod(_kipferl_destination, 0o700)\n    __file__ = {file_expr}\n    _kipferl_sys._kipferl_packed_program(_kipferl_os.path.dirname(__file__), [{folders}])\n{argv}\n    __kipferl_source = {}\n    __kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\n    del __kipferl_source\n    exec(__kipferl_code)\n",
+            "#!/usr/bin/env pocketpy-kipferl\n# Built with Kipferl: bundled local modules and application assets.\n{RUNTIME_CHECK}import os as _kipferl_os, tempfile as _kipferl_tempfile, shutil as _kipferl_shutil, base64 as _kipferl_base64, sys as _kipferl_sys\n_kipferl_root = _kipferl_os.path.abspath(_kipferl_tempfile.mkdtemp())\nclass _KipferlResources:\n    def __init__(self):\n        self.deferred = False\n    def cleanup(self):\n        if _kipferl_os.path.exists(_kipferl_root):\n            _kipferl_shutil.rmtree(_kipferl_root)\n    def __enter__(self):\n        try:\n            import atexit as _kipferl_atexit\n            _kipferl_atexit.register(self.cleanup)\n            self.deferred = True\n        except Exception:\n            self.deferred = False\n        return self\n    def __exit__(self, *args):\n        if not self.deferred:\n            self.cleanup()\n        return False\nwith _KipferlResources():\n    for _kipferl_directory in [{directories}]:\n        _kipferl_os.makedirs(_kipferl_root + '/' + _kipferl_directory, exist_ok=True)\n    for _kipferl_name, _kipferl_data, _kipferl_exec in {data}:\n        _kipferl_destination = _kipferl_root + '/' + _kipferl_name\n        _kipferl_parent = _kipferl_os.path.dirname(_kipferl_destination)\n        _kipferl_os.makedirs(_kipferl_parent, exist_ok=True)\n        with open(_kipferl_destination, 'wb') as _kipferl_file:\n            _kipferl_file.write(_kipferl_base64.b64decode(_kipferl_data))\n        if _kipferl_exec:\n            _kipferl_os.chmod(_kipferl_destination, 0o700)\n    __file__ = {file_expr}\n    _kipferl_sys._kipferl_packed_program(_kipferl_os.path.dirname(__file__), [{folders}])\n{argv}\n    __kipferl_source = {}\n    __kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\n    del __kipferl_source\n    exec(__kipferl_code)\n",
             run_command::python_string(entry_source),
             run_command::python_string(&original)
         ))
@@ -1064,17 +1047,6 @@ impl Collector {
         let mut asset_directories = Vec::new();
         let mut asset_files = Vec::new();
         if !self.development {
-            // The runtime would look for these in the directory that somebody
-            // starts the program in, and run a file that happens to be there.
-            for (name, error) in &self.absent {
-                modules.push(V2Module {
-                    name: name.clone(),
-                    // Tracebacks leave out the frames of this file.
-                    filename: format!("{HELPER}.py"),
-                    is_package: false,
-                    source: format!("raise {error}\n"),
-                });
-            }
             asset_directories.reserve(self.asset_directories.len());
             for directory in &self.asset_directories {
                 asset_directories.push(path_text(directory)?);

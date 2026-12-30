@@ -295,7 +295,12 @@ fn finding_5_system_exit_uses_code_attribute_in_raw_run_and_built() {
     let cache_dir = temp.path.join(".cache");
 
     let cases: &[(&str, &str, i32, &str)] = &[
-        ("tuple_zero_msg", "raise SystemExit(0, 'failed')\n", 1, "(0, 'failed')\n"),
+        (
+            "tuple_zero_msg",
+            "raise SystemExit(0, 'failed')\n",
+            1,
+            "(0, 'failed')\n",
+        ),
         ("tuple_two_ints", "raise SystemExit(1, 2)\n", 1, "(1, 2)\n"),
         ("empty_tuple", "raise SystemExit(())\n", 1, "()\n"),
         ("none_arg", "raise SystemExit(None)\n", 0, ""),
@@ -335,7 +340,13 @@ fn finding_5_system_exit_uses_code_attribute_in_raw_run_and_built() {
             "raw {name} stderr"
         );
 
-        let run_out = run_cli(&temp.path, &cache_dir, &rt_dir, None, &["run", &script_name]);
+        let run_out = run_cli(
+            &temp.path,
+            &cache_dir,
+            &rt_dir,
+            None,
+            &["run", &script_name],
+        );
         assert_eq!(
             run_out.status.code(),
             Some(expected_rc),
@@ -477,7 +488,10 @@ fn finding_13_subfolder_bundled_module_keeps_folder_in_file_and_traceback() {
     let _ = fs::create_dir_all(&pkg);
     let _ = fs::create_dir_all(&other);
 
-    let _ = fs::write(proj.join("kipferl.json"), "{\"name\":\"demo\",\"entry\":\"src/app.py\"}\n");
+    let _ = fs::write(
+        proj.join("kipferl.json"),
+        "{\"name\":\"demo\",\"entry\":\"src/app.py\"}\n",
+    );
     let _ = fs::write(proj.join("data.txt"), "hello\n");
     let _ = fs::write(
         src.join("app.py"),
@@ -531,20 +545,23 @@ fn finding_13_subfolder_bundled_module_keeps_folder_in_file_and_traceback() {
     assert_eq!(out_no_asset.status.code(), Some(1));
     let stdout_no_asset = String::from_utf8_lossy(&out_no_asset.stdout);
     let stderr_no_asset = String::from_utf8_lossy(&out_no_asset.stderr);
+    let folder = fs::canonicalize(no_asset_bin.parent().expect("folder of the app"))
+        .expect("resolve the folder of the app");
+    let folder = folder.display();
     assert!(
-        stdout_no_asset.contains("FILE src/one.py\n"),
+        stdout_no_asset.contains(&format!("FILE {folder}/src/one.py\n")),
         "built without assets lost subfolder in __file__: {stdout_no_asset}"
     );
     assert!(
-        stdout_no_asset.contains("PKG_FILE src/pkg/__init__.py\n"),
+        stdout_no_asset.contains(&format!("PKG_FILE {folder}/src/pkg/__init__.py\n")),
         "built without assets lost subfolder in pkg.__file__: {stdout_no_asset}"
     );
     assert!(
-        stdout_no_asset.contains("PKG_PATH src/pkg\n"),
+        stdout_no_asset.contains(&format!("PKG_PATH {folder}/src/pkg\n")),
         "built without assets lost subfolder in pkg.__path__: {stdout_no_asset}"
     );
     assert!(
-        stdout_no_asset.contains("SUB_FILE src/pkg/sub.py\n"),
+        stdout_no_asset.contains(&format!("SUB_FILE {folder}/src/pkg/sub.py\n")),
         "built without assets lost subfolder in pkg.sub.__file__: {stdout_no_asset}"
     );
     assert!(

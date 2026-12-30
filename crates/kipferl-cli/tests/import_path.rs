@@ -48,6 +48,10 @@ impl Fixture {
     }
 
     fn start(&self, program: impl AsRef<Path>, arguments: &[&str]) -> Output {
+        self.start_in("start", program, arguments)
+    }
+
+    fn start_in(&self, folder: &str, program: impl AsRef<Path>, arguments: &[&str]) -> Output {
         let bin = self.0.join("bin");
         let search = std::env::join_paths(
             std::iter::once(bin.clone())
@@ -56,7 +60,7 @@ impl Fixture {
         .unwrap();
         Command::new(program.as_ref())
             .args(arguments)
-            .current_dir(self.0.join("start"))
+            .current_dir(self.0.join(folder))
             .env("PATH", search)
             .env("TMPDIR", self.0.join("temporary"))
             .env("KIPFERL_CACHE_DIR", self.0.join("cache"))
@@ -261,6 +265,160 @@ ModuleNotFoundError No module named 'plugin'
 plugin asset
 ";
     for (form, output) in fixture.every_form(&["--asset", "data"]) {
+        assert_eq!(output, expected, "{form}");
+    }
+}
+
+#[test]
+fn files_of_a_built_app_are_next_to_the_executable() {
+    let fixture = Fixture::new();
+    let program = format!(
+        "{ATTEMPT}
+import pack.inner
+print(__file__)
+print(pack.__file__, pack.__path__)
+print(pack.inner.__file__)
+print(sys.path)
+if len(sys.argv) > 1:
+    os.chdir(sys.argv[1])
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(pack.__file__)))
+sys.path.insert(0, '')
+attempt('stray')
+attempt('pack')
+pack.inner.fail()
+"
+    );
+    fixture.write("project/src/app.py", &program);
+    fixture.write("project/kipferl.json", "{\"name\": \"demo\"}\n");
+    fixture.write("project/src/pack/__init__.py", "WHERE = 'packed'\n");
+    fixture.write(
+        "project/src/pack/inner.py",
+        "def fail():\n    raise ValueError('expected')\n",
+    );
+    for folder in ["start", "links"] {
+        fixture.write(&format!("{folder}/stray.py"), STRAY);
+        fixture.write(&format!("{folder}/pack/__init__.py"), STRAY);
+    }
+    let kipferl = env!("CARGO_BIN_EXE_kipferl");
+    let script = "project/src/app.py";
+    success(&fixture.start_in(".", kipferl, &["build", script, "-o", "out/app"]));
+
+    let bytes = fs::read(fixture.0.join("out/app")).unwrap();
+    let root = fixture.0.to_str().unwrap();
+    assert!(
+        !bytes
+            .windows(root.len())
+            .any(|window| window == root.as_bytes()),
+        "the app contains a path of the build machine"
+    );
+
+    std::os::unix::fs::symlink("../out/app", fixture.0.join("links/tool")).unwrap();
+    std::os::unix::fs::symlink("../links/tool", fixture.0.join("bin/tool")).unwrap();
+    let expected = format!(
+        "\
+{root}/out/src/app.py
+{root}/out/src/pack/__init__.py ['{root}/out/src/pack']
+{root}/out/src/pack/inner.py
+['{root}/out/src']
+ModuleNotFoundError No module named 'stray'
+pack packed
+"
+    );
+    for (folder, program, arguments) in [
+        ("start", "../out/app", &[][..]),
+        ("out", "./app", &[]),
+        ("start", "../links/tool", &[]),
+        ("links", "./tool", &["../start"]),
+        ("start", "tool", &[]),
+        ("links", "tool", &["../start"]),
+    ] {
+        let output = fixture.start_in(folder, program, arguments);
+        let place = format!("{program} {arguments:?} in {folder}");
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{place}: {errors}"
+        );
+        assert!(
+            errors.contains("File \"src/app.py\"") && errors.contains("File \"src/pack/inner.py\""),
+            "{place}: {errors}"
+        );
+        assert!(!errors.contains(root), "{place}: {errors}");
+    }
+}
+
+#[test]
+fn a_single_file_names_its_folder_and_the_runtime_that_it_needs() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "project/app.py",
+        "import os, sys\nprint(__file__, sys.path)\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\ntry:\n    __import__('stray')\nexcept ImportError as error:\n    print(error)\n",
+    );
+    fixture.write("start/stray.py", STRAY);
+    let kipferl = env!("CARGO_BIN_EXE_kipferl");
+    let script = "../project/app.py";
+    let root = fixture.0.display();
+    for (name, assets) in [("plain", &[][..]), ("assets", &["--asset", "text.txt"])] {
+        fixture.write("project/text.txt", "asset");
+        let output = format!("../out/{name}");
+        let mut arguments = vec!["build", script, "-o", &output, "--mode", "single"];
+        arguments.extend(assets);
+        success(&fixture.start(kipferl, &arguments));
+        let text = success(&fixture.start(fixture.0.join("out").join(name), &[]));
+        assert!(text.ends_with("\nNo module named 'stray'\n"), "{text}");
+        if name == "plain" {
+            assert!(
+                text.starts_with(&format!("{root}/out/app.py ['{root}/out']\n")),
+                "{text}"
+            );
+        }
+
+        let old = fixture.start(
+            fixture.0.join("bin/pocketpy-kipferl"),
+            &[
+                "-c",
+                "import sys\ndel sys._kipferl_packed_program\nexec(open(sys.argv[1]).read())",
+                &output,
+            ],
+        );
+        assert_eq!(old.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&old.stdout), "");
+        assert_eq!(
+            String::from_utf8_lossy(&old.stderr),
+            format!(
+                "Error: this file needs the pocketpy-kipferl runtime of Kipferl {} or newer\n",
+                env!("CARGO_PKG_VERSION")
+            )
+        );
+    }
+}
+
+#[test]
+fn a_module_that_the_build_left_out_loads_from_an_added_folder() {
+    let fixture = Fixture::new();
+    let program = "
+import sys
+try:
+    import optional_thing
+except ImportError as error:
+    print(type(error).__name__, error, error.name)
+sys.path.insert(0, 'plugins')
+try:
+    import optional_thing
+    print(optional_thing.WHERE)
+except ImportError as error:
+    print(type(error).__name__, error, error.name)
+";
+    fixture.write("project/app.py", program);
+    fixture.write("start/optional_thing.py", STRAY);
+    fixture.write("start/plugins/optional_thing.py", "WHERE = 'plugins'\n");
+    let expected = "\
+ModuleNotFoundError No module named 'optional_thing' optional_thing
+plugins
+";
+    for (form, output) in fixture.every_form(&[]) {
         assert_eq!(output, expected, "{form}");
     }
 }

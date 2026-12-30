@@ -164,10 +164,10 @@ fn module_lookup_key(module: &V2Module) -> String {
     }
 }
 
-/// Register bundled v2 module filename and package metadata so imports keep
-/// their original folder paths in `__file__`, `__path__`, and tracebacks
-/// whether or not the application carries extracted assets.
-pub(crate) fn set_bundled_modules(modules: &[V2Module], asset_root: Option<&str>) {
+/// Register the filename and package metadata of bundled v2 modules, so
+/// `__file__` and `__path__` are below `root` and tracebacks keep the stored
+/// filename, whether or not the application carries extracted assets.
+pub(crate) fn set_bundled_modules(modules: &[V2Module], root: Option<&str>) {
     if modules.is_empty() {
         clear_bundled_modules();
         return;
@@ -175,7 +175,7 @@ pub(crate) fn set_bundled_modules(modules: &[V2Module], asset_root: Option<&str>
     let mut entries = Vec::with_capacity(modules.len());
     for module in modules {
         let lookup_key = module_lookup_key(module);
-        let file_path_str = asset_root.map_or_else(
+        let file_path_str = root.map_or_else(
             || module.filename.clone(),
             |root| format!("{root}/{}", module.filename),
         );
@@ -665,7 +665,11 @@ mod tests {
                 .blob_offset
                 .checked_add(asset.blob_len)
                 .expect("asset slice end");
-            assert!(end <= PRECOMPILED_BLOB.len(), "asset {} out of bounds", asset.key);
+            assert!(
+                end <= PRECOMPILED_BLOB.len(),
+                "asset {} out of bounds",
+                asset.key
+            );
             assert!(asset.raw_len > 0, "asset {} raw_len must be > 0", asset.key);
         }
     }
