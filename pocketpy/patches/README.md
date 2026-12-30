@@ -617,3 +617,12 @@ Speed up VM startup, C binding registration, and bytecode deserialization:
   (32 KiB) to reduce startup page faults.
 - Pre-reserve vectors and skip building the compile-only `names_inv` map during
   `CodeObject__deserialize()`.
+
+## 0037-startup-alloc-reduction
+
+Cut startup heap allocator churn across glibc, musl, and macOS:
+- Allocate `NameBucket` entries in `py_namev()` from 16 KiB bump slabs freed
+  in `pk_names_finalize()` instead of one `PK_MALLOC()` per interned name.
+- Avoid allocating a throwaway root `CodeBlock` or reserving empty vectors
+  during `CodeObject__deserialize()` and `FuncDecl__deserialize()`, and avoid
+  `c11_strdup("")` for empty `qualname` strings.

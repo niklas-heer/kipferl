@@ -1,0 +1,170 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index e2ea462..5816551 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -10334,14 +10334,39 @@ typedef struct NameBucket {
+ 
+ #define PK_NAME_TABLE_SIZE 0x1000
+ #define PK_NAME_TABLE_MASK (PK_NAME_TABLE_SIZE - 1)
++#define PK_NAME_SLAB_SIZE 16384
++
++typedef struct NameSlab {
++    struct NameSlab* next;
++    size_t used;
++    size_t capacity;
++    uint64_t data[];
++} NameSlab;
+ 
+ static struct {
+     NameBucket* table[PK_NAME_TABLE_SIZE];
++    NameSlab* slabs;
+ #if PK_ENABLE_THREADS
+     atomic_flag lock;
+ #endif
+ } pk_string_table;
+ 
++static NameBucket* pk_name_slab_alloc(size_t size) {
++    size_t aligned = (size + 7) & ~(size_t)7;
++    NameSlab* slab = pk_string_table.slabs;
++    if(slab == NULL || slab->used + aligned > slab->capacity) {
++        size_t cap = aligned > PK_NAME_SLAB_SIZE ? aligned : PK_NAME_SLAB_SIZE;
++        slab = PK_MALLOC(sizeof(NameSlab) + cap);
++        slab->next = pk_string_table.slabs;
++        slab->used = 0;
++        slab->capacity = cap;
++        pk_string_table.slabs = slab;
++    }
++    NameBucket* bucket = (NameBucket*)((char*)slab->data + slab->used);
++    slab->used += aligned;
++    return bucket;
++}
++
+ #define MAGIC_METHOD(x) py_Name x;
+ #ifdef MAGIC_METHOD
+ 
+@@ -10482,14 +10507,15 @@ MAGIC_METHOD(__missing__)
+ 
+ void pk_names_finalize() {
+     for(int i = 0; i < PK_NAME_TABLE_SIZE; i++) {
+-        NameBucket* p = pk_string_table.table[i];
+-        while(p) {
+-            NameBucket* next = p->next;
+-            PK_FREE(p);
+-            p = next;
+-        }
+         pk_string_table.table[i] = NULL;
+     }
++    NameSlab* slab = pk_string_table.slabs;
++    while(slab) {
++        NameSlab* next = slab->next;
++        PK_FREE(slab);
++        slab = next;
++    }
++    pk_string_table.slabs = NULL;
+ }
+ 
+ py_Name py_namev(c11_sv name) {
+@@ -10520,7 +10546,7 @@ py_Name py_namev(c11_sv name) {
+     }
+ 
+     // generate new index
+-    NameBucket* bucket = PK_MALLOC(sizeof(NameBucket) + name.size + 1);
++    NameBucket* bucket = pk_name_slab_alloc(sizeof(NameBucket) + name.size + 1);
+     bucket->next = NULL;
+     bucket->hash = hash;
+     bucket->size = name.size;
+@@ -27681,7 +27707,7 @@ void FuncDecl__add_starred_kwarg(FuncDecl* self, py_Name name) {
+     self->starred_kwarg = index;
+ }
+ 
+-void CodeObject__ctor(CodeObject* self, SourceData_ src, c11_sv name) {
++static void CodeObject__ctor_empty(CodeObject* self, SourceData_ src, c11_sv name) {
+     self->src = src;
+     PK_INCREF(src);
+     self->name = c11_string__new2(name.data, name.size);
+@@ -27702,7 +27728,10 @@ void CodeObject__ctor(CodeObject* self, SourceData_ src, c11_sv name) {
+ 
+     self->start_line = -1;
+     self->end_line = -1;
++}
+ 
++void CodeObject__ctor(CodeObject* self, SourceData_ src, c11_sv name) {
++    CodeObject__ctor_empty(self, src, name);
+     CodeBlock root_block = {CodeBlockType_NO_BLOCK, -1, 0, -1, -1};
+     c11_vector__push(CodeBlock, &self->blocks, root_block);
+ }
+@@ -27993,11 +28022,9 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+     const char* name = c11_deserializer__read_cstr(d);
+     c11_sv name_sv = {name, strlen(name)};
+ 
+-    // Initialize the CodeObject
+-    CodeObject__ctor(&co, src, name_sv);
+-    PK_DECREF(src);  // CodeObject__ctor increments ref count
+-    // Clear the default root block that CodeObject__ctor adds
+-    c11_vector__clear(&co.blocks);
++    // Initialize the CodeObject without allocating a throwaway root block
++    CodeObject__ctor_empty(&co, src, name_sv);
++    PK_DECREF(src);  // CodeObject__ctor_empty increments ref count
+ 
+     // codes
+     int codes_len = c11_deserializer__read_i32(d);
+@@ -28017,7 +28044,7 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+     // consts
+     int consts_len = c11_deserializer__read_i32(d);
+     c11_deserializer__consume_mark(d, '[');
+-    c11_vector__reserve(&co.consts, consts_len);
++    if(consts_len > 0) c11_vector__reserve(&co.consts, consts_len);
+     for(int i = 0; i < consts_len; i++) {
+         py_Ref p_val = c11_vector__emplace(&co.consts);
+         TValue__deserialize(d, p_val);
+@@ -28027,8 +28054,10 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+     // varnames
+     int varnames_len = c11_deserializer__read_i32(d);
+     c11_deserializer__consume_mark(d, '[');
+-    c11_vector__reserve(&co.varnames, varnames_len);
+-    c11_vector__reserve(&co.varnames_inv, varnames_len);
++    if(varnames_len > 0) {
++        c11_vector__reserve(&co.varnames, varnames_len);
++        c11_vector__reserve(&co.varnames_inv, varnames_len);
++    }
+     for(int i = 0; i < varnames_len; i++) {
+         const char* s = c11_deserializer__read_cstr(d);
+         py_Name n = py_name(s);
+@@ -28040,7 +28069,7 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+     // names (names_inv is only consulted during compilation, never at runtime)
+     int names_len = c11_deserializer__read_i32(d);
+     c11_deserializer__consume_mark(d, '[');
+-    c11_vector__reserve(&co.names, names_len);
++    if(names_len > 0) c11_vector__reserve(&co.names, names_len);
+     for(int i = 0; i < names_len; i++) {
+         const char* s = c11_deserializer__read_cstr(d);
+         py_Name n = py_name(s);
+@@ -28062,6 +28091,7 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+     // func_decls
+     int func_decls_len = c11_deserializer__read_i32(d);
+     c11_deserializer__consume_mark(d, '[');
++    if(func_decls_len > 0) c11_vector__reserve(&co.func_decls, func_decls_len);
+     for(int i = 0; i < func_decls_len; i++) {
+         FuncDecl_ decl = FuncDecl__deserialize(d, src);
+         c11_vector__push(FuncDecl_, &co.func_decls, decl);
+@@ -28163,6 +28193,7 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded
+     // kwargs
+     int kwargs_len = c11_deserializer__read_i32(d);
+     c11_deserializer__consume_mark(d, '[');
++    if(kwargs_len > 0) c11_vector__reserve(&self->kwargs, kwargs_len);
+     for(int i = 0; i < kwargs_len; i++) {
+         FuncDeclKwArg* kw = c11_vector__emplace(&self->kwargs);
+         kw->index = c11_deserializer__read_i32(d);
+@@ -28199,9 +28230,11 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded
+     self->kwonly = c11_deserializer__read_i32(d);
+ 
+     // kipferl patch: closures and class bodies
+-    self->qualname = c11_strdup(c11_deserializer__read_cstr(d));
++    const char* qualname_str = c11_deserializer__read_cstr(d);
++    self->qualname = qualname_str[0] != '\0' ? c11_strdup(qualname_str) : NULL;
+     c11_vector__ctor(&self->freenames, sizeof(py_Name));
+     int free_len = c11_deserializer__read_i32(d);
++    if(free_len > 0) c11_vector__reserve(&self->freenames, free_len);
+     for(int i = 0; i < free_len; i++) {
+         c11_vector__push(py_Name, &self->freenames, py_name(c11_deserializer__read_cstr(d)));
+     }

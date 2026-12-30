@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 31,
+  "patchset_version": 32,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -294,6 +294,10 @@
     {
       "id": "0036-fast-startup",
       "file": "pocketpy/patches/0036-fast-startup.patch"
+    },
+    {
+      "id": "0037-startup-alloc-reduction",
+      "file": "pocketpy/patches/0037-startup-alloc-reduction.patch"
     }
   ]
 }
