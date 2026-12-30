@@ -43,6 +43,7 @@ unsafe extern "C" {
     )]
     fn py_callbacks() -> *mut PyCallbacks;
     fn py_malloc(size: usize) -> *mut c_void;
+    fn py_set_program_folder(folder: *const c_char, is_packed: bool);
 }
 
 #[cfg(all(target_env = "musl", not(kipferl_sanitizer)))]
@@ -77,12 +78,8 @@ fn install_musl_allocator() {
 #[cfg(not(all(target_env = "musl", not(kipferl_sanitizer))))]
 const fn install_musl_allocator() {}
 
-struct BundledModulesState {
-    files: BTreeMap<String, String>,
-    previous_importfile: Option<unsafe extern "C" fn(*const c_char, *mut c_int) -> *mut c_char>,
-}
-
-static BUNDLED_MODULES: Mutex<Option<BundledModulesState>> = Mutex::new(None);
+/// The source of every packed module, by its path.
+static BUNDLED_MODULES: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
 
 const VM_NEVER_INITIALIZED: u8 = 0;
 const VM_ACTIVE: u8 = 1;
@@ -455,6 +452,38 @@ impl Vm {
         Ok(())
     }
 
+    /// Let imports search the folder of a script, as `sys.path[0]`.
+    ///
+    /// An empty folder stands for the current one, as for `-c` in `CPython`.
+    /// Without this call, `sys.path` is empty and only built-in modules load.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the folder contains a NUL byte.
+    pub fn set_script_folder(&self, folder: &str) -> Result<(), ContextError> {
+        Self::set_program_folder(folder, false)
+    }
+
+    /// Name the folder that a packed program came from, as `sys.path[0]`.
+    ///
+    /// Imports do not search it: the program has only its packed modules and
+    /// what is in the folders that it adds to `sys.path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the folder contains a NUL byte.
+    pub fn set_packed_program(&self, folder: &str) -> Result<(), ContextError> {
+        Self::set_program_folder(folder, true)
+    }
+
+    fn set_program_folder(folder: &str, is_packed: bool) -> Result<(), ContextError> {
+        let folder = CString::new(folder).map_err(ContextError::InteriorNul)?;
+        // SAFETY: only methods of the unique active VM call this, and the
+        // engine copies the NUL-terminated text.
+        unsafe { py_set_program_folder(folder.as_ptr(), is_packed) };
+        Ok(())
+    }
+
     /// Register bundled Python modules to be served directly from memory on
     /// import, without extracting Python source files to disk.
     ///
@@ -480,15 +509,10 @@ impl Vm {
         // returns a valid pointer to the VM's `py_Callbacks` struct whose prefix
         // layout matches `PyCallbacks`.
         unsafe {
-            let callbacks = py_callbacks();
-            let previous = (*callbacks).importfile;
             if let Ok(mut guard) = BUNDLED_MODULES.lock() {
-                *guard = Some(BundledModulesState {
-                    files,
-                    previous_importfile: previous,
-                });
+                *guard = Some(files);
             }
-            (*callbacks).importfile = Some(bundled_importfile);
+            (*py_callbacks()).importfile = Some(bundled_importfile);
         }
     }
 
@@ -663,14 +687,10 @@ unsafe extern "C" fn bundled_importfile(path: *const c_char, data_size: *mut c_i
     let Ok(requested) = unsafe { CStr::from_ptr(path) }.to_str() else {
         return ptr::null_mut();
     };
-    let (found, fallback) = BUNDLED_MODULES.lock().map_or((None, None), |guard| {
-        guard.as_ref().map_or((None, None), |state| {
-            (
-                state.files.get(requested).cloned(),
-                state.previous_importfile,
-            )
-        })
-    });
+    let found = BUNDLED_MODULES
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref()?.get(requested).cloned());
     if let Some(source) = found {
         let bytes = source.as_bytes();
         let Some(alloc_len) = bytes.len().checked_add(1) else {
@@ -694,10 +714,6 @@ unsafe extern "C" fn bundled_importfile(path: *const c_char, data_size: *mut c_i
             }
         }
         return buffer.cast::<c_char>();
-    }
-    if let Some(previous) = fallback {
-        // SAFETY: `previous` is PocketPy's default importfile callback.
-        return unsafe { previous(path, data_size) };
     }
     ptr::null_mut()
 }

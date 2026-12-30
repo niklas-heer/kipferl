@@ -1,0 +1,194 @@
+// Where imports look for source files.
+//
+// The order is: built-in modules (py_import handles them), the packed modules of a built
+// program, then the folders in `sys.path`, or in the `__path__` of the parent package. The
+// current folder counts only if one of these lists names it. A packed module never asks the
+// file system.
+//
+// A packed program (`kipferl build` and `kipferl run`) contains its own modules. So the folder
+// it came from is listed in `sys.path`, but not searched: what is missing in the package stays
+// missing, wherever the user starts the program.
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+typedef struct {
+    c11_string* filename;
+    c11_string* folder;  // of a package, else NULL
+    char* text;          // from PK_MALLOC
+    bool is_packed;
+} k_Source;
+
+static void k_source_free(k_Source* self) {
+    if(self->filename) c11_string__delete(self->filename);
+    if(self->folder) c11_string__delete(self->folder);
+    if(self->text) PK_FREE(self->text);
+}
+
+// The content of a regular file, or NULL. Folders, pipes and devices are not modules.
+static char* k_read_source(const char* path) {
+    int file = open(path, O_RDONLY | O_NONBLOCK);
+    if(file < 0) return NULL;
+    struct stat info;
+    char* text = NULL;
+    if(fstat(file, &info) == 0 && S_ISREG(info.st_mode) && info.st_size < INT32_MAX) {
+        size_t size = (size_t)info.st_size, used = 0;
+        text = PK_MALLOC(size + 1);
+        while(text && used < size) {
+            ssize_t count = read(file, text + used, size - used);
+            if(count < 0 && errno == EINTR) continue;
+            if(count < 0) {
+                PK_FREE(text);
+                text = NULL;
+            }
+            if(count <= 0) break;
+            used += (size_t)count;
+        }
+        if(text) text[used] = '\0';
+    }
+    close(file);
+    return text;
+}
+
+// Look for `name` (with slashes) in one folder. A package wins over a module.
+static bool k_find_in_folder(c11_sv folder, const char* name, k_Source* source) {
+    char current[4096];
+    const char *start = "", *middle = "";
+    if(folder.size == 0 || folder.data[0] != '/') {
+        // As CPython: `./` and a final slash disappear, `..` stays.
+        if(!platform_getcwd(current, sizeof(current))) return false;
+        while(folder.size >= 2 && folder.data[0] == '.' && folder.data[1] == '/')
+            folder = c11_sv__slice(folder, 2);
+        if(folder.size == 1 && folder.data[0] == '.') folder.size = 0;
+        start = current;
+        if(folder.size > 0 && strcmp(current, "/") != 0) middle = "/";
+    }
+    while(folder.size > 0 && folder.data[folder.size - 1] == '/')
+        folder.size--;
+    if(folder.size == 0 && strcmp(start, "/") == 0) start = "";
+
+    c11_string* package = c11_string__new3("%s%s%v/%s", start, middle, folder, name);
+    source->filename = c11_string__new3("%s/__init__.py", package->data);
+    source->text = k_read_source(source->filename->data);
+    if(source->text) {
+        source->folder = package;
+        return true;
+    }
+    c11_string__delete(source->filename);
+    source->filename = c11_string__new3("%s.py", package->data);
+    c11_string__delete(package);
+    source->text = k_read_source(source->filename->data);
+    if(source->text) return true;
+    c11_string__delete(source->filename);
+    source->filename = NULL;
+    return false;
+}
+
+// Look for `name` in the packed modules: those in memory, then those in the private folders of
+// a program that was built as one Python file.
+static bool k_find_packed(const char* name, k_Source* source) {
+    VM* vm = pk_current_vm;
+    source->is_packed = true;
+    if(vm->callbacks.importfile) {
+        const char* endings[] = {"/__init__.py", ".py"};
+        for(int i = 0; i < 2; i++) {
+            source->filename = c11_string__new3("%s%s", name, endings[i]);
+            source->text = vm->callbacks.importfile(source->filename->data, NULL);
+            if(source->text) {
+                if(i == 0) source->folder = c11_string__new(name);
+                return true;
+            }
+            c11_string__delete(source->filename);
+            source->filename = NULL;
+        }
+    }
+    for(int i = 0; i < vm->packed_folders.length; i++) {
+        c11_string* folder = c11__getitem(c11_string*, &vm->packed_folders, i);
+        if(k_find_in_folder(c11_string__sv(folder), name, source)) return true;
+    }
+    source->is_packed = false;
+    return false;
+}
+
+// Look for `name` in a list of folders. `own` is the folder that a package stands for.
+// Returns 1 if it is there, 0 if not, and -1 for an exception.
+static int k_find_in_list(py_Ref folders, const char* name, const c11_sv* own, k_Source* source) {
+    py_TValue* items;
+    int count;
+    if(py_islist(folders)) {
+        items = py_list_data(folders);
+        count = py_list_len(folders);
+    } else if(py_istuple(folders)) {
+        items = py_tuple_data(folders);
+        count = py_tuple_len(folders);
+    } else {
+        return TypeError("'%t' object is not iterable", folders->type), -1;
+    }
+    for(int i = 0; i < count; i++) {
+        if(!py_isstr(&items[i])) continue;  // as CPython
+        c11_sv folder = py_tosv(&items[i]);
+        if(own && (folder.size == 0 || c11__sveq(folder, *own))) continue;
+        if(k_find_in_folder(folder, name, source)) return 1;
+    }
+    return 0;
+}
+
+// Find the source of the module `path`, which is not a built-in one.
+static int k_find_source(c11_sv path, py_Ref parent, k_Source* source) {
+    VM* vm = pk_current_vm;
+    memset(source, 0, sizeof(k_Source));
+    // `__import__("folder/module")` is not a way to reach other folders.
+    if(memchr(path.data, '/', path.size)) return 0;
+    c11_string* slashed = c11_sv__replace(path, '.', '/');
+    int found = k_find_packed(slashed->data, source) ? 1 : 0;
+    if(!found && parent) {
+        py_ModuleInfo* info = py_touserdata(parent);
+        py_Ref folders = py_getdict(parent, py_name("__path__"));
+        const char* name = slashed->data + c11_sv__rindex(path, '.') + 1;
+        c11_sv own = {0};
+        py_Ref file = py_getdict(parent, py_name("__file__"));
+        if(info->is_packed && file && py_isstr(file)) {
+            own = py_tosv(file);
+            int slash = c11_sv__rindex(own, '/');
+            own.size = slash < 0 ? 0 : slash;
+        }
+        if(folders) found = k_find_in_list(folders, name, info->is_packed ? &own : NULL, source);
+    } else if(!found) {
+        py_Ref sys = py_getmodule("sys");
+        py_Ref folders = sys ? py_getdict(sys, py_name("path")) : NULL;
+        if(!folders) {
+            AttributeError(sys, py_name("path"));
+            found = -1;
+        } else {
+            c11_sv own = {0};
+            if(vm->program_folder) own = c11_string__sv(vm->program_folder);
+            found = k_find_in_list(folders, slashed->data, vm->program_folder ? &own : NULL, source);
+        }
+    }
+    c11_string__delete(slashed);
+    return found;
+}
+
+// Start `sys.path` with the folder of the program. An empty text is the current folder of a
+// program that is not packed.
+void py_set_program_folder(const char* folder, bool is_packed) {
+    VM* vm = pk_current_vm;
+    py_Ref folders = py_getdict(py_getmodule("sys"), py_name("path"));
+    py_newlist(folders);
+    py_newstr(py_list_emplace(folders), folder);
+    if(vm->program_folder) c11_string__delete(vm->program_folder);
+    vm->program_folder = is_packed ? c11_string__new(folder) : NULL;
+}
+
+// Look for packed modules in this folder too. It must be private to this process.
+void py_add_packed_folder(const char* folder) {
+    c11_vector__push(c11_string*, &pk_current_vm->packed_folders, c11_string__new(folder));
+}
+
+static void k_program_free(VM* vm) {
+    if(vm->program_folder) c11_string__delete(vm->program_folder);
+    for(int i = 0; i < vm->packed_folders.length; i++)
+        c11_string__delete(c11__getitem(c11_string*, &vm->packed_folders, i));
+    c11_vector__dtor(&vm->packed_folders);
+}

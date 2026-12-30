@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 58,
+  "patchset_version": 59,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -243,7 +243,10 @@
         "kipferl patch: see kipferl/method.c",
         "kipferl patch: see kipferl/pickle.c",
         "kipferl patch: a classmethod object cannot be called",
-        "kipferl patch: a method has the attributes of its function"
+        "kipferl patch: a method has the attributes of its function",
+        "kipferl patch: part of a built program, see kipferl/import.c",
+        "kipferl patch: where a packed program came from, and the folders with its modules",
+        "kipferl patch: only the packed modules of a built program come from here"
       ]
     }
   ],
@@ -499,6 +502,10 @@
     {
       "id": "0063-wide-type-numbers",
       "file": "pocketpy/patches/0063-wide-type-numbers.patch"
+    },
+    {
+      "id": "0064-import-path",
+      "file": "pocketpy/patches/0064-import-path.patch"
     }
   ]
 }

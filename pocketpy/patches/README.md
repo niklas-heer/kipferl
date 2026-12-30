@@ -989,3 +989,18 @@ classes.
 `0063-wide-type-numbers.patch` changes `py_Type` from `int16_t` to `uint16_t`, so a program can create about 64,000 classes
 instead of 31,700. No code used a negative type number. A method bound to a type stores that number in an
 `int`, where the sign marks `__new__`. The size of `py_TValue` stays 24 bytes.
+
+## 0064: the folders that imports search
+
+`0064-import-path.patch` stops imports from the current folder. `pocketpy/kipferl/import.c` looks for source files:
+first the packed modules of a built program, then the folders in `sys.path`, or in the `__path__` of the parent
+package. Built-in modules still come before all of them and need no file system call.
+
+- A script gets its own folder as `sys.path[0]`, and `-c` gets `''`, as in CPython.
+- A packed program (`kipferl build` and `kipferl run`) does not search its own folder or `''`. A module that is not
+  packed is missing, unless the program adds its folder to `sys.path`.
+- Only regular files are modules. A pipe or a folder named `name.py` is skipped.
+- The unused loader for shared libraries is gone.
+
+Different from CPython: built-in modules win over a file next to the script, and a folder without `__init__.py` is not
+a package.

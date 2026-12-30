@@ -1,19 +1,30 @@
 //! `sys`, and the setup of the file, error and signal layers it exposes.
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, c_char};
 
 use kipferl_pocketpy_sys as ffi;
 
 use super::py_api::{
-    Error, Kept, Py, PyResult, callback, module, new_module, raise, run_python_asset, type_error,
-    value_error,
+    Error, Kept, Obj, Py, PyResult, callback, module, new_module, raise, run_python_asset,
+    type_error, value_error,
 };
 use super::{file_types, os_error, signal, temporary};
 use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value};
 
-const SIGNATURES: &[NativeSignature] = &[NativeSignature {
-    signature: c"_kipferl_compile_module(source, filename)",
-    callback: compile_module,
-}];
+const SIGNATURES: &[NativeSignature] = &[
+    NativeSignature {
+        signature: c"_kipferl_compile_module(source, filename)",
+        callback: compile_module,
+    },
+    NativeSignature {
+        signature: c"_kipferl_packed_program(folder, module_folders)",
+        callback: packed_program,
+    },
+];
+
+unsafe extern "C" {
+    fn py_set_program_folder(folder: *const c_char, is_packed: bool);
+    fn py_add_packed_folder(folder: *const c_char);
+}
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"sys",
@@ -90,6 +101,37 @@ fn setup() -> PyResult<()> {
 }
 
 callback!(
+    /// Turn a program that `kipferl build` wrote as one Python file into a
+    /// packed one. `folder` is `sys.path[0]`, which imports do not search, and
+    /// `module_folders` are private folders with the packed modules.
+    packed_program,
+    |arguments| {
+        let text = |value: Obj| {
+            let text = value
+                .string()
+                .ok_or_else(|| type_error("folders must be str"))?;
+            CString::new(text).map_err(|_| value_error("a folder contains a NUL byte"))
+        };
+        let folder = text(arguments.get(0)?)?;
+        let module_folders = arguments
+            .get(1)?
+            .sequence()
+            .ok_or_else(|| type_error("module folders must be a list"))?
+            .into_iter()
+            .map(text)
+            .collect::<Result<Vec<_>, _>>()?;
+        // SAFETY: the callback runs in the active VM, and the engine copies
+        // the NUL-terminated texts.
+        unsafe { py_set_program_folder(folder.as_ptr(), true) };
+        for module_folder in module_folders {
+            // SAFETY: as above.
+            unsafe { py_add_packed_folder(module_folder.as_ptr()) };
+        }
+        Ok(Py::None)
+    }
+);
+
+callback!(
     /// Return non-dynamic module code for generated wrappers to execute in
     /// their current module via `exec(code)`, without replacing the module's
     /// namespace.
@@ -122,7 +164,7 @@ callback!(
             return Err(super::py_api::Raised);
         }
         // SAFETY: a successful compilation filled the return register.
-        let code = Kept::new(unsafe { super::py_api::Obj::read(ffi::py_retval()) });
+        let code = Kept::new(unsafe { Obj::read(ffi::py_retval()) });
         Ok(code.get().to_py())
     }
 );

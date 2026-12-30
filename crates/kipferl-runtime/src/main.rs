@@ -521,6 +521,9 @@ fn run_embedded_app(payload: &V2Payload, arguments: &[String]) -> Result<Process
         |root| format!("{root}/{}", payload.entry_filename),
     );
     vm.set_file(&main_file).map_err(|error| error.to_string())?;
+    let folder = main_file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    vm.set_packed_program(folder)
+        .map_err(|error| error.to_string())?;
 
     let result = if let Some(bytecode) = &payload.bytecode {
         if let Err(error) = vm.set_bundled_bytecode(
@@ -565,6 +568,17 @@ fn execute_bytecode_and_classify(
         return Ok(report_exception(vm));
     }
     Ok(ProcessOutcome::Exit(ExitCode::SUCCESS))
+}
+
+/// The folder in which a script finds its modules: where the file is, not a
+/// link to it, as in `CPython`.
+fn script_folder(script: &str) -> Option<String> {
+    let path = Path::new(script);
+    // A pipe such as `/dev/stdin` has no path of its own.
+    let path = fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .ok()?;
+    Some(path.parent()?.to_str()?.to_owned())
 }
 
 type InterpreterInvocation = (String, String, Vec<String>, Option<String>);
@@ -681,8 +695,18 @@ fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
         vm.shutdown_for_exit();
         return Err(error.to_string());
     }
+    // `-c` has no file, and searches the current folder as in `CPython`.
+    let folder = script_file
+        .as_deref()
+        .map_or(Some(String::new()), script_folder);
     if let Some(script_file) = script_file
         && let Err(error) = vm.set_file(&script_file)
+    {
+        vm.shutdown_for_exit();
+        return Err(error.to_string());
+    }
+    if let Some(folder) = folder
+        && let Err(error) = vm.set_script_folder(&folder)
     {
         vm.shutdown_for_exit();
         return Err(error.to_string());
