@@ -53,6 +53,7 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `python3 conformance/run.py ratchet --base origin/main` | Refuse to lose what an earlier commit had |
 | `python3 conformance/run.py claims` | Refuse hand-written compatibility claims in public text |
 | `python3 conformance/run.py fuzz [domain ...]` | Compare random small expressions |
+| `python3 conformance/run.py calls [name ...] --seed N` | Call library functions with random small values, in about 20 seconds. See [Random calls](#random-calls) |
 | `python3 conformance/run.py matrix [construct ...]` | Compare operators, built-in functions and methods for every combination of values |
 | `python3 conformance/run.py forms [name ...]` | List the forms of a call that no case checks, for a module, a class or a function |
 | `python3 conformance/run.py identity [name ...] --runtime PATH` | Compare the names, bases and identity of public classes and functions. It fails for an exception class without a reason |
@@ -282,6 +283,23 @@ library documentation. If the data model names a method that no program tries, t
 A hook is `called` as in CPython, `refused` with an error, or `different`. The last two need an entry in `KNOWN` in `harness/hook_checks.py` with
 the state, the reason and the cases that show it. The entry has to go when the hook is right.
 
+### Random calls
+
+The inventory says which arguments a function takes, and nothing about its answer. `run.py calls` calls every function, class and method that is
+safe to call with random small values, in both runtimes. The same seed makes the same calls. It fails for:
+
+- **A crash.** The program ends in Kipferl and not in CPython.
+- **An unstable answer.** The same call gives something else when other values lie in memory. Then the function reads what nobody passed.
+- **Another result without an error,** unless `KNOWN_CALLS` in `harness/surface_config.py` has a reason.
+
+The first two are bugs of the engine and get no reason. An error that only one runtime raises is counted. `-v` lists those of Kipferl. The nightly
+job runs this with a new seed. It is no part of the gate, because a new seed can always find something new.
+
+Some modules change the computer, wait, or answer differently each time: `NOT_RANDOM` in `harness/surface_config.py` has them. Of `os`, `shutil`,
+`signal`, `subprocess`, `sys`, `time`, `inspect`, `http` and `random` only the functions in `SAFE_CALLS` take part. `asyncio`, `atexit`,
+`concurrent.futures`, `dis`, `faulthandler`, `gc`, `getpass`, `glob`, `grp`, `http.client`, `importlib`, `platform`, `pwd`, `queue`, `secrets`,
+`tempfile`, `threading`, `unittest` and `urllib.request` do not. Cases have to cover those.
+
 ### Causes of differences
 
 A dangerous difference can hide among hundreds of harmless ones. So every name that is `different` or `unknown` needs a cause that a person has
@@ -295,8 +313,11 @@ A cause has `about` and an `effect`:
 | --- | --- |
 | `result` | A program goes on with another value and no error says so. `wrong_result` has an example |
 | `error` | The program stops with an error |
-| `accepts-more` | Only calls that CPython refuses |
+| `accepts-more` | Only calls that CPython refuses, because they have too many arguments or a wrong one |
 | `unknown` | Nobody could compare the names, and `about` says why |
+
+A function that takes too few arguments is never harmless, because it reads something that nobody passed. If such a call gives a value, the gate
+fails and no cause can excuse it. If it raises another error than the one about the number of arguments, the cause has to say why.
 
 Try the name in both runtimes before you choose. STATUS.md shows everything that gives another result first, in a part of its own, and then what
 raises an error. It sorts the known failures of cases by their recorded signature, and the matrix by the results of the example.

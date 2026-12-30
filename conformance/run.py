@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import claims, corpus, differences, edit, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
+from harness import calls, claims, corpus, differences, edit, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 from harness.surface_config import EXCEPTIONS  # noqa: E402
 
@@ -381,6 +381,34 @@ def command_hooks(arguments: list[str]) -> int:
     return 1 if problems else 0
 
 
+def command_calls(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py calls", description="Call library functions with random small values. Fail for a crash, for an answer that changes, and for another result without a reason.")
+    parser.add_argument("names", nargs="*", help="modules, classes or functions, such as cmath or builtins.str (default: all that are safe)")
+    parser.add_argument("--seed", type=int, default=0, help="the same seed makes the same calls")
+    parser.add_argument("--count", type=int, default=20000)
+    parser.add_argument("--verbose", "-v", action="store_true", help="also list the calls that only Kipferl refuses")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    runtime = make_runtime(options, "raw")
+    print(f"Kipferl {runtime.version} {runtime.profile} {runtime.digest[:12]} {runtime.source}")
+    surface = json.loads(inventory.surface_path(runner.target_os()).read_text())
+    chosen = {name: entry for name, entry in surface.items() if not options.names or any(name.removeprefix("builtins.") == item or name == item or name.startswith(item + ".") for item in options.names)}
+    owners = {name: surface[name] for name in surface if any(item.startswith(name + ".") for item in chosen)} if options.names else {}
+    wanted = [item for item in calls.generate({**owners, **chosen}, options.seed, options.count) if item.name in chosen]
+    if not wanted:
+        parser.error("nothing there is safe to call with random values")
+    found, counts, refused = calls.compare(python_program(find_python()), Program([runtime.binary, "case.py"]), surface, wanted, options.jobs)
+    shown: dict[tuple[str, str], int] = {}
+    for item in sorted(found, key=lambda item: (("crash", "unstable", "result").index(item.kind), item.call.name, len(item.call.source))):
+        shown[item.kind, item.call.name] = shown.get((item.kind, item.call.name), 0) + 1
+        if shown[item.kind, item.call.name] == 1:
+            print(f"{item.kind}: {item.call.source}" + (f" with it = {item.call.make}" if item.call.make != "None" else "") + f". CPython: {item.python[:120]}. Kipferl: {item.kipferl[:120]}")
+    for (name, answer), count in refused.most_common() if options.verbose else []:
+        print(f"error only in Kipferl, {count} times: {name}: {answer[1:150]}")
+    print(f"{len(wanted)} calls with seed {options.seed}: " + ", ".join(f"{count} {what}" for what, count in counts.most_common()) + f". {len(found)} problems in {len(shown)} names")
+    return 1 if found else 0
+
+
 def command_differences(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py differences", description="Check that every name that is different or unknown in status.json has a cause in differences.toml. Needs no build.")
     parser.add_argument("names", nargs="*", help="with --cause: only these names (default: every name without a cause)")
@@ -474,7 +502,7 @@ def command_control(arguments: list[str]) -> int:
     return int(bool(alarms))
 
 
-COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences, "hooks": command_hooks}
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences, "hooks": command_hooks, "calls": command_calls}
 
 
 def use_pinned_python() -> None:

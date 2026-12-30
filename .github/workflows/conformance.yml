@@ -83,6 +83,12 @@ jobs:
           seed=$(date -u +%Y%m%d)
           echo "Seed $seed. Repeat it with: python3 conformance/run.py fuzz --new --seed $seed --count 100000" | tee -a "$GITHUB_STEP_SUMMARY"
           python3 conformance/run.py fuzz --new --seed "$seed" --count 100000 --runtime target/gate/full --write-cases fuzz-cases | tee fuzz.txt
+      - name: Call library functions with random values
+        if: always()
+        run: |
+          seed=$(date -u +%Y%m%d)
+          echo "Seed $seed. Repeat it with: python3 conformance/run.py calls --seed $seed" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 conformance/run.py calls --seed "$seed" --runtime target/gate/full | tee calls.txt
       - name: No false alarms when CPython plays the runtime
         if: always()
         run: python3 conformance/run.py control
@@ -100,6 +106,7 @@ jobs:
           name: nightly-conformance
           path: |
             fuzz.txt
+            calls.txt
             fuzz-cases/
             corpus.json
           if-no-files-found: warn
