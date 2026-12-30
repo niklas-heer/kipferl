@@ -35,6 +35,9 @@ const METHODS: &[(&CStr, Callback)] = &[
 /// The methods of `CPython` 3.12, so that a seed gives the same values.
 #[cfg(not(kipferl_precompiled_stdlib))]
 const COMPATIBILITY_SOURCE: &str = r#"
+import math as _math
+
+
 def _check_integer(value):
     if not isinstance(value, int):
         raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
@@ -54,6 +57,7 @@ class Random:
         if version != 2:
             raise ValueError("Kipferl supports only version 2 of random.seed()")
         self._generator.seed(a)
+        self.gauss_next = None
 
     def random(self):
         return self._generator.random()
@@ -166,6 +170,17 @@ class Random:
     def uniform(self, a, b):
         return a + (b - a) * self._generator.random()
 
+    def gauss(self, mu=0.0, sigma=1.0):
+        # Two values come from two random numbers; the second one waits.
+        z = self.gauss_next
+        self.gauss_next = None
+        if z is None:
+            angle = self._generator.random() * _math.tau
+            radius = _math.sqrt(-2.0 * _math.log(1.0 - self._generator.random()))
+            z = _math.cos(angle) * radius
+            self.gauss_next = _math.sin(angle) * radius
+        return mu + z * sigma
+
 
 _shared = Random()
 seed = _shared.seed
@@ -178,6 +193,7 @@ shuffle = _shared._generator.shuffle
 sample = _shared.sample
 choices = _shared.choices
 uniform = _shared.uniform
+gauss = _shared.gauss
 "#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
