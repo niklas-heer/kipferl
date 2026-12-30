@@ -116,6 +116,8 @@ edits. The entries marked "Breaking" name them.
 - `kipferl build` accepts a missing module if the program handles it, for
   example with `try` and `except ImportError`. If the import is inside a
   function, the build gives a warning instead of an error.
+- `kipferl build` and `kipferl release` show each `SyntaxWarning` in your own
+  files once, for example for the invalid escape in `"\d"`.
 - After a build, Kipferl names up to five things in the program that it does
   not support. `kipferl check` shows all of them.
 - `kipferl build` shows each `SyntaxWarning` of your own files, for example for
