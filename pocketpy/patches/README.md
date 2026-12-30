@@ -1196,3 +1196,9 @@ changes the class.
 
 `0084-setattr-gives-none.patch` drops the result of `__setattr__`, `__delattr__` and the setter or deleter of a property. The two functions
 returned it.
+
+## 0085: no C pickle and no ComputeThread
+
+`0085-no-c-pickle.patch` removes the C code of `pickle` and the type `ComputeThread`. `crates/kipferl-runtime/src/modules/pickle.rs`
+has the module `pickle`. `header/0085-no-c-pickle.patch` removes `py_pickle_dumps` and `py_pickle_loads` from
+`pocketpy.h`, and `pocketpy/kipferl/pickle.c` is gone.

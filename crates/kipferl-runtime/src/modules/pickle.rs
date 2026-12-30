@@ -15,7 +15,7 @@ use crate::native::{NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"pickle",
-    kind: NativeModuleKind::Extend,
+    kind: NativeModuleKind::Create,
     functions: &[],
     signatures: &[],
     int_constants: &[],

@@ -36,7 +36,6 @@ the result:
 | `super.c` | `super()` in methods and class methods, and `super(Class, object)`. |
 | `type.c` | The names of types, and the default `repr()`. |
 | `method.c` | Bound methods, `staticmethod`, `classmethod` and `iter(function, stop)`. |
-| `pickle.c` | Functions, methods and classes in a pickle. |
 | `property.c` | The type `property`. |
 | `view.c` | The views that `dict.keys()`, `values()` and `items()` return. |
 | `union.c` | The type of `int \| str`, `Union[...]` and `Optional[...]`, and the names of types. |
