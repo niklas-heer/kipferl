@@ -894,3 +894,132 @@ fn scripts_that_run_cause_no_false_alarm() {
     assert!(checked > 0);
     assert_eq!(alarms, Vec::<String>::new());
 }
+
+/// What `ignored.rs` finds, with the last part of its name.
+fn ignored(source: &str) -> Vec<String> {
+    check(source)
+        .into_iter()
+        .filter_map(|found| {
+            let (start, name) = found.rsplit_once(' ')?;
+            let (_, name) = name.rsplit_once('.')?;
+            [
+                "del-method-runs-when-the-object-goes",
+                "slots-refuse-other-attributes",
+                "built-in-functions-are-not-bound",
+                "precision-of-whole-numbers",
+            ]
+            .contains(&name)
+            .then(|| format!("{start} {name}"))
+        })
+        .collect()
+}
+
+#[test]
+fn every_del_method_with_something_to_do_is_reported() {
+    let source = "\
+class A:
+    def __del__(self): self.close()
+    class B:
+        if True:
+            def __del__(self):
+                print(1)
+class C:
+    def close(self): print(1)
+    __del__ = close
+def make():
+    class D:
+        @log
+        def __del__(self): print(1)
+";
+    assert_eq!(
+        ignored(source),
+        ["2:9", "5:17", "9:5", "13:13"]
+            .map(|place| format!("{place} unsupported del-method-runs-when-the-object-goes"))
+    );
+    for source in [
+        "def __del__(self): print(1)\n",
+        "class A:\n    def __del__(self): pass\n",
+        "class A:\n    def __del__(self):\n        'Nothing.'\n        return None\n",
+        "class A:\n    __del__ = None\n",
+        "class A:\n    def close(self): self.__del__()\n",
+    ] {
+        assert_eq!(ignored(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn slots_are_a_difference_where_python_refuses_other_attributes() {
+    for source in [
+        "class A:\n    __slots__ = ('x',)\n",
+        "class A(object):\n    __slots__: tuple = ()\n",
+        "from typing import NamedTuple\nclass A(NamedTuple):\n    __slots__ = ()\n",
+        "from dataclasses import dataclass\n@dataclass(slots=True)\nclass A: pass\n",
+        "class B:\n    __slots__ = ()\nclass A(B): __slots__ = 'x', 'y'\n",
+        "from elsewhere import B\nclass A(B): __slots__ = 'x', 'y'\n",
+    ] {
+        let found = ignored(source);
+        assert!(!found.is_empty(), "{source}");
+        assert!(
+            found
+                .iter()
+                .all(|found| found.ends_with(" different slots-refuse-other-attributes")),
+            "{source}{found:?}"
+        );
+    }
+    for source in [
+        "class A:\n    __slots__ = ('x', '__dict__')\n",
+        "class B: pass\nclass A(B): __slots__ = ('x',)\n",
+        "class A(Exception): __slots__ = ('x',)\n",
+        "from dataclasses import dataclass\n@dataclass(slots=False)\nclass A: pass\n",
+        "@other(slots=True)\nclass A: pass\n",
+    ] {
+        assert_eq!(ignored(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn a_built_in_function_is_reported_when_an_object_calls_it() {
+    let method = "    def go(self): self.show('x')\n";
+    // This fixture does not know the kind of `print`, so use the real data.
+    let support = super::embedded().expect("data");
+    let found = |source: &str| {
+        analyze(source, &support, &|_| Origin::Elsewhere)
+            .findings
+            .iter()
+            .filter(|finding| finding.name == super::ignored::BOUND_FUNCTION)
+            .count()
+    };
+    assert_eq!(found(&format!("class A:\n    show = print\n{method}")), 1);
+    for body in [
+        "    show = staticmethod(print)\n",
+        "    show = str\n",
+        "    show: object = print\n",
+        "    show = print\n    show = None\n",
+        "    show = print\n    def __init__(self, show): self.show = show\n",
+        "    show = lambda self, x: x\n",
+    ] {
+        assert_eq!(found(&format!("class A:\n{body}{method}")), 0, "{body}");
+    }
+    assert_eq!(
+        found("class A:\n    show = print\n    @classmethod\n    def go(cls): cls.show('x')\n"),
+        0
+    );
+    assert_eq!(found("class A:\n    show = print\nA.show('x')\n"), 0);
+}
+
+#[test]
+fn only_a_precision_that_changes_a_whole_number_is_reported() {
+    for format in ["%.3d", "a %% %s %-5.2x", "%(a).4i", "%+.2X"] {
+        assert_eq!(ignored(&format!("'{format}' % x\n")).len(), 1, "{format}");
+    }
+    for format in [
+        "%.2f", "%.3s", "%03d", "%.1d", "%05.3d", "%%.3d", "%.*d", "100%", "%(a", "%d.33d",
+    ] {
+        assert_eq!(
+            ignored(&format!("'{format}' % x\n")),
+            Vec::<String>::new(),
+            "{format}"
+        );
+    }
+    assert_eq!(ignored("print('%.3d')\n"), Vec::<String>::new());
+}

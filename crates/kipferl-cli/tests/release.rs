@@ -567,10 +567,13 @@ fn missing_modules_are_named_once_for_all_platforms() {
 }
 
 #[test]
-fn syntax_warnings_are_shown_once_for_all_platforms() {
+fn warnings_about_the_source_are_shown_once_for_all_platforms() {
     let fixture = Fixture::new();
     fixture.provide_macos_runtimes();
-    fixture.write("tool.py", "print('\\d')\n");
+    fixture.write(
+        "tool.py",
+        "print('\\d')\nclass A:\n    def __del__(self): print(1)\n",
+    );
     let arguments = ["release", "tool.py", "--version", "1.0"];
     let release = [
         &arguments[..],
@@ -591,6 +594,8 @@ fn syntax_warnings_are_shown_once_for_all_platforms() {
             "{warning}"
         );
         assert_eq!(warning.matches("SyntaxWarning").count(), 1, "{warning}");
+        assert_eq!(warning.matches("tool.py:3\n").count(), 1, "{warning}");
+        assert_eq!(warning.matches("__del__").count(), 1, "{warning}");
     }
 }
 

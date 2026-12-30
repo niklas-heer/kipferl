@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::advice;
 use super::classes::{self, Bases, Classes};
 use super::conditions::{self, Condition};
+use super::ignored;
 use super::names::{Names, Value, defined_members};
 use super::needs::{self, Needs};
 use super::support::{Entry, Status, Support};
@@ -774,6 +775,20 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Report what a class asks for and Kipferl ignores.
+    fn ignored_in_class(&mut self, class: &'a StmtClassDef) {
+        for found in ignored::in_class(class, &self.classes, &self.names, self.support, self.scope)
+        {
+            self.report(
+                found.range,
+                found.verdict,
+                Kind::Syntax,
+                found.name,
+                found.reason,
+            );
+        }
+    }
+
     fn statement_header(&mut self, statement: &'a Stmt) -> bool {
         let range = statement.range();
         let (node, range) = match statement {
@@ -875,6 +890,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     self.class_header(class, arguments);
                 }
                 self.special_methods(class);
+                self.ignored_in_class(class);
                 let around = std::mem::replace(&mut self.in_function, false);
                 let outer = std::mem::replace(&mut self.scope, self.names.scope_of(class.range));
                 self.visit_body(&class.body);
@@ -955,6 +971,17 @@ impl<'a> Visitor<'a> for Checker<'a> {
             self.syntax(node, range);
         }
         self.number(expression);
+        if let Expr::BinOp(operation) = expression
+            && let Some(found) = ignored::in_operation(operation)
+        {
+            self.report(
+                found.range,
+                found.verdict,
+                Kind::Name,
+                found.name,
+                found.reason,
+            );
+        }
         match expression {
             Expr::Name(name) if matches!(name.ctx, ExprContext::Load) => {
                 // Imported names were checked where they were imported.

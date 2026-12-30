@@ -40,6 +40,8 @@ pub struct Bundle {
     /// unwritable cache/temp directories). Actual syntax errors still fail the build.
     pub(crate) preflight_warning: Option<String>,
     pub(crate) syntax_warnings: Vec<SyntaxWarning>,
+    /// Where the user's own files have a `__del__`, which never runs.
+    pub(crate) finalizers: Vec<String>,
 }
 
 /// What the compiler says about a line of the user's own code. The finished
@@ -75,6 +77,8 @@ pub struct Contents {
     pub(crate) left_out: Vec<LeftOut>,
     /// The same as in the bundle. `inspect` leaves them out.
     pub(crate) syntax_warnings: Vec<SyntaxWarning>,
+    /// The same as in the bundle. `inspect` leaves them out.
+    pub(crate) finalizers: Vec<String>,
     pub(crate) resolver: Resolver,
 }
 
@@ -182,8 +186,8 @@ struct Gathered {
 }
 
 impl Gathered {
-    fn contents(self, syntax_warnings: Vec<SyntaxWarning>) -> Contents {
-        self.collector.contents(self.left_out, syntax_warnings)
+    fn contents(self) -> Contents {
+        self.collector.contents(self.left_out)
     }
 }
 
@@ -199,13 +203,18 @@ pub fn contents(script: &Path, assets: &[PathBuf]) -> io::Result<Contents> {
         .collector
         .preflight(&gathered.raw_entry_source, &gathered.entry_source, None)
         .unwrap_or_default();
-    Ok(gathered.contents(warnings))
+    let finalizers = gathered.collector.finalizers(&gathered.raw_entry_source)?;
+    Ok(Contents {
+        syntax_warnings: warnings,
+        finalizers,
+        ..gathered.contents()
+    })
 }
 
 /// The Python files that `build` would pack, also when it would refuse some of
 /// their imports.
 pub fn inspect(script: &Path) -> io::Result<Contents> {
-    Ok(gather(script, &[], Purpose::Inspect)?.contents(Vec::new()))
+    Ok(gather(script, &[], Purpose::Inspect)?.contents())
 }
 
 pub fn development_source(script: &Path) -> io::Result<String> {
@@ -328,7 +337,9 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
     let v2_payload = collector.build_v2_payload(&raw_entry_source)?;
     let mut preflight_warning = None;
     let mut syntax_warnings = Vec::new();
+    let mut finalizers = Vec::new();
     if !development {
+        finalizers = collector.finalizers(&raw_entry_source)?;
         match collector.preflight(&raw_entry_source, &entry_source, Some(&python)) {
             Ok(warnings) => syntax_warnings = warnings,
             Err(error)
@@ -352,6 +363,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
         left_out,
         preflight_warning,
         syntax_warnings,
+        finalizers,
         asset_count: collector
             .assets
             .len()
@@ -459,7 +471,7 @@ impl Collector {
         self.read_paths.iter().map(absolute).collect()
     }
 
-    fn contents(self, left_out: Vec<LeftOut>, syntax_warnings: Vec<SyntaxWarning>) -> Contents {
+    fn contents(self, left_out: Vec<LeftOut>) -> Contents {
         let absolute = |path: &PathBuf| self.root.join(path);
         // Two names can lead to one file.
         let sources: BTreeSet<_> = std::iter::once(&self.entry)
@@ -472,7 +484,8 @@ impl Collector {
             asset_directories: self.asset_directories.iter().map(absolute).collect(),
             problems: self.problems.unwrap_or_default(),
             left_out,
-            syntax_warnings,
+            syntax_warnings: Vec::new(),
+            finalizers: Vec::new(),
             resolver: self.resolver,
         }
     }
@@ -901,6 +914,15 @@ impl Collector {
                 .insert(relative.to_owned(), AssetEntry { data, executable });
         }
         Ok(())
+    }
+
+    fn finalizers(&self, raw_entry_source: &str) -> io::Result<Vec<String>> {
+        let own = self
+            .modules
+            .values()
+            .filter(|module| !module.path.starts_with(PACKAGES))
+            .map(|module| (module.path.as_path(), module.raw_source.as_str()));
+        check::finalizers(std::iter::once((self.entry.as_path(), raw_entry_source)).chain(own))
     }
 
     /// Compile everything without running it. Returns the warnings about the

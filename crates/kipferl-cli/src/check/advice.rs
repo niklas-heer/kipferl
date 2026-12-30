@@ -3,6 +3,7 @@
 //! This is advice, not data about support: an entry is shown only when the
 //! conformance data says that the name is missing, and never when the
 //! replacement is missing as well.
+use super::ignored;
 use super::support::{Status, Support};
 
 struct Advice {
@@ -56,6 +57,12 @@ const ADVICE: &[Advice] = &[
     advice(
         "builtins.int.keeps-values-over-64-bits",
         "Use a float, or keep the number below 2**63.",
+        &[],
+    ),
+    advice(ignored::FINALIZER, ignored::CLEAN_UP, &[]),
+    advice(
+        ignored::BOUND_FUNCTION,
+        "Wrap the function: name = staticmethod(function).",
         &[],
     ),
     advice("syntax.MatchMapping", "Use if and dict.get.", &[]),

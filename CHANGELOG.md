@@ -131,6 +131,10 @@ edits. The entries marked "Breaking" name them.
   not support. `kipferl check` shows all of them.
 - `kipferl build` shows each `SyntaxWarning` of your own files, for example for
   the escape in `"\d"`. The finished app does not show it again.
+- `kipferl build`, `kipferl release` and `kipferl check` name each `__del__`
+  method of your own classes, because Kipferl never calls it. `kipferl check`
+  also names `__slots__`, the precision in `"%.3d" % 5` and built-in functions
+  that a class keeps and calls as methods.
 
 ### Fixed
 

@@ -304,6 +304,7 @@ fn finish_build(
     if reports_source {
         report_left_out(&bundle.left_out, stdout, stderr)?;
         report_syntax_warnings(&bundle.syntax_warnings, stderr)?;
+        report_finalizers(&bundle.finalizers, stderr)?;
     }
     if let Some(warning) = &bundle.preflight_warning {
         writeln!(
@@ -397,6 +398,19 @@ pub fn report_syntax_warnings(
         )?;
     }
     Ok(())
+}
+
+/// Name all of them: each one is something that the app leaves behind.
+pub fn report_finalizers(places: &[String], stderr: &mut dyn Write) -> io::Result<()> {
+    if places.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        stderr,
+        "{YELLOW}Warning:{RESET} Kipferl never calls __del__, so this clean-up does not happen in the app:\n  {}\n  {}",
+        places.join("\n  "),
+        crate::check::CLEAN_UP
+    )
 }
 
 fn error(stderr: &mut dyn Write, message: &str) -> io::Result<u8> {

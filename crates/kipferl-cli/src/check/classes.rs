@@ -90,6 +90,27 @@ impl<'a> Classes<'a> {
         unclear
     }
 
+    /// Whether `test` is true for one of the classes in this file that `class`
+    /// derives from. A built-in exception counts as well: its objects accept
+    /// every attribute.
+    pub fn any_base(
+        &self,
+        class: &StmtClassDef,
+        names: &Names,
+        scope: usize,
+        test: &dyn Fn(&'a StmtClassDef) -> bool,
+    ) -> bool {
+        class.bases().iter().any(|base| {
+            self.line(base, names, scope).names.iter().any(|name| {
+                name == "builtins.BaseException"
+                    || name
+                        .strip_suffix(IN_THIS_FILE)
+                        .and_then(|name| self.defined.get(name)?.first())
+                        .is_some_and(|base| test(base))
+            })
+        })
+    }
+
     fn line(&self, class: &Expr, names: &Names, scope: usize) -> Line {
         let mut line = Line {
             names: Vec::new(),
@@ -120,7 +141,7 @@ impl<'a> Classes<'a> {
             line.complete = false;
             return;
         };
-        line.names.push(format!("{} in this file", defined.name));
+        line.names.push(format!("{}{IN_THIS_FILE}", defined.name));
         if depth > MAX_DEPTH {
             line.complete = false;
             return;
@@ -166,6 +187,8 @@ pub fn is_sealed(class: &str) -> bool {
     })
 }
 
+/// Follows the name of a class that is not from a module.
+const IN_THIS_FILE: &str = " in this file";
 const TYPED_DICT: &str = "typing.TypedDict";
 
 /// The base of a class that programs combine with others. Everything else

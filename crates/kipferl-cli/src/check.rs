@@ -6,6 +6,7 @@ mod analysis;
 mod classes;
 mod compiler;
 mod conditions;
+mod ignored;
 mod names;
 pub mod needs;
 mod support;
@@ -14,7 +15,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use flate2::read::GzDecoder;
 use serde::Serialize;
@@ -22,6 +23,7 @@ use serde::Serialize;
 use crate::bundle::{self, Problem, Resolver};
 use crate::{arguments, project_config, run_command};
 use analysis::{Finding, Kind, Origin, Verdict};
+pub use ignored::CLEAN_UP;
 use needs::Need;
 pub use support::Support;
 
@@ -245,6 +247,7 @@ fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
         untested: BTreeSet::new(),
     };
     let mut compiled = Vec::new();
+    let mut finalizers = BTreeMap::new();
     for path in &program.files {
         let source = read_source(path)?;
         let file = program.shown(path);
@@ -260,17 +263,31 @@ fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
             .findings
             .iter()
             .any(|finding| finding.verdict == Verdict::Invalid);
-        report.findings.extend(
-            analysis
-                .findings
-                .into_iter()
-                .map(|finding| lines.locate(finding, &file)),
-        );
+        let package = package_of(path);
+        for finding in analysis.findings {
+            let finding = lines.locate(finding, &file);
+            match &package {
+                Some(package) if finding.name == ignored::FINALIZER && !finding.guarded => {
+                    let (_, count) = finalizers
+                        .entry(package.clone())
+                        .or_insert_with(|| (finding, 0_usize));
+                    *count = count.saturating_add(1);
+                }
+                // Only the authors of a package can mistype its attributes.
+                Some(_) if finding.name == ignored::SLOTS => {}
+                _ => report.findings.push(finding),
+            }
+        }
         report.untested.extend(analysis.untested);
         if valid {
             compiled.push((file.clone(), source));
         }
         report.files.push(file);
+    }
+    for (package, (first, count)) in finalizers {
+        report
+            .findings
+            .push(finalizers_of_package(&package, first, count));
     }
     for problem in &program.problems {
         add_import_problem(problem, &program, &mut report.findings);
@@ -282,6 +299,65 @@ fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
     });
     report.summary = summarize(&report);
     Ok(report)
+}
+
+/// One finding for a whole package, because its users cannot change it.
+fn finalizers_of_package(package: &str, first: Located, count: usize) -> Located {
+    let classes = if count == 1 {
+        "a class".to_owned()
+    } else {
+        format!("{count} classes")
+    };
+    Located {
+        status: Verdict::Different,
+        reason: format!(
+            "Kipferl never calls __del__, so there is no such clean-up for {classes} of the package {package}."
+        ),
+        suggestion: None,
+        ..first
+    }
+}
+
+/// The installed package that a file belongs to.
+fn package_of(path: &Path) -> Option<String> {
+    let mut parts = path.components().map(Component::as_os_str);
+    while let Some(part) = parts.next() {
+        if part == ".kipferl" && parts.next()? == "packages" {
+            let name = parts.next()?.to_string_lossy();
+            return Some(name.trim_end_matches(".py").to_owned());
+        }
+    }
+    None
+}
+
+/// Where the user's own files have a `__del__` that Kipferl never calls, as
+/// `file.py:3`. `build` and `release` name them before the app ships.
+pub fn finalizers<'a>(
+    sources: impl IntoIterator<Item = (&'a Path, &'a str)>,
+) -> io::Result<Vec<String>> {
+    let mut support = None;
+    let mut places = Vec::new();
+    for (path, source) in sources {
+        if !source.contains("__del__") {
+            continue;
+        }
+        let support = match &support {
+            Some(support) => support,
+            None => support.insert(embedded()?),
+        };
+        let lines = Lines::new(source);
+        let findings = analysis::analyze(source, support, &|_| Origin::Elsewhere).findings;
+        places.extend(
+            findings
+                .iter()
+                .filter(|finding| finding.name == ignored::FINALIZER && !finding.guarded)
+                .map(|finding| {
+                    let (line, _) = lines.position(finding.range.start().to_usize());
+                    format!("{}:{line}", path.display())
+                }),
+        );
+    }
+    Ok(places)
 }
 
 fn summarize(report: &Report) -> Summary {
@@ -605,12 +681,12 @@ impl<'a> Lines<'a> {
             end_column,
             status: finding.verdict,
             kind: finding.kind,
-            name: finding.name,
             reason: finding.reason,
             suggestion: finding.suggestion,
             guarded: finding.guarded,
             from_example: finding.from_example,
-            told_by_build: false,
+            told_by_build: finding.name == ignored::FINALIZER,
+            name: finding.name,
         }
     }
 }

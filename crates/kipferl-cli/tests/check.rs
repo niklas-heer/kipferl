@@ -342,6 +342,100 @@ fn what_python_refuses_as_well_is_invalid() {
     assert!(!text(&output.stdout).contains("valid Python:"));
 }
 
+/// `ignored.rs` states facts about the engine. This fails when one is fixed.
+#[test]
+fn the_engine_ignores_what_check_says_it_ignores() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "app.py",
+        "\
+class A:
+    __slots__ = ('x',)
+    show = print
+    def __del__(self): print('removed')
+    def __str__(self): return 'A'
+    def go(self): self.show('x')
+def work():
+    a = A()
+    a.other = 1
+    a.go()
+work()
+print('%.3d' % 5)
+",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_kipferl"))
+        .args(["run", "app.py"])
+        .current_dir(&fixture.0)
+        .env("KIPFERL_CACHE_DIR", fixture.0.join("cache"))
+        .output()
+        .expect("kipferl");
+    // Python gives "x", "removed" and "005", and refuses `a.other`.
+    assert_eq!(text(&output.stdout), "A x\n5\n", "{}", text(&output.stderr));
+}
+
+#[test]
+fn a_build_names_every_del_method_and_the_app_says_nothing() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "app.py",
+        "import part\nclass A:\n    def __del__(self): print('a')\nclass B:\n    __slots__ = ()\n    def __del__(self): print('b')\nA(); B(); part.C()\n",
+    );
+    fixture.write("part.py", "class C:\n    def __del__(self): print('c')\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_kipferl"))
+        .args(["build", "-o", "app", "app.py"])
+        .current_dir(&fixture.0)
+        .env("KIPFERL_CACHE_DIR", fixture.0.join("cache"))
+        .output()
+        .expect("kipferl");
+    let warning = text(&output.stderr);
+    assert!(output.status.success(), "{warning}");
+    assert!(
+        warning.contains(":\n  app.py:3\n  app.py:6\n  part.py:2\n  Clean up with a with statement, contextlib.closing or atexit.\n"),
+        "{warning}"
+    );
+    assert_eq!(warning.matches("__del__").count(), 1, "{warning}");
+    assert!(!warning.contains("__slots__"), "{warning}");
+    let app = Command::new(fixture.0.join("app")).output().expect("app");
+    assert_eq!((text(&app.stdout), text(&app.stderr)), Default::default());
+    let checked = fixture.check(&["app.py"]);
+    assert_eq!(checked.status.code(), Some(1));
+    let checked = text(&checked.stdout);
+    for expected in [
+        "app.py:3:9",
+        "Also on line 6",
+        "part.py:2:9",
+        "    Clean up with",
+        "Kipferl ignores __slots__",
+        "(app.py:5)",
+    ] {
+        assert!(checked.contains(expected), "{expected}: {checked}");
+    }
+}
+
+#[test]
+fn a_package_with_del_methods_gives_one_line() {
+    let fixture = Fixture::new();
+    fixture.write("app.py", "import thing\nimport single\n");
+    let class = "class A:\n    __slots__ = ()\n    def __del__(self): print('a')\n";
+    fixture.write(
+        ".kipferl/packages/thing/__init__.py",
+        &format!("from . import more\n{class}"),
+    );
+    fixture.write(".kipferl/packages/thing/more.py", class);
+    fixture.write(".kipferl/packages/single.py", class);
+    let output = fixture.check(&["app.py"]);
+    let report = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{report}");
+    for expected in [
+        "no such clean-up for a class of the package single",
+        "no such clean-up for 2 classes of the package thing",
+    ] {
+        assert!(report.contains(expected), "{report}");
+    }
+    assert_eq!(report.matches("__del__").count(), 2, "{report}");
+    assert!(!report.contains("__slots__"), "{report}");
+}
+
 #[test]
 fn check_and_the_engine_agree_about_builtin_base_classes() {
     let fixture = Fixture::new();
