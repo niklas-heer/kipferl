@@ -23,8 +23,8 @@ STATUS = {
     },
 }
 CAUSES = {
-    "keys": Cause("some functions refuse their keywords", "error", "", {"builtins.f": ["rejects key"], "m.a": ["rejects key"]}),
-    "types": Cause("some values have another type", "result", "type(a) is | False", {"m.a": ["has another type"]}),
+    "keys": Cause("some functions refuse their keywords", "error", {"builtins.f": ["rejects key"], "m.a": ["rejects key"]}, ("f(key=1)", "1", "TypeError: no")),
+    "types": Cause("some values have another type", "result", {"m.a": ["has another type"]}, ("type(a) is | None", "True", "False")),
 }
 
 
@@ -65,7 +65,7 @@ class Differences(HarnessTest):
         answers = {"kind": "function", "count 0": "", "count 1": "", "count 2": "", "count 3": "TypeError: f() takes 2 arguments", "keyword kf_no_such_parameter 1": "TypeError: f() got an unexpected keyword argument"}
         value = inventory.judge_symbol("m.d", entry, answers).reasons
         self.assertEqual(value, ["takes too few arguments: a call with 0 arguments gives a value"])
-        causes = CAUSES | {"few": Cause("it needs no arguments at all here", "error", "", {"m.d": value})}
+        causes = CAUSES | {"few": Cause("it needs no arguments at all here", "message", {"m.d": value})}
         self.assertEqual(self.problems(lambda symbols: symbols["m.d"].update(status="different", reasons=value), causes), [f"m.d: {value[0]}. Fix it, no cause can excuse that"])
         error = inventory.judge_symbol("m.d", entry, answers | {"count 0": "UnsupportedOperation: write"}).reasons
         self.assertEqual(error, ["takes too few arguments: a call with 0 arguments raises UnsupportedOperation: write"])
@@ -89,8 +89,8 @@ class Differences(HarnessTest):
             path = Path(folder) / "differences.toml"
             path.write_text(differences.dump(CAUSES))
             self.assertEqual(differences.load(path), CAUSES)
-            good = 'about = "some functions refuse their keywords"\n'
-            for wrong in ('about = "todo"\neffect = "error"', good, good + 'effect = "bad"', good + 'effect = "result"', good + 'effect = "error"\nwrong_result = "x"'):
+            good, example = 'about = "some functions refuse their keywords"\n', '\nexample = ["f()", "1", "2"]'
+            for wrong in ('about = "todo"\neffect = "error"' + example, good + example, good + 'effect = "bad"' + example, good + 'effect = "result"', good + 'effect = "unknown"' + example, good + 'effect = "error"\nexample = ["f()", "1"]', good + f'effect = "error"{example}\nwrong_result = "x"'):
                 path.write_text(f"[keys]\n{wrong}\n")
                 with self.subTest(wrong), self.assertRaises(SystemExit):
                     differences.load(path)

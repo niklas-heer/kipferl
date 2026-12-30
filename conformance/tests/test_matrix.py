@@ -167,7 +167,7 @@ class Section(HarnessTest):
 
     def test_the_page_shows_causes_and_not_only_numbers(self):
         page = "\n".join(matrix_status.render(self.section([matrix.Table("CALL", (("repr(...)",),), "functions")], {(0, 0, 0): "Rstr\x1d'...'"})))
-        self.assertIn("| repr(...) gives ... instead of Ellipsis | `` repr(...) `` | `` 'Ellipsis' `` | `` '...' `` |", page)
+        self.assertIn("| not explained yet | `` repr(...) `` | `` 'Ellipsis' `` | `` '...' `` |", page)
 
 
 class Causes(unittest.TestCase):

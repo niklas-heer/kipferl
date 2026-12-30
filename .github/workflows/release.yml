@@ -443,6 +443,7 @@ jobs:
               exit 1
             fi
           done
+      # Without --base, the ratchet still compares with the last release tag that has a status.json. The gate also runs the tests of the harness.
       - name: Run the gate
         run: >-
           python3 conformance/run.py gate

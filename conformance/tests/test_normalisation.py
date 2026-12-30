@@ -138,6 +138,8 @@ class ClassOrFunction(HarnessTest):
 
     def test_nothing_else_may(self):
         self.assertEqual(self.judge_name("class", "json.f = lambda a, *, b=1: 0").reasons, ["is a function, not a class"])
+        # One reason may not switch off the other checks.
+        self.assertEqual(self.judge_name("class", "json.f = lambda a: 0").reasons, ["is a function, not a class", "rejects the keywords b"])
         self.assertEqual(self.judge_name("function", "json.f = 5").reasons, ["is a constant, not a function"])
 
 

@@ -5,33 +5,30 @@ import unittest
 from .support import HarnessTest  # First, because it makes `harness` importable.
 
 from harness import claims, effects, hooks  # isort: skip
-from harness.effects import ACCEPTS, ERROR, MESSAGE, RESULT
+from harness.effects import ERROR, RESULT
 from harness.execute import python_program
 
 from .test_differences import CAUSES, STATUS
 
 
-def failure(fails_as: str, reason: str = "a person wrote this", tags: str = "all") -> dict:
-    return {"known_failures": {tags: {"reason": reason, "fails_as": fails_as, "about": ["m.b"]}}}
+def failure(fails_as: str, reason: str = "a person wrote this", tags: str = "all", effect: str = RESULT) -> dict:
+    return {"known_failures": {tags: {"reason": reason, "fails_as": fails_as, "about": ["m.b"], "effect": effect}}}
 
 
 class Effects(HarnessTest):
-    def test_a_signature_says_what_happens(self):
-        for text, effect in {
-            "TypeError: no": ERROR,
-            "sqlite3.NotSupportedError: no": ERROR,
-            "SystemExit: 2": ERROR,
-            "stdout line 1: expected 'a', got \"TypeError 'x'\"": RESULT,
-            "the output matches, but the claimed symbol gives dict in CPython and object in Kipferl": RESULT,
-            "stderr line 1: expected 'SyntaxWarning: x', got nothing": MESSAGE,
+    def test_a_case_without_a_measured_effect_is_the_worst_kind(self):
+        self.assertEqual(effects.of_case({"fails_as": "TypeError: no"}), RESULT)
+        self.assertEqual(effects.of_case({"fails_as": "TypeError: no", "effect": ERROR}), ERROR)
+
+    def test_the_example_as_a_sentence(self):
+        for example, text in {
+            ("import m\nm.f()", "1", "2"): "`m.f()` gives `2` instead of `1`",
+            ("f()", "1", "TypeError: no"): "`f()` raises `TypeError: no`",
+            ("f()", "TypeError: a", "TypeError: b"): "`f()` raises `TypeError: b` instead of `TypeError: a`",
+            (): "",
         }.items():
             with self.subTest(text):
-                self.assertEqual(effects.of_case(text), effect)
-
-    def test_an_example_of_the_matrix_says_what_happens(self):
-        for python, kipferl, effect in (("int: -2", "int: -1", RESULT), ("int: 1", "TypeError no", ERROR), ("TypeError no", "list: []", ACCEPTS), ("ValueError a", "TypeError b", ERROR), ("program: 2, 3", "program: 2, then NameError", ERROR)):
-            with self.subTest(python):
-                self.assertEqual(effects.of_matrix({"code": "x", "cpython": python, "kipferl": kipferl}), effect)
+                self.assertEqual(effects.told(example), text)
 
     def test_code_in_a_sentence_becomes_code(self):
         for text, page in {
@@ -47,7 +44,7 @@ class Effects(HarnessTest):
 
     def status(self) -> dict:
         entry = {"state": "different", "ways": 1, "differs": {"the last name goes": {"state": "different", "python": "a", "kipferl": "b"}}}
-        cases = {"a/one": failure("stdout line 1: expected 'a', got 'b'"), "a/two": failure("stdout line 1: expected 'a', got 'b'"), "a/three": failure("TypeError: no", "it is missing"), "language/finalizer": failure("stdout line 2: x", "told by the hook")}
+        cases = {"a/one": failure("stdout line 1: expected 'a', got 'b'"), "a/two": failure("stdout line 1: expected 'a', got 'b'"), "a/three": failure("TypeError: no", "it is missing", effect=ERROR), "language/finalizer": failure("stdout line 2: x", "told by the hook")}
         return STATUS | {"cases": cases, "hooks": {"__del__": entry}}
 
     def test_the_page(self):
@@ -55,7 +52,7 @@ class Effects(HarnessTest):
         titles = [line for line in page if line.startswith("#")]
         self.assertEqual(titles, ["## Gives another result", "### Special methods that a class defines", "### Names of modules and built-in names", "### Behaviours", "## Not supported, raises an error", "### Names of modules and built-in names", "### Behaviours"])
         text = "\n".join(page)
-        self.assertIn("| some values have another type | `m.a`. `type(a)` is \\| False |  |", text)
+        self.assertIn("| some values have another type | `m.a`. `type(a) is \\| None` gives `False` instead of `True` |  |", text)
         self.assertIn("| a person wrote this | `` stdout line 1: expected 'a', got 'b' `` | [one](cases/a/one.py), [two](cases/a/two.py) |", text)
         self.assertNotIn("told by the hook", text)  # the hook links the case
         self.assertIn("[finalizer](cases/language/finalizer.py)", text)

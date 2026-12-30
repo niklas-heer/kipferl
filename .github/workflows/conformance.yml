@@ -33,8 +33,6 @@ jobs:
         with:
           version: 2026.9.1
           install_args: "rust python"
-      - name: Try to cheat the harness
-        run: python3 -m unittest discover -s conformance/tests -t conformance
       - name: Build the runtimes and the CLI
         run: bash conformance/build.sh
       - name: Run the gate

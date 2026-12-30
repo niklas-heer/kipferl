@@ -300,7 +300,7 @@ class KnownFailures(HarnessTest):
         case = self.case(self.SOURCE)
         case.path = Path(self.folder.name) / "known.py"
         first = runner.judge(case, self.runtime, self.baseline)
-        edit.record_known(case, "run() returns a dict", signature or first.signature, about="subprocess.run")
+        edit.record_known(case, "run() returns a plain dict here", signature or first.signature, about="subprocess.run")
         return parse(case.path.read_bytes(), case.path, "area/known"), case
 
     def test_recording_does_not_change_the_fingerprint(self):
@@ -320,7 +320,7 @@ class KnownFailures(HarnessTest):
         self.assertEqual(runner.judge(known, self.runtime, self.baseline).outcome, "changed")
 
     def test_a_pass_must_be_promoted(self):
-        text = "# behaviour: os.path.join.joins-parts\n# known-failure: broken\n# known-signature: x\nimport os.path\nprint(os.path.join('a', 'b'))\n"
+        text = "# behaviour: os.path.join.joins-parts\n# known-failure: join puts no slash between\n# known-signature: x\nimport os.path\nprint(os.path.join('a', 'b'))\n"
         case = parse(text.encode(), Path(self.folder.name) / "p.py", "area/p")
         self.assertEqual(runner.judge(case, self.runtime, self.baseline).outcome, "unexpected-pass")
         edit.promote(case)
