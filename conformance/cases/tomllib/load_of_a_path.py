@@ -1,4 +1,5 @@
 # behaviour: tomllib.load.takes-no-path
+# profiles: full
 # known-failure: tomllib.load() also takes a path, CPython only an open file
 # known-signature: stdout line 1: expected "AttributeError 'str' object has no attribute 'read'", got "{'x': 1}"
 # known-about: tomllib.load
