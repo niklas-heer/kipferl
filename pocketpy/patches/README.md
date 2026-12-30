@@ -13,6 +13,11 @@ From repo root:
 
 The script is idempotent: it applies missing patches and skips patches that are already applied.
 
+Patches in this directory change `pocketpy.c` only, because the verification
+replays them on the upstream `pocketpy.c`. Changes to `pocketpy.h` are in
+`header/`. After a PocketPy update, apply those with
+`git apply pocketpy/patches/header/*.patch`.
+
 ### Verify
 
 ```bash
