@@ -10,7 +10,9 @@ class Plain:
     pass
 
 
-values = [1, None, 1.5, True, Plain(), Plain, (item for item in [1])]
+generator = (item for item in [1])
+print(next(generator))
+values = [1, None, 1.5, True, Plain(), Plain, generator]
 for value in values:
     show(len, value)
 for value in [1, None, Plain(), Plain]:
@@ -28,5 +30,5 @@ for value in ["a", None, [], Plain()]:
 for value in [[], {}, set(), ([],)]:
     show(hash, value)
 show(reversed, {1, 2})
-show(reversed, (item for item in [1]))
+show(reversed, generator)
 print(abs(True), -True, round(True))

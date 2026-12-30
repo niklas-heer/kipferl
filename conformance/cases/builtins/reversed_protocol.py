@@ -25,7 +25,7 @@ class Refuses(Sequence):
     __reversed__ = None
 
 
-print(list(reversed(Sequence())), list(reversed(Own())))
+print([item for item in reversed(Sequence())], list(reversed(Own())))
 try:
     reversed(Refuses())
 except TypeError as error:
