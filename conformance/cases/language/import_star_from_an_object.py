@@ -1,5 +1,8 @@
 # behaviour: syntax.ImportFrom.takes-all-names-of-any-object
 # behaviour: sys.modules.gives-names-to-a-star-import
+# known-failure[built]: kipferl build looks for every imported module, so it refuses one that the program itself puts into sys.modules
+# known-signature[built]: kipferl build failed: Error: Build failed: case.py:21: unsupported import 'listed'. Add a local listed/__init__.py or listed.py, use 'kipferl add <distribution>' for a compatible PyPI package, or use
+# known-about[built]: sys.modules
 import sys
 
 
