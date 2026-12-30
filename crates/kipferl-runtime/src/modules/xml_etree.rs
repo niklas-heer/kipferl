@@ -2,6 +2,7 @@ use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module
 
 #[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r#"
+import io as _io
 import re as _re
 
 class Element:
@@ -30,7 +31,10 @@ def _text(value):
         raise TypeError(f'cannot serialize {value!r} (type {type(value).__name__})')
     return value.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
-def _attribute(value):
+def _attribute(value, html):
+    if html:
+        value = _text(value).replace('&lt;', '<') if '<' in value else _text(value)
+        return value.replace('"', '&quot;')
     value = _text(value).replace('"', '&quot;')
     return value.replace('\r', '&#13;').replace('\n', '&#10;').replace('\t', '&#09;')
 
@@ -56,40 +60,112 @@ def _unescape(value):
         result.append(rest)
     return ''.join(result)
 
-def _serialize(element):
-    pieces = []
-    _write(element, pieces.append)
-    return ''.join(pieces)
+_PREFIXES = {
+    'http://www.w3.org/XML/1998/namespace': 'xml',
+    'http://www.w3.org/1999/xhtml': 'html',
+    'http://www.w3.org/1999/02/22-rdf-syntax-ns#': 'rdf',
+    'http://schemas.xmlsoap.org/wsdl/': 'wsdl',
+    'http://www.w3.org/2001/XMLSchema': 'xs',
+    'http://www.w3.org/2001/XMLSchema-instance': 'xsi',
+    'http://purl.org/dc/elements/1.1/': 'dc',
+}
 
-def _write(element, write):
-    write('<' + element.tag)
-    for key, value in element.attrib.items():
-        write(' ' + key + '="' + _attribute(value) + '"')
-    if element.text or element._children:
-        write('>')
-        if element.text:
-            write(_text(element.text))
+_HTML_EMPTY = {'area', 'base', 'basefont', 'br', 'col', 'embed', 'frame', 'hr', 'img', 'input',
+               'isindex', 'link', 'meta', 'param', 'source', 'track', 'wbr'}
+
+def _names(root, default_namespace):
+    """Return the written name of every tag and attribute, and the prefixes."""
+    names = {None: None}
+    namespaces = {default_namespace: ''} if default_namespace else {}
+
+    def add(name):
+        if name in names:
+            return
+        if not isinstance(name, str):
+            raise TypeError(f'cannot serialize {name!r} (type {type(name).__name__})')
+        if name[:1] != '{':
+            if default_namespace:
+                raise ValueError('cannot use non-qualified names with default_namespace option')
+            names[name] = name
+            return
+        uri, tag = name[1:].rsplit('}', 1)
+        prefix = namespaces.get(uri)
+        if prefix is None:
+            prefix = _PREFIXES.get(uri)
+            if prefix is None:
+                prefix = 'ns' + str(len(namespaces))
+            if prefix != 'xml':
+                namespaces[uri] = prefix
+        names[name] = prefix + ':' + tag if prefix else tag
+
+    def visit(element):
+        add(element.tag)
+        for key in element.attrib:
+            add(key)
         for child in element._children:
-            _write(child, write)
-        write('</' + element.tag + '>')
+            visit(child)
+
+    visit(root)
+    return names, namespaces
+
+def _write(write, element, names, namespaces, html, short):
+    tag = names[element.tag]
+    text = element.text
+    if tag is None:
+        if text:
+            write(_text(text))
+        for child in element._children:
+            _write(write, child, names, None, html, short)
     else:
-        write(' />')
+        write('<' + tag)
+        if namespaces:
+            for uri, prefix in sorted(namespaces.items(), key=lambda item: item[1]):
+                write(' xmlns' + (':' + prefix if prefix else '') + '="' + _attribute(uri, False) + '"')
+        for key, value in element.attrib.items():
+            write(' ' + names[key] + '="' + _attribute(value, html) + '"')
+        if html or text or element._children or not short:
+            write('>')
+            name = tag.lower()
+            if text:
+                write(text if html and name in ('script', 'style') else _text(text))
+            for child in element._children:
+                _write(write, child, names, None, html, short)
+            if not html or name not in _HTML_EMPTY:
+                write('</' + tag + '>')
+        else:
+            write(' />')
     if element.tail:
         write(_text(element.tail))
 
-def _ascii(value):
-    return ''.join([char if ord(char) < 128 else '&#' + str(ord(char)) + ';' for char in value])
+def _write_text(write, element):
+    if element.text:
+        write(element.text)
+    for child in element._children:
+        _write_text(write, child)
+    if element.tail:
+        write(element.tail)
 
-def tostring(element, encoding='us-ascii', method='xml'):
-    value = _serialize(element)
-    if encoding == 'unicode':
-        return value
-    name = encoding.lower()
-    if name == 'us-ascii':
-        return _ascii(value).encode()
-    if name == 'utf-8':
-        return value.encode()
-    raise ValueError(f'unsupported encoding: {encoding}')
+def _serialize(root, encoding, declared, declaration, default_namespace, method, short):
+    if method not in ('xml', 'html', 'text'):
+        raise ValueError(f'unknown method {method!r}')
+    pieces = []
+    write = pieces.append
+    if method == 'xml' and (declaration or declaration is None and encoding != 'unicode'
+                            and declared.lower() not in ('utf-8', 'us-ascii')):
+        write(f"<?xml version='1.0' encoding='{declared}'?>\n")
+    if method == 'text':
+        _write_text(write, root)
+    else:
+        names, namespaces = _names(root, default_namespace)
+        _write(write, root, names, namespaces, method == 'html', short)
+    return ''.join(pieces)
+
+def tostring(element, encoding=None, method=None, *, xml_declaration=None,
+             default_namespace=None, short_empty_elements=True):
+    stream = _io.StringIO() if encoding == 'unicode' else _io.BytesIO()
+    ElementTree(element).write(stream, encoding, xml_declaration, default_namespace, method,
+                               short_empty_elements=short_empty_elements)
+    return stream.getvalue()
 
 _TOKEN = _re.compile(
     r"""(?P<skip><!--.*?-->|<\?.*?\?>|<!DOCTYPE[^\[>]*>)|<!\[CDATA\[(?P<data>.*?)\]\]>|(?P<text>[^<]+)"""
@@ -177,17 +253,26 @@ class ElementTree:
     def getroot(self):
         return self._root
 
-    def write(self, file, encoding='us-ascii', xml_declaration=None, default_namespace=None, method='xml'):
-        value = _serialize(self._root)
-        if encoding.lower() == 'us-ascii':
-            value = _ascii(value)
-        if hasattr(file, 'write'):
-            file.write(value)
-            return None
-        stream = open(file, 'w')
-        stream.write(value)
-        stream.close()
-        return None
+    def write(self, file_or_filename, encoding=None, xml_declaration=None,
+              default_namespace=None, method=None, *, short_empty_elements=True):
+        file = file_or_filename
+        encoding = encoding or 'us-ascii'
+        is_file = hasattr(file, 'write')
+        as_text = encoding.lower() == 'unicode'
+        declared = encoding
+        if as_text:
+            declared = is_file and getattr(file, 'encoding', None) or 'utf-8'
+        value = _serialize(self._root, encoding.lower(), declared, xml_declaration,
+                           default_namespace, method or 'xml', short_empty_elements)
+        # Nothing is written for an empty text, not even a byte order mark.
+        if value and not (as_text and is_file):
+            value = value.encode(declared, 'xmlcharrefreplace')
+        if is_file:
+            if value:
+                file.write(value)
+        else:
+            with open(file, 'wb') as stream:
+                stream.write(value or b'')
 
 def parse(source, parser=None):
     if hasattr(source, 'read'):
