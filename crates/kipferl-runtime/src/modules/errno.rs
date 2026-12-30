@@ -55,33 +55,29 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 #[expect(
     clippy::expect_used,
-    reason = "The initializer just created errorcode; constant errno names are short ASCII C strings and fit the VM string length."
+    reason = "Constant errno names are short ASCII C strings and fit the VM string length."
 )]
 fn initialize(module: Value) {
-    let mut roots = RootFrame::new();
-    let errorcode = roots.dict();
-    module.set_attribute(c"errorcode", errorcode);
-    drop(roots);
-
-    let errorcode = module
-        .attribute(c"errorcode")
-        .expect("errno.errorcode was just installed");
     for constant in PLATFORM.iter().chain(ALIASES) {
         let mut roots = RootFrame::new();
         let value = roots.integer(constant.value);
         module.set_attribute(constant.name, value);
     }
+    // Fill the dictionary in its stack root and attach it last: a reference
+    // from `attribute` would dangle once the module gets another attribute.
+    let mut roots = RootFrame::new();
+    let errorcode = roots.dict();
     // The later of two names for one number wins, as in `CPython`.
     for constant in CONSTANTS.iter().chain(PLATFORM) {
-        let mut roots = RootFrame::new();
-        let name = roots
+        let mut entry = RootFrame::new();
+        let key = entry.integer(constant.value);
+        let name = entry
             .string(constant.name.to_str().expect("errno names are UTF-8"))
             .expect("short errno name fits PocketPy");
-        let name = name.snapshot();
-        let key = roots.integer(constant.value);
         assert!(
-            errorcode.dict_set(key, name.value()),
+            errorcode.dict_set(key, name),
             "errno reverse mapping insertion"
         );
     }
+    module.set_attribute(c"errorcode", errorcode);
 }
