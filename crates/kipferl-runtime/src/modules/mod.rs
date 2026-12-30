@@ -1,5 +1,4 @@
 mod ansi;
-mod argparse;
 mod ansi_core;
 mod args;
 mod array;
@@ -76,8 +75,6 @@ mod temporary;
 mod term;
 mod term_core;
 mod text_stream;
-mod textwrap;
-mod textwrap_core;
 #[cfg(feature = "timezone")]
 mod time;
 #[cfg(feature = "formats")]
@@ -107,8 +104,8 @@ const MODULES: &[NativeModule] = &[
     python_modules::LINECACHE,
     python_modules::WARNINGS,
     re::MODULE,
-    textwrap::MODULE,
-    argparse::MODULE,
+    python_modules::TEXTWRAP,
+    python_modules::ARGPARSE,
     ansi::MODULE,
     struct_module::MODULE,
     array::MODULE,
