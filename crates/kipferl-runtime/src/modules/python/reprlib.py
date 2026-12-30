@@ -10,7 +10,6 @@ Python Software Foundation; All Rights Reserved. See LICENSE-PSF.txt.
 __all__ = ["Repr", "repr", "recursive_repr"]
 
 import builtins
-from itertools import islice
 
 def recursive_repr(fillvalue='...'):
 
@@ -81,7 +80,8 @@ class Repr:
         if method:
             if typename not in self._lookup:
                 return method(x, level)
-            module = getattr(cls, '__module__', None)
+            # The engine's own types report no module.
+            module = getattr(cls, '__module__', None) or 'builtins'
             if module == self._lookup[typename]:
                 return method(x, level)
 
@@ -114,7 +114,7 @@ class Repr:
         else:
             newlevel = level - 1
             repr1 = self.repr1
-            pieces = [repr1(elem, newlevel) for elem in islice(x, maxiter)]
+            pieces = [repr1(elem, newlevel) for elem in _first(x, maxiter)]
             if n > maxiter:
                 pieces.append(self.fillvalue)
             s = self._join(pieces, level)
@@ -159,7 +159,7 @@ class Repr:
         newlevel = level - 1
         repr1 = self.repr1
         pieces = []
-        for key in islice(_possibly_sorted(x), self.maxdict):
+        for key in _possibly_sorted(x)[:self.maxdict]:
             keyrepr = repr1(key, newlevel)
             valrepr = repr1(x[key], newlevel)
             pieces.append('%s: %s' % (keyrepr, valrepr))
@@ -189,12 +189,21 @@ class Repr:
         try:
             s = builtins.repr(x)
         except Exception:
-            return '<%s instance at %#x>' % (x.__class__.__name__, id(x))
+            return '<%s instance at %#x>' % (type(x).__name__, id(x))
         if len(s) > self.maxother:
             i = max(0, (self.maxother-3)//2)
             j = max(0, self.maxother-3-i)
             s = s[:i] + self.fillvalue + s[len(s)-j:]
         return s
+
+def _first(x, count):
+    # islice() of the engine takes no tuple, deque or array.
+    items = []
+    for item in x:
+        if len(items) >= count:
+            break
+        items.append(item)
+    return items
 
 def _possibly_sorted(x):
     try:
