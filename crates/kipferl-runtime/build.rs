@@ -499,7 +499,13 @@ fn collect_inline_rust_jobs(
     manifest: &mut String,
     file_jobs: &mut Vec<(String, Vec<u8>, PathBuf)>,
     next_id: &mut usize,
-) -> Result<(std::collections::BTreeSet<String>, std::collections::BTreeSet<String>), String> {
+) -> Result<
+    (
+        std::collections::BTreeSet<String>,
+        std::collections::BTreeSet<String>,
+    ),
+    String,
+> {
     let mut enabled_py_refs = std::collections::BTreeSet::new();
     let mut disabled_py_refs = std::collections::BTreeSet::new();
     if !modules_dir.is_dir() {

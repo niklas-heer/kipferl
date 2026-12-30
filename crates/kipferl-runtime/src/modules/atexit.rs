@@ -129,7 +129,8 @@ callback!(invoke, |arguments| {
         named_keywords.push((name, value));
     }
 
-    let pos_count = u16::try_from(positional.len()).map_err(|_| type_error("too many arguments"))?;
+    let pos_count =
+        u16::try_from(positional.len()).map_err(|_| type_error("too many arguments"))?;
     let kw_count = u16::try_from(named_keywords.len())
         .map_err(|_| type_error("too many keyword arguments"))?;
 

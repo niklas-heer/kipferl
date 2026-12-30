@@ -202,7 +202,11 @@ fn assert_exit_case(
         "run {name} stderr"
     );
 
-    let build_out = run_cli(&temp.path, rt_dir, &["build", &script_name, "-o", &bin_name]);
+    let build_out = run_cli(
+        &temp.path,
+        rt_dir,
+        &["build", &script_name, "-o", &bin_name],
+    );
     assert!(
         build_out.status.success(),
         "build {name} failed: {}",
@@ -361,7 +365,12 @@ exit(5)
     // Mode 1: kipferl run (uses `_KipferlResources` temp dir for bundled helper.py)
     let run_tmp = temp.path.join("run-tmp");
     let _ = fs::create_dir_all(&run_tmp);
-    let run_out = run_cli_with_tmpdir(&temp.path, rt_dir.as_deref(), &run_tmp, &["run", "asset_exit.py"]);
+    let run_out = run_cli_with_tmpdir(
+        &temp.path,
+        rt_dir.as_deref(),
+        &run_tmp,
+        &["run", "asset_exit.py"],
+    );
     assert_eq!(
         run_out.status.code(),
         Some(5),

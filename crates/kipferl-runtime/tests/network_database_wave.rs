@@ -119,7 +119,8 @@ fn sends_text_bodies_as_latin_1() {
 
 #[test]
 fn closes_sqlite_connections_when_the_program_ends() {
-    let directory = std::env::temp_dir().join(format!("kipferl-sqlite-exit-{}", std::process::id()));
+    let directory =
+        std::env::temp_dir().join(format!("kipferl-sqlite-exit-{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("create database directory");
     let path = directory.join("data.db");
     let source = |ending: &str| {
@@ -137,7 +138,12 @@ fn closes_sqlite_connections_when_the_program_ends() {
         )
     };
     let mut results = Vec::new();
-    for ending in ["pass", "raise SystemExit(3)", "raise KeyError('stop')", "pass"] {
+    for ending in [
+        "pass",
+        "raise SystemExit(3)",
+        "raise KeyError('stop')",
+        "pass",
+    ] {
         let output = run(&source(ending));
         let files: Vec<_> = std::fs::read_dir(&directory)
             .expect("list database directory")
