@@ -169,8 +169,9 @@ edits. The entries marked "Breaking" name them.
   UTC.
 - `cmath` gives the results of CPython. `cmath.log10(-1)`, for example, was
   wrong, and `cmath.sqrt(4)` returned a float.
-- `operator.length_hint()` works for sets, dicts, bytes and ranges, and counts
-  the characters of text.
+- `operator` follows CPython. `operator.abs()` calls `__abs__`, `countOf()` and
+  `indexOf()` accept every iterable, `concat()` accepts tuples, and
+  `length_hint()` works for sets, dicts, bytes and ranges.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.
 - `dir()` without an argument lists the names of the current scope.
 - `os.link()` links a symbolic link itself. It followed the link before.

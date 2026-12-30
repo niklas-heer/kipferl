@@ -2,24 +2,27 @@ use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module
 
 #[cfg(not(kipferl_precompiled_stdlib))]
 const COMPATIBILITY_SOURCE: &str = r#"
-def pos(value):
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return value * 1.0
-    raise TypeError("bad operand type for unary +")
+from builtins import abs as _abs
 
 
-def abs(value):
-    if value < 0:
-        return -value
-    return value
+def pos(a, /):
+    return +a
 
 
-def index(value):
-    if isinstance(value, int):
-        return value
-    raise TypeError("'index' requires an integer")
+def abs(a, /):
+    return _abs(a)
+
+
+def index(a, /):
+    if isinstance(a, int):
+        return int(a)
+    ask = getattr(type(a), "__index__", None)
+    if ask is None:
+        raise TypeError("'%s' object cannot be interpreted as an integer" % type(a).__name__)
+    result = ask(a)
+    if not isinstance(result, int):
+        raise TypeError("__index__ returned non-int (type %s)" % type(result).__name__)
+    return int(result)
 
 
 inv = invert
@@ -33,105 +36,134 @@ def is_not_none(value):
     return value is not None
 
 
-def concat(left, right):
-    if isinstance(left, list) and isinstance(right, list):
-        return left + right
-    if isinstance(left, str) and isinstance(right, str):
-        return left + right
-    raise TypeError("can only concatenate sequences")
+def _is_sequence(a):
+    return hasattr(type(a), "__getitem__") and not isinstance(a, dict)
 
 
-def countOf(sequence, value):
-    if not isinstance(sequence, list):
-        raise TypeError("expected list")
+def _check_sequences(a, b):
+    if isinstance(a, (str, list, tuple, bytes, bytearray)) or _is_sequence(a) and _is_sequence(b):
+        return
+    raise TypeError("'%s' object can't be concatenated" % type(a).__name__)
+
+
+def concat(a, b, /):
+    _check_sequences(a, b)
+    return a + b
+
+
+def iconcat(a, b, /):
+    _check_sequences(a, b)
+    a += b
+    return a
+
+
+def _items(a):
+    try:
+        return iter(a)
+    except TypeError:
+        raise TypeError("argument of type '%s' is not iterable" % type(a).__name__) from None
+
+
+def countOf(a, b, /):
     count = 0
-    for item in sequence:
-        if item == value:
+    for item in _items(a):
+        if item is b or item == b:
             count += 1
     return count
 
 
-def indexOf(sequence, value):
-    if not isinstance(sequence, list):
-        raise TypeError("expected list")
-    index = 0
-    for item in sequence:
-        if item == value:
-            return index
-        index += 1
+def indexOf(a, b, /):
+    position = 0
+    for item in _items(a):
+        if item is b or item == b:
+            return position
+        position += 1
     raise ValueError("sequence.index(x): x not in sequence")
 
 
-def ipow(left, right):
-    return left ** right
+def ipow(a, b, /):
+    a **= b
+    return a
 
 
-def iconcat(left, right):
-    if not isinstance(left, list) or not isinstance(right, list):
-        raise TypeError("can only concatenate sequences")
-    for item in tuple(right):
-        left.append(item)
-    return left
+def _one_object(name, args):
+    if len(args) != 1:
+        raise TypeError("%s expected 1 argument, got %d" % (name, len(args)))
+    return args[0]
 
 
 class itemgetter:
     def __init__(self, *items):
-        if len(items) == 0:
-            raise TypeError("itemgetter requires at least one argument")
+        if not items:
+            raise TypeError("itemgetter expected 1 argument, got 0")
         self._items = items
+        self._item = items[0]
+        self._single = len(items) == 1
 
-    def __call__(self, obj):
-        if len(self._items) > 16:
-            raise ValueError("too many keys")
-        if len(self._items) == 1:
-            return obj[self._items[0]]
-        values = []
-        for item in self._items:
-            values.append(obj[item])
-        return tuple(values)
+    def __call__(self, *args):
+        obj = args[0] if len(args) == 1 else _one_object("itemgetter", args)
+        if self._single:
+            return obj[self._item]
+        return tuple([obj[item] for item in self._items])
 
+    def __repr__(self):
+        return "operator.itemgetter(%s)" % ", ".join([repr(item) for item in self._items])
 
-def _rust_nested_attr(obj, path):
-    if not isinstance(path, str):
-        raise TypeError("attribute name must be string")
-    for segment in path.split("."):
-        if len(segment) != 0:
-            if len(segment.encode()) >= 128:
-                raise ValueError("attribute name too long")
-            obj = getattr(obj, segment)
-    return obj
+    def __reduce__(self):
+        return itemgetter, self._items
 
 
 class attrgetter:
     def __init__(self, *attrs):
-        if len(attrs) == 0:
-            raise TypeError("attrgetter requires at least one argument")
+        if not attrs:
+            raise TypeError("attrgetter expected 1 argument, got 0")
+        for attr in attrs:
+            if not isinstance(attr, str):
+                raise TypeError("attribute name must be a string")
         self._attrs = attrs
+        self._paths = [attr.split(".") for attr in attrs]
 
-    def __call__(self, obj):
-        if len(self._attrs) > 16:
-            raise ValueError("too many attributes")
-        if len(self._attrs) == 1:
-            return _rust_nested_attr(obj, self._attrs[0])
+    def __call__(self, *args):
+        obj = args[0] if len(args) == 1 else _one_object("attrgetter", args)
         values = []
-        for attr in self._attrs:
-            values.append(_rust_nested_attr(obj, attr))
-        return tuple(values)
+        for path in self._paths:
+            value = obj
+            for name in path:
+                value = getattr(value, name)
+            values.append(value)
+        return values[0] if len(values) == 1 else tuple(values)
+
+    def __repr__(self):
+        return "operator.attrgetter(%s)" % ", ".join([repr(attr) for attr in self._attrs])
+
+    def __reduce__(self):
+        return attrgetter, self._attrs
 
 
 class methodcaller:
-    def __init__(self, name, *args, **kwargs):
-        self._name = name
-        self._args = args
+    def __init__(self, *args, **kwargs):
+        if not args:
+            raise TypeError("methodcaller needs at least one argument, the method name")
+        if not isinstance(args[0], str):
+            raise TypeError("method name must be a string")
+        self._name = args[0]
+        self._args = args[1:]
         self._kwargs = kwargs
 
-    def __call__(self, obj):
-        if not isinstance(self._name, str):
-            raise TypeError("method name must be string")
-        if len(self._args) > 16:
-            raise ValueError("too many arguments")
-        method = getattr(obj, self._name)
-        return method(*self._args, **self._kwargs)
+    def __call__(self, *args):
+        obj = args[0] if len(args) == 1 else _one_object("methodcaller", args)
+        return getattr(obj, self._name)(*self._args, **self._kwargs)
+
+    def __repr__(self):
+        parts = [repr(self._name)] + [repr(value) for value in self._args]
+        parts += ["%s=%r" % item for item in self._kwargs.items()]
+        return "operator.methodcaller(%s)" % ", ".join(parts)
+
+    def __reduce__(self):
+        if not self._kwargs:
+            return methodcaller, (self._name,) + self._args
+        from functools import partial
+        return partial(methodcaller, self._name, **self._kwargs), self._args
 
 
 def length_hint(obj, default=0):
@@ -160,10 +192,8 @@ def length_hint(obj, default=0):
     return int(hint)
 
 
-def call(function, *args, **kwargs):
-    if len(args) > 16:
-        raise ValueError("too many arguments")
-    return function(*args, **kwargs)
+def call(obj, /, *args, **kwargs):
+    return obj(*args, **kwargs)
 "#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
