@@ -21,7 +21,7 @@ POCKETPY = ROOT / "pocketpy" / "vendor" / "pocketpy.c"
 # Files that do not have the name of their module.
 MODULE_OF = {
     "builtins_compat": ("builtins",), "collections_abc": ("collections.abc",), "http_client": ("http.client",), "struct_module": ("struct",),
-    "deflate": ("_deflate",), "inspect_signatures": ("inspect",), "json_decoder": ("json.decoder",), "json_encoder": ("json.encoder",), "structseq": ("_structseq",), "toml_core": ("toml", "tomllib"), "urllib_parse": ("urllib.parse",), "xml_etree": ("xml.etree.ElementTree",),
+    "deflate": ("_deflate",), "inspect_signatures": ("inspect",), "json_decoder": ("json.decoder",), "json_encoder": ("json.encoder",), "structseq": ("_structseq",), "toml_core": ("toml", "tomllib"), "urllib_parse": ("urllib.parse",), "xml_etree": ("xml.etree.ElementTree",), "element_tree": ("xml.etree.ElementTree",), "element_path": ("xml.etree.ElementPath",),
 }
 # `file: name`, and why the name may be missing.
 ALLOWED = {

@@ -96,7 +96,7 @@ class Element:
         if not isinstance(attrib, dict):
             raise TypeError(f"Element() argument 2 must be dict, not {_name(attrib)}")
         self.tag = tag
-        self._children = []
+        self._kipferl_children = []
         self.attrib = {**attrib, **extra}
         self.text = None
         self.tail = None
@@ -109,15 +109,42 @@ class Element:
 
     def __copy__(self):
         elem = Element(self.tag)
-        elem._children = self._children[:]
+        elem._kipferl_children = self._kipferl_children[:]
         if self.attrib:
             elem.attrib = self.attrib
         elem.text = self.text
         elem.tail = self.tail
         return elem
 
+    def __deepcopy__(self, memo, /):
+        from copy import deepcopy
+        elem = Element(deepcopy(self.tag, memo), deepcopy(self.attrib, memo))
+        elem.text = deepcopy(self.text, memo)
+        elem.tail = deepcopy(self.tail, memo)
+        elem._kipferl_children = [deepcopy(child, memo) for child in self._kipferl_children]
+        memo[id(self)] = elem
+        return elem
+
+    def __reduce_ex__(self, protocol):
+        if protocol < 2:
+            raise TypeError("cannot pickle 'Element' object")
+        return super().__reduce_ex__(protocol)
+
+    def __getstate__(self):
+        return {"tag": self.tag, "_children": self._kipferl_children, "attrib": self.attrib,
+                "text": self.text, "tail": self.tail}
+
+    def __setstate__(self, state):
+        if not isinstance(state, dict):
+            raise TypeError("Don't know how to unpickle \"%.200r\" as an Element" % (state,))
+        self.tag = state["tag"]
+        self._kipferl_children = list(state.get("_children") or ())
+        self.attrib = state.get("attrib") or {}
+        self.text = state.get("text")
+        self.tail = state.get("tail")
+
     def __len__(self):
-        return len(self._children)
+        return len(self._kipferl_children)
 
     def __bool__(self):
         warnings.warn(
@@ -126,17 +153,17 @@ class Element:
             "Use specific 'len(elem)' or 'elem is not None' test instead.",
             DeprecationWarning, stacklevel=2
             )
-        return len(self._children) != 0
+        return len(self._kipferl_children) != 0
 
     def __iter__(self):
-        return iter(self._children)
+        return iter(self._kipferl_children)
 
     def __reversed__(self):
-        return reversed(self._children)
+        return reversed(self._kipferl_children)
 
     def __getitem__(self, index):
         try:
-            return self._children[index]
+            return self._kipferl_children[index]
         except IndexError:
             raise IndexError("child index out of range") from None
         except TypeError:
@@ -152,20 +179,20 @@ class Element:
                 raise TypeError("assignment expects an iterable") from None
             for child in element:
                 _expect_child(child)
-            self._children[index] = element
+            self._kipferl_children[index] = element
             return
-        self._check_index(index)
+        self._kipferl_check_index(index)
         _expect_child(element)
-        self._children[index] = element
+        self._kipferl_children[index] = element
 
     def __delitem__(self, index):
         if not isinstance(index, slice):
-            self._check_index(index)
-        del self._children[index]
+            self._kipferl_check_index(index)
+        del self._kipferl_children[index]
 
-    def _check_index(self, index):
+    def _kipferl_check_index(self, index):
         try:
-            self._children[index]
+            self._kipferl_children[index]
         except IndexError:
             raise IndexError("child assignment index out of range") from None
         except TypeError:
@@ -173,7 +200,7 @@ class Element:
 
     def append(self, subelement, /):
         _expect(subelement, "append() argument 1")
-        self._children.append(subelement)
+        self._kipferl_children.append(subelement)
 
     def extend(self, elements, /):
         try:
@@ -182,27 +209,27 @@ class Element:
             raise TypeError("'elements' must be an iterable") from None
         for element in elements:
             _expect_child(element)
-            self._children.append(element)
+            self._kipferl_children.append(element)
 
     def insert(self, index, subelement, /):
         _expect(subelement, "insert() argument 2")
-        self._children.insert(index, subelement)
+        self._kipferl_children.insert(index, subelement)
 
     def remove(self, subelement, /):
         _expect(subelement, "remove() argument")
-        self._children.remove(subelement)
+        self._kipferl_children.remove(subelement)
 
     def find(self, path, namespaces=None):
         if namespaces is not None or _is_path(path):
             return ElementPath.find(self, path, namespaces)
-        for child in self._children:
+        for child in self._kipferl_children:
             if child.tag == path:
                 return child
 
     def findtext(self, path, default=None, namespaces=None):
         if namespaces is not None or _is_path(path):
             return ElementPath.findtext(self, path, default, namespaces)
-        for child in self._children:
+        for child in self._kipferl_children:
             if child.tag == path:
                 return "" if child.text is None else child.text
         return default
@@ -210,14 +237,14 @@ class Element:
     def findall(self, path, namespaces=None):
         if namespaces is not None or _is_path(path):
             return ElementPath.findall(self, path, namespaces)
-        return [child for child in self._children if child.tag == path]
+        return [child for child in self._kipferl_children if child.tag == path]
 
     def iterfind(self, path, namespaces=None):
         return ElementPath.iterfind(self, path, namespaces)
 
     def clear(self):
         self.attrib = {}
-        self._children.clear()
+        self._kipferl_children.clear()
         self.text = self.tail = None
 
     def get(self, key, default=None):
@@ -244,13 +271,13 @@ class Element:
         index = 0
         stack = []
         while True:
-            children = node._children
+            children = node._kipferl_children
             if index < len(children):
                 child = children[index]
                 index += 1
                 if tag is None or child.tag == tag:
                     yield child
-                if child._children:
+                if child._kipferl_children:
                     stack.append((node, index))
                     node = child
                     index = 0
@@ -266,13 +293,13 @@ class Element:
         index = 0
         stack = []
         while True:
-            children = node._children
+            children = node._kipferl_children
             if index < len(children):
                 child = children[index]
                 index += 1
                 if child.text:
                     yield child.text
-                if child._children:
+                if child._kipferl_children:
                     stack.append((node, index))
                     node = child
                     index = 0
@@ -290,7 +317,7 @@ def SubElement(parent, tag, attrib={}, /, **extra):
     if not isinstance(attrib, dict):
         raise TypeError(f"SubElement() argument 3 must be dict, not {_name(attrib)}")
     element = Element(tag, attrib, **extra)
-    parent._children.append(element)
+    parent._kipferl_children.append(element)
     return element
 
 def Comment(text=None):
@@ -887,78 +914,78 @@ class TreeBuilder:
     def __init__(self, element_factory=None, *,
                  comment_factory=None, pi_factory=None,
                  insert_comments=False, insert_pis=False):
-        self._factory = element_factory
-        self._comment_factory = comment_factory or Comment
-        self._pi_factory = pi_factory or ProcessingInstruction
-        self.insert_comments = insert_comments
-        self.insert_pis = insert_pis
-        self._report = None
-        self._events = ()
-        self._data = []
-        self._stack = []
-        self._this = self._root = self._last = self._tail = None
+        self._kipferl_factory = element_factory
+        self._kipferl_comment_factory = comment_factory or Comment
+        self._kipferl_pi_factory = pi_factory or ProcessingInstruction
+        self._kipferl_insert_comments = insert_comments
+        self._kipferl_insert_pis = insert_pis
+        self._kipferl_report = None
+        self._kipferl_events = ()
+        self._kipferl_data = []
+        self._kipferl_stack = []
+        self._kipferl_this = self._kipferl_root = self._kipferl_last = self._kipferl_tail = None
 
     def close(self):
-        return self._root
+        return self._kipferl_root
 
-    def _flush(self):
-        text = "".join(self._data)
-        self._data.clear()
-        if self._tail is not None:
-            node = self._tail
+    def _kipferl_flush(self):
+        text = "".join(self._kipferl_data)
+        self._kipferl_data.clear()
+        if self._kipferl_tail is not None:
+            node = self._kipferl_tail
             node.tail = text if node.tail is None else node.tail + text
-        elif self._last is not None:
-            node = self._last
+        elif self._kipferl_last is not None:
+            node = self._kipferl_last
             node.text = text if node.text is None else node.text + text
 
     def data(self, data, /):
-        self._data.append(data)
+        self._kipferl_data.append(data)
 
     def start(self, tag, attrs, /):
         if not isinstance(attrs, dict):
             raise TypeError(f"start() argument 2 must be dict, not {_name(attrs)}")
-        if self._data:
-            self._flush()
-        node = (self._factory or Element)(tag, attrs)
-        if self._this is not None:
-            self._this.append(node)
-        elif self._root is not None:
+        if self._kipferl_data:
+            self._kipferl_flush()
+        node = (self._kipferl_factory or Element)(tag, attrs)
+        if self._kipferl_this is not None:
+            self._kipferl_this.append(node)
+        elif self._kipferl_root is not None:
             raise ParseError("multiple elements on top level")
         else:
-            self._root = node
-        self._stack.append(self._this)
-        self._this = self._last = node
-        self._tail = None
-        if "start" in self._events:
-            self._report(("start", node))
+            self._kipferl_root = node
+        self._kipferl_stack.append(self._kipferl_this)
+        self._kipferl_this = self._kipferl_last = node
+        self._kipferl_tail = None
+        if "start" in self._kipferl_events:
+            self._kipferl_report(("start", node))
         return node
 
     def end(self, tag, /):
-        if self._data:
-            self._flush()
-        if not self._stack:
+        if self._kipferl_data:
+            self._kipferl_flush()
+        if not self._kipferl_stack:
             raise IndexError("pop from empty stack")
-        node = self._last = self._tail = self._this
-        self._this = self._stack.pop()
-        if "end" in self._events:
-            self._report(("end", node))
+        node = self._kipferl_last = self._kipferl_tail = self._kipferl_this
+        self._kipferl_this = self._kipferl_stack.pop()
+        if "end" in self._kipferl_events:
+            self._kipferl_report(("end", node))
         return node
 
     def comment(self, text, /):
-        return self._single("comment", self._comment_factory(text),
-                            self.insert_comments)
+        return self._kipferl_single("comment", self._kipferl_comment_factory(text),
+                            self._kipferl_insert_comments)
 
     def pi(self, target, text=None, /):
-        return self._single("pi", self._pi_factory(target, text), self.insert_pis)
+        return self._kipferl_single("pi", self._kipferl_pi_factory(target, text), self._kipferl_insert_pis)
 
-    def _single(self, event, node, insert):
-        if self._data:
-            self._flush()
-        if insert and self._this is not None:
-            self._this.append(node)
-            self._tail = node
-        if event in self._events:
-            self._report((event, node))
+    def _kipferl_single(self, event, node, insert):
+        if self._kipferl_data:
+            self._kipferl_flush()
+        if insert and self._kipferl_this is not None:
+            self._kipferl_this.append(node)
+            self._kipferl_tail = node
+        if event in self._kipferl_events:
+            self._kipferl_report((event, node))
         return node
 
 _ERRORS = {
@@ -1012,22 +1039,22 @@ class XMLParser:
             target = TreeBuilder()
         self.target = target
         self.entity = {}
-        self._encoding = encoding
-        self._is_tree = type(target) is TreeBuilder
-        self._handlers = [getattr(target, name, None) for name in _HANDLERS]
-        _, _, _, comment, pi, start_ns, end_ns, doctype = self._handlers
-        if self._is_tree:
-            wants = 1 * bool(target.insert_comments) + 2 * bool(target.insert_pis)
+        self._kipferl_encoding = encoding
+        self._kipferl_is_tree = type(target) is TreeBuilder
+        self._kipferl_handlers = [getattr(target, name, None) for name in _HANDLERS]
+        _, _, _, comment, pi, start_ns, end_ns, doctype = self._kipferl_handlers
+        if self._kipferl_is_tree:
+            wants = 1 * bool(target._kipferl_insert_comments) + 2 * bool(target._kipferl_insert_pis)
         else:
             wants = (1 * (comment is not None) + 2 * (pi is not None) +
                      4 * (start_ns is not None or end_ns is not None) + 16)
         if doctype is not None or hasattr(self, "doctype"):
             wants += 8
-        self._expat = _new_parser(wants)
+        self._kipferl_expat = _new_parser(wants)
 
     def _setevents(self, events_queue, events_to_report, /):
         target = self.target
-        if not self._is_tree:
+        if not self._kipferl_is_tree:
             raise TypeError("event handling only supported for "
                             "ElementTree.TreeBuilder targets")
         try:
@@ -1039,36 +1066,36 @@ class XMLParser:
                 raise ValueError("invalid events sequence")
             if name not in ("start", "end", "start-ns", "end-ns", "comment", "pi"):
                 raise ValueError("unknown event '%s'" % name)
-        target._report = events_queue.append
-        target._events = names
-        _want(self._expat,
-              1 * bool("comment" in names or target.insert_comments) +
-              2 * bool("pi" in names or target.insert_pis) +
+        target._kipferl_report = events_queue.append
+        target._kipferl_events = names
+        _want(self._kipferl_expat,
+              1 * bool("comment" in names or target._kipferl_insert_comments) +
+              2 * bool("pi" in names or target._kipferl_insert_pis) +
               4 * ("start-ns" in names or "end-ns" in names))
 
-    def _build(self, events):
+    def _kipferl_build(self, events):
         # The same as the methods of TreeBuilder, without their calls.
         builder = self.target
-        data = builder._data
-        stack = builder._stack
-        reported = builder._events
-        is_quick = not reported and builder._factory is None
+        data = builder._kipferl_data
+        stack = builder._kipferl_stack
+        reported = builder._kipferl_events
+        is_quick = not reported and builder._kipferl_factory is None
         for kind, first, second in events:
             if kind == 2:
                 data.append(first)
             elif kind == 0:
-                if not is_quick or builder._this is None:
+                if not is_quick or builder._kipferl_this is None:
                     builder.start(first, second)
                     continue
                 if data:
-                    builder._flush()
+                    builder._kipferl_flush()
                 node = Element(first)
                 node.attrib = second
-                this = builder._this
-                this._children.append(node)
+                this = builder._kipferl_this
+                this._kipferl_children.append(node)
                 stack.append(this)
-                builder._this = builder._last = node
-                builder._tail = None
+                builder._kipferl_this = builder._kipferl_last = node
+                builder._kipferl_tail = None
             elif kind == 1:
                 builder.end(first)
             elif kind == 3:
@@ -1077,40 +1104,40 @@ class XMLParser:
                 builder.pi(first, second)
             elif kind == 5:
                 if "start-ns" in reported:
-                    builder._report(("start-ns", (first, second)))
+                    builder._kipferl_report(("start-ns", (first, second)))
             elif kind == 6:
                 if "end-ns" in reported:
-                    builder._report(("end-ns", None))
+                    builder._kipferl_report(("end-ns", None))
             else:
-                self._special(kind, first, second)
+                self._kipferl_special(kind, first, second)
 
-    def _special(self, kind, first, second):
+    def _kipferl_special(self, kind, first, second):
         if kind == 8:
             try:
                 value = self.entity[first]
             except KeyError:
                 raise _parse_error(f"undefined entity &{first};", 11,
                                    *second) from None
-            handler = self._handlers[2]
+            handler = self._kipferl_handlers[2]
             if handler is not None:
                 handler(value)
-        elif self._handlers[7] is not None:
-            self._handlers[7](first, *second)
+        elif self._kipferl_handlers[7] is not None:
+            self._kipferl_handlers[7](first, *second)
         else:
             warnings.warn(
                 "The doctype() method of XMLParser is ignored.  "
                 "Define doctype() method on the TreeBuilder target.",
                 RuntimeWarning)
 
-    def _read(self, data, encoding, is_final=False, is_patient=True):
-        events, failure = _parse(self._expat, data, encoding, is_final, is_patient)
-        if self._is_tree:
-            self._build(events)
+    def _kipferl_read(self, data, encoding, is_final=False, is_patient=True):
+        events, failure = _parse(self._kipferl_expat, data, encoding, is_final, is_patient)
+        if self._kipferl_is_tree:
+            self._kipferl_build(events)
         else:
-            handlers = self._handlers
+            handlers = self._kipferl_handlers
             for kind, first, second in events:
                 if kind > 6:
-                    self._special(kind, first, second)
+                    self._kipferl_special(kind, first, second)
                     continue
                 handler = handlers[kind]
                 if handler is None:
@@ -1124,12 +1151,12 @@ class XMLParser:
 
     def feed(self, data, /):
         if isinstance(data, str):
-            self._read(data.encode(), "utf-8")
+            self._kipferl_read(data.encode(), "utf-8")
         else:
-            self._read(data, self._encoding)
+            self._kipferl_read(data, self._kipferl_encoding)
 
     def close(self):
-        self._read(b"", self._encoding, True)
+        self._kipferl_read(b"", self._kipferl_encoding, True)
         try:
             close = self.target.close
         except AttributeError:
@@ -1137,7 +1164,7 @@ class XMLParser:
         return close()
 
     def flush(self):
-        self._read(b"", self._encoding, False, False)
+        self._kipferl_read(b"", self._kipferl_encoding, False, False)
 
     def _parse_whole(self, file, /):
         read = file.read
@@ -1149,7 +1176,7 @@ class XMLParser:
                 break
             if not data:
                 break
-            self._read(data, self._encoding)
+            self._kipferl_read(data, self._kipferl_encoding)
         return self.close()
 
 def canonicalize(xml_data=None, *, out=None, from_file=None, **options):
