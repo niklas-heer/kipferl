@@ -911,7 +911,6 @@ static int k_isinstance(py_Ref value, py_Ref cls) {
     if(k_issubclass(value->type, py_totype(cls))) return 1;
     py_Ref function = py_getbuiltin(py_name("isinstance"));
     if(function == NULL) return 0;
-    if(function->type == tp_nativefunc && !k_can_claim_class(value)) return 0;
     py_TValue args[2] = {*value, *cls};
     if(!py_call(function, 2, args)) return -1;
     return py_bool(py_retval());
