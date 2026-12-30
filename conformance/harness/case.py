@@ -12,10 +12,9 @@ CASES = ROOT / "conformance" / "cases"
 
 # Closed list on purpose: a free regular expression could hide any difference.
 VOLATILE = {
-    "traceback": "stack frames of an uncaught exception; its class and message still count",
+    "traceback": "the frames in a traceback on stderr; chained exceptions and each class and message still count",
     "cwd": "the absolute path of the sandbox directory",
-    "tmp-names": "random names made by tempfile, such as tmpab12cd_9",
-    "address": "object addresses such as 0x7f12ab34cd56",
+    "address": "object addresses such as the number in <object at 0x7f12ab34cd56>",
 }
 TAGS = {"core", "full", "raw", "run", "built", "linux", "macos", "musl"}
 MODES = ("raw", "run", "built")

@@ -1,4 +1,7 @@
-"""Compare two observations. Everything counts unless the case declares it volatile."""
+"""Compare two observations. Everything counts unless the case declares it volatile.
+
+Every replacement here hides something, so each one has a reason next to it, and tests/test_normalisation.py shows what still counts.
+"""
 
 import base64
 import difflib
@@ -8,8 +11,12 @@ from dataclasses import dataclass
 from .execute import Observation
 
 TRACEBACK = "Traceback (most recent call last):"
-# Kipferl's own closing line below or above a traceback.
-RUNTIME_NOTE = re.compile(r"^error: Python execution failed\n?", re.M)
+# The lines of a traceback that name files, lines and source text. A frame in the standard library can never be the same: CPython runs its
+# own Python files there, and Kipferl runs other code. The cases for runtime.traceback compare the frames of the program itself.
+# The title, at least one frame, chained exceptions, and the class and the whole message of each exception still count.
+FRAMES = re.compile(r"^(Traceback \(most recent call last\):\n)(?: .*\n)+", re.M)
+# No two runs put an object at the same address. Only the form that CPython prints counts as one, so that `hex(2**40)` is still compared.
+ADDRESS = re.compile(r"(?<= at )0x[0-9a-f]{6,16}(?![0-9a-zA-Z])")
 
 
 @dataclass
@@ -27,24 +34,20 @@ def split_traceback(stderr: str) -> tuple[str, str]:
     # A chained traceback has several blocks. Only the last one names the exception that ended the program.
     before = before.partition(TRACEBACK)[0]
     lines = after.splitlines(keepends=True)
-    start = next((index for index, line in enumerate(lines) if not line.startswith((" ", "error: Python execution failed"))), len(lines))
+    start = next((index for index, line in enumerate(lines) if not line.startswith(" ")), len(lines))
     return before, "".join(lines[start:])
 
 
 def normalise(observation: Observation, volatile: list[str], work: str) -> Observation:
     stdout, stderr, files = observation.stdout, observation.stderr, dict(observation.files)
     if "traceback" in volatile:
-        before, error = split_traceback(stderr)
-        if error or TRACEBACK in stderr:
-            stderr = RUNTIME_NOTE.sub("", before) + "<traceback>\n" + RUNTIME_NOTE.sub("", error)
+        stderr = FRAMES.sub(r"\1  <frames>\n", stderr)
 
     def replace(text: str) -> str:
-        if "cwd" in volatile:
+        if "cwd" in volatile:  # every run gets a new sandbox, so its path is random. What stands behind the path still counts.
             text = text.replace(work.encode().decode("latin-1"), "<cwd>").replace(work.rpartition("/")[0], "<sandbox>")
-        if "tmp-names" in volatile:
-            text = re.sub(r"tmp[a-z0-9_]{8}(?![a-z0-9_])", "<tmp>", text)
         if "address" in volatile:
-            text = re.sub(r"0x[0-9a-fA-F]{6,16}", "<address>", text)
+            text = ADDRESS.sub("<address>", text)
         return text
 
     def replace_file(description: str) -> str:
@@ -80,10 +83,13 @@ def _readable(description: str) -> str:
 
 
 def signature(differences: list[Difference], actual: Observation, work: str) -> str:
-    """One stable line that says how the case fails today."""
+    """One stable line that says how the case fails today. It only recognises a known failure, and never decides whether a case passes."""
     status = next((item for item in differences if item.field == "status"), None)
     _, error = split_traceback(actual.stderr)
-    first = RUNTIME_NOTE.sub("", error).partition("\n")[0]
+    first = error.partition("\n")[0]
+    # An exception that CPython raises too does not say what is wrong.
+    if not status and first == split_traceback(next((item.expected for item in differences if item.field == "stderr"), ""))[1].partition("\n")[0]:
+        first = ""
     if status and (status.actual == "timeout" or status.actual.startswith("signal:")):
         text = f"{status.expected} became {status.actual}"
     elif first and any(item.field in ("status", "stderr") for item in differences):
@@ -99,8 +105,8 @@ def signature(differences: list[Difference], actual: Observation, work: str) -> 
             index = next((i for i, (a, b) in enumerate(zip(expected, got)) if a != b), min(len(expected), len(got)))
             pick = lambda lines: repr(lines[index]) if index < len(lines) else "nothing"
             text = f"{item.field} line {index + 1}: expected {pick(expected)}, got {pick(got)}"
-    text = text.replace(work, "<cwd>")
-    text = re.sub(r"0x[0-9a-fA-F]{6,16}", "<address>", text)
+    text = text.replace(work, "<cwd>")  # a random path or address would change the line on every run
+    text = ADDRESS.sub("<address>", text)
     text = "".join(char if char.isprintable() else char.encode("unicode_escape").decode() for char in _text(text) if char != "\n")
     return text[:197] + "..." if len(text) > 200 else text
 

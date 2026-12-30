@@ -111,14 +111,35 @@ Standard output and standard error byte for byte, the exit status or signal, and
 content and permissions. Both programs get the same input, an empty home directory, `TZ=UTC`, a UTF-8 locale and a `PATH` with only
 `sh cat echo env false head ls printf pwd sleep sort tail touch tr true wc`.
 
-`volatile` accepts four names:
+`volatile` accepts three names:
 
-- `traceback`: ignores the stack frames of an uncaught exception. Its class and message still count.
-- `cwd`: replaces the path of the sandbox.
-- `tmp-names`: replaces random names from `tempfile`.
-- `address`: replaces object addresses.
+- `cwd`: replaces the path of the sandbox, which is new for every run. Everything behind the path counts.
+- `address`: replaces the address in a text such as `<object at 0x7f12ab34cd56>`. Another hexadecimal number counts.
+- `traceback`: replaces the frames in a traceback on standard error, because frames in the standard library can never be the same. The number
+  and order of the exceptions, each class and each whole message still count. Prefer `cwd`, which compares the frames too. The cases
+  `builtins/traceback_*` do that for the frames of a program.
 
 There is no free pattern, because one could hide any difference. Print a fixed or sorted value instead.
+
+### What the comparison leaves out
+
+Everything that the harness replaces or skips can hide a difference. This is the whole list. The reason for each stands next to its code, and
+`tests/test_normalisation.py` shows what still counts.
+
+| Where | What does not count | Why |
+| --- | --- | --- |
+| Cases | What `volatile` names | It differs between two runs of CPython, or can never be the same |
+| Cases | The time of a file. A file that is written again with the same content | The clock decides |
+| Cases | The order of steps in a case with threads. The output still counts | The system decides |
+| Known failures | In `run`, the full path of the script. In `built`, how `kipferl build` words its refusal | The failure is recorded for `raw` |
+| Corpus | All but the last line of standard error in 8 runs, all of it in 3 runs | Tracebacks and warnings with paths |
+| Corpus | Compressed bytes, times, modes and order of archive members | The file system and the clock decide |
+| Fuzzer | Expressions that take CPython more than 6 seconds | There is no answer to compare with |
+| Matrix | The text of an error. `status.json` counts the texts that differ, and `matrix --texts` lists them | They would bury the wrong results |
+| Matrix | The order of a set, the items of an iterator after 50, lists more than 4 levels deep | No promised order, or no end |
+| Matrix | The type name of a function as a result | `repr(x)` and `type(x).__name__` compare it |
+| Matrix | `is` between two equal values, `set.pop()`, powers without an end | More than one answer is right, or there is none |
+| Inventory | A class where CPython has a function | A script calls both the same way |
 
 A case that matches runs four more times, because an order that depends on memory addresses matches by luck now and then. Then a marked
 copy runs. It shows whether Kipferl takes the same branches and whether the claimed symbol gives the same kind of value, such as an
@@ -187,6 +208,8 @@ The section `matrix` has these parts:
   `values` for each letter. `differs` holds, per cause, products of values: `[["()", "(1,)"], ["3"]]` stands for `() + 3` and `(1,) + 3`, and
   `"*"` stands for every value of the list.
 - `values`: the lists of values by name.
+- `error_texts`: how many combinations raise the same type of exception in both, and how many of these texts `differ`. They do not count as
+  differences.
 - `cannot_make`: values that Kipferl cannot make. Every combination with one of them differs, and `differs` does not repeat them.
 
 A symbol has one of five states:
@@ -251,7 +274,7 @@ different yet.
 ## Matrix
 
 The matrix combines every operator, built-in function, method and special method with values of all built-in types, and compares each
-combination with CPython: the result, its type and the type of the exception. The text of an error is not compared. Nobody writes these
+combination with CPython: the result, its type and the type of the exception. The text of an error does not decide. Nobody writes these
 combinations by hand. The values and constructs are in `harness/matrix_values.py`, the calls come from the inventory of CPython.
 
 Use it before and after a fix, to find the neighbours of the gap:
@@ -265,6 +288,7 @@ python3 conformance/run.py matrix 'x + y' --show 50         # more examples per 
 python3 conformance/run.py matrix 'x | y' --value 'range(' # one value with every partner
 python3 conformance/run.py matrix --cause dict-views       # one cause, wherever it appears
 python3 conformance/run.py matrix --cause new              # differences that no known cause explains
+python3 conformance/run.py matrix --texts                  # right exception, other text: the most frequent wordings
 ```
 
 It tests the newest `pocketpy-kipferl` in `target/`. Pass another one with `--runtime`. The exit status is 1 if something differs.

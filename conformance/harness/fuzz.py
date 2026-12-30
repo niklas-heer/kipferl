@@ -215,7 +215,7 @@ def evaluate(program: Program, items: list[Item]) -> list[str]:
     begun = [int(number) for number in re.findall(r"\x1eB\|(\d+)", output)]
     if not begun:
         if len(items) == 1:
-            last = observed.stderr.replace("error: Python execution failed", "").strip().splitlines()
+            last = observed.stderr.strip().splitlines()
             return [f"?does not start: {last[-1] if last else observed.status}"]
         middle = len(items) // 2
         return evaluate(program, items[:middle]) + evaluate(program, items[middle:])
@@ -229,7 +229,7 @@ def mismatches(cpython: Program, kipferl: Program, items: list[Item]) -> list[tu
     broken = [item.source for item, answer in zip(items, expected) if answer.startswith("?") and answer != "?timeout"]
     if broken:
         raise SystemExit(f"the fuzzer wrote an expression that CPython cannot run: {broken[0]}")
-    # An expression that is too slow for CPython itself says nothing.
+    # An expression that is too slow for CPython itself says nothing. Kipferl alone being too slow is a difference.
     return [None if left == right or left == "?timeout" else (left, right) for left, right in zip(expected, actual)]
 
 

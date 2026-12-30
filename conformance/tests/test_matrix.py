@@ -166,8 +166,8 @@ class Section(HarnessTest):
             self.assertEqual(matrix_status.written(form, labels), text)
 
     def test_the_page_shows_causes_and_not_only_numbers(self):
-        page = "\n".join(matrix_status.render(self.section([matrix.Table("CALL", (("isinstance('a', int | str)",),), "functions")], {(0, 0, 0): "Rbool\x1dFalse"})))
-        self.assertIn("so isinstance('a', int \\| str) is False | `` isinstance('a', int \\| str) `` | `` True `` | `` False `` |", page)
+        page = "\n".join(matrix_status.render(self.section([matrix.Table("CALL", (("repr(...)",),), "functions")], {(0, 0, 0): "Rstr\x1d'...'"})))
+        self.assertIn("| repr(...) gives ... instead of Ellipsis | `` repr(...) `` | `` 'Ellipsis' `` | `` '...' `` |", page)
 
 
 class Causes(unittest.TestCase):

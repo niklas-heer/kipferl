@@ -71,8 +71,6 @@ def _any(*rules: Callable[[Difference], object]) -> Callable[[Difference], objec
     return lambda d: any(rule(d) for rule in rules)
 
 
-VIEW = r"\{.*\}\.(keys|values|items)\(\)$"
-
 CAUSES = (
     Cause("crash", COMMON, "the program dies or hangs", (), lambda d: d.kind == "dies"),
     Cause("big-int", COMMON, "an int has at most 64 bits, a larger result raises OverflowError",
@@ -89,13 +87,6 @@ CAUSES = (
     Cause("memoryview", RARE, "memoryview is missing", (), _says("'memoryview' is not defined")),
     Cause("metaclass", SOMETIMES, "metaclasses are not supported", ("builtins/class_metaclass",),
           _says("does not support metaclasses")),
-    Cause("bool-methods", RARE, "True and False lack the methods of int, such as to_bytes and bit_length",
-          (), _says("^EAttributeError 'bool' object has no attribute '")),
-    Cause("number-methods", SOMETIMES,
-          "int lacks real, imag, numerator, denominator, is_integer, as_integer_ratio and conjugate; float lacks real, "
-          "imag, as_integer_ratio, conjugate, hex and fromhex", (),
-          _any(_says("'(int|float|type)' object has no attribute '(hex|fromhex|as_integer_ratio|conjugate|is_integer|"
-                     "real|imag|numerator|denominator)'"), lambda d: d.labels == ("attribute",))),
     Cause("exception-context", SOMETIMES, "an exception raised while another one is handled has no __context__", (),
           lambda d: d.labels == ("except in except",)),
     Cause("type-parameters", RARE, "functions and classes have no __type_params__", (),
@@ -111,29 +102,12 @@ CAUSES = (
           _form("^place: annotation")),
     Cause("slice-indices", RARE, "a slice has no indices() method", (),
           _says("'slice' object has no attribute 'indices'")),
-    Cause("exception-notes", SOMETIMES, "exceptions lack add_note() and with_traceback()", (),
-          _says("no attribute '(add_note|with_traceback)'")),
-    Cause("property-options", COMMON,
-          "property() takes no deleter, doc text or keywords, and @x.deleter and @x.getter are missing",
-          (), _any(_form(r"^property\("), _says("'property' object has no attribute"))),
     Cause("type-three-arguments", SOMETIMES, "type(name, bases, names) does not create a class", (),
           _any(_form(r"^type\('T'"), _call(r"^type\('T'"))),
-    Cause("ord-of-bytes", SOMETIMES, "ord(b'a') raises TypeError", (), _call(r"^ord\(b")),
     Cause("staticmethod-call", SOMETIMES, "a staticmethod object cannot be called directly", (),
           _call("^staticmethod")),
     Cause("none-type-call", RARE, "type(None)() raises TypeError", (), _call(r"^type\(None\)\(\)")),
     Cause("super-of-class", RARE, "super(Class) with one argument raises TypeError", (), _call(r"^super\(Plain\)")),
-    Cause("none-or-class", COMMON, "None | int raises TypeError, only int | None works", (),
-          _all(_form(r"x \|=? y"), _says(r"for \|: 'NoneType' and 'type'"))),
-    Cause("union-type", COMMON, "int | str gives the class int, so isinstance('a', int | str) is False", (),
-          _all(_form(r"x \|=? y|isinstance\(x, int \|"), lambda d: d.kind == "value", _says("class (int|Plain)|bool False"))),
-    Cause("keywords", COMMON, "str(data, encoding='utf-8') and round(number=...) take no keywords", (),
-          _says("does not accept keyword")),
-    Cause("class-or-anything", RARE, "int | value accepts every value instead of raising TypeError", (),
-          _all(_form(r"x \|=? y"), _python("for \\|=?: '(type|[A-Za-z_]+)' and"), _value("^(int|Plain)$"))),
-    Cause("index-objects", SOMETIMES,
-          "bin(), hex() and chr() refuse True, False and objects with __index__", (),
-          _says("expected 'int', got '(bool|Only\\d+)'")),
     Cause("slice-as-key", RARE, "a slice cannot be hashed, so it cannot be a key of a dict", (),
           _any(_says("unhashable type: 'slice'"), _all(_form("^place: (subscript of dict|two subscripts)"), _value("^Slice$")))),
     Cause("method-as-key", COMMON, "a bound method cannot be hashed, so it cannot be in a set or a key of a dict",
@@ -147,11 +121,7 @@ CAUSES = (
           _all(_any(_form("enumerate"), _call("^enumerate")), lambda d: d.kind in ("accepts", "value"))),
     Cause("iter-with-stop", COMMON, "iter(function, stop) with two arguments raises TypeError", (),
           _any(_form(r"^iter\(x, y"), _call(r"^iter\(.+, "))),
-    Cause("dict-views", COMMON,
-          "keys(), values() and items() give an iterator: it is empty after the first loop, "
-          "prints as <dict_iterator>, and has no ==, &, | or -",
-          ("builtins/dict_views_twice", "builtins/dict_views_live", "builtins/dict_views_as_sets"),
-          _any(_value(VIEW), _says("dict_iterator' (object|and)|and 'dict_iterator'"))),
+    Cause("view-mapping", RARE, "keys(), values() and items() have no attribute mapping", (), _form(r"^x\.mapping")),
     Cause("iterator-types", RARE,
           "zip, map, filter, enumerate, reversed and iter give a generator: "
           "type() and repr() show another name", (),

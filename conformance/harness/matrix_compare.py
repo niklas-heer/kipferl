@@ -5,9 +5,9 @@ import re
 from typing import NamedTuple
 
 from . import matrix, matrix_causes
+from .compare import ADDRESS
 from .matrix_causes import Difference
 
-ADDRESS = re.compile(r"\b0x[0-9a-f]{6,}")
 KINDS = {"S": "raises", "E": "raises", "C": "compile", "V": "novalue", "K": "dies"}
 
 
@@ -19,14 +19,18 @@ class Found(NamedTuple):
 
 
 def kind_of(python: str, kipferl: str) -> str | None:
-    """How the second answer differs, or None. Texts of errors are not compared, the type of the exception is."""
-    if python[0] == "X":
+    """How the second answer differs, or None.
+
+    The type of an exception is compared, its text is not. The texts differ so often that they would bury every wrong result. other_texts()
+    finds them, status.json counts them, and `matrix --texts` lists them.
+    """
+    if python[0] == "X":  # not tried, see matrix.excluded()
         return None
     (left, _, left_text), (right, _, right_text) = python.partition("\x1d"), kipferl.partition("\x1d")
     if right[0] == "K":
         return "dies"
     if left[0] == right[0] == "R":
-        if ADDRESS.sub("0x", left_text) != ADDRESS.sub("0x", right_text):
+        if ADDRESS.sub("", left_text) != ADDRESS.sub("", right_text):
             return "value"
         return None if left == right else "type"
     if left[0] == "R":
@@ -38,6 +42,35 @@ def kind_of(python: str, kipferl: str) -> str | None:
     if left[1:] != right[1:]:
         return "other error"
     return "later" if {left[0], right[0]} == {"E", "S"} else None
+
+
+def same_exception(python: str, kipferl: str) -> bool:
+    return python[0] in "ECS" and python.partition("\x1d")[0] == kipferl.partition("\x1d")[0]
+
+
+def other_texts(tables: list[matrix.Table], python: dict, kipferl: dict) -> tuple[int, dict[tuple[str, str], list[Difference]]]:
+    """How many combinations raise the same type of exception, and those of them whose text differs, grouped by the wording."""
+    wording = lambda text: re.sub(r"'[^']*'|\d+", "_", text)
+    count, groups = 0, collections.defaultdict(list)
+    for row, expected in python.items():
+        for column, (left, right) in enumerate(zip(expected, kipferl[row])):
+            if same_exception(left, right):
+                count += 1
+                one, two = ADDRESS.sub("", left.partition("\x1d")[2]), ADDRESS.sub("", right.partition("\x1d")[2])
+                if one != two:
+                    template = "; ".join(tables[row.table].template.split("\n"))
+                    groups[wording(one), wording(two)].append(Difference(template, tuple(tables[row.table].labels(row.index, column)), "text", readable(left), readable(right)))
+    return count, groups
+
+
+def report_texts(count: int, groups: dict[tuple[str, str], list[Difference]], limit: int) -> list[str]:
+    different = sum(map(len, groups.values()))
+    lines = [f"{count:,} combinations raise the same type of exception. The text differs in {different:,} of them, in {len(groups):,} wordings."]
+    for items in sorted(groups.values(), key=len, reverse=True)[:limit]:
+        first = items[0]
+        values = ", ".join(f"{letter} = {label}" for letter, label in zip("xyzw", first.labels))
+        lines += [f"\n{len(items):,} combinations, such as {first.labels[0] if first.template == 'CALL' else f'{first.template}   with {values}'}", f"      CPython  {first.python}", f"      Kipferl  {first.kipferl}"]
+    return lines
 
 
 def readable(answer: str) -> str:

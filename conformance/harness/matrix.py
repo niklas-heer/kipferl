@@ -30,10 +30,14 @@ def make(code):
 def name_of(value):
     return type(value).__name__
 
+def one_line(text):
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\x1f", "\\x1f").replace("\x1e", "\\x1e")
+
 def many(value, depth):
+    # An iterator may have no end, so the items behind the first 50 are not compared.
     parts = []
     for item in value:
-        if len(parts) == 6:
+        if len(parts) == 50:
             parts.append("more")
             break
         parts.append(show(item, depth + 1))
@@ -41,13 +45,13 @@ def many(value, depth):
 
 def show(value, depth=0):
     kind = name_of(value)
-    if depth > 4:
+    if depth > 4:  # a list may contain itself
         return "deep"
     if kind in PLAIN:
         return repr(value)
     if kind in ("list", "tuple", "ListSub", "TupleSub"):
         return kind + "[" + ", ".join([show(item, depth + 1) for item in value]) + "]"
-    if kind in ("set", "frozenset"):
+    if kind in ("set", "frozenset"):  # sorted, because Python promises no order here
         return kind + "{" + ", ".join(sorted([show(item, depth + 1) for item in value])) + "}"
     if kind in ("dict", "DictSub"):
         return kind + "{" + ", ".join([show(key, depth + 1) + ": " + show(value[key], depth + 1) for key in value]) + "}"
@@ -68,7 +72,7 @@ def show(value, depth=0):
         return kind + " " + str(value)
     if kind == "memoryview":
         return "memoryview " + repr(value.tobytes())
-    if callable(value):
+    if callable(value):  # its type is an internal of the engine; the forms repr(x) and type(x).__name__ compare it
         return "something to call"
     if kind in ("dict_keys", "dict_values", "dict_items") or hasattr(value, "__next__"):
         return "[" + ", ".join(many(value, depth)) + "]"
@@ -89,9 +93,9 @@ def item(function, makers):
     try:
         text = show(result)
         kind = name_of(result)
-        if text == "something to call":
+        if text == "something to call":  # see show()
             kind = "callable"
-        return "R" + kind + "\x1d" + text[:300]
+        return "R" + kind + "\x1d" + text
     except BaseException as error:
         return "S" + name_of(error) + "\x1d" + str(error)
 
@@ -107,14 +111,14 @@ def program(source):
     except BaseException as error:
         end = ", then " + name_of(error)
     try:
-        return "Rprogram\x1d" + ", ".join([show(values)[5:-1] for values in log])[:400] + end
+        return "Rprogram\x1d" + ", ".join([show(values)[5:-1] for values in log]) + end
     except BaseException as error:
         return "S" + name_of(error) + "\x1d" + str(error)
 
 def programs(number, sources, loud):
     results = []
     for column, source in sources:
-        result = " ".join(program(source).split("\n")).replace("\x1f", "?").replace("\x1e", "?")
+        result = one_line(program(source))
         if loud:
             print("\n\x1eS|" + str(column) + "|" + result, flush=True)
         results.append(result)
@@ -150,7 +154,7 @@ def row(number, code, first, axes, skip, start, stop, loud):
             result = item(function, first + picked)
             if ".attr" in code:
                 clean()
-        result = " ".join(result.split("\n")).replace("\x1f", "?").replace("\x1e", "?")
+        result = one_line(result)
         if loud:
             print("\n\x1eS|" + str(column) + "|" + result, flush=True)
         results.append(result)

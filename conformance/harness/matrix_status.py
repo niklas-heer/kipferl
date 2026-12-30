@@ -122,12 +122,18 @@ def section(tables: list[matrix.Table], python: dict, kipferl: dict, core: dict 
         "generator_sha256": generator_digest(),
         "tried": sum(entry["tried"] for entry in constructs.values()),
         "differ": len(found),
+        "error_texts": _error_texts(tables, python, kipferl),
         "core_differs_from_full": len(matrix_compare.compare(tables, kipferl, core)) if core is not None else None,
         "cannot_make": cannot_make,
         "causes": causes,
         "values": {name: list(axis) for axis, name in axes.items()},
         "constructs": constructs,
     }
+
+
+def _error_texts(tables: list[matrix.Table], python: dict, kipferl: dict) -> dict[str, int]:
+    count, groups = matrix_compare.other_texts(tables, python, kipferl)
+    return {"compared": count, "differ": sum(map(len, groups.values()))}
 
 
 def _alone_fails(tables: list[matrix.Table], answers: dict, label: str) -> bool:
@@ -213,6 +219,9 @@ def render(status: dict) -> list[str]:
         "",
         f"For background: {status['tried']:,} combinations, {status['differ']:,} differ. The number is no score, because one missing type counts in every combination",
         "that contains it. The order inside a table is a judgement of people, not a measurement.",
+        "",
+        "The text of an error is not part of this comparison. A combination counts as equal if both raise the same type of exception. That is so",
+        f"for {status['error_texts']['compared']:,} combinations, and the text differs in {status['error_texts']['differ']:,} of them. A script that prints or searches such a text can notice.",
         "",
     ]
     return lines

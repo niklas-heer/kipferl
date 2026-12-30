@@ -219,7 +219,6 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
         result.detail = "\n".join(f"  {line}" for line in proof["problems"])
         return result
     expected = proof["observation"]
-    actual_status = "build failed"
     try:
         program = runtime.program(case)
     except (BuildError, subprocess.TimeoutExpired) as error:
@@ -228,7 +227,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
         result.detail = f"  {result.signature}"
     else:
         times = 20 if known and known.signature == UNSTABLE else REPEATS[runtime.mode]
-        actual_status = _observe(case, program, expected, times, result)
+        _observe(case, program, expected, times, result)
         if not result.signature and runtime.mode == "raw":
             _follow(case, program, proof["path"], proof["marked"], result)
         if runtime.mode == "built":
@@ -242,7 +241,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
             result.detail = "  listed as a known failure but it passes now. Run again with --promote."
     elif not known:
         result.outcome = "fail"
-    elif known.signature == result.signature or _same_gap(case, known, result, actual_status):
+    elif known.signature == result.signature or _same_gap(case, known, result):
         result.outcome = "known"
     else:
         result.outcome = "changed"
@@ -250,12 +249,19 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
     return result
 
 
-def _same_gap(case: Case, known: Known, result: Result, status: str) -> bool:
-    """The signature is recorded for the raw runtime. The CLI words some failures differently or refuses to build at all."""
-    return result.mode != "raw" and known is case.known.get(()) and status != "timeout" and not status.startswith("signal:")
+def _same_gap(case: Case, known: Known, result: Result) -> bool:
+    """Whether a failure of the CLI is the one that is recorded for the raw runtime.
+
+    Two things may differ. `kipferl run` passes the full path of the script, so a traceback shows it. And `kipferl build` may refuse a script
+    that uses what Kipferl does not have. It stops at the first such thing with its own words, and a refusal is no wrong result.
+    """
+    if result.mode == "raw" or known is not case.known.get(()):
+        return False
+    short = lambda text: text.replace("<cwd>/case.py", "case.py")
+    return result.signature.startswith(BUILD_FAILED) or short(result.signature) == short(known.signature)
 
 
-def _observe(case: Case, program: Program, expected: Observation, times: int, result: Result) -> str:
+def _observe(case: Case, program: Program, expected: Observation, times: int, result: Result) -> None:
     """Run the case and then up to `times` more. An order that depends on addresses matches CPython by luck now and then."""
     first = None
     for _ in range(times + 1):
@@ -270,17 +276,17 @@ def _observe(case: Case, program: Program, expected: Observation, times: int, re
         elif found != first:
             result.signature = UNSTABLE
             result.detail = f"  {UNSTABLE}. One of the results:\n{result.detail}"
-            return status
+            return
         if status == "timeout":
             break
     result.signature = first
-    return status
 
 
 def _follow(case: Case, program: Program, expected: list[int], expected_stdout: str, result: Result) -> None:
     """The output matches. Check that Kipferl also ran the same branches, and that a slightly different file gives the same."""
     marked, points = trace.instrument(case.program, case.symbols)
     observed, work = run(case, program, source=marked)
+    # Threads take turns as the system likes, so the order of their steps is random. Which steps run, and the output, still count.
     unordered = any(name in case.source for name in (b"threading", b"concurrent", b"asyncio"))
     # The signature counts lines without the known-failure lines, or listing the failure would change it.
     problem, shown = (trace.divergence(points, expected, trace.path(observed.stdout), unordered, hidden) for hidden in (0, case.hidden_lines))

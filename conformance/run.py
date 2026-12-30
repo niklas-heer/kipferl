@@ -8,6 +8,7 @@ import platform
 import subprocess
 import sys
 import time
+import warnings
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -19,6 +20,8 @@ if sys.version_info < (3, 12):
 from harness import claims, corpus, edit, fuzz, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 
+# A case may hold a wrong escape on purpose. The harness parses it several times, and Python would warn here each time.
+warnings.filterwarnings("ignore", "invalid escape sequence", SyntaxWarning)
 SYMBOLS = {"pass": "ok", "known": "known", "fail": "FAIL", "changed": "CHANGED", "unexpected-pass": "PROMOTE", "invalid": "INVALID"}
 
 
@@ -254,7 +257,8 @@ def command_matrix(arguments: list[str]) -> int:
     parser.add_argument("forms", nargs="*", help="part of a construct, such as 'x + y', 'enumerate(' or '.split('")
     parser.add_argument("--value", help="only combinations with a value that contains this text, such as 'range' or '.keys()'")
     parser.add_argument("--cause", choices=[matrix_causes.NEW, *(cause.key for cause in matrix_causes.CAUSES)], metavar="NAME", help="only differences with this cause, as named in the output")
-    parser.add_argument("--show", type=int, metavar="N", help="examples per cause (default: 1, with a filter 8)")
+    parser.add_argument("--texts", action="store_true", help="show the errors that have the right type and another text, the most frequent wordings first")
+    parser.add_argument("--show", type=int, metavar="N", help="examples per cause (default: 1, with a filter 8), or wordings for --texts (default: 40)")
     parser.add_argument("--runtime", help="pocketpy-kipferl to test (default: the newest build in target/)")
     parser.add_argument("--jobs", "-j", type=int, default=4)
     parser.add_argument("--json", type=Path, metavar="FILE", help="write everything in the format of status.json instead. The ratchet uses it")
@@ -270,6 +274,10 @@ def command_matrix(arguments: list[str]) -> int:
     started = time.monotonic()
     binary = options.runtime or runner.default_binary("pocketpy-kipferl")
     answers = [matrix.answers(host, tables, options.jobs) for host in (python_program(find_python()), Program([str(Path(binary).resolve()), "case.py"]))]
+    if options.texts:
+        count, groups = matrix_compare.other_texts(tables, *answers)
+        print("\n".join(matrix_compare.report_texts(count, groups, options.show if options.show is not None else 40)))
+        return 1 if groups else 0
     found = matrix_compare.compare(tables, *answers)
     filtered = bool(options.forms or options.value or options.cause)
     print("\n".join(matrix_compare.report(found, options.show if options.show is not None else 8 if filtered else 1, options.cause)))

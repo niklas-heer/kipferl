@@ -312,6 +312,7 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
     reasons: list[str] = []
     refused: dict[str, list] = {}
     expected_kind = {"class": "class", "constant": "constant"}.get(entry["kind"], "function")
+    # A class may stand in for a function, such as csv.reader, because a script calls both the same way. The reverse is a difference.
     if entry["kind"] in ("class", "function", "constant", "method", "class-method") and result.get("kind") != expected_kind and not (expected_kind == "function" and result.get("kind") == "class"):
         reasons.append(f"is a {result.get('kind')}, not a {expected_kind}")
     if entry["kind"] == "class" and result.get("kind") == "class":
