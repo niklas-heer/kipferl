@@ -45,6 +45,7 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `... --mode raw,run,built` | Start the runtime directly, through `kipferl run`, or as a built app. `all` means all three |
 | `... --kipferl PATH` | The CLI for the modes `run` and `built` |
 | `... --jobs N` | Parallel cases, 4 by default |
+| `python3 conformance/run.py lint [filter ...]` | Check the cases themselves, without Kipferl |
 | `... -v` | Also show passing cases and how known failures fail |
 
 The exit status is 0 only if every case passes or fails exactly as listed. CPython's results are cached in `target/conformance`.

@@ -1,0 +1,111 @@
+"""Show that a case really tests what it claims. Everything here runs under CPython."""
+
+import json
+import tempfile
+from pathlib import Path
+
+from . import trace
+from .case import RUNTIME_TOPICS, Case, symbol_of
+from .compare import compare, normalise
+from .execute import Cache, Observation, Program, python_program, run
+
+DRIVER = Path(__file__).with_name("sabotage_driver.py")
+
+
+def _comparable(case: Case, observation: Observation, work: str) -> Observation:
+    # The driver adds its own stack frames, so frames never count here.
+    volatile = [*case.volatile, "traceback"] if "traceback" not in case.volatile else case.volatile
+    return normalise(observation, volatile, work)
+
+
+def _drive(case: Case, python: str, symbol: str, mode: str) -> tuple[Observation, dict]:
+    with tempfile.NamedTemporaryFile(prefix="kfc-record-", suffix=".json") as handle:
+        config = json.dumps({"symbol": symbol, "mode": mode, "record": handle.name, "harness": str(DRIVER.parent)})
+        observation, work = run(case, Program([python, "-B", str(DRIVER), config]))
+        try:
+            record = json.loads(Path(handle.name).read_text())
+        except ValueError:
+            record = {}
+    return _comparable(case, observation, work), record
+
+
+def _changed_input(case: Case, topic: str) -> Case | None:
+    """The same case without the input that a runtime.* behaviour is about."""
+    replaced = {"argv": {"argv": []}, "stdin": {"stdin": b""}, "imports": {"files": {}}}.get(topic)
+    if replaced is None:
+        return None
+    return Case(**{**case.__dict__, **replaced})
+
+
+def _prove_topic(case: Case, python: str, topic: str, plain: Observation, traceback: bool) -> tuple[str, str]:
+    """Return the kind of proof and a problem."""
+    if topic not in RUNTIME_TOPICS:
+        return "", f"runtime.{topic} is not a topic; choose from {', '.join(sorted(RUNTIME_TOPICS))}"
+    changed = _changed_input(case, topic)
+    if changed is not None:
+        observation, work = run(changed, python_program(python))
+        if not compare(plain, _comparable(case, observation, work)):
+            return "", f"runtime.{topic}: the output is the same without that input"
+        return "input", ""
+    if topic == "traceback" and ("traceback" in case.volatile or not traceback):
+        return "", "runtime.traceback: the case must end with an uncaught exception and must not declare volatile traceback"
+    if topic == "exit-status" and plain.status == "exit:0":
+        return "", "runtime.exit-status: the case must end with another status than 0"
+    if topic in ("stdout", "stderr") and not getattr(plain, topic):
+        return "", f"runtime.{topic}: the case writes nothing there"
+    return "reviewed", ""
+
+
+def prove(case: Case, python: str, cache: Cache) -> dict:
+    """Return {"problems": [...], "path": [...], "evidence": {symbol: {...}}}."""
+    stored = cache.get(case, "proof")
+    if stored is not None:
+        return stored
+    problems, evidence = [], {}
+    slow = False
+
+    marked, points = trace.instrument(case.source)
+    observation, _ = run(case, python_program(python), source=marked, hash_seed="0")
+    slow |= observation.status == "timeout"
+    taken = trace.path(observation.stdout)
+    problems += trace.unreached(points, taken)
+
+    observed, work = run(case, python_program(python))
+    plain = _comparable(case, observed, work)
+    for symbol in case.symbols:
+        if symbol.startswith("runtime."):
+            kind, problem = _prove_topic(case, python, symbol.removeprefix("runtime."), plain, "Traceback (most recent call last)" in observed.stderr)
+            evidence[symbol] = {"proof": kind, "parameters": []}
+            if problem:
+                problems.append(problem)
+            continue
+        control, record = _drive(case, python, symbol, "record")
+        slow |= control.status == "timeout"
+        if not record:
+            problems.append(f"{symbol}: the harness could not watch this case: {control.stderr.strip().splitlines()[-1:]}")
+            continue
+        if record["kind"] == "missing":
+            problems.append(f"{symbol} does not exist in CPython")
+            continue
+        evidence[symbol] = {"proof": record["kind"], "parameters": record["parameters"]}
+        if not record["used"]:
+            problems.append(f"the case never uses {symbol}. Name the symbol the way the case reaches it, for example the class of the object")
+            continue
+        difference = compare(plain, control)
+        if difference:
+            problems.append(f"{symbol}: the case behaves differently when it is watched ({difference[0].field}), so its claim cannot be proven. Avoid looking at the stack or at the source file")
+            continue
+        broken, _ = _drive(case, python, symbol, "break")
+        if not compare(plain, broken):
+            problems.append(f"{symbol}: the output stays the same when {symbol} does nothing, so the case does not test it. Print what it returns or changes")
+        for behaviour in case.behaviours:
+            slug = behaviour.rpartition(".")[2]
+            first = slug.partition("-")[0]
+            if "default" in slug or "omitted" in slug:  # about leaving the parameter out
+                continue
+            if symbol_of(behaviour) == symbol and first in record.get("all_parameters", []) and first not in record["parameters"]:
+                problems.append(f"{behaviour} names the parameter {first}, but the case never passes it")
+    result = {"problems": problems, "path": taken, "evidence": evidence}
+    if not slow:
+        cache.put(case, "proof", result)
+    return result

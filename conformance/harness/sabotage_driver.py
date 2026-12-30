@@ -1,0 +1,217 @@
+"""Run a case under CPython with one symbol recorded or broken. Started by prove.py as a script.
+
+usage: sabotage_driver.py CONFIG_JSON [case arguments]
+"""
+
+import ast
+import json
+import sys
+import types
+
+
+def _start():
+    config = json.loads(sys.argv[1])
+    sys.argv = ["case.py", *sys.argv[2:]]
+    harness = sys.path[0]
+    import atexit
+    import importlib
+    import inspect
+
+    sys.path[0] = config["harness"]
+    from returned import RETURNED, modules_for
+
+    del sys.modules["returned"]
+    sys.path[0] = ""
+    assert harness
+
+    symbol, mode = config["symbol"], config["mode"]
+    record = {"used": 0, "parameters": [], "all_parameters": [], "kind": ""}
+    # These functions look at their caller, so a wrapper would change them.
+    caller_sensitive = {"locals", "globals", "vars", "dir", "super", "eval", "exec", "_getframe"}
+
+    def save():
+        with open(config["record"], "w") as handle:
+            json.dump(record, handle)
+
+    def missing():
+        record["kind"] = "missing"
+        save()
+        sys.exit()
+
+    def resolve():
+        """Return (owner, attribute name, value or None)."""
+        for alias in RETURNED:
+            if symbol == alias or symbol.startswith(alias + "."):
+                scope = {name: importlib.import_module(name) for name in modules_for(alias)}
+                owner = type(eval(RETURNED[alias], scope))
+                rest = symbol[len(alias) + 1 :]
+                return owner, rest, None
+        parts = symbol.split(".")
+        for end in range(len(parts) - 1, 0, -1):
+            try:
+                owner = importlib.import_module(".".join(parts[:end]))
+            except ImportError:
+                continue
+            for part in parts[end:-1]:
+                owner = getattr(owner, part, None) or missing()
+            if inspect.ismodule(owner) and not hasattr(owner, parts[-1]):
+                missing()
+            return owner, parts[-1], getattr(owner, parts[-1], None)
+        return missing()
+
+    tree = ast.parse(open("case.py", "rb").read(), "case.py")
+
+    class RemoveStatements(ast.NodeTransformer):
+        def __init__(self, wanted):
+            self.wanted = wanted
+
+        def visit(self, node):
+            if isinstance(node, ast.stmt):
+                stack, own = [node], []
+                while stack:  # nodes of this statement that are not part of a nested statement
+                    item = stack.pop()
+                    own.append(item)
+                    stack += [child for child in ast.iter_child_nodes(item) if not isinstance(child, ast.stmt)]
+                if any(self.wanted(item) for item in own):
+                    record["used"] += 1
+                    if mode == "break":
+                        return ast.copy_location(ast.Pass(), node)
+            return self.generic_visit(node)
+
+    names = {}
+    area, _, last = symbol.partition(".")
+    if area == "syntax":
+        record["kind"] = "statement"
+        node_type = getattr(ast, last, None)
+        if node_type is None:
+            missing()
+        tree = RemoveStatements(lambda node: isinstance(node, node_type)).visit(tree)
+    elif area == "__future__":
+        record["kind"] = "statement"
+        tree = RemoveStatements(lambda node: isinstance(node, ast.ImportFrom) and node.module == "__future__" and any(alias.name == last for alias in node.names)).visit(tree)
+    else:
+        owner, name, target = resolve()
+        record["kind"] = "symbol"
+        explicit = any(isinstance(node, ast.Attribute) and node.attr == name for node in ast.walk(tree))
+        if name.startswith("__") and name.endswith("__") and not explicit:
+            # Operators never mention the method, so break the class instead, or the operator for a built-in type.
+            if getattr(owner, "__module__", "") == "builtins":
+                record["kind"] = "operator"
+                operators = (ast.BinOp, ast.UnaryOp, ast.Compare, ast.Subscript, ast.AugAssign, ast.Call, ast.For, ast.With, ast.FormattedValue)
+                tree = RemoveStatements(lambda node: isinstance(node, operators)).visit(tree)
+            else:
+                record["kind"] = "class"
+                target, name = owner, owner.__name__
+                owner = sys.modules[owner.__module__]
+        if record["kind"] != "operator":
+            _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect)
+
+    atexit.register(save)
+    code = compile(ast.fix_missing_locations(tree), "case.py", "exec")
+    main = types.ModuleType("__main__")
+    main.__file__ = "case.py"
+    main.__dict__.update(names)
+    sys.modules["__main__"] = main
+    save()
+    exec(code, main.__dict__)
+
+
+def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect):
+    module_owner = inspect.ismodule(owner)
+    try:
+        record["all_parameters"] = sorted(inspect.signature(target).parameters)
+    except (TypeError, ValueError):
+        pass
+
+    def is_target(value, found):
+        if module_owner:
+            return value is owner or (callable(target) and found is target)
+        if isinstance(owner, type):
+            subject = value.__thisclass__ if type(value) is super else value if isinstance(value, type) else type(value)
+            return issubclass(subject, owner)
+        return value is owner
+
+    class Broken:
+        def __repr__(self):
+            return "<broken by the conformance harness>"
+
+    def broken(value):
+        if isinstance(value, type):
+            base = Exception if issubclass(value, BaseException) else object
+            return type(value.__name__, (base,), {})
+        if callable(value):
+            return lambda *args, **keywords: None
+        return Broken()
+
+    def recorder(value):
+        if value is None or not callable(value) or getattr(value, "__name__", "") in caller_sensitive:
+            return value
+
+        def call(*args, **keywords):
+            passed = set(keywords)
+            try:
+                bound = inspect.signature(value).bind(*args, **keywords)
+                kinds = inspect.signature(value).parameters
+                passed |= {key for key in bound.arguments if kinds[key].kind not in (kinds[key].VAR_KEYWORD,)}
+            except (TypeError, ValueError):
+                pass
+            record["parameters"] = sorted(set(record["parameters"]) | passed)
+            return value(*args, **keywords)
+
+        return call
+
+    def answer(value, called):
+        record["used"] += 1
+        if mode == "break":
+            return broken(value)
+        return recorder(value) if called else value
+
+    def get(value, called):
+        found = getattr(value, name)
+        return answer(found, called) if is_target(value, found) else found
+
+    def by_name(value, called):
+        return answer(value, called) if value is target else value
+
+    aliases = {name} if owner.__class__ is type(inspect) and owner.__name__ == "builtins" else set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            aliases |= {alias.asname or alias.name for alias in node.names if alias.name == name}
+
+    class Attach(ast.NodeTransformer):
+        def lookup(self, node, called):
+            if isinstance(node, ast.Attribute) and node.attr == name and isinstance(node.ctx, ast.Load):
+                arguments = [self.visit(node.value), ast.Constant(called)]
+                return ast.copy_location(ast.Call(ast.Name("__kf_get__", ast.Load()), arguments, []), node)
+            if isinstance(node, ast.Name) and node.id in aliases and isinstance(node.ctx, ast.Load):
+                return ast.copy_location(ast.Call(ast.Name("__kf_name__", ast.Load()), [node, ast.Constant(called)], []), node)
+            return None
+
+        def visit_Attribute(self, node):
+            return self.lookup(node, False) or self.generic_visit(node)
+
+        def visit_Name(self, node):
+            return self.lookup(node, False) or node
+
+        def visit_Call(self, node):
+            function = self.lookup(node.func, True)
+            if function is None:
+                return self.generic_visit(node)
+            node.func = function
+            node.args = [self.visit(item) for item in node.args]
+            node.keywords = [self.visit(item) for item in node.keywords]
+            return node
+
+        def visit_MatchClass(self, node):  # a pattern must keep a plain name
+            node.patterns = [self.visit(item) for item in node.patterns]
+            node.kwd_patterns = [self.visit(item) for item in node.kwd_patterns]
+            return node
+
+        def visit_MatchValue(self, node):
+            return node
+
+    Attach().visit(tree)
+    names.update(__kf_get__=get, __kf_name__=by_name)
+
+
+_start()

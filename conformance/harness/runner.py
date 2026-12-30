@@ -10,9 +10,11 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import lint, trace
 from .case import CASES, ROOT, Case, CaseError, discover, load
 from .compare import Difference, compare, normalise, render, signature
 from .execute import Cache, Observation, Program, digest, environment, find_python, python_program, run, to_json
+from .prove import prove
 
 GOOD = {"pass", "known", "skipped"}
 
@@ -27,6 +29,7 @@ class Result:
     reason: str = ""
     differences: list[Difference] = field(default_factory=list)
     case: Case | None = None
+    evidence: dict = field(default_factory=dict)
 
     @property
     def good(self) -> bool:
@@ -128,6 +131,18 @@ class Baseline:
                 self.cache.put(case, "baseline", stored)
         return Observation(**stored["observation"]), stored["problem"]
 
+    def examine(self, case: Case) -> dict:
+        """Lint the case, run it under CPython and prove its claims."""
+        problems = lint.check(case)
+        observation, problem = self.observe(case)
+        if problem:
+            problems.append(problem)
+        result = {"problems": problems, "observation": observation, "path": [], "evidence": {}}
+        if not problem:
+            proof = prove(case, self.python, self.cache)
+            result.update(problems=problems + proof["problems"], path=proof["path"], evidence=proof["evidence"])
+        return result
+
     @staticmethod
     def _problem(case: Case, left: Observation, right: Observation, unused: list[str]) -> str:
         if left.status == "timeout" or right.status == "timeout":
@@ -147,10 +162,11 @@ class Baseline:
 def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
     known = case.known_for(runtime.tags)
     result = Result(case.name, runtime.mode, "invalid", case=case, reason=known.reason if known else "")
-    expected, problem = baseline.observe(case)
-    if problem:
-        result.detail = problem
+    proof = baseline.examine(case)
+    if proof["problems"]:
+        result.detail = "\n".join(f"  {line}" for line in proof["problems"])
         return result
+    expected = proof["observation"]
     try:
         program = runtime.program(case)
     except (BuildError, subprocess.TimeoutExpired) as error:
@@ -162,8 +178,11 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
         actual = normalise(observed, case.volatile, work)
         result.differences = compare(expected, actual)
         if result.differences:
-            result.signature = signature(result.differences, actual, work)
+            result.signature = signature(result.differences, observed, work)
             result.detail = render(result.differences)
+        elif runtime.mode == "raw":
+            _follow(case, program, proof["path"], result)
+    result.evidence = proof["evidence"]
     if not result.signature:
         result.outcome = "unexpected-pass" if known else "pass"
         if known:
@@ -176,6 +195,17 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
         result.outcome = "changed"
         result.detail = f"  the known failure changed.\n    -{known.signature}\n    +{result.signature}\n{result.detail}"
     return result
+
+
+def _follow(case: Case, program: Program, expected: list[int], result: Result) -> None:
+    """The output matches. Check that Kipferl also ran the same branches."""
+    marked, points = trace.instrument(case.source)
+    observed, _ = run(case, program, source=marked)
+    unordered = any(name in case.source for name in (b"threading", b"concurrent", b"asyncio"))
+    problem = trace.divergence(points, expected, trace.path(observed.stdout), unordered)
+    if problem:
+        result.signature = problem[:200]
+        result.detail = f"  {problem}"
 
 
 def select(filters: list[str], root: Path = CASES) -> tuple[list[Case], list[Result]]:
@@ -198,6 +228,19 @@ def run_all(cases: list[Case], runtime: Runtime, baseline: Baseline, jobs: int) 
     applicable = [case for case in cases if target_os() in case.targets and runtime.profile in case.profiles and runtime.mode in case.modes]
     with concurrent.futures.ThreadPoolExecutor(max(1, jobs)) as pool:
         return list(pool.map(lambda case: judge(case, runtime, baseline), applicable))
+
+
+def lint_all(cases: list[Case], baseline: Baseline, jobs: int) -> dict[str, list[str]]:
+    """Problems per case, including behaviours that two cases claim."""
+    with concurrent.futures.ThreadPoolExecutor(max(1, jobs)) as pool:
+        found = dict(zip((case.name for case in cases), pool.map(lambda case: list(baseline.examine(case)["problems"]), cases)))
+    owners: dict[str, str] = {}
+    for case in cases:
+        for behaviour in case.behaviours:
+            owner = owners.setdefault(behaviour, case.name)
+            if owner != case.name:
+                found[case.name].append(f"{behaviour} already belongs to {owner}")
+    return {name: problems for name, problems in found.items() if problems}
 
 
 def make_baseline(cached: bool = True) -> Baseline:

@@ -78,6 +78,24 @@ def command_run(arguments: list[str]) -> int:
     return 0 if all(result.good for result in results) else 1
 
 
+def command_lint(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py lint", description="Check the cases themselves. This needs CPython only.")
+    parser.add_argument("filters", nargs="*")
+    parser.add_argument("--jobs", "-j", type=int, default=4)
+    parser.add_argument("--no-cache", action="store_true")
+    options = parser.parse_args(arguments)
+    cases, broken = runner.select(options.filters)
+    problems = runner.lint_all(cases, runner.make_baseline(not options.no_cache), options.jobs)
+    problems.update({result.name: [result.detail] for result in broken})
+    for name, found in sorted(problems.items()):
+        print(f"INVALID  {name}", *(f"  {line}" for line in found), sep="\n")
+    print(f"{len(cases) + len(broken)} cases, {len(problems)} with problems")
+    return 1 if problems else 0
+
+
+COMMANDS = {"lint": command_lint}
+
+
 def use_pinned_python() -> None:
     """The lint reads Python 3.12 syntax, so the harness itself runs on the pinned version."""
     python = find_python()
@@ -88,6 +106,8 @@ def use_pinned_python() -> None:
 def main(arguments: list[str]) -> int:
     use_pinned_python()
     prepare_process()
+    if arguments and arguments[0] in COMMANDS:
+        return COMMANDS[arguments[0]](arguments[1:])
     return command_run(arguments)
 
 
