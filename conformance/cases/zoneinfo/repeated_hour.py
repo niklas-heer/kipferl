@@ -1,6 +1,4 @@
 # behaviour: zoneinfo.ZoneInfo.marks-the-repeated-hour-with-fold
-# known-failure[built]: kipferl build refuses to import zoneinfo, although kipferl run knows it
-# known-signature[built]: kipferl build failed: Error: Build failed: case.py:3: unsupported import 'zoneinfo'. Add a local zoneinfo/__init__.py or zoneinfo.py, use 'kipferl add <distribution>' for a compatible PyPI package, or
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 

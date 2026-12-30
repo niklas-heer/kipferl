@@ -5,8 +5,8 @@
 # volatile: cwd
 # known-failure[raw]: warnings show the file name as it was typed instead of the full path
 # known-signature[raw]: stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful'
-# known-failure[built]: kipferl build refuses to import warnings, although kipferl run knows it
-# known-signature[built]: kipferl build failed: Error: Build failed: case.py:7: unsupported import 'warnings'. Add a local warnings/__init__.py or warnings.py, use 'kipferl add <distribution>' for a compatible PyPI package, or
+# known-failure[built]: a built app shows the file name alone, because the path on the computer that built it says nothing on another one
+# known-signature[built]: stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful'
 import sys
 import warnings
 
