@@ -346,7 +346,13 @@ fn constructor_arguments(object: Obj, protocol: i64) -> PyResult<Option<Vec<Py>>
 /// `CPython` stores them elsewhere.
 fn hidden_names(object: Obj) -> &'static [&'static str] {
     if object.is_instance(predefined_type(ffi::py_PredefinedType_tp_OSError)) {
-        &["errno", "strerror", "filename", "filename2"]
+        &[
+            "errno",
+            "strerror",
+            "filename",
+            "filename2",
+            "characters_written",
+        ]
     } else if object.is_instance(predefined_type(ffi::py_PredefinedType_tp_ImportError)) {
         &["name", "path"]
     } else if is_set(object) {

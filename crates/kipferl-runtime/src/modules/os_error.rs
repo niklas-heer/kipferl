@@ -226,9 +226,18 @@ callback!(initialize, |arguments| {
 /// Store `OSError(errno, strerror, filename, winerror, filename2)`.
 fn fill(exception: Obj, given: &[Obj]) -> PyResult<()> {
     let structured = (2..=5).contains(&given.len());
+    // The third argument of a BlockingIOError can be a number instead.
+    let written = given
+        .get(2)
+        .filter(|_| structured && exception.type_name() == "BlockingIOError")
+        .filter(|value| value.value().number().is_some());
+    if let Some(value) = written {
+        exception.set_dict(c"characters_written", &Py::Int(value.index()?))?;
+    }
     let mut stored = vec![exception.to_py()];
     // `None` as the filename counts as no filename and stays in `args`.
-    let named = structured && given.get(2).is_some_and(|value| !value.is_none());
+    let named =
+        structured && written.is_none() && given.get(2).is_some_and(|value| !value.is_none());
     let kept = if named { 2 } else { given.len() };
     stored.extend(given.iter().take(kept).map(|value| value.to_py()));
     if structured {
