@@ -108,7 +108,7 @@ fn preserves_crypto_buffer_state_limits_and_error_paths_under_stress() {
         "try:\n",
         "    gzip.decompress(b'not-gzip')\n",
         "    raise AssertionError('expected invalid gzip error')\n",
-        "except ValueError:\n",
+        "except gzip.BadGzipFile:\n",
         "    pass\n",
         "try:\n",
         "    hashlib.new('not-a-hash')\n",

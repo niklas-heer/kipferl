@@ -17,6 +17,8 @@ mod copy;
 mod csv;
 mod dataclasses;
 mod datetime;
+#[cfg(feature = "archives")]
+mod deflate;
 mod duration_core;
 mod encoding_core;
 mod errno;
@@ -160,6 +162,8 @@ const MODULES: &[NativeModule] = &[
     os_path::MODULE,
     pathlib::MODULE,
     glob::MODULE,
+    #[cfg(feature = "archives")]
+    deflate::MODULE,
     #[cfg(feature = "archives")]
     gzip::MODULE,
     #[cfg(feature = "crypto")]
