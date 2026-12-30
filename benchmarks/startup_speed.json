@@ -1,0 +1,10 @@
+{
+  "about": "Startup time of the current version divided by that of Kipferl 0.9.7, as startup_gate.py measures it. A run may reach the ratio times allowed_factor. See README.md.",
+  "allowed_factor": 1.4,
+  "targets": {
+    "linux-x86_64": {
+      "measured": "2026-12-30 on a developer machine with load, static release build of 340a5eb, three runs",
+      "ratios": { "hi": 0.1, "cli": 0.21, "full": 0.093 }
+    }
+  }
+}

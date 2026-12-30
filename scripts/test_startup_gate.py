@@ -33,9 +33,9 @@ def noisy_rounds(ratio: float, noise: float, seed: int = 1):
     return run
 
 
-def compare(ratio: float, noise: float, seed: int = 1) -> dict:
+def compare(ratio: float, noise: float, seed: int = 1, recorded: float | None = None) -> dict:
     return gate.compare(
-        noisy_rounds(ratio, noise, seed), 40, 320, LIMIT, 0.36, random.Random(seed)
+        noisy_rounds(ratio, noise, seed), 40, 320, LIMIT, 0.36, random.Random(seed), recorded
     )
 
 
@@ -66,7 +66,95 @@ class Verdict(unittest.TestCase):
                 self.assertEqual(gate.judge(ratio, interval, LIMIT, 0.36), status)
 
 
+    def test_three_times_slower_than_recorded_fails_although_the_goal_is_met(self) -> None:
+        result = compare(0.24, 0.1, recorded=0.08 * 1.4)
+        self.assertEqual((result["status"], result["recorded_status"]), ("met", "failed"))
+        self.assertEqual(gate.worst(result), "failed")
+        self.assertIn("SLOWER THAN RECORDED", gate.describe("cli", result, LIMIT))
+        kept = compare(0.08, 0.1, recorded=0.08 * 1.4)
+        self.assertEqual((gate.worst(kept), kept["rounds"]), ("met", 40))
+
+    def test_a_target_without_a_recorded_speed_is_never_reported_as_met(self) -> None:
+        result = compare(0.08, 0.1)
+        self.assertEqual((result["status"], gate.worst(result)), ("met", "unclear"))
+        self.assertIn("no speed is recorded", gate.describe("cli", result, LIMIT))
+
+    def test_several_looks_do_not_raise_the_error(self) -> None:
+        """A program exactly at the limit is called too slow by chance in at most 2.5% of all gates."""
+        self.assertEqual([gate.looks(*pair) for pair in ((40, 320), (40, 40), (40, 100))], [4, 1, 3])
+        gates, wrong = 200, 0
+        with mock.patch.object(gate, "BOOTSTRAP_RESAMPLES", 400):
+            for seed in range(gates):
+                rng = random.Random(seed)
+                found = gate.compare(
+                    noisy_rounds(LIMIT, 0.15, seed), 10, 80, LIMIT, 9, rng
+                )
+                wrong += found["status"] == "failed"
+        # 2.5% are 5 of 200. With 95% at each look it would be about 14.
+        self.assertLessEqual(wrong, 9)
+
+    def test_no_more_rounds_than_time_allows(self) -> None:
+        def slow(rounds: int) -> list[tuple[float, float]]:
+            clock[0] += rounds
+            return noisy_rounds(LIMIT, 0.3)(rounds)
+
+        clock = [0.0]
+        with mock.patch.object(gate.time, "monotonic", lambda: clock[0]):
+            result = gate.compare(
+                slow, 40, 320, LIMIT, 9, random.Random(1), None, max_seconds=90
+            )
+        self.assertEqual((result["rounds"], result["status"]), (80, "unclear"))
+
+
+class Recorded(unittest.TestCase):
+    def test_the_file_names_known_targets_and_workloads(self) -> None:
+        stored = json.loads(gate.RECORDED.read_text())
+        self.assertLessEqual(set(stored["targets"]), {
+            f"{system}-{arch}" for system in ("linux", "macos") for arch in ("x86_64", "aarch64")
+        })
+        for target, entry in stored["targets"].items():
+            limits = gate.recorded_limits(gate.RECORDED, target)
+            self.assertEqual(set(limits), set(gate.EXPECTED_OUTPUT))
+            for name, limit in limits.items():
+                self.assertAlmostEqual(limit, entry["ratios"][name] * stored["allowed_factor"])
+        self.assertEqual(gate.recorded_limits(gate.RECORDED, "plan9-mips"), {})
+
+
 class Download(unittest.TestCase):
+    def test_try_again_after_a_network_error_but_not_after_a_missing_file(self) -> None:
+        error = gate.urllib.request.HTTPError
+        for failures, tries, works in (
+            ([OSError("reset")], 2, True),
+            ([error("u", 503, "busy", {}, None)] * 3, 4, True),
+            ([OSError("reset")] * 9, gate.DOWNLOAD_TRIES, False),
+            ([error("u", 404, "gone", {}, None)], 1, False),
+        ):
+            answers = mock.Mock(side_effect=[*failures, io.BytesIO(b"binary")])
+            with (
+                self.subTest(failures=failures),
+                mock.patch.object(gate.urllib.request, "urlopen", answers),
+                mock.patch.object(gate.time, "sleep"),
+                mock.patch("sys.stderr"),
+            ):
+                if works:
+                    self.assertEqual(gate.fetch("u", 1), b"binary")
+                else:
+                    self.assertRaises(gate.SetupError, gate.fetch, "u", 1)
+                self.assertEqual(answers.call_count, tries)
+
+    def test_a_kept_download_is_used_again_and_checked(self) -> None:
+        digest = hashlib.sha256(b"binary").hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            kept = Path(directory)
+            (kept / "kipferl-v0.9.7").write_bytes(b"binary")
+            (kept / "kipferl-v0.9.7.sha256").write_text(digest)
+            with mock.patch.object(gate.urllib.request, "urlopen", side_effect=AssertionError):
+                path = gate.download_release_kipferl("v0.9.7", kept)
+                self.assertEqual(path.read_bytes(), b"binary")
+                path.write_bytes(b"other")
+                with self.assertRaises(gate.SetupError):
+                    gate.download_release_kipferl("v0.9.7", kept)
+
     def download(self, checksum: str) -> bytes:
         def urlopen(url: str, timeout: int) -> io.BytesIO:
             self.assertNotIn(".tar.gz", url)
@@ -86,10 +174,24 @@ class Download(unittest.TestCase):
                 self.download(wrong)
 
 
+class Measure(unittest.TestCase):
+    def test_the_time_limit_does_not_change_the_measured_time(self) -> None:
+        """Polling for the end of the program would round 20 ms up to 31 ms."""
+        with tempfile.TemporaryDirectory() as directory:
+            program, other = Path(directory) / "a", Path(directory) / "b"
+            for path in (program, other):
+                path.write_text("#!/bin/sh\nsleep 0.018\n")
+                path.chmod(0o755)
+            pairs = gate.measure(program, other, 15, random.Random(1), timeout=5)
+        fastest = min(min(pair) for pair in pairs)
+        self.assertGreater(fastest, 18)
+        self.assertLess(fastest, 28)
+
+
 class WholeProgram(unittest.TestCase):
     """Run the script on small shell programs with a known difference."""
 
-    def run_gate(self, candidate_delay: str, output: str | None = None):
+    def run_gate(self, candidate_delay: str, output: str | None = None, *options: str):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             arguments = []
@@ -105,7 +207,7 @@ class WholeProgram(unittest.TestCase):
             report, summary = root / "report.json", root / "summary.md"
             completed = subprocess.run(
                 [sys.executable, str(ROOT / "benchmarks/startup_gate.py"), *arguments,
-                 "--rounds", "8", "--max-rounds", "8", "--warmups", "1", "--json", str(report)],
+                 "--rounds", "8", "--max-rounds", "8", "--warmups", "1", "--json", str(report), *options],
                 capture_output=True,
                 text=True,
                 env={**os.environ, "GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(summary)},
@@ -119,9 +221,14 @@ class WholeProgram(unittest.TestCase):
     def test_a_slow_candidate_fails(self) -> None:
         completed, statuses, summary = self.run_gate("0.06")
         self.assertEqual(completed.returncode, 1, completed.stderr)
-        self.assertEqual(statuses, {"hi": "failed", "cli": "failed"})
+        self.assertEqual(statuses, dict.fromkeys(gate.EXPECTED_OUTPUT, "failed"))
         self.assertIn("::error title=Startup gate::hi", completed.stdout)
         self.assertIn("TOO SLOW", summary)
+
+    def test_a_program_that_hangs_ends_the_gate(self) -> None:
+        completed, statuses, _ = self.run_gate("2", None, "--timeout", "0.5")
+        self.assertEqual((completed.returncode, statuses), (2, {}))
+        self.assertIn("timed out after 0.5 seconds", completed.stderr)
 
     def test_a_program_with_wrong_output_is_not_measured(self) -> None:
         completed, statuses, _ = self.run_gate("0", output="wrong")

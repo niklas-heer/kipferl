@@ -53,11 +53,20 @@ timing gate in CI.
 
 ## Startup regression gate
 
-`benchmarks/startup_gate.py` compares built `startup_hi.py` (hello-world) and
-`startup_cli.py` (`argparse`, `json`, `subprocess`, `pathlib`) executables
-against the 0.9.7 baseline in randomized interleaved rounds on the same host.
-It exits non-zero when either candidate median exceeds one third of the
-baseline median (`--max-ratio 0.3333`).
+`benchmarks/startup_gate.py` builds three programs with 0.9.7 and with the new
+version and runs them in turn on the same host: `startup_hi.py` (hello world),
+`startup_cli.py` (`argparse`, `json`, `subprocess`, `pathlib`) and
+`startup_full.py` (`sqlite3`, which needs the full runtime). Each program has
+two limits:
+
+- The goal: at most one third of the median of 0.9.7 (`--max-ratio`).
+- The recorded speed: `startup_speed.json` holds the ratio that each target
+  reached. A run may be slower by `allowed_factor`, because runners differ. A
+  target without an entry gets a warning.
+
+After a change that makes startup faster on purpose, copy the new ratios from
+the JSON report of the CI run into `startup_speed.json`. If a change makes it
+slower on purpose, change the numbers in the same pull request and say why.
 
 ```console
 python3 benchmarks/startup_gate.py \
@@ -67,9 +76,9 @@ python3 benchmarks/startup_gate.py \
   --rounds 40 --warmups 5
 ```
 
-Pass `--baseline-hi` and `--baseline-cli` to reuse prebuilt 0.9.7 binaries
-offline, and `--json path.json` to emit machine-readable median, p10, minimum,
-size, ratio, and speedup figures.
+Pass `--download-dir DIR` to keep the 0.9.7 download for the next run, or
+`--baseline-hi`, `--baseline-cli` and `--baseline-full` to use programs that you
+built before. `--json path.json` writes the samples, medians, sizes and ratios.
 
 ## Standalone applications and release sizes
 

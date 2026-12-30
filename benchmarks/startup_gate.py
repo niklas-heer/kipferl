@@ -1,17 +1,29 @@
 #!/usr/bin/env python3
-"""Interleaved startup regression gate against the Kipferl 0.9.7 baseline.
+"""Compare the startup time of built programs with Kipferl 0.9.7.
 
-Runs on Linux and macOS CI runners. Compares built `hi` (hello-world) and
-`cli` (argparse + json + subprocess + pathlib) executables against the 0.9.7
-baseline in randomized interleaved rounds on the same host.
+Runs on Linux and macOS CI runners. It builds three programs with both versions
+and runs them in turn, in random order, on the same host:
 
-Shared runners are noisy, so one ratio is not enough. The gate computes a 95%
-interval for candidate_median / baseline_median and doubles the rounds while
-the interval contains `--max-ratio`, up to `--max-rounds`. Each workload ends as
+- hi: hello world, on the core runtime
+- cli: argparse, json, subprocess and pathlib, on the core runtime
+- full: sqlite3, which needs the full runtime
 
-- met: the whole interval is at or below `--max-ratio` (default: 1/3)
-- failed: the whole interval is above `--max-ratio`, or the ratio itself is
-  above `--fail-ratio` (default: 0.36) after the last round
+Each program has two limits for candidate_median / baseline_median:
+
+- The goal (`--max-ratio`, default 1/3): at least three times as fast as 0.9.7.
+- The recorded speed: `startup_speed.json` holds the ratio that this target
+  reached, and how much slower a run may be. So a version that is much slower
+  than the last one fails, even if it still beats 0.9.7 three times.
+
+Shared runners are noisy, so one ratio is not enough. The gate computes an
+interval for the ratio and doubles the rounds, up to `--max-rounds`, while a
+limit lies inside. Looking several times gives chance several tries. Each look
+therefore uses a wider interval, so that all looks together keep 95%. For each
+limit a program ends as
+
+- met: the whole interval is at or below the limit
+- failed: the whole interval is above the limit. For the goal also if the ratio
+  itself is above `--fail-ratio` (default 0.36) after the last look
 - unclear: neither. The gate prints a warning and does not claim the target.
 
 Exit codes: 0 for met or unclear, 1 for failed, 2 when nothing was measured.
@@ -20,30 +32,34 @@ Exit codes: 0 for met or unclear, 1 for failed, 2 when nothing was measured.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import http.client
 import json
 import os
 import platform
 import random
-import shutil
+import signal
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 BENCH_DIR = Path(__file__).resolve().parent
-HI_SCRIPT = BENCH_DIR / "startup_hi.py"
-CLI_SCRIPT = BENCH_DIR / "startup_cli.py"
+RECORDED = BENCH_DIR / "startup_speed.json"
+# Each workload is the script startup_<name>.py.
 EXPECTED_OUTPUT = {
     "hi": b"hi\n",
     "cli": b'{"n": "x"}\n',
+    "full": b"2\n",
 }
-BOOTSTRAP_RESAMPLES = 2000
+BOOTSTRAP_RESAMPLES = 4000
+DOWNLOAD_TRIES = 4
 
 
 class SetupError(Exception):
@@ -65,58 +81,75 @@ def target_triple() -> tuple[str, str]:
     return system, arch
 
 
+def fetch(url: str, timeout: int) -> bytes:
+    """Download, and try again after a network error. A missing file stays missing."""
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                return response.read()
+        except (OSError, http.client.HTTPException) as error:
+            status = getattr(error, "code", 500)
+            if attempt == DOWNLOAD_TRIES or 400 <= status < 500 and status != 429:
+                raise SetupError(f"Cannot download {url}: {error}") from error
+            print(f"Download failed, trying again: {error}", file=sys.stderr)
+            time.sleep(2**attempt)
+    raise AssertionError("unreachable")
+
+
 def download_release_kipferl(tag: str, dest_dir: Path) -> Path:
+    """Return the release in `dest_dir`, and download it only if it is not there."""
     system, arch = target_triple()
     name = f"kipferl-{system}-{arch}"
     url = f"https://github.com/niklas-heer/kipferl/releases/download/{tag}/{name}"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    path, checksum = dest_dir / f"kipferl-{tag}", dest_dir / f"kipferl-{tag}.sha256"
 
-    try:
-        with urllib.request.urlopen(f"{url}.sha256", timeout=30) as response:
-            expected_hex = response.read().decode("utf-8").split()[0]
-        with urllib.request.urlopen(url, timeout=120) as response:
-            binary = response.read()
-    except (OSError, IndexError) as error:
-        raise SetupError(f"Cannot download {url}: {error}") from error
+    if path.exists() and checksum.exists():
+        expected_hex, binary = checksum.read_text(), path.read_bytes()
+    else:
+        found = fetch(f"{url}.sha256", 30).decode("utf-8", "replace").split()
+        expected_hex, binary = found[0] if found else "", fetch(url, 120)
     actual_hex = hashlib.sha256(binary).hexdigest()
     if actual_hex != expected_hex:
         raise SetupError(
             f"Checksum mismatch for {name}: expected {expected_hex}, got {actual_hex}"
         )
-    path = dest_dir / f"kipferl-{tag}"
     path.write_bytes(binary)
     path.chmod(0o755)
+    checksum.write_text(expected_hex)
     return path
 
 
-def build_pair(
+def build_programs(
     kipferl_bin: Path,
     out_dir: Path,
     prefix: str,
     runtime_dir: Path | None = None,
-) -> tuple[Path, Path]:
+) -> dict[str, Path]:
     env = os.environ.copy()
     # Otherwise the baseline could be built from the candidate's runtime.
     env.pop("KIPFERL_RUNTIME_DIR", None)
     if runtime_dir is not None:
         env["KIPFERL_RUNTIME_DIR"] = str(runtime_dir)
-    hi_out = out_dir / f"{prefix}-hi"
-    cli_out = out_dir / f"{prefix}-cli"
-    for script, output in ((HI_SCRIPT, hi_out), (CLI_SCRIPT, cli_out)):
+    programs = {name: out_dir / f"{prefix}-{name}" for name in EXPECTED_OUTPUT}
+    for name, output in programs.items():
+        script = BENCH_DIR / f"startup_{name}.py"
         subprocess.run(
             [str(kipferl_bin), "build", str(script), "-o", str(output)],
             check=True,
             env=env,
             stdout=subprocess.DEVNULL,
+            timeout=120,
         )
-    return hi_out, cli_out
+    return programs
 
 
-def verify_output(binary: Path, expected: bytes, label: str) -> None:
+def verify_output(binary: Path, expected: bytes, label: str, timeout: float) -> None:
     completed = subprocess.run(
         [str(binary)],
         check=True,
         capture_output=True,
-        timeout=15,
+        timeout=timeout,
     )
     if completed.stdout != expected:
         raise SetupError(
@@ -124,17 +157,38 @@ def verify_output(binary: Path, expected: bytes, label: str) -> None:
         )
 
 
+@contextlib.contextmanager
+def time_limit(program: Path, seconds: float) -> Iterator[None]:
+    """Stop waiting after `seconds`.
+
+    `subprocess.run(timeout=...)` would spoil the numbers: it polls in growing
+    steps, so a program that ends after 20 ms seems to take 31 ms.
+    """
+
+    def stop(*_: object) -> None:
+        raise subprocess.TimeoutExpired(str(program), seconds)
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
 def measure(
-    baseline: Path, candidate: Path, rounds: int, rng: random.Random
+    baseline: Path, candidate: Path, rounds: int, rng: random.Random, timeout: float
 ) -> list[tuple[float, float]]:
     """Run both programs once per round, in random order; return ms pairs."""
     pairs = []
     for _ in range(rounds):
         elapsed = {}
         for binary in rng.sample([baseline, candidate], 2):
-            start = time.perf_counter_ns()
-            subprocess.run([str(binary)], stdout=subprocess.DEVNULL, check=True)
-            elapsed[binary] = (time.perf_counter_ns() - start) / 1_000_000.0
+            with time_limit(binary, timeout):
+                start = time.perf_counter_ns()
+                subprocess.run([str(binary)], stdout=subprocess.DEVNULL, check=True)
+                elapsed[binary] = (time.perf_counter_ns() - start) / 1_000_000.0
         pairs.append((elapsed[baseline], elapsed[candidate]))
     return pairs
 
@@ -145,17 +199,29 @@ def median_ratio(pairs: list[tuple[float, float]]) -> float:
     )
 
 
+def looks(rounds: int, max_rounds: int) -> int:
+    """How often `compare` may look at the data."""
+    count = 1
+    while rounds < max_rounds:
+        rounds, count = min(rounds * 2, max_rounds), count + 1
+    return count
+
+
 def ratio_interval(
-    pairs: list[tuple[float, float]], rng: random.Random
+    pairs: list[tuple[float, float]], rng: random.Random, looks: int = 1
 ) -> tuple[float, float]:
-    """95% bootstrap interval; resamples whole rounds, which share their noise."""
+    """Bootstrap interval; resamples whole rounds, which share their noise.
+
+    Each of several looks gets an equal share of the 5% error (Bonferroni).
+    """
+    tail = 0.025 / looks
     ratios = sorted(
         median_ratio(rng.choices(pairs, k=len(pairs)))
         for _ in range(BOOTSTRAP_RESAMPLES)
     )
     return (
-        ratios[int(0.025 * BOOTSTRAP_RESAMPLES)],
-        ratios[int(0.975 * BOOTSTRAP_RESAMPLES) - 1],
+        ratios[int(tail * BOOTSTRAP_RESAMPLES)],
+        ratios[BOOTSTRAP_RESAMPLES - 1 - int(tail * BOOTSTRAP_RESAMPLES)],
     )
 
 
@@ -177,18 +243,35 @@ def compare(
     max_ratio: float,
     fail_ratio: float,
     rng: random.Random,
+    recorded_limit: float | None = None,
+    max_seconds: float = float("inf"),
 ) -> dict[str, Any]:
-    """Measure, and double the rounds while the interval contains the limit."""
+    """Measure, and double the rounds while the interval contains a limit.
+
+    The next rounds only start if they fit into `max_seconds`.
+    """
+    limits = [max_ratio, *([] if recorded_limit is None else [recorded_limit])]
+    planned = looks(rounds, max_rounds)
+    started = time.monotonic()
     pairs = run_rounds(rounds)
     while True:
         ratio = median_ratio(pairs)
-        interval = ratio_interval(pairs, rng)
-        contains_limit = interval[0] <= max_ratio < interval[1]
-        if not contains_limit or len(pairs) >= max_rounds:
+        interval = ratio_interval(pairs, rng, planned)
+        elapsed = time.monotonic() - started
+        more = min(len(pairs), max_rounds - len(pairs))
+        undecided = any(interval[0] <= limit < interval[1] for limit in limits)
+        too_long = elapsed + elapsed * more / len(pairs) > max_seconds
+        if not undecided or more == 0 or too_long:
             break
-        pairs += run_rounds(min(len(pairs), max_rounds - len(pairs)))
+        pairs += run_rounds(more)
+    recorded = "none"
+    if recorded_limit is not None:
+        # The recorded speed varies between machines, so only the interval counts.
+        recorded = judge(ratio, interval, recorded_limit, float("inf"))
     return {
         "status": judge(ratio, interval, max_ratio, fail_ratio),
+        "recorded_status": recorded,
+        "recorded_limit": recorded_limit,
         "ratio": ratio,
         "ratio_interval_95": list(interval),
         "rounds": len(pairs),
@@ -198,6 +281,14 @@ def compare(
 
 def describe(name: str, result: dict[str, Any], max_ratio: float) -> str:
     low, high = result["ratio_interval_95"]
+    recorded = {
+        "met": "as fast as recorded",
+        "failed": "SLOWER THAN RECORDED",
+        "unclear": "unclear if as fast as recorded",
+        "none": "no speed is recorded for this target",
+    }[result["recorded_status"]]
+    if result["recorded_limit"] is not None:
+        recorded += f" (limit {result['recorded_limit']:.3f})"
     numbers = (
         f"{name}: ratio {result['ratio']:.3f}, 95% interval {low:.3f} to {high:.3f}, "
         f"{result['rounds']} rounds, limit {max_ratio:.3f}"
@@ -207,7 +298,25 @@ def describe(name: str, result: dict[str, Any], max_ratio: float) -> str:
         "failed": "TOO SLOW",
         "unclear": "UNCLEAR, the target is not shown to be met",
     }[result["status"]]
-    return f"{numbers}: {verdict}"
+    return f"{numbers}: {verdict}; {recorded}"
+
+
+def worst(result: dict[str, Any]) -> str:
+    """Both limits in one word. A target without a recorded speed is unclear."""
+    statuses = {result["status"], result["recorded_status"]}
+    if "failed" in statuses:
+        return "failed"
+    return "met" if statuses == {"met"} else "unclear"
+
+
+def recorded_limits(path: Path, target: str) -> dict[str, float]:
+    """The slowest allowed ratio for each workload of this target."""
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    ratios = stored["targets"].get(target, {}).get("ratios", {})
+    unknown = set(ratios) - set(EXPECTED_OUTPUT)
+    if unknown:
+        raise SetupError(f"{path}: unknown workload {', '.join(sorted(unknown))}")
+    return {name: ratio * stored["allowed_factor"] for name, ratio in ratios.items()}
 
 
 def write_job_summary(lines: list[str]) -> None:
@@ -223,16 +332,16 @@ def run() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--baseline-hi", type=Path)
-    parser.add_argument("--baseline-cli", type=Path)
+    for name in EXPECTED_OUTPUT:
+        parser.add_argument(f"--baseline-{name}", type=Path)
     parser.add_argument("--baseline-kipferl", type=Path)
     parser.add_argument(
         "--baseline-release",
         default=None,
         help="Download baseline kipferl release tag from GitHub (e.g. v0.9.7)",
     )
-    parser.add_argument("--candidate-hi", type=Path)
-    parser.add_argument("--candidate-cli", type=Path)
+    for name in EXPECTED_OUTPUT:
+        parser.add_argument(f"--candidate-{name}", type=Path)
     parser.add_argument("--candidate-kipferl", type=Path)
     parser.add_argument("--candidate-runtime-dir", type=Path)
     parser.add_argument(
@@ -256,6 +365,24 @@ def run() -> int:
         help="Fail above this ratio even if the interval is wide (default: 0.36)",
     )
     parser.add_argument("--json", type=Path, help="Optional path to write JSON report")
+    parser.add_argument(
+        "--recorded",
+        type=Path,
+        default=RECORDED,
+        help="Recorded ratios per target (default: startup_speed.json)",
+    )
+    parser.add_argument(
+        "--download-dir", type=Path, help="Keep a downloaded release here and use it again"
+    )
+    parser.add_argument(
+        "--timeout", type=float, default=10, help="Seconds for one run of a program"
+    )
+    parser.add_argument(
+        "--max-seconds",
+        type=float,
+        default=60,
+        help="Start no more rounds for a workload if they would go beyond this",
+    )
     args = parser.parse_args()
 
     if args.rounds < 1:
@@ -268,42 +395,27 @@ def run() -> int:
     with tempfile.TemporaryDirectory(prefix="kipferl-startup-gate-") as tmp:
         tmp_path = Path(tmp)
 
-        if args.baseline_hi and args.baseline_cli:
-            base_hi, base_cli = args.baseline_hi, args.baseline_cli
-        elif args.baseline_kipferl:
-            base_hi, base_cli = build_pair(args.baseline_kipferl, tmp_path, "base")
-        elif args.baseline_release:
-            base_cli_bin = download_release_kipferl(args.baseline_release, tmp_path)
-            base_hi, base_cli = build_pair(base_cli_bin, tmp_path, "base")
-        else:
-            parser.error(
-                "Specify --baseline-hi/--baseline-cli, --baseline-kipferl, or --baseline-release"
-            )
+        downloads = args.download_dir or tmp_path
 
-        if args.candidate_hi and args.candidate_cli:
-            cand_hi, cand_cli = args.candidate_hi, args.candidate_cli
-        elif args.candidate_kipferl:
-            cand_hi, cand_cli = build_pair(
-                args.candidate_kipferl,
-                tmp_path,
-                "cand",
-                args.candidate_runtime_dir,
-            )
-        elif args.candidate_release:
-            cand_cli_bin = download_release_kipferl(args.candidate_release, tmp_path)
-            cand_hi, cand_cli = build_pair(cand_cli_bin, tmp_path, "cand")
-        else:
-            parser.error(
-                "Specify --candidate-hi/--candidate-cli, --candidate-kipferl, or --candidate-release"
-            )
+        def programs(role: str, runtime_dir: Path | None = None) -> dict[str, Path]:
+            given = {name: getattr(args, f"{role}_{name}") for name in EXPECTED_OUTPUT}
+            if all(given.values()):
+                return given
+            kipferl = getattr(args, f"{role}_kipferl")
+            release = getattr(args, f"{role}_release")
+            if not kipferl and not release:
+                names = "/".join(f"--{role}-{name}" for name in EXPECTED_OUTPUT)
+                parser.error(f"Specify {names}, --{role}-kipferl, or --{role}-release")
+            if not kipferl:
+                kipferl = download_release_kipferl(release, downloads)
+            return build_programs(kipferl, tmp_path, role, runtime_dir)
 
-        workloads = [
-            ("hi", base_hi, cand_hi),
-            ("cli", base_cli, cand_cli),
-        ]
+        baseline = programs("baseline")
+        candidate = programs("candidate", args.candidate_runtime_dir)
+        workloads = [(name, baseline[name], candidate[name]) for name in EXPECTED_OUTPUT]
         for name, base_bin, cand_bin in workloads:
-            verify_output(base_bin, EXPECTED_OUTPUT[name], f"baseline {name}")
-            verify_output(cand_bin, EXPECTED_OUTPUT[name], f"candidate {name}")
+            verify_output(base_bin, EXPECTED_OUTPUT[name], f"baseline {name}", args.timeout)
+            verify_output(cand_bin, EXPECTED_OUTPUT[name], f"candidate {name}", args.timeout)
 
         load_avg = os.getloadavg()[0]
         print(f"Host: {platform.platform()}  load={load_avg:.2f}")
@@ -315,17 +427,21 @@ def run() -> int:
             f"{'Workload':<8} {'Role':<10} {'Median':>10} {'p10':>10} {'Min':>10} {'Size':>10}"
         )
 
+        target = "-".join(target_triple())
+        limits = recorded_limits(args.recorded, target)
         workload_results: dict[str, dict[str, Any]] = {}
         for name, base_bin, cand_bin in workloads:
             rng = random.Random(args.seed)
-            measure(base_bin, cand_bin, args.warmups, rng)
+            measure(base_bin, cand_bin, args.warmups, rng, args.timeout)
             result = compare(
-                lambda rounds: measure(base_bin, cand_bin, rounds, rng),
+                lambda rounds: measure(base_bin, cand_bin, rounds, rng, args.timeout),
                 args.rounds,
                 args.max_rounds,
                 args.max_ratio,
                 args.fail_ratio,
                 rng,
+                limits.get(name),
+                args.max_seconds,
             )
             workload_results[name] = result
             for index, (role, binary) in enumerate(
@@ -348,6 +464,7 @@ def run() -> int:
     if args.json:
         report = {
             "host": platform.platform(),
+            "target": target,
             "load_1m": load_avg,
             "warmups": args.warmups,
             "max_ratio": args.max_ratio,
@@ -364,12 +481,12 @@ def run() -> int:
     write_job_summary(list(lines.values()))
     print()
     for name, result in workload_results.items():
-        if os.environ.get("GITHUB_ACTIONS") and result["status"] != "met":
-            level = "error" if result["status"] == "failed" else "warning"
+        if os.environ.get("GITHUB_ACTIONS") and worst(result) != "met":
+            level = "error" if worst(result) == "failed" else "warning"
             print(f"::{level} title=Startup gate::{lines[name]}")
         else:
             print(lines[name])
-    failed = any(result["status"] == "failed" for result in workload_results.values())
+    failed = any(worst(result) == "failed" for result in workload_results.values())
     return 1 if failed else 0
 
 

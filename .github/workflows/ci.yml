@@ -296,12 +296,15 @@ jobs:
         run: |
           status=0
           GITHUB_ACTIONS='' GITHUB_STEP_SUMMARY='' python3 benchmarks/startup_gate.py \
-            --baseline-release v0.9.7 --candidate-release v0.9.7 || status=$?
+            --baseline-release v0.9.7 --candidate-release v0.9.7 \
+            --download-dir "$RUNNER_TEMP/kipferl-0.9.7" || status=$?
           test "$status" -eq 1 # 2 means that nothing was measured
-      - name: Compare startup with Kipferl 0.9.7
+      - name: Compare startup with Kipferl 0.9.7 and with the recorded speed
+        shell: bash
         run: >-
           python3 benchmarks/startup_gate.py
           --baseline-release v0.9.7
+          --download-dir "$RUNNER_TEMP/kipferl-0.9.7"
           --candidate-kipferl target/${{ matrix.target }}/release/kipferl
           --candidate-runtime-dir release-assets
           --rounds 40
