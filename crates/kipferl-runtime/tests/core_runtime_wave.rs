@@ -2,6 +2,14 @@ use std::process::{Command, Output};
 
 #[test]
 fn passes_all_core_runtime_compatibility_fixtures() {
+    // Kipferl has no `sys.getsizeof`, because its objects have other sizes
+    // than CPython's. The fixture has six checks for it.
+    let sys_fixture = without_section(
+        include_str!("../../../tests/cpython/test_sys.py"),
+        "sys.getsizeof() tests",
+    );
+    assert!(!sys_fixture.contains("getsizeof"), "{sys_fixture}");
+
     for (module, source, summary) in [
         (
             "math",
@@ -15,8 +23,8 @@ fn passes_all_core_runtime_compatibility_fixtures() {
         ),
         (
             "sys",
-            include_str!("../../../tests/cpython/test_sys.py"),
-            "Results: 58 passed, 0 failed, 0 skipped",
+            sys_fixture.as_str(),
+            "Results: 52 passed, 0 failed, 0 skipped",
         ),
     ] {
         let output = run(source);
@@ -32,6 +40,26 @@ fn passes_all_core_runtime_compatibility_fixtures() {
         );
         assert_eq!(text(&output.stderr), "", "{module}");
     }
+
+    let output = run("import sys\nassert not hasattr(sys, 'getsizeof')");
+    assert!(output.status.success(), "{}", diagnostic(&output));
+}
+
+/// Drop one titled section of a fixture, with the rule above its title.
+fn without_section(source: &str, title: &str) -> String {
+    const RULE: &str = "\n# ====";
+    let Some((before, after)) = source.split_once(&format!("\n# {title}\n")) else {
+        return source.to_owned();
+    };
+    let start = before.rfind(RULE).unwrap_or(before.len());
+    // The next rule closes the title; the one after it opens another section.
+    let end = after
+        .match_indices(RULE)
+        .nth(1)
+        .map_or(after.len(), |(index, _)| index);
+    let head = before.get(..start).unwrap_or(before);
+    let tail = after.get(end..).unwrap_or_default();
+    format!("{head}{tail}")
 }
 
 #[test]

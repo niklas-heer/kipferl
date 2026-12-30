@@ -3,6 +3,9 @@ use std::process::{Command, Output};
 
 #[test]
 fn passes_all_filesystem_wave_compatibility_fixtures() {
+    // CPython skips the same checks: `mkdtemp` takes a suffix first, and
+    // `shutil.exists` is not part of its API. The stress test below creates
+    // folders with a prefix instead.
     for (module, source, summary) in [
         (
             "os",
@@ -17,12 +20,12 @@ fn passes_all_filesystem_wave_compatibility_fixtures() {
         (
             "tempfile",
             include_str!("../../../tests/cpython/test_tempfile.py"),
-            "Results: 12 passed, 0 failed, 0 skipped",
+            "Results: 9 passed, 0 failed, 3 skipped",
         ),
         (
             "shutil",
             include_str!("../../../tests/cpython/test_shutil.py"),
-            "Results: 8 passed, 0 failed, 0 skipped",
+            "Results: 6 passed, 0 failed, 2 skipped",
         ),
     ] {
         let output = run_runtime(source);
@@ -82,15 +85,30 @@ fn preserves_recursive_filesystem_lifecycle_and_errors_under_stress() {
     let output = run_runtime(concat!(
         "import glob, os, shutil, tempfile\n",
         "from pathlib import Path\n",
-        "root = tempfile.mkdtemp('/tmp/kipferl_fs_wave_')\n",
+        "assert not hasattr(shutil, 'exists')\n",
+        "root = tempfile.mkdtemp(prefix='kipferl_fs_wave_')\n",
+        "assert isinstance(root, str) and os.path.isdir(root)\n",
+        "assert os.path.dirname(root) == tempfile.gettempdir()\n",
+        "assert os.path.basename(root).startswith('kipferl_fs_wave_')\n",
+        "assert os.stat(root).st_mode & 0o777 == 0o700\n",
+        "suffixed = tempfile.mkdtemp('_end')\n",
+        "assert suffixed.endswith('_end') and os.listdir(suffixed) == []\n",
+        "os.rmdir(suffixed)\n",
         "nested = os.path.join(root, 'a', 'b')\n",
         "os.makedirs(nested, exist_ok=True)\n",
         "for i in range(200):\n",
         "    path = os.path.join(nested, 'item' + str(i) + '.txt')\n",
         "    with open(path, 'w') as output:\n",
         "        output.write('value-' + str(i))\n",
-        "matches = glob.glob(os.path.join(root, '**', '*.txt'), None, None, True)\n",
-        "assert len(matches) == 200\n",
+        "expected = [os.path.join(nested, 'item' + str(i) + '.txt') for i in range(200)]\n",
+        "pattern = os.path.join(root, '**', '*.txt')\n",
+        "assert sorted(glob.glob(pattern, recursive=True)) == sorted(expected)\n",
+        "assert sorted(os.listdir(nested)) == sorted(os.path.basename(path) for path in expected)\n",
+        "try:\n",
+        "    glob.glob(pattern, None, None, True)\n",
+        "    raise AssertionError('glob accepted positional options')\n",
+        "except TypeError:\n",
+        "    pass\n",
         "assert Path(nested).exists() and Path(nested).is_dir()\n",
         "source = os.path.join(nested, 'item0.txt')\n",
         "copied = os.path.join(root, 'copied.txt')\n",
@@ -99,6 +117,12 @@ fn preserves_recursive_filesystem_lifecycle_and_errors_under_stress() {
         "assert shutil.move(copied, moved) == moved\n",
         "assert Path(moved).is_file() and not Path(copied).exists()\n",
         "assert os.path.abspath('.') == str(Path('.').resolve())\n",
+        "for existing in (nested, root):\n",
+        "    try:\n",
+        "        os.mkdir(existing)\n",
+        "        raise AssertionError('mkdir replaced a folder')\n",
+        "    except FileExistsError:\n",
+        "        pass\n",
         "for operation in (\n",
         "    lambda: os.stat(os.path.join(root, 'missing')),\n",
         "    lambda: os.remove(os.path.join(root, 'missing')),\n",
@@ -107,8 +131,8 @@ fn preserves_recursive_filesystem_lifecycle_and_errors_under_stress() {
         "    caught = False\n",
         "    try:\n",
         "        operation()\n",
-        "    except OSError:\n",
-        "        caught = True\n",
+        "    except FileNotFoundError as error:\n",
+        "        caught = error.errno == 2 and error.filename == os.path.join(root, 'missing')\n",
         "    assert caught\n",
         "shutil.rmtree(root)\n",
         "assert not os.path.exists(root)\n",
