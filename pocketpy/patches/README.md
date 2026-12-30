@@ -626,3 +626,10 @@ Cut startup heap allocator churn across glibc, musl, and macOS:
 - Avoid allocating a throwaway root `CodeBlock` or reserving empty vectors
   during `CodeObject__deserialize()` and `FuncDecl__deserialize()`, and avoid
   `c11_strdup("")` for empty `qualname` strings.
+
+## 0038-compact-codeobject-names
+
+Deduplicate `py_Name` strings per serialized `CodeObject` tree (bumping
+`CODEOBJECT_VER_MINOR` to 5) so each identifier is stored and interned once
+per module instead of once per reference across nested functions, and
+pre-reserve `FuncDecl.kw_to_index` during deserialization.
