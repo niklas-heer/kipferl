@@ -10,3 +10,7 @@ for value in (5, -1, "SIG_DFL", None):
         signal.Handlers(value)
     except ValueError as error:
         print(error)
+try:
+    signal.Handlers(0, 1)
+except ValueError as error:
+    print(error)

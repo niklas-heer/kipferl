@@ -86,13 +86,15 @@ class Signals(_Member):
 
 
 class Handlers(_Member):
-    def __new__(cls, value):
+    def __new__(cls, value, *more):
+        # as in every enum, several values stand for one tuple
+        value = (value, *more) if more else value
         for member in (SIG_DFL, SIG_IGN):
             if member.value == _number(value):
                 return member
         raise ValueError("%r is not a valid Handlers" % (value,))
 
-    def __init__(self, value):
+    def __init__(self, *values):
         pass
 
 
