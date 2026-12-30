@@ -21845,7 +21845,7 @@ bool py_pickle_loads(const unsigned char* data, int size) {
         }
         py_i64 type;
         c11_sv path;
-        if(!pkl__header_read_int(&p, end, '(', &type) || type <= 0 || type > INT16_MAX) {
+        if(!pkl__header_read_int(&p, end, '(', &type) || type <= 0 || type > UINT16_MAX) {
             goto __INVALID;
         }
         if(!pkl__header_read_sv(&p, end, ')', &path)) goto __INVALID;
@@ -21886,9 +21886,9 @@ static bool pkl__read_type(const unsigned char** p,
                            c11_smallmap_d2d* type_mapping,
                            py_Type* out) {
     py_i64 index;
-    if(!pkl__read_int(p, end, &index) || index <= 0 || index > INT16_MAX) return false;
+    if(!pkl__read_int(p, end, &index) || index <= 0 || index > UINT16_MAX) return false;
     py_Type type = pkl__fix_type((py_Type)index, type_mapping);
-    if(type <= 0 || type >= pk_current_vm->types.length) return false;
+    if(type == tp_nil || type >= pk_current_vm->types.length) return false;
     // kipferl patch: reject reserved or unloaded type slots (such as disabled stdc types)
     if(c11__at(TypePointer, &pk_current_vm->types, type)->ti == NULL) return false;
     *out = type;
@@ -21905,9 +21905,9 @@ static bool pkl__read_raw_value(const unsigned char* src,
     if(is_ptr != 0) return false;
     py_TValue val;
     memcpy(&val, src, sizeof(py_TValue));
-    if(val.type <= 0) return false;
+    if(val.type == tp_nil) return false;
     val.type = pkl__fix_type(val.type, type_mapping);
-    if(val.type <= 0 || val.type >= pk_current_vm->types.length) return false;
+    if(val.type == tp_nil || val.type >= pk_current_vm->types.length) return false;
     if(c11__at(TypePointer, &pk_current_vm->types, val.type)->ti == NULL) return false;
     switch(val.type) {
         case tp_int:

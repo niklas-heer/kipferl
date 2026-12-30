@@ -983,3 +983,9 @@ classes.
   `pocketpy/kipferl/method.c` decides what a program sees.
 - A string with wrong escapes gives one warning, with the complete path of the script.
 - `match name := value:` is accepted. `{name := 1: 2}` is a `SyntaxError`.
+
+## 0063: type numbers without a sign
+
+`0063-wide-type-numbers.patch` changes `py_Type` from `int16_t` to `uint16_t`, so a program can create about 64,000 classes
+instead of 31,700. No code used a negative type number. A method bound to a type stores that number in an
+`int`, where the sign marks `__new__`. The size of `py_TValue` stays 24 bytes.

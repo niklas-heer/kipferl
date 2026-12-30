@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::ffi::{c_int, c_void};
-use std::sync::atomic::{AtomicI16, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ use crate::native::{
     create_type_with_destructor, execute_inline_module, return_value, type_error, value_error,
 };
 
-static HANDLE_TYPE: AtomicI16 = AtomicI16::new(0);
+static HANDLE_TYPE: AtomicU16 = AtomicU16::new(0);
 
 /// The open connections by the number in their handle. The list outlives the
 /// handles, because the VM runs no destructors when the program ends.

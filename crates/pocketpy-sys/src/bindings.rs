@@ -8,7 +8,7 @@ pub struct py_OpaqueName {
 #[doc = " A pointer that represents a python identifier. For fast name resolution."]
 pub type py_Name = *mut py_OpaqueName;
 #[doc = " An integer that represents a python type. `0` is invalid."]
-pub type py_Type = i16;
+pub type py_Type = u16;
 #[doc = " A 64-bit integer type. Corresponds to `int` in python."]
 pub type py_i64 = i64;
 #[doc = " A 64-bit floating-point type. Corresponds to `float` in python."]

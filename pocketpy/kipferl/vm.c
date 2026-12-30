@@ -192,7 +192,7 @@ static bool k_init_subclass(VM* self, py_Ref cls, py_Ref keywords) {
 
 // Types have 16-bit numbers and stay until the end. The last ones are for the modules of the
 // runtime, which cannot report an error while they create their classes.
-#define K_MAX_TYPES 32700
+#define K_MAX_TYPES 65000
 #define K_TYPE_RESERVE 1000
 #define K_MODULE_TYPES 500
 

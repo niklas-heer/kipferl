@@ -1,5 +1,5 @@
 use std::ffi::{CStr, c_int, c_void};
-use std::sync::atomic::{AtomicI16, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
@@ -16,7 +16,7 @@ unsafe extern "C" {
     pub(super) fn getentropy(buffer: *mut c_void, length: usize) -> c_int;
 }
 
-static GENERATOR_TYPE: AtomicI16 = AtomicI16::new(0);
+static GENERATOR_TYPE: AtomicU16 = AtomicU16::new(0);
 
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
     name: c"_kipferl_secure_word",

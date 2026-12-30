@@ -259,7 +259,7 @@ typedef py_OpaqueName* py_Name;
 /// A opaque type that represents a python object. You cannot access its members directly.
 typedef struct py_TValue py_TValue;
 /// An integer that represents a python type. `0` is invalid.
-typedef int16_t py_Type;
+typedef uint16_t py_Type;  // kipferl patch: was int16_t, for more than 32,767 classes
 /// A 64-bit integer type. Corresponds to `int` in python.
 typedef int64_t py_i64;
 /// A 64-bit floating-point type. Corresponds to `float` in python.

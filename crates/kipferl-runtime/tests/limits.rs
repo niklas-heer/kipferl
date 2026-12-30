@@ -36,7 +36,7 @@ fill(statement)
 for make in (lambda: namedtuple('Pair', 'a b'), lambda: Enum('Color', 'RED'),
              lambda: exec('class A(TypedDict): x: int'), lambda: exec('class B(NamedTuple): x: int')):
     fill(make)
-print(len(kept) > 20_000, kept[-1]() is not None)
+print(len(kept) > 50_000, kept[-1]() is not None)
 import sqlite3, random, itertools, io, re
 print(next(itertools.count(5)), re.sub('a', 'b', 'aa'), random.Random(1).random() < 1)
 ");

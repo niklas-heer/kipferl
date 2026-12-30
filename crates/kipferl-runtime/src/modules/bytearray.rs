@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::ffi::{CStr, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicI16, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
@@ -15,7 +15,7 @@ use crate::native::{
     Callback, Value, bind_type_signature, create_type_with_destructor, type_object,
 };
 
-static BYTEARRAY_TYPE: AtomicI16 = AtomicI16::new(0);
+static BYTEARRAY_TYPE: AtomicU16 = AtomicU16::new(0);
 
 /// The content is `data` without its first `start` bytes. Programs often take
 /// a message from the front of a buffer, which then moves no data.
