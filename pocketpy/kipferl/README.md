@@ -24,6 +24,9 @@ the result:
 | `generator.c` | Generators: `send`, `throw`, `close`, `yield from`. |
 | `function.c` | Function attributes and the cell type. |
 | `object.c` | `__qualname__`, `__doc__` and `super()` for types. Errors and result checks of `len()`, `bool()`, `abs()` and `divmod()`. Reflected operators and named arguments of native functions. |
+| `stack.c` | How much of the C stack and of the value stack is left. |
+| `range.c` | The text, comparison and hash of a `range`. |
+| `text.c` | Positions, widths and searches in text, indexes and slice bounds of every sequence, and `bytes()`. |
 | `namedict.c` | The attributes of instances, types and modules, in insertion order. |
 | `sort.c` | `list.sort()`. |
 
