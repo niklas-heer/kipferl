@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 53,
+  "patchset_version": 54,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -229,7 +229,8 @@
         "kipferl patch: a function without parameters has no object",
         "kipferl patch: also for a class, see object.c",
         "kipferl patch: fromkeys(cls, iterable, value=None) fills an object of the class",
-        "kipferl patch: CPython's error"
+        "kipferl patch: CPython's error",
+        "kipferl patch: dict_keys, dict_values and dict_items"
       ]
     }
   ],
@@ -465,6 +466,10 @@
     {
       "id": "0058-super-and-property",
       "file": "pocketpy/patches/0058-super-and-property.patch"
+    },
+    {
+      "id": "0059-dict-views",
+      "file": "pocketpy/patches/0059-dict-views.patch"
     }
   ]
 }

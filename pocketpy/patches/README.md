@@ -931,3 +931,15 @@ of functions in modules skip a search that never found anything.
   object without a `__dict__`.
 - `dict.fromkeys()` is a class method, so a subclass of `dict` makes its own objects.
 - `Class[key]` calls `__class_getitem__()`.
+
+## 0059: dict views
+
+`dict.keys()`, `values()` and `items()` returned iterators. They were empty after the first loop and
+could not be compared. `0059-dict-views.patch` and `pocketpy/kipferl/view.c` make them views.
+
+- A view reads the dict each time, so it shows later changes. `len()`, `in`, `reversed()` and `repr()`
+  work on it.
+- `keys()` and `items()` have the operators and comparisons of sets, with any iterable on the other
+  side. Only results are hashed, so `items()` may contain lists.
+- A dict that changes its size in a loop raises "dictionary changed size during iteration".
+- `len()` of a dict iterator is a `TypeError`.

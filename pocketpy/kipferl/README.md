@@ -34,6 +34,7 @@ the result:
 | `names.c` | The dict methods of `__dict__`, `vars()` and `globals()`. |
 | `super.c` | `super()` in methods and class methods, and `super(Class, object)`. |
 | `property.c` | The type `property`. |
+| `view.c` | The views that `dict.keys()`, `values()` and `items()` return. |
 | `union.c` | The type of `int \| str`, `Union[...]` and `Optional[...]`, and the names of types. |
 | `math.c` | The `math` module. Special values, errors, `gamma()`, `fsum()`, `hypot()` and `sumprod()` follow CPython's own C code. |
 
