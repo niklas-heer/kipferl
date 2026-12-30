@@ -357,7 +357,7 @@ fn pattern_characters(object: &Obj) -> Vec<char> {
     String::from_utf8_lossy(bytes).chars().collect()
 }
 
-fn regex_error(error: core::Error, pattern: Option<&Obj>) -> Raised {
+pub(super) fn regex_error(error: core::Error, pattern: Option<&Obj>) -> Raised {
     match error {
         core::Error::Value(message) => value_error(message),
         core::Error::Overflow(message) => py_api::raise(py_api::Error::Overflow, message),

@@ -18,5 +18,6 @@ mod unicode;
 mod tests;
 
 pub use matcher::{Found, Mode, find};
-pub use parser::{Error, TemplateError, TemplatePart, parse_template};
+pub use parser::{Error, FLAG_IGNORECASE, TemplateError, TemplatePart, parse_template};
 pub use program::{Program, compile};
+pub use unicode::{digit_value, python_repr};

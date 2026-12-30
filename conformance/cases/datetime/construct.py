@@ -1,6 +1,4 @@
 # behaviour: datetime.datetime.takes-year-month-day
-# known-failure: datetime() needs hour, minute and second
-# known-signature: TypeError: __init__() missing 3 required positional arguments: 'hour', 'minute', and 'second'
 from datetime import datetime
 
 moment = datetime(2024, 2, 29)

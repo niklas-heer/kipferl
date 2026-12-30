@@ -7,6 +7,7 @@ mod binascii;
 mod builtins_compat;
 mod bytearray;
 mod bytes_methods;
+mod calendar_core;
 mod codec;
 mod collections;
 mod configparser;
@@ -15,6 +16,7 @@ mod copy;
 mod csv;
 mod dataclasses;
 mod datetime;
+mod duration_core;
 mod encoding_core;
 mod errno;
 mod file_types;
@@ -39,6 +41,7 @@ mod http_client;
 #[cfg(feature = "interactive")]
 mod input;
 mod io;
+mod iso_time;
 mod itertools;
 mod json;
 mod json_encode;
@@ -81,6 +84,7 @@ mod term_core;
 mod text_stream;
 #[cfg(feature = "timezone")]
 mod time;
+mod time_format;
 #[cfg(feature = "formats")]
 mod toml;
 #[cfg(feature = "formats")]
@@ -98,6 +102,7 @@ mod xml_etree;
 mod yaml;
 #[cfg(feature = "archives")]
 mod zipfile;
+mod zone_core;
 
 use crate::native::{NativeModule, register_modules};
 
@@ -110,6 +115,9 @@ const MODULES: &[NativeModule] = &[
     re::MODULE,
     python_modules::TEXTWRAP,
     python_modules::ARGPARSE,
+    datetime::NATIVE,
+    python_modules::DATETIME,
+    python_modules::ZONEINFO,
     json::NATIVE,
     json::MODULE,
     ansi::MODULE,
@@ -127,7 +135,6 @@ const MODULES: &[NativeModule] = &[
     io::MODULE,
     csv::MODULE,
     dataclasses::MODULE,
-    datetime::MODULE,
     errno::MODULE,
     fnmatch::MODULE,
     os::MODULE,

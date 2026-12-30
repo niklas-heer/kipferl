@@ -162,3 +162,12 @@ fn escaped(character: char) -> String {
         format!("\\U{code:08x}")
     }
 }
+
+/// The value of a decimal digit of any script, as `int()` reads it.
+pub fn digit_value(character: char) -> Option<i64> {
+    let code = u32::from(character);
+    let index = DECIMAL.partition_point(|(_, last)| *last < code);
+    let (first, _) = DECIMAL.get(index).filter(|(first, _)| *first <= code)?;
+    // Every range starts at a zero and holds whole sets of ten digits.
+    Some(i64::from(code.wrapping_sub(*first).rem_euclid(10)))
+}
