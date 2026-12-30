@@ -108,11 +108,14 @@ fn transitive_imports_select_full_profile_and_keep_local_traceback_lines() {
     fixture.write("src/app.py", "import helper\nhelper.fail()\n");
     fixture.write(
         "src/helper.py",
-        "import re\ndef fail():\n    raise RuntimeError('precise local failure')\n",
+        "import sqlite3\ndef fail():\n    raise RuntimeError('precise local failure')\n",
     );
     let build = fixture.cli(&["build", "src/app.py", "-o", "program"]);
     success(&build);
-    assert!(String::from_utf8_lossy(&build.stdout).contains("Runtime profile full"));
+    assert!(
+        String::from_utf8_lossy(&build.stdout)
+            .contains("Runtime profile full (all built-in modules)")
+    );
     fs::remove_dir_all(fixture.0.join("src")).unwrap();
     let run = fixture.run("program", &[]);
     assert!(!run.status.success());

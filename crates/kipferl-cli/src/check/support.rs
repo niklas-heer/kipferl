@@ -4,6 +4,9 @@
 //! `build.rs` embeds it together with the kind of each name, which the suite
 //! keeps in its description of `CPython`. Kipferl's own modules, such as `tui`,
 //! have no counterpart in `CPython`; their names come from the editor stubs.
+//!
+//! Which modules exist is not taken from the measurement, which may be older than
+//! this program. It comes from the list that `kipferl build` uses.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
@@ -11,6 +14,9 @@ use ruff_python_ast::{Expr, Parameters, Stmt};
 use serde::Deserialize;
 
 use super::analysis::is_located;
+use crate::builtin_modules;
+
+include!(concat!(env!("OUT_DIR"), "/cpython_modules.rs"));
 
 /// The version of `status.json` this program understands.
 const SCHEMA: u64 = 1;
@@ -133,16 +139,61 @@ impl Support {
                 }
             }
             support.cpython = Some(document.python);
+            support.match_modules();
             support.index_members();
         }
         for (file, source) in crate::project::STUBS {
             let module = file.trim_end_matches(".pyi");
-            if support.symbols.contains_key(module) || !is_own_module(module) {
-                continue;
+            if is_own_module(module) {
+                support.add_stub(module, source)?;
             }
-            support.add_stub(module, source)?;
         }
         Ok(support)
+    }
+
+    /// Make the measurement agree with the modules that this program has.
+    fn match_modules(&mut self) {
+        let is_absent =
+            |name: &str, entry: &Entry| entry.kind == "module" && !builtin_modules::contains(name);
+        let mut added = Vec::new();
+        for (name, _) in builtin_modules::MODULES {
+            match self.symbols.get(*name) {
+                Some(entry) if entry.status == Status::Missing => added.push(*name),
+                Some(_) => {}
+                None if CPYTHON_MODULES.contains(name) => {}
+                None => self.add_native((*name).to_owned(), "module", None),
+            }
+        }
+        for (name, entry) in &mut self.symbols {
+            if is_absent(name, entry) {
+                entry.status = Status::Missing;
+            } else if entry.status == Status::Missing
+                && added.iter().any(|module| {
+                    name.strip_prefix(module)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+                })
+            {
+                // Measured before the module existed, so nothing is known yet.
+                entry.status = Status::Untested;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn modules(&self) -> impl Iterator<Item = &str> {
+        self.symbols
+            .iter()
+            .filter(|(_, entry)| entry.kind == "module")
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Whether the data lists what is inside a module.
+    pub fn describes(&self, module: &str) -> bool {
+        let prefix = format!("{module}.");
+        self.symbols
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(name, _)| name.starts_with(&prefix))
     }
 
     pub fn get(&self, name: &str) -> Option<&Entry> {
@@ -316,10 +367,7 @@ fn accepts_more(reason: &str) -> bool {
 
 /// Modules that only Kipferl has. The other stubs describe standard modules.
 fn is_own_module(name: &str) -> bool {
-    matches!(
-        name,
-        "ansi" | "args" | "input" | "kdl" | "term" | "toml" | "tui" | "yaml"
-    )
+    builtin_modules::contains(name) && !CPYTHON_MODULES.contains(&name)
 }
 
 fn keywords(parameters: &Parameters) -> Option<Vec<String>> {

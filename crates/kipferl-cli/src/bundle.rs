@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use kipferl_format::{V2AssetFile, V2Module, V2Payload};
 
-use crate::{dependencies, project_config, run_command, tree_shake};
+use crate::{builtin_modules, dependencies, project_config, run_command, tree_shake};
 
 const MAX_FILES: usize = 1024;
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
@@ -336,11 +336,11 @@ impl Collector {
             let mut loads = Vec::new();
             for imported in &statement.modules {
                 let name = resolve_relative(imported, module, path)?;
-                if supported_module(&name) {
-                    if matches!(name.as_str(), "http" | "urllib" | "xml" | "xml.etree") {
+                if builtin_modules::contains(&name) {
+                    if builtin_modules::is_namespace(&name) {
                         for member in &statement.members {
                             let child = format!("{name}.{member}");
-                            if !supported_module(&child) {
+                            if !builtin_modules::contains(&child) {
                                 return Err(invalid(&format!(
                                     "{}: unsupported import '{child}'; use a supported Kipferl submodule",
                                     path.display()
@@ -666,95 +666,6 @@ fn unsupported_import(path: &Path, source_prefix: &str, name: &str) -> io::Error
         name.replace('.', "/"),
         name.replace('.', "/")
     ))
-}
-
-fn supported_module(name: &str) -> bool {
-    // Exact submodule names matter: urllib.request is not urllib.parse.
-    matches!(
-        name,
-        "ansi"
-            | "argparse"
-            | "args"
-            | "array"
-            | "array2d"
-            | "atexit"
-            | "base64"
-            | "binascii"
-            | "bisect"
-            | "builtins"
-            | "cmath"
-            | "collections"
-            | "colorcvt"
-            | "configparser"
-            | "conio"
-            | "contextlib"
-            | "copy"
-            | "csv"
-            | "dataclasses"
-            | "datetime"
-            | "dis"
-            | "easing"
-            | "enum"
-            | "errno"
-            | "fnmatch"
-            | "functools"
-            | "gc"
-            | "glob"
-            | "gzip"
-            | "hashlib"
-            | "heapq"
-            | "hmac"
-            | "http"
-            | "http.client"
-            | "importlib"
-            | "input"
-            | "inspect"
-            | "io"
-            | "itertools"
-            | "json"
-            | "kdl"
-            | "linalg"
-            | "logging"
-            | "lz4"
-            | "math"
-            | "operator"
-            | "os"
-            | "os.path"
-            | "pathlib"
-            | "pickle"
-            | "pkpy"
-            | "random"
-            | "re"
-            | "secrets"
-            | "shutil"
-            | "signal"
-            | "sqlite3"
-            | "statistics"
-            | "struct"
-            | "subprocess"
-            | "sys"
-            | "tarfile"
-            | "tempfile"
-            | "term"
-            | "textwrap"
-            | "time"
-            | "toml"
-            | "tomllib"
-            | "traceback"
-            | "tui"
-            | "typing"
-            | "unicodedata"
-            | "unittest"
-            | "urllib"
-            | "urllib.parse"
-            | "uuid"
-            | "vmath"
-            | "xml"
-            | "xml.etree"
-            | "xml.etree.ElementTree"
-            | "yaml"
-            | "zipfile"
-    )
 }
 
 fn validate_relative(path: &Path) -> io::Result<()> {

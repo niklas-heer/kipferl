@@ -597,6 +597,16 @@ impl Vm {
     }
 }
 
+/// The names in the module registry, in its order.
+///
+/// `tests/builtin_modules.rs` compares them with the list that `kipferl build`
+/// and `kipferl check` use. Programs have no need for this.
+#[doc(hidden)]
+#[must_use]
+pub fn registered_modules() -> Vec<&'static CStr> {
+    modules::names().collect()
+}
+
 /// Flush Rust stdout/stderr and C stdio streams so buffered output is never
 /// lost before exiting or writing diagnostics.
 pub fn flush_output_streams() {

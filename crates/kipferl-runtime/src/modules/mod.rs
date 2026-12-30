@@ -103,8 +103,13 @@ mod yaml;
 mod zipfile;
 mod zone_core;
 
+use std::ffi::CStr;
+
 use crate::native::{NativeModule, register_modules};
 
+/// `kipferl build` and `kipferl check` read these names, and the feature that an
+/// entry needs, from a generated list. After a change here, run
+/// `KIPFERL_UPDATE_MODULES=1 cargo test -p kipferl-runtime --test builtin_modules`.
 const MODULES: &[NativeModule] = &[
     builtins_compat::MODULE,
     sys::MODULE,
@@ -195,6 +200,10 @@ const MODULES: &[NativeModule] = &[
     #[cfg(feature = "archives")]
     zipfile::MODULE,
 ];
+
+pub fn names() -> impl Iterator<Item = &'static CStr> {
+    MODULES.iter().map(|module| module.name)
+}
 
 pub fn register_all() {
     string_methods::register();

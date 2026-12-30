@@ -425,6 +425,51 @@ fn a_part_of_a_missing_package_names_the_package() {
 }
 
 #[test]
+fn check_accepts_the_modules_that_build_accepts_and_no_others() {
+    let support = super::embedded().expect("embedded data");
+    let imported = |name: &str| {
+        let source = if name == "__future__" {
+            "from __future__ import annotations\n".to_owned()
+        } else {
+            format!("import {name}\n")
+        };
+        analyze(&source, &support, &|_| Origin::Elsewhere)
+            .findings
+            .iter()
+            .all(|finding| finding.verdict != Verdict::Unsupported)
+    };
+    for (name, _) in crate::builtin_modules::MODULES {
+        assert!(imported(name), "build accepts {name}, check does not");
+    }
+    for name in support.modules() {
+        assert_eq!(
+            imported(name),
+            crate::builtin_modules::contains(name),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_module_newer_than_the_measurement_is_untested_and_not_missing() {
+    let old = br#"{"schema": 1, "python": "3.12", "symbols": {
+        "shlex": {"kind": "module", "status": "missing"},
+        "shlex.split": {"kind": "function", "status": "missing"},
+        "asyncio": {"kind": "module", "status": "verified"}}}"#;
+    let support = Support::parse(old, None).expect("status");
+    let source =
+        "import array2d\nimport shlex\nshlex.split('a')\narray2d.anything\nimport asyncio\n";
+    let result = analyze(source, &support, &|_| Origin::Elsewhere);
+    let found: Vec<_> = result
+        .findings
+        .iter()
+        .map(|finding| (finding.verdict, finding.name.as_str()))
+        .collect();
+    assert_eq!(found, [(Verdict::Unsupported, "asyncio")]);
+    assert!(result.untested.contains("shlex.split"));
+}
+
+#[test]
 fn untested_names_are_counted_but_not_findings() {
     let support = support();
     let result = analyze("import os\nos.walk('.')\n", &support, &|_| {

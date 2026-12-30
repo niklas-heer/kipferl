@@ -134,8 +134,8 @@ fn built_core_and_full_applications_report_tracebacks_on_stderr() {
     let fixture = Fixture::new();
     fixture.write("helper.py", HELPER);
     fixture.write("app.py", FAILING_APP);
-    // `re` is outside the core runtime, so this variant selects the full profile.
-    fixture.write("full.py", &format!("import re\n{FAILING_APP}"));
+    // `sqlite3` is outside the core runtime, so this variant selects the full profile.
+    fixture.write("full.py", &format!("import sqlite3\n{FAILING_APP}"));
     assert!(fixture.build("app.py", "core-app").contains("core"));
     assert!(fixture.build("full.py", "full-app").contains("full"));
     assert_failure_streams(

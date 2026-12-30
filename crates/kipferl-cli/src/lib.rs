@@ -11,6 +11,7 @@
 )]
 
 mod build_command;
+mod builtin_modules;
 mod bundle;
 mod check;
 pub mod color;

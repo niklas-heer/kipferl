@@ -7,6 +7,7 @@
     clippy::panic_in_result_fn
 )]
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -47,9 +48,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         compress(&content, &output_directory.join(format!("{name}.json.gz")))?;
     }
+    let conformance = assets.join("../../../conformance");
     compress(
-        &conformance_status(&assets.join("../../../conformance"))?,
+        &conformance_status(&conformance)?,
         &output_directory.join("conformance-status.json.gz"),
+    )?;
+    fs::write(
+        output_directory.join("cpython_modules.rs"),
+        cpython_modules(&conformance)?,
     )?;
     fs::write(
         output_directory.join("embedded_runtime_keys.rs"),
@@ -87,6 +93,22 @@ fn conformance_status(directory: &Path) -> Result<Vec<u8>, Box<dyn std::error::E
         }
     }
     Ok(serde_json::to_vec(&status)?)
+}
+
+/// The modules of `CPython`, to tell them from the ones that only Kipferl has.
+fn cpython_modules(directory: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let surface: BTreeMap<String, Value> =
+        match fs::read(directory.join("surface/cpython-3.12-linux.json")) {
+            Ok(content) => serde_json::from_slice(&content)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) => return Err(error.into()),
+        };
+    let names: Vec<_> = surface
+        .iter()
+        .filter(|(_, entry)| entry.get("kind").and_then(Value::as_str) == Some("module"))
+        .map(|(name, _)| name)
+        .collect();
+    Ok(format!("const CPYTHON_MODULES: &[&str] = &{names:?};\n"))
 }
 
 fn read_asset(path: &Path) -> io::Result<Vec<u8>> {

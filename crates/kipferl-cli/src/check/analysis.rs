@@ -381,7 +381,7 @@ impl<'a> Checker<'a> {
             return;
         };
         // Objects may have attributes that no list can contain.
-        if entry.kind != "module" || member.starts_with("__") {
+        if entry.kind != "module" || member.starts_with("__") || !self.support.describes(owner) {
             return;
         }
         let native = entry.status == Status::Native;
