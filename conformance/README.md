@@ -383,7 +383,7 @@ A glibc run cannot see what such a failure does, so it keeps the `effect` in `st
 program and the signature of the failure have to be the same as there. A missing effect fails in every run. A wrong one fails in the release
 gate, which measures it again. So write the status with static files when you add such a failure or edit its case.
 
-Take the static files from the CI job that builds them for a release (`musl-gcc` on Ubuntu 24.04). A static file from another toolchain, such
+Take the static files from the CI job that builds them for a release (`musl-gcc` on Ubuntu 24.04). `mise run build-like-release` makes the same kind of file on your machine. A static file from another toolchain, such
 as Zig, rounds the last digit of `exp` and `gamma` differently, and its status is not that of the published files.
 
 The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs

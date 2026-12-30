@@ -6,10 +6,10 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux-x86_64 | raw | core | 0.9.7 | `20e3466e4e585245` | 1182 | 58 | 166 |
-| linux-x86_64 | raw | full | 0.9.7 | `de058dc797b2fd8e` | 1331 | 74 | 1 |
-| linux-x86_64 | run | full | 0.9.7 | `dc2ee68a1c5061b0` | 1331 | 72 | 3 |
-| linux-x86_64 | built | full | 0.9.7 | `dc2ee68a1c5061b0` | 1302 | 98 | 6 |
+| linux-x86_64 | raw | core | 0.9.7 | `9d71bcc3de2e4ed7` | 1190 | 58 | 166 |
+| linux-x86_64 | raw | full | 0.9.7 | `3848c053447b91b7` | 1339 | 74 | 1 |
+| linux-x86_64 | run | full | 0.9.7 | `11fc4417c037e5de` | 1339 | 72 | 3 |
+| linux-x86_64 | built | full | 0.9.7 | `11fc4417c037e5de` | 1310 | 98 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
@@ -20,10 +20,10 @@ have counts as a difference here.
 
 ## Summary
 
-- Behaviours that match CPython: 1306. Known to differ: 100.
+- Behaviours that match CPython: 1314. Known to differ: 100.
 - Differences: 42 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
 - Whole scripts that run unchanged with `kipferl run`: 37 of 50.
-- Public names of the listed modules and syntax nodes: 671 verified, 5,449 untested, 412 different, 184 unknown, 3,557 missing.
+- Public names of the listed modules and syntax nodes: 674 verified, 5,446 untested, 412 different, 184 unknown, 3,557 missing.
 - Random expressions with the same result: 2,933 of 3,000.
 
 A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves
@@ -90,10 +90,10 @@ These raise no error: a program goes on with another value than under CPython. R
 
 | What differs | Example | Case |
 | --- | --- | --- |
-| a classmethod or staticmethod object has every attribute of the object inside | `` hasattr(classmethod('a'), 'upper') `` |  |
-| `dir()` in a comprehension does not list the loop variable | `` [dir() for b in [1]] `` |  |
 | the type of an iterator has another name: zip, map, filter and enumerate give a generator, and reversed often gives a `list_iterator` | `` type(zip()).__name__ `` |  |
+| a classmethod or staticmethod object has every attribute of the object inside | `` hasattr(classmethod('a'), 'upper') `` |  |
 | a yield in the annotation of a local variable makes no generator | `` def f(): ``<br>``     x: (yield) = 1 ``<br>``     return x ``<br>`` type(f()).__name__ `` |  |
+| `dir()` in a comprehension does not list the loop variable | `` [dir() for b in [1]] `` |  |
 
 ## Not supported, raises an error
 
@@ -155,24 +155,24 @@ A program stops here with an error, and everything it printed before is right.
 
 | What differs | Example | Case |
 | --- | --- | --- |
-| `sys.breakpointhook` is missing, so nothing can replace the debugger | `` import sys ``<br>`` callable(sys.breakpointhook) `` |  |
-| `data[::0] = 7` of a bytearray raises TypeError for the value, CPython ValueError for the step | `` data = bytearray(b'abc') ``<br>`` data[::0] = 7 ``<br>`` data `` |  |
+| a result that is far too large raises ValueError instead of MemoryError | `` 'a' * 2 ** 62 `` |  |
+| two slices cannot be ordered with < | `` slice(1) < slice(2) `` |  |
+| a slice cannot be hashed, so it cannot be a key of a dict | `` {slice(1): 2}[slice(1)] `` |  |
 | `bytes()`, `bytearray()`, `b''.join()` and `int.from_bytes()` refuse an object with only `__getitem__` | `` class A: ``<br>``     def __getitem__(self, index): return [1, 2][index] ``<br>`` bytes(A()) `` |  |
+| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` |  |
+| an object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` |  |
+| `data[::0] = 7` of a bytearray raises TypeError for the value, CPython ValueError for the step | `` data = bytearray(b'abc') ``<br>`` data[::0] = 7 ``<br>`` data `` |  |
+| `issubclass(5, ())` raises TypeError instead of giving False | `` issubclass(5, ()) `` |  |
+| an unknown error handler raises LookupError when no character is wrong, and an unknown encoding when empty bytes are decoded | `` b''.decode('nope') `` |  |
+| `pop()` of an empty dict hashes the key, CPython does not | `` {}.pop([], None) `` |  |
+| `keys()`, `values()` and `items()` have no attribute mapping | `` len({'a': 1}.keys().mapping) `` |  |
+| `__annotations__` is missing if only attributes have an annotation, such as `point.x: int = 1` | `` class A: pass ``<br>`` A.x: int = 1 ``<br>`` __annotations__ `` |  |
+| `except*` and ExceptionGroup are not supported | `` try: raise KeyError(1) ``<br>`` except* KeyError: pass ``<br>`` 'caught' `` |  |
+| functions and classes have no `__type_params__` | `` def f[T](x: T): return x ``<br>`` len(f.__type_params__) `` |  |
+| `type(None)()` raises TypeError | `` type(None)() `` |  |
 | a function has no `__code__`, and a compiled program has no `co_filename` | `` (lambda: 1).__code__.co_name `` |  |
 | `compile()` refuses flags and `_feature_version`, so it cannot give a syntax tree | `` type(compile('1', 'name', 'eval', flags=1024)).__name__ `` |  |
-| `__annotations__` is missing if only attributes have an annotation, such as `point.x: int = 1` | `` class A: pass ``<br>`` A.x: int = 1 ``<br>`` __annotations__ `` |  |
-| an unknown error handler raises LookupError when no character is wrong, and an unknown encoding when empty bytes are decoded | `` b''.decode('nope') `` |  |
-| `issubclass(5, ())` raises TypeError instead of giving False | `` issubclass(5, ()) `` |  |
-| `pop()` of an empty dict hashes the key, CPython does not | `` {}.pop([], None) `` |  |
-| `except*` and ExceptionGroup are not supported | `` try: raise KeyError(1) ``<br>`` except* KeyError: pass ``<br>`` 'caught' `` |  |
-| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` |  |
-| a result that is far too large raises ValueError instead of MemoryError | `` 'a' * 2 ** 62 `` |  |
-| an object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` |  |
-| `type(None)()` raises TypeError | `` type(None)() `` |  |
-| a slice cannot be hashed, so it cannot be a key of a dict | `` {slice(1): 2}[slice(1)] `` |  |
-| two slices cannot be ordered with < | `` slice(1) < slice(2) `` |  |
-| functions and classes have no `__type_params__` | `` def f[T](x: T): return x ``<br>`` len(f.__type_params__) `` |  |
-| `keys()`, `values()` and `items()` have no attribute mapping | `` len({'a': 1}.keys().mapping) `` |  |
+| `sys.breakpointhook` is missing, so nothing can replace the debugger | `` import sys ``<br>`` callable(sys.breakpointhook) `` |  |
 
 ## Shows another message
 
@@ -216,12 +216,12 @@ CPython refuses these calls, so a script that works under CPython cannot notice.
 
 | What differs | Example | Case |
 | --- | --- | --- |
-| some programs run that CPython refuses, for example `:=` without parentheses in a slice | `` [5, 6, 7][w := 1:] `` |  |
-| an attribute can be set on a bytearray, and deleting one of a built-in class raises AttributeError instead of TypeError | `` data = bytearray(b'a') ``<br>`` data.x = 1 ``<br>`` data.x `` |  |
 | `Class[0]` gives the class for every class instead of raising TypeError | `` int[0] `` |  |
 | `n *= 'text'` works for an object n with `__index__` | `` class A: ``<br>``     def __index__(self): return 2 ``<br>`` n = A() ``<br>`` n *= 'a' ``<br>`` n `` |  |
-| `sort(None)` and `sorted(values, None)` accept a positional argument | `` sorted([3, 1], None) `` |  |
+| an attribute can be set on a bytearray, and deleting one of a built-in class raises AttributeError instead of TypeError | `` data = bytearray(b'a') ``<br>`` data.x = 1 ``<br>`` data.x `` |  |
 | None as an encoding or separator of bytes counts as no argument, or raises another exception | `` bytes(1, None) `` |  |
+| `sort(None)` and `sorted(values, None)` accept a positional argument | `` sorted([3, 1], None) `` |  |
+| some programs run that CPython refuses, for example `:=` without parentheses in a slice | `` [5, 6, 7][w := 1:] `` |  |
 
 ## Not compared
 
@@ -307,7 +307,7 @@ The text of an error does not count as a difference above, but it differs in 116
 
 A form is a number of arguments, such as `dir()` and `dir(value)`, or a keyword, such as `sorted(values, key=...)`. The matrix calls every
 built-in function and method in every form that CPython takes. For the modules, a form counts as tested when a case that is written for
-the name calls it that way and its output needs the keyword: 1,024 forms are tested, 6,714 are not. A case passes 35 more
+the name calls it that way and its output needs the keyword: 1,028 forms are tested, 6,710 are not. A case passes 35 more
 keywords, but its output is the same without them. `python3 conformance/run.py forms json` lists all of them for a module. A tested form
 stays tested, so the list grows only when Kipferl gets a new name.
 
@@ -357,7 +357,7 @@ The other way round, 259 names also accept a call that CPython refuses. A script
 | Module | Tested | Passed without effect | Not tested |
 | --- | --- | --- | --- |
 | `abc` | 6 | 2 | 14 |
-| `argparse` | 19 | 2 | 244 |
+| `argparse` | 21 | 2 | 242 |
 | `array` | 2 | 0 | 18 |
 | `atexit` | 1 | 0 | 3 |
 | `base64` | 13 | 0 | 1 |
@@ -403,7 +403,7 @@ The other way round, 259 names also accept a call that CPython refuses. A script
 | `optparse` | 5 | 0 | 298 |
 | `os` | 40 | 0 | 367 |
 | `os.path` | 28 | 0 | 41 |
-| `pathlib` | 28 | 2 | 432 |
+| `pathlib` | 29 | 2 | 431 |
 | `pickle` | 15 | 1 | 38 |
 | `posixpath` | 23 | 0 | 46 |
 | `pprint` | 16 | 0 | 43 |
@@ -420,7 +420,7 @@ The other way round, 259 names also accept a call that CPython refuses. A script
 | `statistics` | 24 | 0 | 54 |
 | `string` | 2 | 0 | 38 |
 | `struct` | 7 | 0 | 21 |
-| `subprocess` | 25 | 0 | 162 |
+| `subprocess` | 26 | 0 | 161 |
 | `sys` | 3 | 0 | 40 |
 | `tarfile` | 22 | 0 | 235 |
 | `tempfile` | 5 | 3 | 115 |
@@ -645,7 +645,8 @@ and the object.
 - `argparse.ArgumentParser.add_argument_group` (verified): [deprecated-calls-warn-and-still-work](cases/argparse/deprecated_calls.py), [help-and-mutual-exclusion](cases/argparse/groups.py).
 - `argparse.ArgumentParser.add_subparsers` (verified): [runs-commands](cases/argparse/subparsers.py).
 - `argparse.ArgumentParser.error` (verified): [text-and-exit-status](cases/argparse/errors.py).
-- `argparse.ArgumentParser` (verified): [exit-on-error-false](cases/argparse/exit_on_error.py), [fromfile-prefix-and-file-type](cases/argparse/file_type_and_prefix.py), [parents-defaults-and-abbreviations](cases/argparse/parents_defaults.py). Parameters without a test: description, epilog, formatter_class, usage.
+- `argparse.ArgumentParser` (verified): [exit-on-error-false](cases/argparse/exit_on_error.py), [fromfile-prefix-and-file-type](cases/argparse/file_type_and_prefix.py), [parents-defaults-and-abbreviations](cases/argparse/parents_defaults.py), [replaced-matcher-attributes](cases/argparse/replaced_matchers.py). Parameters without a test: description, epilog, formatter_class, usage.
+- `argparse.ArgumentParser.format_help` (verified): [uses-a-replaced-terminal-size](cases/argparse/replaced_terminal_size.py).
 - `argparse.ArgumentParser.format_usage` (verified): [wraps-long-usage](cases/argparse/usage_wrapping.py).
 - `argparse.ArgumentParser.parse_known_args` (verified): [and-intermixed](cases/argparse/known_args.py). Parameters without a test: namespace.
 - `argparse.ArgumentParser.print_help` (verified): [layout-and-wrapping](cases/argparse/help_output.py). Parameters without a test: file.
@@ -1109,6 +1110,7 @@ and the object.
 - `os.walk` (verified): [skips-removed-directories](cases/os/walk_prune.py), [yields-directories-and-files](cases/os/walk_top_down.py). Parameters without a test: followlinks, onerror.
 - `pathlib.Path.glob` (verified): [matches-patterns](cases/pathlib/glob.py). Parameters without a test: case_sensitive.
 - `pathlib.Path` (verified): [is-a-pure-path](cases/pathlib/kinds_of_paths.py).
+- `pathlib.Path.is_dir` (verified): [uses-the-names-of-its-module](cases/pathlib/replaced_modules.py).
 - `pathlib.Path.iterdir` (verified): [yields-children](cases/pathlib/iterdir.py).
 - `pathlib.Path.joinpath` (verified): [joins-relative-parts](cases/pathlib/basic_join.py).
 - `pathlib.Path.mkdir` (verified): [honours-parents-and-exist-ok](cases/pathlib/mkdir.py). Parameters without a test: mode.
@@ -1250,6 +1252,7 @@ and the object.
 - `struct.iter_unpack` (verified): [yields-every-record](cases/struct/buffers.py).
 - `struct.pack` (verified): [aligns-native-values](cases/struct/sizes.py), [reports-wrong-values-and-formats](cases/struct/errors.py), [supports-text-characters-booleans-and-half-floats](cases/struct/text_and_other_formats.py).
 - `struct.unpack` (different): [reports-a-wrong-size](cases/struct/errors.py), [supports-text-characters-booleans-and-half-floats](cases/struct/text_and_other_formats.py).
+- `subprocess.CalledProcessError` (verified): [uses-the-signal-name-of-its-module](cases/subprocess/replaced_modules.py). Parameters without a test: output, stderr.
 - `subprocess.CompletedProcess.stdout` (verified): [holds-captured-bytes](cases/subprocess/completed_process_stdout.py).
 - `subprocess.Popen.communicate` (verified): [moves-large-data-both-ways](cases/subprocess/large_output.py). Parameters without a test: timeout.
 - `subprocess.Popen` (different): [stdout-feeds-another-process](cases/subprocess/pipeline.py), [stdout-yields-lines-while-running](cases/subprocess/popen_streaming.py). Parameters without a test: close_fds, creationflags, cwd, encoding, env, errors, executable, extra_groups, group, pass_fds, pipesize, preexec_fn, process_group, restore_signals, shell, start_new_session, startupinfo, stderr, umask, universal_newlines, user.
@@ -1257,7 +1260,7 @@ and the object.
 - `subprocess.check_call` (different): [raises-on-failure](cases/subprocess/check_output.py).
 - `subprocess.check_output` (different): [returns-stdout](cases/subprocess/check_output.py). Parameters without a test: timeout.
 - `subprocess.getoutput` (verified): [strips-one-newline](cases/subprocess/check_output.py). Parameters without a test: encoding, errors.
-- `subprocess.run` (different): [accepts-files-and-stdout-for-stderr](cases/subprocess/redirect.py), [check-raises-on-failure](cases/subprocess/run_check.py), [child-inherits-stdin-and-stdout](cases/subprocess/run_inherits_streams.py), [env-replaces-the-environment](cases/subprocess/environment.py), [input-reaches-stdin](cases/subprocess/input.py), [names-the-missing-program](cases/subprocess/missing_program.py), [text-decodes-output](cases/subprocess/run_text.py), [text-translates-line-ends](cases/subprocess/newlines.py), [timeout-kills-the-child](cases/subprocess/timeout.py).
+- `subprocess.run` (different): [accepts-files-and-stdout-for-stderr](cases/subprocess/redirect.py), [check-raises-on-failure](cases/subprocess/run_check.py), [child-inherits-stdin-and-stdout](cases/subprocess/run_inherits_streams.py), [env-replaces-the-environment](cases/subprocess/environment.py), [input-reaches-stdin](cases/subprocess/input.py), [names-the-missing-program](cases/subprocess/missing_program.py), [stops-a-late-process-when-imports-are-blocked](cases/subprocess/replaced_modules.py), [text-decodes-output](cases/subprocess/run_text.py), [text-translates-line-ends](cases/subprocess/newlines.py), [timeout-kills-the-child](cases/subprocess/timeout.py).
 - `syntax.AnnAssign` (verified): [union-with-none](cases/language/union_annotations.py).
 - `syntax.Attribute` (different): [calls-get-of-a-descriptor](cases/language/descriptor_without_set.py), [calls-get-set-and-delete-of-a-descriptor](cases/language/descriptors.py), [data-descriptor-before-instance-before-plain-descriptor](cases/language/descriptor_order.py), [descriptor-gets-none-and-the-class](cases/language/descriptor_on_class.py), [descriptor-with-set-name-validates-values](cases/language/descriptor_validates.py), [dict-of-an-instance-iterates-over-names](cases/language/iterate_names.py), [functions-and-properties-have-a-get-method](cases/language/descriptor_from_builtins.py), [getattr-method-runs-after-attribute-errors-only](cases/language/descriptor_getattr_fallback.py), [hooks-are-inherited-and-can-come-later](cases/language/attribute_hooks_inherited.py), [instance-attribute-hides-a-method-of-the-class](cases/language/instance_attribute_over_method.py), [mro-of-a-class-lists-its-bases](cases/language/class_mro_attribute.py).
 - `syntax.AugAssign` (verified): [names-the-operator-in-errors](cases/language/assignment_operator_errors.py).
@@ -1294,7 +1297,7 @@ and the object.
 - `sys.exc_info` (verified): [gives-the-exception-that-is-handled](cases/traceback/handled_exception.py).
 - `sys.exit` (unknown): [message-goes-to-stderr](cases/sys/exit.py).
 - `sys.float_info` (verified): [is-a-tuple](cases/sys/records_are_tuples.py).
-- `sys.modules` (different): [decides-what-reload-gives](cases/importlib/reload_asks_sys_modules.py), [keeps-the-real-module-beside-a-made-one](cases/types/module_lifetime.py), [lets-a-module-replace-itself](cases/language/import_replaces_itself.py), [loads-a-removed-module-again](cases/language/import_after_removal.py), [stays-in-use-after-an-assignment](cases/language/import_with_another_sys_modules.py), [takes-a-made-module](cases/types/module_objects.py), [takes-a-module-with-a-class](cases/types/module_subclass.py).
+- `sys.modules` (different): [blocking-a-name-keeps-argparse-working](cases/argparse/replaced_matchers.py), [blocking-a-name-keeps-pathlib-working](cases/pathlib/replaced_modules.py), [blocking-a-name-keeps-subprocess-working](cases/subprocess/replaced_modules.py), [decides-what-reload-gives](cases/importlib/reload_asks_sys_modules.py), [keeps-the-real-module-beside-a-made-one](cases/types/module_lifetime.py), [lets-a-module-replace-itself](cases/language/import_replaces_itself.py), [loads-a-removed-module-again](cases/language/import_after_removal.py), [stays-in-use-after-an-assignment](cases/language/import_with_another_sys_modules.py), [takes-a-made-module](cases/types/module_objects.py), [takes-a-module-with-a-class](cases/types/module_subclass.py).
 - `sys.setrecursionlimit` (verified): [deep-calls-with-many-variables](cases/sys/deep_calls.py).
 - `sys.stdin` (verified): [buffer-reads-bytes](cases/sys/stdin_bytes.py), [yields-lines](cases/sys/streams.py).
 - `sys.stdout` (verified): [buffer-shares-the-stream](cases/sys/streams.py), [reports-lost-output-at-exit](cases/sys/lost_output.py).
@@ -1416,7 +1419,7 @@ and the object.
 | --- | --- | --- | --- | --- | --- |
 | `syntax` | 19 | 39 | 4 | 10 | 5 |
 | `abc` | 0 | 11 | 4 | 0 | 8 |
-| `argparse` | 11 | 132 | 0 | 0 | 0 |
+| `argparse` | 12 | 131 | 0 | 0 | 0 |
 | `array` | 1 | 29 | 0 | 4 | 10 |
 | `atexit` | 1 | 1 | 0 | 0 | 0 |
 | `base64` | 4 | 0 | 0 | 0 | 16 |
@@ -1464,7 +1467,7 @@ and the object.
 | `optparse` | 5 | 197 | 0 | 12 | 0 |
 | `os` | 20 | 343 | 27 | 9 | 193 |
 | `os.path` | 15 | 25 | 1 | 0 | 0 |
-| `pathlib` | 27 | 247 | 0 | 62 | 0 |
+| `pathlib` | 28 | 246 | 0 | 62 | 0 |
 | `pickle` | 6 | 11 | 0 | 0 | 78 |
 | `posixpath` | 11 | 29 | 1 | 0 | 0 |
 | `pprint` | 5 | 7 | 0 | 0 | 0 |
@@ -1481,7 +1484,7 @@ and the object.
 | `statistics` | 17 | 28 | 0 | 0 | 0 |
 | `string` | 2 | 28 | 0 | 0 | 0 |
 | `struct` | 4 | 10 | 1 | 0 | 0 |
-| `subprocess` | 4 | 44 | 5 | 0 | 0 |
+| `subprocess` | 5 | 43 | 5 | 0 | 0 |
 | `sys` | 7 | 51 | 16 | 3 | 30 |
 | `tarfile` | 14 | 90 | 0 | 0 | 1 |
 | `tempfile` | 3 | 47 | 5 | 0 | 0 |
