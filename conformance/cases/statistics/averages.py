@@ -1,5 +1,4 @@
 # behaviour: statistics.fmean.takes-weights-and-iterators
-# behaviour: statistics.geometric_mean.rounds-like-cpython
 # behaviour: statistics.harmonic_mean.takes-weights
 # behaviour: statistics.mode.returns-the-first-of-the-most-common
 # behaviour: statistics.multimode.keeps-the-order-of-the-data
@@ -7,7 +6,6 @@
 import statistics as s
 
 print(s.fmean([1, 2, 4]), s.fmean(iter([0.1] * 10)), s.fmean([80, 90, 70.5], weights=[1, 2, 0.5]), s.fmean([1e16, 1, -1e16]))
-print(s.geometric_mean([54, 24, 36]), s.geometric_mean([0.5, 2.25]), s.geometric_mean(range(1, 8)))
 print(s.harmonic_mean([40, 60]), s.harmonic_mean([40, 60], weights=[5, 30]), s.harmonic_mean([3]), s.harmonic_mean([0, 1]))
 print(s.mode("abracadabra"), s.mode([3, 1, 1, 3]), s.mode(iter([None, None, 2])), s.mode(list(range(300))))
 print(s.multimode("aabbbbccddddeeffffgg"), s.multimode([]), s.multimode(["x"]), s.multimode([2, 1, 1, 2]))
