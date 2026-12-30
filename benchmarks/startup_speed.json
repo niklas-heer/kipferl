@@ -3,8 +3,8 @@
   "allowed_factor": 1.4,
   "targets": {
     "linux-x86_64": {
-      "measured": "2026-12-30 on a developer machine with load, static release build of 340a5eb, three runs",
-      "ratios": { "hi": 0.1, "cli": 0.21, "full": 0.093 }
+      "measured": "2026-12-30 on a developer machine with little load (3.8 to 4.1 on 16 threads), static release build of 22d2cfc, median of three runs",
+      "ratios": { "hi": 0.116, "cli": 0.249, "full": 0.11 }
     }
   }
 }
