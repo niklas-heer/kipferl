@@ -219,6 +219,9 @@ edits. The entries marked "Breaking" name them.
 - Attributes with names such as `_items` in your own subclass of `deque` or `set`
   no longer break the object.
 - `signal.Handlers(0)` gives `signal.SIG_DFL`.
+- Imports follow `sys.modules`. A program can replace a module, remove it to load
+  it again, or block it with `None`. This was ignored without a message. A
+  built-in module cannot load twice, so you get the same one back.
 - `typing.NamedTuple("Point", [...])` works, and the class form has `_make()`,
   `index()` and comparisons. The function form always raised an error.
 - A subclass of `date`, `time`, `timedelta` or `ZoneInfo` can have attributes
