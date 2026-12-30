@@ -12,12 +12,21 @@ const COMPATIBILITY_SOURCE: &str = r#"
 import binascii
 
 
+def _buffer(data):
+    if isinstance(data, str):
+        raise TypeError("Strings must be encoded before hashing")
+    if not isinstance(data, (bytes, bytearray)):
+        raise TypeError("object supporting the buffer API required")
+    if isinstance(data, bytes):
+        return data
+    # bytes() and iter() of the engine do not take a bytearray.
+    return bytes([data[index] for index in range(len(data))])
+
+
 class _Hash:
-    def __init__(self, algorithm, data=None):
-        if data is None:
-            data = b""
+    def __init__(self, algorithm, data=b""):
         self._algorithm = algorithm
-        self._data = data
+        self._data = _buffer(data)
         if algorithm == "md5":
             self.digest_size = 16
             self.block_size = 64
@@ -32,9 +41,7 @@ class _Hash:
             self.block_size = 128
 
     def update(self, data):
-        if not isinstance(data, bytes):
-            raise TypeError("a bytes-like object is required")
-        self._data += data
+        self._data += _buffer(data)
 
     def digest(self):
         return _digest(self._algorithm, self._data)
@@ -46,23 +53,23 @@ class _Hash:
         return _Hash(self._algorithm, self._data)
 
 
-def md5(data=None):
+def md5(data=b""):
     return _Hash("md5", data)
 
 
-def sha1(data=None):
+def sha1(data=b""):
     return _Hash("sha1", data)
 
 
-def sha256(data=None):
+def sha256(data=b""):
     return _Hash("sha256", data)
 
 
-def sha512(data=None):
+def sha512(data=b""):
     return _Hash("sha512", data)
 
 
-def new(name, data=None):
+def new(name, data=b""):
     normalized = name.lower().replace("-", "")
     if normalized not in ("md5", "sha1", "sha256", "sha512"):
         raise ValueError("unsupported hash type")

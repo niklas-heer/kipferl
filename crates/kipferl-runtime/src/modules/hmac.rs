@@ -12,12 +12,25 @@ const COMPATIBILITY_SOURCE: &str = r#"
 import binascii
 
 
+def _buffer(data):
+    if isinstance(data, str):
+        raise TypeError("Strings must be encoded before hashing")
+    if not isinstance(data, (bytes, bytearray)):
+        raise TypeError("object supporting the buffer API required")
+    if isinstance(data, bytes):
+        return data
+    # bytes() and iter() of the engine do not take a bytearray.
+    return bytes([data[index] for index in range(len(data))])
+
+
 class HMAC:
-    def __init__(self, key, msg=None, digestmod="sha256"):
-        if msg is None:
-            msg = b""
-        self._key = key
-        self._message = msg
+    def __init__(self, key, msg=None, digestmod=""):
+        if not isinstance(key, (bytes, bytearray)):
+            raise TypeError(f"key: expected bytes or bytearray, but got '{type(key).__name__}'")
+        if not digestmod:
+            raise TypeError("Missing required argument 'digestmod'.")
+        self._key = _buffer(key)
+        self._message = b"" if msg is None else _buffer(msg)
         if isinstance(digestmod, str):
             self._algorithm = digestmod.lower().replace("-", "")
         else:
@@ -28,9 +41,7 @@ class HMAC:
         self.block_size = 128 if self._algorithm == "sha512" else 64
 
     def update(self, msg):
-        if not isinstance(msg, bytes):
-            raise TypeError("a bytes-like object is required")
-        self._message += msg
+        self._message += _buffer(msg)
 
     def digest(self):
         return _hmac_digest(self._algorithm, self._key, self._message)
@@ -42,7 +53,7 @@ class HMAC:
         return HMAC(self._key, self._message, self._algorithm)
 
 
-def new(key, msg=None, digestmod="sha256"):
+def new(key, msg=None, digestmod=""):
     return HMAC(key, msg, digestmod)
 "#;
 
@@ -117,6 +128,9 @@ unsafe extern "C" fn compare_digest(argc: c_int, stack: ffi::py_StackRef) -> boo
     let (left, right) = if let (Some(left), Some(right)) = (left.bytes(), right.bytes()) {
         (left, right)
     } else if let (Some(left), Some(right)) = (left.string(), right.string()) {
+        if !left.is_ascii() || !right.is_ascii() {
+            return type_error(c"comparing strings with non-ASCII characters is not supported");
+        }
         (left.into_bytes(), right.into_bytes())
     } else {
         return type_error(c"unsupported operand types for compare_digest");
