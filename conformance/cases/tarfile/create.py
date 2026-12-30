@@ -1,7 +1,5 @@
 # behaviour: tarfile.open.writes-an-archive
 # profiles: full
-# known-failure: tarfile can only read uncompressed archives, write a ZIP file with zipfile or run tar
-# known-signature: ValueError: only read mode is supported
 import os
 import tarfile
 

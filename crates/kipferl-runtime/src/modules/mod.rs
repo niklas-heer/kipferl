@@ -1,4 +1,6 @@
 mod abc;
+#[cfg(feature = "library")]
+mod accounts;
 mod ansi;
 mod ansi_core;
 mod args;
@@ -181,6 +183,10 @@ const MODULES: &[NativeModule] = &[
     itertools::MODULE,
     #[cfg(feature = "formats")]
     kdl::MODULE,
+    #[cfg(feature = "library")]
+    accounts::GRP,
+    #[cfg(feature = "library")]
+    accounts::PWD,
     #[cfg(feature = "library")]
     library::CALENDAR,
     #[cfg(feature = "library")]

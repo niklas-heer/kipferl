@@ -1,7 +1,5 @@
 # behaviour: shutil.make_archive.writes-a-tar-file
 # profiles: full
-# known-failure: tar files cannot be written, use the format zip
-# known-signature: ValueError: only read mode is supported
 import os
 import shutil
 import tarfile
