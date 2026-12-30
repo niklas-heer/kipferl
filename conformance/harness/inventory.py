@@ -299,6 +299,9 @@ def dump_lines(entries: dict[str, dict]) -> str:
     return "{\n" + ",\n".join(lines) + "\n}\n"
 
 
+ALSO_ACCEPTS, ANY_KEYWORD = "also accepts calls with ", "accepts keywords that do not exist"
+
+
 class Judgement(NamedTuple):
     state: str  # missing, different, unknown or same
     reasons: list[str] = []
@@ -344,9 +347,9 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
             reasons.append("rejects calls with " + _numbers(lost))
             refused["rejected_counts"] = lost
         if gained:
-            reasons.append("also accepts calls with " + _numbers(gained))
+            reasons.append(ALSO_ACCEPTS + _numbers(gained))
         if actual["any_keyword"] and expected["any_keyword"] is False:
-            reasons.append("accepts keywords that do not exist")
+            reasons.append(ANY_KEYWORD)
         undecided = [name for name in actual["undecided"] if name in expected["keywords"]]
         if actual["any_keyword"] is None and expected["any_keyword"] is False:
             undecided.append("keywords that do not exist")

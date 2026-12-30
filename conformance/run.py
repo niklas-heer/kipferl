@@ -290,7 +290,11 @@ def command_forms(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py forms", description="List the forms of a call that no case checks, from the committed status.")
     parser.add_argument("names", nargs="*", help="modules, classes or functions, such as json or pathlib.Path (default: the number for each module)")
     parser.add_argument("--status", type=Path, default=status.STATUS, help="another status.json")
+    parser.add_argument("--refused", action="store_true", help="ask a build instead, and list the forms that it refuses. Fail if one has no reason")
+    add_runtime_options(parser)
     options = parser.parse_args(arguments)
+    if options.refused:
+        return _refused_forms(options)
     symbols, surface = json.loads(options.status.read_text())["symbols"], json.loads(inventory.surface_path(runner.target_os()).read_text())
     if not options.names:
         for module, found in sorted(forms.by_module(symbols, surface).items()):
@@ -309,6 +313,24 @@ def command_forms(arguments: list[str]) -> int:
     return 0 if chosen else 2
 
 
+def _refused_forms(options) -> int:
+    runtime = make_runtime(options, "raw")
+    print(f"Kipferl {runtime.version} {runtime.profile} {runtime.digest[:12]} {runtime.source}")
+    surface = json.loads(inventory.surface_path(runner.target_os()).read_text())
+    judged, _ = inventory.judge_surface(surface, inventory.Host(Program([runtime.binary, "case.py"])), options.jobs)
+    asked = [name.removeprefix("builtins.") for name in options.names]
+    chosen = lambda name: not asked or any(name.removeprefix("builtins.") == item or name.removeprefix("builtins.").startswith(item + ".") for item in asked)
+    found = {name: forms.refused(entry.rejected) for name, entry in judged.items() if entry.state in ("same", "different") and chosen(name)}
+    if not found:
+        print(f"This build has nothing named {', '.join(asked)}")
+        return 2
+    problems = forms.unexplained(found)
+    print(*problems, f"{len(found)} names compared, {sum(map(len, found.values()))} forms refused, {len(problems)} names without a full reason", sep="\n")
+    if problems:
+        print("Fix them, or give a reason in REFUSED in conformance/harness/surface_config.py")
+    return 1 if problems else 0
+
+
 def command_gate(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py gate", description="Run every check that a pull request must pass, and go on after a failure.")
     parser.add_argument("--core-runtime", required=True, help="the core runtime of the same commit")
@@ -322,6 +344,7 @@ def command_gate(arguments: list[str]) -> int:
     steps = {
         "Every case in every mode, and the committed status says the same": ["status", "--check", *programs, *shared],
         "Nothing was lost": ["ratchet", *(part for base in options.base for part in ("--base", base)), *programs, *shared],
+        "Every refused form of a call has a reason": ["forms", "--refused", "--runtime", options.runtime, "--jobs", str(options.jobs)],
         "Claims come from the data": ["claims"],
     }
     rows = []

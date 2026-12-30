@@ -55,6 +55,7 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `python3 conformance/run.py fuzz [domain ...]` | Compare random small expressions |
 | `python3 conformance/run.py matrix [construct ...]` | Compare operators, built-in functions and methods for every combination of values |
 | `python3 conformance/run.py forms [name ...]` | List the forms of a call that no case checks, for a module, a class or a function |
+| `python3 conformance/run.py forms --refused [name ...] --runtime PATH` | List the forms that a build refuses and CPython accepts, in about 5 seconds |
 | `python3 conformance/run.py control` | Test the harness: CPython plays the runtime, so every difference is a false alarm |
 | `mise run conformance-gate` | Build everything and run all checks of a pull request |
 | `python3 conformance/run.py lint [filter ...]` | Check the cases themselves, without Kipferl |
@@ -231,7 +232,16 @@ fails.
 
 A form is a number of arguments, such as `dir()` and `dir(value)`, or a keyword, such as `sorted(values, key=...)`. The inventory asks CPython
 for the forms of every callable and tries each one in Kipferl. It passes a meaningless object, so it finds a form that Kipferl refuses, and
-says nothing about the result. STATUS.md lists every refused form.
+says nothing about the result.
+
+```sh
+python3 conformance/run.py forms --refused --runtime path/to/pocketpy-kipferl                 # everything
+python3 conformance/run.py forms --refused bisect os.path super --runtime path/to/pocketpy-kipferl
+```
+
+The command names every form that Kipferl refuses without a reason, and exits with 1 if there is one. So after a fix it exits with 0. It is
+part of the gate. A form that Kipferl refuses on purpose needs a line with a reason in `REFUSED` in `harness/surface_config.py`, and the line
+has to go when Kipferl accepts the form. STATUS.md lists every refused form with its reason.
 
 For the result, somebody has to call the form with real values:
 
@@ -256,7 +266,8 @@ is called with up to three.
    known failure, it has to fail as before or get a new reason. A combination of the matrix that matched has to match for ever. If the
    generator of the matrix changed, the old generator runs again on the new runtime. So nobody can weaken a case until it passes. The corpus and the harness may
    not change together with the runtime.
-3. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
+3. **Refused forms.** Kipferl refuses no [form of a call](#forms-of-a-call) without a reason in `REFUSED`.
+4. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
    the examples, the package descriptions and every Markdown file outside `conformance/` and `pocketpy/`. The release workflow checks its
    generated notes with `run.py claims --file`. Numbers belong between `<!-- conformance:summary -->` and
    `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.

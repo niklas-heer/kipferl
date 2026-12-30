@@ -10,7 +10,7 @@ from .support import HarnessTest  # First, because it makes `harness` importable
 
 from harness import forms, inventory, matrix, matrix_values  # isort: skip
 from harness.execute import python_program
-from harness.surface_config import KEYWORDS
+from harness.surface_config import KEYWORDS, REFUSED
 
 SURFACE = json.loads(inventory.surface_path("linux").read_text())
 WORDS = r"""
@@ -172,6 +172,26 @@ class Listed(unittest.TestCase):
         page = "\n".join(forms.render(symbols | {"builtins.dir": {"status": "different", "rejected_counts": [0]}}, self.OLD_SURFACE | {"builtins.dir": entry([0, 1])}))
         for line in ("### Forms that Kipferl refuses (2)", "- `dir`: 0 arguments", "- `json.f`: 0 arguments", "| `json` | 2 | 1 |"):
             self.assertIn(line, page)
+
+    def test_a_refused_form_needs_a_reason(self):
+        self.assertEqual(forms.unexplained({"os.mkfifo": ["dir_fd="], "json.f": []}), [])
+        self.assertEqual(forms.unexplained({"builtins.dir": ["0"], "os.mkfifo": ["1", "dir_fd="]}), ["dir refuses 0 arguments", "os.mkfifo refuses 1 argument"])
+
+    def test_a_reason_goes_with_its_form(self):
+        self.assertEqual(len(forms.unexplained({"os.mkfifo": []})), 1)
+        self.assertIn("os.mkfifo accepts `dir_fd=` now", forms.unexplained({"os.mkfifo": []})[0])
+
+    def test_every_reason_is_about_a_form_of_cpython(self):
+        for name, (refused, reason) in REFUSED.items():
+            with self.subTest(name=name):
+                self.assertLessEqual(set(refused.split()), set(forms.accepted(SURFACE[name])))
+                self.assertGreater(len(reason.split()), 4)
+
+    def test_the_page_shows_reasons_and_counts_the_loose_names(self):
+        symbols = {"os.mkfifo": {"status": "different", "rejected_keywords": ["dir_fd"]}, "json.f": {"status": "different", "reasons": ["also accepts calls with 3 positional arguments"]}, "json.g": {"status": "different", "reasons": ["accepts keywords that do not exist"]}}
+        page = "\n".join(forms.render(symbols, SURFACE))
+        self.assertIn(f"- `os.mkfifo`: `dir_fd=`. Reason: {REFUSED['os.mkfifo'][1]}", page)
+        self.assertIn("2 names also accept a call that CPython refuses", page)
 
     def test_nothing_lost(self):
         self.assertEqual(self.lost(self.status()), [])

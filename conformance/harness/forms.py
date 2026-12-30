@@ -9,8 +9,9 @@ import ast
 from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
-from . import matrix
+from . import inventory, matrix
 from . import matrix_values as data
+from .surface_config import REFUSED
 
 ENDLESS = 3  # a function that takes any number of arguments is called with up to three of them
 CALLABLE = ("function", "class", "method", "class-method")
@@ -141,6 +142,24 @@ def refused(entry: dict) -> list[str]:
     return [*map(str, entry.get("rejected_counts", [])), *(f"{name}=" for name in entry.get("rejected_keywords", []))]
 
 
+def unexplained(found: dict[str, list[str]]) -> list[str]:
+    """Refused forms without a reason, and reasons without a refused form. `found` has every name that exists, also those that refuse nothing."""
+    problems = []
+    for name, forms in sorted(found.items()):
+        accepted_so, _ = REFUSED.get(name, ("", ""))
+        new, old = [form for form in forms if form not in accepted_so.split()], [form for form in accepted_so.split() if form not in forms]
+        if new:
+            problems.append(f"{name.removeprefix('builtins.')} refuses {said(new)}")
+        if old:
+            problems.append(f"{name.removeprefix('builtins.')} accepts {said(old)} now, so REFUSED in harness/surface_config.py is out of date")
+    return problems
+
+
+def looser(symbols: dict) -> list[str]:
+    """Names that also accept a call that CPython refuses."""
+    return sorted(name for name, entry in symbols.items() if any(reason.startswith(inventory.ALSO_ACCEPTS) or reason == inventory.ANY_KEYWORD for reason in entry.get("reasons", [])))
+
+
 class Row(NamedTuple):
     name: str
     tested: list[str]
@@ -182,6 +201,7 @@ def render(symbols: dict, surface: dict) -> list[str]:
     """The part of STATUS.md about the forms of a call."""
     modules, sums = by_module(symbols, surface), total(symbols, surface)
     core = {name: entry for name, entry in sorted(symbols.items()) if in_core(name) and entry["status"] != "missing" and refused(entry)}
+    line = lambda name, found: f"- `{name.removeprefix('builtins.')}`: {said(found)}" + (f". Reason: {REFUSED[name][1]}" if name in REFUSED else "")
     lines = [
         "## Forms of a call",
         "",
@@ -192,10 +212,12 @@ def render(symbols: dict, surface: dict) -> list[str]:
         "",
         f"### Forms that Kipferl refuses ({sums['refused'] + sum(len(refused(entry)) for entry in core.values())})",
         "",
-        *(f"- `{name.removeprefix('builtins.')}`: {said(refused(entry))}" for name, entry in core.items()),
+        *(line(name, refused(entry)) for name, entry in core.items()),
     ]
     for module in sorted(modules):
-        lines += [f"- `{row.name}`: {said(row.refused)}" for row in modules[module] if row.refused]
+        lines += [line(row.name, row.refused) for row in modules[module] if row.refused]
+    more = looser(symbols)
+    lines += ["", f"The other way round, {len(more)} names also accept a call that CPython refuses. A script that works under CPython cannot notice that."]
     lines += ["", "### Forms without a test", "", "| Module | Tested | Not tested |", "| --- | --- | --- |"]
     lines += [f"| `{module}` | {sum(len(row.tested) for row in found)} | {sum(len(row.untested) for row in found)} |" for module, found in sorted(modules.items()) if any(row.tested or row.untested for row in found)]
     return lines

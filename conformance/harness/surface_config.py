@@ -235,6 +235,21 @@ COUNTS = {
 }
 
 # Public dunder methods that programs rely on through syntax or built-in functions.
+# Forms of a call that Kipferl refuses on purpose, each with a reason. STATUS.md shows it. The gate fails for any other refused form, and for
+# a line that is no longer needed. See `run.py forms --refused`.
+REFUSED = {
+    "builtins.compile": ("_feature_version=", "a private argument for the tests of CPython"),
+    "builtins.exec": ("closure=", "only for code objects of functions, which Kipferl does not have"),
+    "copy.deepcopy": ("3 _nil=", "a private argument that CPython passes to itself"),
+    "dis.dis": ("0 adaptive= depth= file= show_caches= x=", "the bytecode of Kipferl is another one, so its listing can never match"),
+    "inspect.Signature": ("__validate_parameters__=", "a private argument that CPython passes to itself"),
+    "json.JSONDecoder.decode": ("2 _w=", "a private argument for the pattern that skips spaces"),
+    "os.mkfifo": ("dir_fd=", "paths relative to an open folder are rare for a pipe"),
+    "os.mknod": ("dir_fd=", "paths relative to an open folder are rare for a device file"),
+    "typing.ForwardRef": ("2 3 is_argument= is_class= module=", "typing makes these objects itself, and a script hardly ever does"),
+    "typing.ParamSpec": ("contravariant= covariant= infer_variance=", "only a type checker reads them"),
+    "unittest.TestResult": ("1 2 3 descriptions= stream= verbosity=", "CPython ignores them too. They are there for subclasses"),
+}
 PROTOCOLS = """
 __iter__ __next__ __reversed__ __len__ __contains__ __getitem__ __setitem__ __delitem__ __missing__ __enter__ __exit__ __call__ __eq__ __ne__ __lt__
 __le__ __gt__ __ge__ __hash__ __bool__ __int__ __float__ __index__ __complex__ __round__ __abs__ __neg__ __pos__ __invert__ __add__ __radd__ __iadd__
