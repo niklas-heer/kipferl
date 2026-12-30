@@ -126,28 +126,10 @@ def _kipferl_zip(iterators, strict):
         yield tuple(values)
 
 
-def _kipferl_str_capitalize(self):
-    return self[:1].upper() + self[1:].lower()
-
-
-def _kipferl_str_title(self):
-    out = []
-    word = ""
-    for char in self:
-        if char.isupper() or char.islower():
-            word += char
-        else:
-            out.append(word[:1].upper() + word[1:].lower() + char)
-            word = ""
-    return "".join(out) + word[:1].upper() + word[1:].lower()
-
-
 def _kipferl_str_swapcase(self):
     return "".join(c.lower() if c.isupper() else c.upper() for c in self)
 
 
-str.capitalize = _kipferl_str_capitalize
-str.title = _kipferl_str_title
 str.swapcase = _kipferl_str_swapcase
 str.casefold = lambda self: self.lower().replace("ß", "ss").replace("ς", "σ")
 
