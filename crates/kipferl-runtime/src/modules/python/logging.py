@@ -357,7 +357,14 @@ _STYLES = {
 
 class Formatter(object):
 
-    converter = time.localtime
+    # A built-in function would become a method here and get the formatter.
+    converter = staticmethod(time.localtime)
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        converter = cls.__dict__.get('converter')
+        if converter in (time.localtime, time.gmtime):
+            cls.converter = staticmethod(converter)
 
     def __init__(self, fmt=None, datefmt=None, style='%', validate=True, *,
                  defaults=None):
