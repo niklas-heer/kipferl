@@ -1046,7 +1046,6 @@ dependencies = [
  "toml",
  "ureq",
  "yaml_serde",
- "zip",
 ]
 
 [[package]]

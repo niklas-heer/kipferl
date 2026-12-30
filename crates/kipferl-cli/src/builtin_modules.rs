@@ -42,6 +42,7 @@ fn describe(feature: &'static str) -> &'static str {
         "formats" => "extended format",
         "http" => "HTTP/TLS",
         "interactive" => "interactive Ratatui",
+        "library" => "extended standard library",
         "sqlite" => "SQLite",
         _ => feature,
     }
@@ -77,6 +78,10 @@ mod tests {
             }
         }
         assert_eq!(full_runtime_capability("http.server"), Some("HTTP/TLS"));
+        assert_eq!(
+            full_runtime_capability("calendar"),
+            Some("extended standard library")
+        );
         assert_eq!(full_runtime_capability("requests"), None);
     }
 }
