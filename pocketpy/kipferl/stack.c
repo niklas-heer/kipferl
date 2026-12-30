@@ -143,8 +143,7 @@ static bool k_repr_method(int argc, py_Ref argv, k_ReprWriter write) {
         c11_sbuf__dtor(&buf);
         return false;
     }
-    c11_sbuf__py_submit(&buf, py_retval());
-    return true;
+    return c11_sbuf__py_submit(&buf, py_retval());
 }
 
 static k_ReprWriter k_repr_writer(py_Ref method);

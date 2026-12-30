@@ -197,8 +197,7 @@ static bool k_str_getitem(py_Ref self, py_Ref key) {
             }
         }
     }
-    c11_sbuf__py_submit(&buf, py_retval());
-    return true;
+    return c11_sbuf__py_submit(&buf, py_retval());
 }
 
 // Searching
@@ -348,6 +347,31 @@ static bool str_endswith(int argc, py_Ref argv) {
 
 // Padding
 
+// Ask for a lot of memory before it is needed: the allocator ends the process when it gets none
+static bool k_check_memory(int64_t size, const char* what) {
+    if(size < 64 * 1024 * 1024) return true;
+    void* memory = PK_MALLOC((size_t)size);
+    if(memory == NULL) {
+        py_Type type = py_totype(py_getbuiltin(py_name("MemoryError")));
+        return py_exception(type, "%s is too long", what);
+    }
+    PK_FREE(memory);
+    return true;
+}
+
+// Check the size of a new str or bytes object of `count` equal parts
+static bool k_check_size(int64_t count, int64_t part, const char* what) {
+    if(count > (PK_OBJ_MAX_UDSIZE(0) - (int64_t)sizeof(c11_string) - 1) / part) {
+        return ValueError("%s is too long", what);
+    }
+    return k_check_memory(count * part, what);
+}
+
+static bool k_check_list_size(int64_t count, int length) {
+    if(count > INT_MAX / length) return ValueError("repeated list is too long");
+    return k_check_memory(count * length * (int64_t)sizeof(py_TValue), "repeated list");
+}
+
 static bool k_str_pad(const char* name, char side, int argc, py_Ref argv) {
     if(argc < 2) return TypeError("%s expected at least 1 argument, got 0", name);
     if(argc > 3) return TypeError("%s expected at most 2 arguments, got %d", name, argc - 1);
@@ -370,8 +394,9 @@ static bool k_str_pad(const char* name, char side, int argc, py_Ref argv) {
         py_assign(py_retval(), argv);
         return true;
     }
-    if(padding > (PK_OBJ_MAX_UDSIZE(0) - (int64_t)sizeof(c11_string) - 1 - text.size) / fill.size) {
-        return ValueError("padded string is too long");
+    if(!k_check_size(padding, fill.size, "padded string") ||
+       !k_check_size(text.size + padding * fill.size, 1, "padded string")) {
+        return false;
     }
     py_i64 left = side == '<' ? 0 : padding;
     if(side == '^') left = padding / 2 + (padding & width & 1);
@@ -404,8 +429,9 @@ static bool str_zfill(int argc, py_Ref argv) {
         py_assign(py_retval(), argv);
         return true;
     }
-    if(padding > PK_OBJ_MAX_UDSIZE(0) - (int64_t)sizeof(c11_string) - 1 - text.size) {
-        return ValueError("padded string is too long");
+    if(!k_check_size(padding, 1, "padded string") ||
+       !k_check_size(text.size + padding, 1, "padded string")) {
+        return false;
     }
     char* out = py_newstrn(py_retval(), (int)(text.size + padding));
     // a leading sign is kept in front; the padding goes after it
@@ -525,9 +551,7 @@ static bool bytes__new__(int argc, py_Ref argv) {
     if(found < 0) return false;
     if(found == 1) {
         if(count < 0) return ValueError("negative count");
-        if(count > PK_OBJ_MAX_UDSIZE(0) - (int64_t)sizeof(c11_bytes)) {
-            return ValueError("bytes object is too large");
-        }
+        if(!k_check_size(count, 1, "bytes object")) return false;
         unsigned char* data = py_newbytes(py_retval(), (int)count);
         if(count) memset(data, 0, (size_t)count);
         return true;
@@ -581,8 +605,7 @@ static bool k_ascii(py_Ref value) {
         c11_sbuf__write_cstr(&buf, escape);
         i += size;
     }
-    c11_sbuf__py_submit(&buf, py_retval());
-    return true;
+    return c11_sbuf__py_submit(&buf, py_retval());
 }
 
 static bool builtins_ascii(int argc, py_Ref argv) {

@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 47,
+  "patchset_version": 48,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -215,7 +215,20 @@
         "kipferl patch: a module",
         "kipferl patch: the first argument, which may be a tuple itself",
         "kipferl patch: an error without a message ends with its name",
-        "kipferl patch: a collection reads the slot, which holds an old value until it is set"
+        "kipferl patch: a collection reads the slot, which holds an old value until it is set",
+        "kipferl patch: the text did not fit and is lost",
+        "kipferl patch: false for a text that is too long",
+        "kipferl patch: the str object of each name that needed one, found by the number of the name",
+        "kipferl patch: types.MethodType(function, instance)",
+        "kipferl patch: names are numbered from 0",
+        "kipferl patch: the table doubles when it has as many names as chains",
+        "kipferl patch: the size of a str object is an int",
+        "kipferl patch: the compiler and k_merge_keyword refuse a keyword that is given twice",
+        "kipferl patch: a bound method or a callable object turns into the function behind it",
+        "kipferl patch: see k_call_type",
+        "kipferl patch: a slot for the str object of a name",
+        "kipferl patch: delete the entry whose number is at `idx` of the index; its value is returned",
+        "kipferl patch: a key may no longer be equal to itself, so look for the number"
       ]
     }
   ],
@@ -427,6 +440,10 @@
     {
       "id": "0052-suspended-generators",
       "file": "pocketpy/patches/0052-suspended-generators.patch"
+    },
+    {
+      "id": "0053-calls-names-and-limits",
+      "file": "pocketpy/patches/0053-calls-names-and-limits.patch"
     }
   ]
 }

@@ -151,6 +151,10 @@ static bool k_set_name_entry(py_Ref key, py_Ref value, void* ctx) {
     return py_vectorcall(2, 0);
 }
 
+#define K_STACK_ARGUMENTS 256  // longer argument lists stay in their list object
+
+static bool k_call_long(VM* self, py_StackRef p);
+
 // Call super(cls, cls).__init_subclass__(**keywords).
 static bool k_init_subclass(VM* self, py_Ref cls, py_Ref keywords) {
     py_TypeInfo* ti = py_touserdata(cls);
@@ -161,14 +165,35 @@ static bool k_init_subclass(VM* self, py_Ref cls, py_Ref keywords) {
         return TypeError("%t.__init_subclass__() takes no keyword arguments", ti->index);
     }
     if(hook->type == tp_classmethod) hook = py_getslot(hook, 0);
+    py_StackRef call = self->stack.sp;
     py_push(hook);
     py_push(cls);
+    if(count * 2 > K_STACK_ARGUMENTS) {
+        py_newlist(self->stack.sp++);
+        py_push(keywords);
+        return k_call_long(self, call);
+    }
     if(count) {
         py_TValue* end = self->stack.sp;
         if(!py_dict_apply(keywords, unpack_dict_to_buffer, &end)) return false;
         self->stack.sp = end;
     }
     return py_vectorcall(0, (uint16_t)count);
+}
+
+// Types have 16-bit numbers and stay until the end. The last ones are for the modules of the
+// runtime, which cannot report an error while they create their classes.
+#define K_MAX_TYPES 32700
+#define K_TYPE_RESERVE 1000
+#define K_MODULE_TYPES 500
+
+static int k_module_imports;  // modules of the runtime that are being created right now
+
+static bool k_check_type_room(int reserve) {
+    if(k_module_imports) return true;
+    int most = K_MAX_TYPES - reserve;
+    if(pk_current_vm->types.length < most) return true;
+    return RuntimeError("too many classes: a program can create about %d", most);
 }
 
 // `metaclass=type` changes nothing, every other metaclass is an error.
@@ -259,6 +284,8 @@ static bool k_build_class(VM* self, py_Frame* frame) {
     if(base_ti->is_final) return TypeError("type '%t' is not an acceptable base type", base);
     if(!k_check_metaclass(name, &p[2])) return false;
 
+    if(!k_check_type_room(K_TYPE_RESERVE)) return false;
+
     // run the body with a dict for its names: [body, bases, keywords, namespace, body]
     py_newdict(self->stack.sp++);
     py_push(&p[0]);
@@ -336,9 +363,95 @@ static bool k_store_annotation(VM* self, py_Frame* frame, py_Name name) {
     return true;
 }
 
-/************ calls with unpacked arguments ************/
+/************ calling objects that are not functions ************/
 
-#define K_STACK_ARGUMENTS 256  // longer argument lists stay in their list object
+// Bind a method found on the type of `self`: [?, ?] -> [callable, receiver or NULL]
+static void k_bind_special(py_Ref method, py_Ref self, py_StackRef out) {
+    py_TValue receiver = *py_NIL();
+    if(method->type == tp_function || method->type == tp_nativefunc) {
+        receiver = *self;
+    } else if(method->type == tp_classmethod) {
+        receiver = *py_tpobject(self->type);
+    }
+    bool is_wrapper = method->type == tp_classmethod || method->type == tp_staticmethod;
+    out[0] = is_wrapper ? *py_getslot(method, 0) : *method;
+    out[1] = receiver;
+}
+
+// [object, NULL] -> [object.__call__, receiver or NULL]
+static bool k_load_call(py_StackRef p) {
+    py_Ref method = py_tpfindmagic(p->type, __call__);
+    if(method == NULL) return TypeError("'%t' object is not callable", p->type);
+    py_TValue object = *p;
+    k_bind_special(method, &object, p);
+    return true;
+}
+
+// Replace bound methods and objects with `__call__` by the function or type behind them.
+// [callable, NULL or self, args...] -> [function, NULL or self, args...] or [type, NULL, args...]
+static bool k_resolve_callable(VM* self, py_StackRef p, uint16_t* argc) {
+    for(int depth = 0;; depth++) {
+        if(p->type == tp_function || p->type == tp_nativefunc) return true;
+        if(!py_isnil(&p[1])) {
+            // only functions take a receiver, for everything else it is the first argument
+            if(*argc == UINT16_MAX) return TypeError("too many arguments in a call");
+            memmove(&p[2], &p[1], (char*)self->stack.sp - (char*)&p[1]);
+            self->stack.sp++;
+            (*argc)++;
+            py_newnil(&p[1]);
+        }
+        if(p->type == tp_type) return true;
+        if(depth >= self->max_recursion_depth) {
+            return k_recursion_error(self, " while calling a Python object");
+        }
+        if(p->type == tp_boundmethod) {
+            py_TValue* slots = PyObject__slots(p->_obj);
+            p[0] = slots[1];
+            p[1] = slots[0];
+        } else if(!k_load_call(p)) {
+            return false;
+        }
+    }
+}
+
+// Create an object: `__new__(cls, ...)`, then `__init__(self, ...)`.
+// [type, NULL, args..., kwargs...] -> [], the result is the return value
+static bool k_call_type(VM* self, py_StackRef p, uint16_t argc, uint16_t kwargc) {
+    py_Type type = py_totype(p);
+    py_Ref method = py_tpfindmagic(type, __new__);
+    bool is_plain = method->type == tp_nativefunc && method->_cfunc == pk__object_new;
+    size_t size = (char*)self->stack.sp - (char*)&p[2];
+    if(is_plain) {
+        // object.__new__() takes no arguments but the class
+        if(!py_callcfunc(pk__object_new, 1, p)) return false;
+    } else {
+        py_StackRef call = self->stack.sp;
+        call[0] = method->type == tp_staticmethod ? *py_getslot(method, 0) : *method;
+        call[1] = *p;
+        memcpy(&call[2], &p[2], size);
+        self->stack.sp = (py_StackRef)((char*)&call[2] + size);
+        if(VM__vectorcall(self, argc, kwargc, false) == RES_ERROR) return false;
+    }
+    method = py_tpfindmagic(type, __init__);
+    if(method == NULL) {
+        if(is_plain && (argc || kwargc)) return TypeError("%t() takes no arguments", type);
+    } else if(py_isinstance(py_retval(), type)) {
+        // [object, __init__, self, args..., kwargs...]: `__init__` may assign to its `self`
+        memmove(&p[3], &p[2], size);
+        self->stack.sp++;
+        p[0] = self->last_retval;
+        k_bind_special(method, &p[0], &p[1]);
+        if(VM__vectorcall(self, argc, kwargc, false) == RES_ERROR) return false;
+        if(!py_isnone(py_retval())) {
+            return TypeError("__init__() should return None, not '%t'", py_retval()->type);
+        }
+        self->last_retval = p[0];
+    }
+    self->stack.sp = p;
+    return true;
+}
+
+/************ calls with unpacked arguments ************/
 
 static bool k_append_keyword(py_Ref key, py_Ref value, void* ctx) {
     if(!py_isstr(key)) return TypeError("keywords must be strings");
@@ -349,22 +462,34 @@ static bool k_append_keyword(py_Ref key, py_Ref value, void* ctx) {
     return true;
 }
 
+// Call `callable` (with its receiver) with a copy of [list, dict]
+static bool k_call_long_copy(VM* self, const py_TValue callable[2], py_Ref arguments) {
+    py_StackRef p = self->stack.sp;
+    p[0] = callable[0];
+    p[1] = callable[1];
+    self->stack.sp += 2;
+    if(!py_tpcall(tp_list, 1, arguments)) return false;
+    py_push(py_retval());
+    py_push(&arguments[1]);
+    return k_call_long(self, p);
+}
+
 // Call with an argument list of any length: native code reads the arguments from the list.
 // [callable, NULL or self, list, dict] -> [], the result is the return value
 static bool k_call_long(VM* self, py_StackRef p) {
     py_Ref list = &p[2];
     int keywords = py_dict_len(&p[3]);
-    if(!py_isnil(&p[1])) {
-        // the receiver of a method call
-        py_list_insert(list, 0, &p[1]);
-        py_newnil(&p[1]);
-    }
-    while(true) {
+    for(int depth = 0;; depth++) {
+        if(!py_isnil(&p[1])) {
+            // the receiver of a method call
+            py_list_insert(list, 0, &p[1]);
+            py_newnil(&p[1]);
+        }
         switch(p->type) {
             case tp_boundmethod: {
-                py_TValue bound = *p;
-                py_list_insert(list, 0, py_getslot(&bound, 0));
-                *p = *py_getslot(&bound, 1);
+                py_TValue* slots = PyObject__slots(p->_obj);
+                p[0] = slots[1];
+                p[1] = slots[0];
                 continue;
             }
             case tp_nativefunc: {
@@ -403,40 +528,39 @@ static bool k_call_long(VM* self, py_StackRef p) {
                 return VM__run_top_frame(self) != RES_ERROR;
             }
             case tp_type: {
-                // __new__(cls, ...), then __init__(self, ...)
+                // as in k_call_type, but every call gets its own copy of the list
                 py_Type type = py_totype(p);
-                py_Ref magic = py_tpfindmagic(type, __new__);
-                bool plain = magic->type == tp_nativefunc && magic->_cfunc == pk__object_new;
-                py_list_insert(list, 0, p);
-                for(int step = 0; step < 2; step++) {
-                    if(step == 1) {
-                        magic = py_tpfindmagic(type, __init__);
-                        if(magic == NULL || !py_isinstance(py_retval(), type)) break;
-                        plain = false;
-                        py_push(py_retval());
-                        py_list_setitem(list, 0, py_retval());
-                    }
-                    py_StackRef call = self->stack.sp;
-                    py_push(magic);
-                    py_pushnil();
-                    // a function appends the keywords to its list, so it gets a copy
-                    if(!py_tpcall(tp_list, 1, list)) return false;
-                    py_push(py_retval());
-                    py_push(&p[3]);
-                    if(!k_call_long(self, call)) return false;
-                    if(step == 1) self->last_retval = *(call - 1);
+                py_Ref method = py_tpfindmagic(type, __new__);
+                bool is_plain = method->type == tp_nativefunc && method->_cfunc == pk__object_new;
+                if(is_plain) {
+                    if(!py_callcfunc(pk__object_new, 1, p)) return false;
+                } else {
+                    py_TValue call[2] = {
+                        method->type == tp_staticmethod ? *py_getslot(method, 0) : *method, *p};
+                    if(!k_call_long_copy(self, call, list)) return false;
                 }
-                if(plain && py_list_len(list) + keywords > 1) {
-                    return TypeError("%t() takes no arguments", type);
+                method = py_tpfindmagic(type, __init__);
+                if(method == NULL) {
+                    if(is_plain) return TypeError("%t() takes no arguments", type);
+                } else if(py_isinstance(py_retval(), type)) {
+                    py_push(py_retval());
+                    py_TValue call[2];
+                    k_bind_special(method, py_peek(-1), call);
+                    if(!k_call_long_copy(self, call, list)) return false;
+                    if(!py_isnone(py_retval())) {
+                        return TypeError("__init__() should return None, not '%t'",
+                                         py_retval()->type);
+                    }
+                    self->last_retval = *py_peek(-1);
                 }
                 self->stack.sp = p;
                 return true;
             }
             default: {
-                py_Ref magic = py_tpfindmagic(p->type, __call__);
-                if(magic == NULL) return TypeError("'%t' object is not callable", p->type);
-                py_list_insert(list, 0, p);
-                *p = *magic;
+                if(depth >= self->max_recursion_depth) {
+                    return k_recursion_error(self, " while calling a Python object");
+                }
+                if(!k_load_call(p)) return false;
                 continue;
             }
         }
@@ -471,30 +595,37 @@ static FrameResult k_call_ex(VM* self, bool star) {
     }
     py_TValue dict = sp[-1];
     sp -= 2;
-    memcpy(sp, items, (size_t)count * sizeof(py_TValue));
+    if(count) memcpy(sp, items, (size_t)count * sizeof(py_TValue));
     sp += count;
     if(!py_dict_apply(&dict, unpack_dict_to_buffer, &sp)) return RES_ERROR;
     self->stack.sp = sp;
     return VM__vectorcall(self, (uint16_t)count, (uint16_t)keywords, true);
 }
 
-// The text that names a callable in an error message: "f()"
+// The text that names a callable in an error message: "module.f()"
 static void k_callable_name(py_Ref callable, char* out, size_t size) {
     if(callable->type == tp_boundmethod) callable = py_getslot(callable, 1);
+    const char* name = NULL;
+    py_Ref module = NULL;
     if(callable->type == tp_function) {
         Function* fn = py_touserdata(callable);
-        const char* module = "";
-        if(fn->module && fn->module->type == tp_module) {
-            module = ((py_ModuleInfo*)py_touserdata(fn->module))->path->data;
-        }
-        if(strcmp(module, "builtins") == 0) module = "";
-        snprintf(out, size, "%s%s%s()", module, module[0] ? "." : "",
-                 fn->decl->qualname ? fn->decl->qualname : fn->decl->code.name->data);
+        module = fn->module;
+        name = fn->decl->qualname ? fn->decl->qualname : fn->decl->code.name->data;
     } else if(callable->type == tp_type) {
-        snprintf(out, size, "%s()", py_tpname(py_totype(callable)));
-    } else {
-        snprintf(out, size, "%s object", py_tpname(callable->type));
+        const py_TypeInfo* ti = py_touserdata(callable);
+        module = ti->module;
+        name = py_name2str(ti->qualname ? ti->qualname : ti->name);
     }
+    if(name == NULL) {
+        snprintf(out, size, "%s object", py_tpname(callable->type));
+        return;
+    }
+    const char* prefix = "";
+    if(module && module->type == tp_module) {
+        prefix = ((py_ModuleInfo*)py_touserdata(module))->path->data;
+        if(strcmp(prefix, "builtins") == 0) prefix = "";
+    }
+    snprintf(out, size, "%s%s%s()", prefix, prefix[0] ? "." : "", name);
 }
 
 typedef struct KKeywords {

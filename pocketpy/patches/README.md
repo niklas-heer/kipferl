@@ -844,3 +844,19 @@ memory of a list or a number as text.
   is `globals()`.
 - `py_pushtmp()` clears its slot. A collection followed what an earlier value
   had left there.
+
+### No crash from calls, class numbers and names
+
+`0053-calls-names-and-limits.patch` removes ways in which a program could end the process:
+
+- A callable that is not a function never receives `self` in the slot for the receiver. It becomes the
+  first argument (`k_resolve_callable`, `k_call_type` in `vm.c`). A class stored as a class method called
+  itself without end. `__init__` may assign to its `self`, and must return `None`.
+- A program that creates more classes than there are numbers gets a `RuntimeError`. The modules of the
+  runtime have a reserve.
+- The table of names grows, and the `str` objects of names are found by the number of the name. The old
+  tables ended the process at 65,000 keyword names. A call with many keywords no longer compares each
+  name with all others; the compiler and `**` refuse duplicates already.
+- `dict.popitem()` looks for the number of the entry, because a key can be unequal to itself.
+- A text of more than 2 GiB is a `ValueError`. A repetition that gets no memory is a `MemoryError`.
+- `types.MethodType(function, object)` works.
