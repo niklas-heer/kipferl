@@ -71,6 +71,7 @@ fn run_cli(dir: &Path, runtime_dir: Option<&Path>, args: &[&str]) -> Output {
     cmd.args(args)
         .current_dir(dir)
         .env("KIPFERL_CACHE_DIR", dir.join(".cache"))
+        .env_remove("PYTHONUNBUFFERED")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")
         .env_remove("FORCE_COLOR");
@@ -87,6 +88,7 @@ fn run_cli(dir: &Path, runtime_dir: Option<&Path>, args: &[&str]) -> Output {
 fn run_built(bin: &Path, cwd: &Path) -> Output {
     Command::new(bin)
         .current_dir(cwd)
+        .env_remove("PYTHONUNBUFFERED")
         .output()
         .expect("spawn built app")
 }
@@ -318,6 +320,7 @@ fn run_cli_with_tmpdir(dir: &Path, rt_dir: Option<&Path>, tmpdir: &Path, args: &
         .current_dir(dir)
         .env("TMPDIR", tmpdir)
         .env("KIPFERL_CACHE_DIR", dir.join(".cache"))
+        .env_remove("PYTHONUNBUFFERED")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")
         .env_remove("FORCE_COLOR");
@@ -393,6 +396,7 @@ exit(5)
     let app_out = Command::new(temp.path.join("asset-exit-app"))
         .current_dir(&temp.path)
         .env("TMPDIR", &built_tmp)
+        .env_remove("PYTHONUNBUFFERED")
         .output();
     assert!(app_out.is_ok(), "spawn built app failed: {app_out:?}");
     let Ok(app_out) = app_out else {
