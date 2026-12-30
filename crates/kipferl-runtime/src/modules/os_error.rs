@@ -80,7 +80,6 @@ pub fn register() {
     bind_exit_code();
     let base = predefined_type(ffi::py_PredefinedType_tp_BaseException);
     method(base, c"add_note", add_note);
-    method(base, c"with_traceback", with_traceback);
     let import = predefined_type(ffi::py_PredefinedType_tp_ImportError);
     let class = type_object(import);
     bind(class, c"__new__(cls, *args, **kwargs)", new_import_error);
@@ -110,15 +109,6 @@ callback!(add_note, |arguments| {
         }
     }
     Ok(Py::None)
-});
-
-// Kipferl has no traceback objects, so `None` is the only possible argument.
-callback!(with_traceback, |arguments| {
-    arity(arguments, "with_traceback", 1, 1)?;
-    if !arguments.get(1)?.is_none() {
-        return Err(type_error("__traceback__ must be a traceback or None"));
-    }
-    arguments.get(0).map(Obj::to_py)
 });
 
 callback!(new_import_error, |arguments| {

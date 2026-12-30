@@ -1042,3 +1042,18 @@ engine formatted `str(value)` before. `complex` has its own `__format__()`.
 - A negative number with a fractional exponent gives a complex number.
 - A class of a program that is called `bytearray` is no longer taken for the built-in one. `int()` of such an object
   crashed before.
+
+## 0070: cause and context of an exception
+
+`0070-exception-chain.patch` moves the text of a traceback and the module `traceback` to `pocketpy/kipferl/traceback.c`.
+
+- `BaseException` holds `context`, `cause` and `suppress_context`. Raising an exception records the one that is being
+  handled. The garbage collector marks both.
+- The frames of an exception are a vector without objects. The first program that reads `__traceback__` moves them into an
+  object that traceback, frame and code objects share. None of them keeps the variables of a function alive.
+- A traceback keeps up to 4,096 different frames. Equal frames that follow each other are counted, and the text shows three
+  of them and the number of the others.
+- Functions of `<builtins>` are written in Python but have no frame, because they are native in CPython.
+
+Different from CPython: a frame object has only `f_lineno` and `f_code`, a code object only `co_filename` and `co_name`,
+and `tb_next` cannot be set. The markers under the source line are missing. The marker of a `SyntaxError` ends with its line.

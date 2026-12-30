@@ -232,7 +232,7 @@ class _EnvironBytes:
         try:
             return fsencode(environ[fsdecode(key)])
         except KeyError:
-            raise KeyError(key)
+            raise KeyError(key) from None
 
     def __setitem__(self, key, value):
         environ[fsdecode(_check_bytes(key))] = fsdecode(_check_bytes(value))

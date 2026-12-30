@@ -263,16 +263,35 @@ unsafe extern "C" fn lazy_import_module(name_ptr: *const c_char) -> ffi::py_Glob
     ptr::null_mut()
 }
 
+/// The name that the source of an embedded module has in tracebacks, such as
+/// `<contextlib>`. The engine leaves out the frames of `<builtins>`, because
+/// those functions are native in `CPython`.
+fn source_name(module: Value) -> CString {
+    // SAFETY: `module` is active and rooted globally. The engine sets
+    // `__name__` of every module to a str, whose bytes are copied at once.
+    let name = unsafe {
+        let name = ffi::py_getdict(module.raw, ffi::py_name(c"__name__".as_ptr()));
+        if name.is_null() {
+            return c"<module>".to_owned();
+        }
+        let mut size = 0;
+        let data = ffi::py_tostrn(name, &raw mut size);
+        std::slice::from_raw_parts(data.cast::<u8>(), usize::try_from(size).unwrap_or(0))
+    };
+    CString::new([b"<", name, b">"].concat()).unwrap_or_default()
+}
+
 pub fn execute_module(module: Value, source: &str) -> bool {
     let Ok(source) = CString::new(source) else {
         return value_error(c"embedded module source contains a NUL byte");
     };
-    // SAFETY: `module` is active and rooted globally, the source CString lives
-    // through the call, and the static filename is NUL-terminated.
+    let file = source_name(module);
+    // SAFETY: `module` is active and rooted globally, and both C strings live
+    // through the call.
     unsafe {
         ffi::py_exec(
             source.as_ptr(),
-            c"<rust-module>".as_ptr(),
+            file.as_ptr(),
             ffi::py_CompileMode_EXEC_MODE,
             module.raw,
         )
@@ -283,10 +302,11 @@ pub fn execute_module(module: Value, source: &str) -> bool {
 /// `.rodata` without retaining its raw Python text in the binary.
 #[cfg(kipferl_precompiled_stdlib)]
 pub fn execute_precompiled_module(module: Value, asset_key: &str) -> bool {
-    // SAFETY: `module` is active and rooted globally, and the filename is static.
-    let result = unsafe {
-        crate::precompiled::exec_precompiled_asset(asset_key, c"<rust-module>", module.raw)
-    };
+    let file = source_name(module);
+    // SAFETY: `module` is active and rooted globally, and the file name lives
+    // through the call.
+    let result =
+        unsafe { crate::precompiled::exec_precompiled_asset(asset_key, &file, module.raw) };
     if let Some(ok) = result {
         return ok;
     }

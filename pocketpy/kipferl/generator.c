@@ -102,9 +102,9 @@ static KResume k_generator_resume(py_Ref self, py_Ref sent, bool skip_yield_from
         py_newnil(&vm->unhandled_exc);
         RuntimeError("generator raised StopIteration");
         BaseException* error = py_touserdata(&vm->unhandled_exc);
-        error->inner_exc = *cause;
-        py_setdict(&vm->unhandled_exc, py_name("__cause__"), cause);
-        py_setdict(&vm->unhandled_exc, py_name("__suppress_context__"), py_True());
+        error->context = *cause;
+        error->cause = *cause;
+        error->suppress_context = true;
         py_pop();
     }
     return KR_ERROR;
@@ -252,15 +252,14 @@ static bool generator_close(int argc, py_Ref argv) {
 // CPython closes a generator when the last reference to it goes away. Here a collection finds out
 // that it is unreachable, see k_mark_generators(), and the end of the program closes the rest.
 
-static void c11_sbuf__write_exc(c11_sbuf* self, py_Ref exc);
-
 // Print the current exception like CPython does for errors in a finalizer.
 static void k_report_ignored(py_StackRef base, c11_string* name) {
     c11_sbuf buf;
     c11_sbuf__ctor(&buf);
     pk_sprintf(&buf, "Exception ignored in: %v\n", c11_string__sv(name));
-    c11_sbuf__write_exc(&buf, &pk_current_vm->unhandled_exc);
-    c11_sbuf__write_char(&buf, '\n');
+    char* report = k_exception_text(&pk_current_vm->unhandled_exc, false);
+    pk_sprintf(&buf, "%s\n", report);
+    PK_FREE(report);
     py_clearexc(base);
     py_StackRef text = py_pushtmp();
     c11_sbuf__py_submit(&buf, text);

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from .execute import Observation
 
 TRACEBACK = "Traceback (most recent call last):"
+# A syntax error names its place and then itself. Only a program that was running has a header above.
+SYNTAX_ERROR = re.compile(r'^  File "[^"\n]+", line \d+\n(?:    .*\n)*(\w+Error: [\s\S]*)', re.M)
 # The lines of a traceback that name files, lines and source text. A frame in the standard library can never be the same: CPython runs its
 # own Python files there, and Kipferl runs other code. The cases for runtime.traceback compare the frames of the program itself.
 # The title, at least one frame, chained exceptions, and the class and the whole message of each exception still count.
@@ -30,7 +32,9 @@ def split_traceback(stderr: str) -> tuple[str, str]:
     """Return the text before an uncaught traceback, and the exception's class and message."""
     before, marker, after = stderr.rpartition(TRACEBACK + "\n")
     if not marker:
-        return stderr, ""
+        # A syntax error in the program itself has no frames, and so no header.
+        place = SYNTAX_ERROR.search(stderr)
+        return (stderr[: place.start()], place[1]) if place else (stderr, "")
     # A chained traceback has several blocks. Only the last one names the exception that ended the program.
     before = before.partition(TRACEBACK)[0]
     lines = after.splitlines(keepends=True)

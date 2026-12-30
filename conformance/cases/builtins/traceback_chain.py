@@ -1,8 +1,8 @@
 # behaviour: runtime.traceback.shows-the-cause
 # behaviour: runtime.traceback.shows-the-handled-exception
 # volatile: cwd
-# known-failure: a traceback shows only the last exception, not the one that caused it
-# known-signature: stderr line 2: expected '  File "<cwd>/case.py", line 10, in convert', got '  File "case.py", line 20'
+# known-failure[built]: a built app shows the file name alone, because the path on the computer that built it says nothing on another one
+# known-signature[built]: stderr line 2: expected '  File "<cwd>/case.py", line 10, in convert', got '  File "case.py", line 10, in convert'
 def read():
     raise KeyError("port")
 

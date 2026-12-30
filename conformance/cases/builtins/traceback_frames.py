@@ -1,7 +1,7 @@
 # behaviour: runtime.traceback.names-file-line-and-function
 # volatile: cwd
-# known-failure: the frame of the program itself has no ', in <module>'
-# known-signature: stderr line 2: expected '  File "<cwd>/case.py", line 16, in <module>', got '  File "case.py", line 16'
+# known-failure[built]: a built app shows the file name alone, because the path on the computer that built it says nothing on another one
+# known-signature[built]: stderr line 2: expected '  File "<cwd>/case.py", line 16, in <module>', got '  File "case.py", line 16, in <module>'
 def outer(value):
     inner(value)
 

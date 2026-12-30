@@ -451,7 +451,7 @@ class Suppress:
     def __enter__(self):
         return self
     def __exit__(self, exc_type, exc, tb):
-        print("exit", exc_type, exc, tb is None or tb is not None)
+        print("exit", exc_type, exc, tb and tb.tb_lineno, tb and tb.tb_frame.f_code.co_name)
         return exc_type is ValueError
 
 with Suppress():

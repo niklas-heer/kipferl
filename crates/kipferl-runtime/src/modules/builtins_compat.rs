@@ -108,7 +108,7 @@ def _kipferl_zip(iterators, strict):
                     if index > 0:
                         raise ValueError("zip() argument %d is shorter than argument%s 1%s"
                                          % (index + 1, "s" if index > 1 else "",
-                                            "-%d" % index if index > 1 else ""))
+                                            "-%d" % index if index > 1 else "")) from None
                     for later in range(1, len(iterators)):
                         try:
                             next(iterators[later])
@@ -116,7 +116,7 @@ def _kipferl_zip(iterators, strict):
                             continue
                         raise ValueError("zip() argument %d is longer than argument%s 1%s"
                                          % (later + 1, "s" if later > 1 else "",
-                                            "-%d" % later if later > 1 else ""))
+                                            "-%d" % later if later > 1 else "")) from None
                 return
         yield tuple(values)
 

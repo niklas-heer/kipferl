@@ -149,6 +149,7 @@ class Signature(unittest.TestCase):
     def test_another_exception_names_it(self):
         self.assertEqual(self.signature(ERROR, ERROR.replace("ValueError: no a", "TypeError: 1")), "TypeError: 1")
         self.assertEqual(self.signature("", ERROR), "ValueError: no a")
+        self.assertEqual(self.signature("", '  File "case.py", line 1\n    x = = 1\nSyntaxError: no\n'), "SyntaxError: no")
 
 
 class KnownFailure(HarnessTest):

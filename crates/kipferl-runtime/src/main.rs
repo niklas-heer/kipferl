@@ -649,7 +649,12 @@ fn parse_interpreter_invocation(arguments: &[String]) -> Result<InterpreterInvoc
             let argv = std::iter::once(script.clone())
                 .chain(rest.iter().cloned())
                 .collect();
-            Ok((source, script.clone(), argv, Some(script.clone())))
+            // like CPython, tracebacks and `__file__` have the whole path
+            let file = std::env::current_dir().map_or_else(
+                |_| script.clone(),
+                |directory| directory.join(script).to_string_lossy().into_owned(),
+            );
+            Ok((source, file.clone(), argv, Some(file)))
         }
         [] => Err(
             "usage: pocketpy-kipferl [-c code | script.py] [args...] | --check-syntax [--] file.py [...] | --version"

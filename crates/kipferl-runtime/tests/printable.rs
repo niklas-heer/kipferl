@@ -24,5 +24,5 @@ for start in range(0, 0x110000, 0x100):
 ";
     let output = run(env!("CARGO_BIN_EXE_pocketpy-kipferl"), source);
     assert!(output.status.success(), "{:?}", output.stderr);
-    assert!(output.stdout == run(cpython(), source).stdout);
+    assert_eq!(output.stdout, run(cpython(), source).stdout);
 }

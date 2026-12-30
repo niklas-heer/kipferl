@@ -40,6 +40,7 @@ the result:
 | `view.c` | The views that `dict.keys()`, `values()` and `items()` return. |
 | `union.c` | The type of `int \| str`, `Union[...]` and `Optional[...]`, and the names of types. |
 | `import.c` | Where imports look for source files: packed modules first, then `sys.path` or the `__path__` of the package. |
+| `traceback.c` | The frames, cause and context of an exception, traceback objects, the text of an uncaught error and the module `traceback`. |
 | `math.c` | The `math` module. Special values, errors, `gamma()`, `fsum()`, `hypot()` and `sumprod()` follow CPython's own C code. |
 
 ## Rules
