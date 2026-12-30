@@ -14403,8 +14403,8 @@ __NEXT_STEP:
         case OP_LOAD_METHOD: {
             // [self] -> [unbound, self]
             py_Name name = co_names[byte.arg];
-            bool ok = py_pushmethod(name);
-            if(!ok) {
+            // kipferl patch: an attribute of the object itself hides the method of its class
+            if(k_has_attribute(TOP(), name) || !py_pushmethod(name)) {
                 // fallback to getattr
                 if(py_getattr(TOP(), name)) {
                     py_assign(TOP(), py_retval());

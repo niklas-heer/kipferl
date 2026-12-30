@@ -363,6 +363,15 @@ static bool k_store_annotation(VM* self, py_Frame* frame, py_Name name) {
     return true;
 }
 
+/************ methods ************/
+
+// Is `name` in the names of the object itself, or in those of a class and its bases?
+static inline bool k_has_attribute(py_Ref object, py_Name name) {
+    if(!object->is_ptr || object->_obj->slots != -1) return false;
+    if(object->type == tp_type) return pk_tpfindname(py_touserdata(object), name) != NULL;
+    return NameDict__try_get(PyObject__dict(object->_obj), name) != NULL;
+}
+
 /************ calling objects that are not functions ************/
 
 // Bind a method found on the type of `self`: [?, ?] -> [callable, receiver or NULL]

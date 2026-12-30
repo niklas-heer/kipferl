@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 48,
+  "patchset_version": 49,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -228,7 +228,8 @@
         "kipferl patch: see k_call_type",
         "kipferl patch: a slot for the str object of a name",
         "kipferl patch: delete the entry whose number is at `idx` of the index; its value is returned",
-        "kipferl patch: a key may no longer be equal to itself, so look for the number"
+        "kipferl patch: a key may no longer be equal to itself, so look for the number",
+        "kipferl patch: an attribute of the object itself hides the method of its class"
       ]
     }
   ],
@@ -444,6 +445,10 @@
     {
       "id": "0053-calls-names-and-limits",
       "file": "pocketpy/patches/0053-calls-names-and-limits.patch"
+    },
+    {
+      "id": "0054-instance-attribute-over-method",
+      "file": "pocketpy/patches/0054-instance-attribute-over-method.patch"
     }
   ]
 }

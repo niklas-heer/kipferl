@@ -860,3 +860,9 @@ memory of a list or a number as text.
 - `dict.popitem()` looks for the number of the entry, because a key can be unequal to itself.
 - A text of more than 2 GiB is a `ValueError`. A repetition that gets no memory is a `MemoryError`.
 - `types.MethodType(function, object)` works.
+
+### An attribute of an object hides the method of its class
+
+`0054-instance-attribute-over-method.patch` lets `value.method()` look at the names of the object before those of its class, as
+`getattr(value, "method")()` did already. A property of the class still wins. Calls of class methods and
+of functions in modules skip a search that never found anything.
