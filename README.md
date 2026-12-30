@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/kipferl-logo.png" alt="Kipferl logo" width="200">
+  <img src="assets/kipferl-header.png" alt="A Python script enters a mint-green bakery oven and comes out as one golden crescent pastry, a standalone program." width="100%">
 </p>
 
 <h1 align="center">Kipferl</h1>
@@ -13,15 +13,6 @@
   <a href="https://github.com/niklas-heer/kipferl/releases"><img src="https://github.com/niklas-heer/kipferl/actions/workflows/release.yml/badge.svg" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
-
-```
-╭─────────────────────────────────────────────────╮
-│                                                 │
-│   Write Python. Ship one native binary.         │
-│   Fast startup. No Python install.              │
-│                                                 │
-╰─────────────────────────────────────────────────╯
-```
 
 Kipferl is a focused runtime for beautiful, fast CLI apps. You write Python-style
 scripts, and Kipferl ships them as single-file binaries that start quickly.
