@@ -10,6 +10,44 @@ _ITEM_SIZES = {
     "f": 4, "d": 8,
 }
 
+_LIMITS = {
+    "b": (-128, 127, "signed char"),
+    "B": (0, 255, "unsigned byte integer"),
+    "h": (-32768, 32767, "signed short integer"),
+    "H": (0, 65535, "unsigned short"),
+    "i": (-2147483648, 2147483647, "signed integer"),
+    "I": (0, 4294967295, "unsigned int"),
+    "L": (0, 9223372036854775807, "int"),
+    "Q": (0, 9223372036854775807, "int"),
+}
+
+# CPython reads these items through a wider type and names it when that overflows.
+_WIDER = {"b": "h", "H": "i"}
+
+
+def _integer(typecode, value):
+    if not isinstance(value, int):
+        index = getattr(type(value), "__index__", None)
+        if index is None:
+            raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
+        value = index(value)
+    if typecode not in _LIMITS:
+        return int(value)
+    low, high, name = _LIMITS[typecode]
+    if low <= value <= high:
+        return int(value)
+    if value < 0 and typecode in "IL":
+        raise OverflowError("can't convert negative value to unsigned int")
+    if value < 0 and typecode == "Q":
+        raise OverflowError("can't convert negative int to unsigned")
+    if typecode in _WIDER:
+        wide = _LIMITS[_WIDER[typecode]]
+        if not wide[0] <= value <= wide[1]:
+            name = wide[2]
+    if value < low:
+        raise OverflowError(f"{name} is less than minimum")
+    raise OverflowError(f"{name} is greater than maximum")
+
 
 def _single(value):
     # Round to 32 bits, as a C float does.
@@ -34,6 +72,9 @@ class array:
                 raise TypeError(f"cannot use a str to initialize an array with typecode '{typecode}'")
             if isinstance(initializer, array) and initializer.typecode == "u":
                 raise TypeError(f"cannot use a unicode array to initialize an array with typecode '{typecode}'")
+        if isinstance(initializer, (bytes, bytearray)):
+            self.frombytes(initializer)
+            return
         for value in initializer:
             self.append(value)
 
@@ -96,11 +137,12 @@ class array:
             return value
         if self.typecode in ("f", "d"):
             if not isinstance(value, (int, float)):
-                raise TypeError("must be real number")
+                convert = getattr(type(value), "__float__", None)
+                if convert is None:
+                    raise TypeError(f"must be real number, not {type(value).__name__}")
+                value = convert(value)
             return float(value) if self.typecode == "d" else _single(float(value))
-        if not isinstance(value, int):
-            raise TypeError("an integer is required")
-        return value
+        return _integer(self.typecode, value)
 
     def append(self, value):
         self._values.append(self._coerce(value))
@@ -144,13 +186,39 @@ class array:
             raise TypeError(f"fromunicode() argument must be str, not {type(text).__name__}")
         self.extend(text)
 
+    def _struct_code(self):
+        # "=" makes "l" and "L" four bytes wide.
+        return {"u": "I", "l": "q", "L": "Q"}.get(self.typecode, self.typecode)
+
     def tobytes(self):
         import struct
         if len(self._values) == 0:
             return b""
+        values = self._values
         if self.typecode == "u":
-            return struct.pack(f"<{len(self._values)}I", *[ord(value) for value in self._values])
-        return struct.pack("<" + str(len(self._values)) + self.typecode, *self._values)
+            values = [ord(value) for value in values]
+        return struct.pack(f"={len(values)}{self._struct_code()}", *values)
+
+    def frombytes(self, data):
+        import struct
+        if isinstance(data, array):
+            if data.itemsize != 1:
+                raise TypeError("a bytes-like object is required")
+            data = data.tobytes()
+        elif not isinstance(data, (bytes, bytearray)):
+            raise TypeError(f"a bytes-like object is required, not '{type(data).__name__}'")
+        if not isinstance(data, bytes):
+            # bytes() and iter() of the engine do not take a bytearray.
+            data = bytes([data[index] for index in range(len(data))])
+        if len(data) % self.itemsize != 0:
+            raise ValueError("bytes length not a multiple of item size")
+        count = len(data) // self.itemsize
+        if count == 0:
+            return
+        values = struct.unpack(f"={count}{self._struct_code()}", data)
+        if self.typecode == "u":
+            values = [chr(value) for value in values]
+        self._values.extend(values)
 
 
 typecodes = "bBuhHiIlLqQfd"
