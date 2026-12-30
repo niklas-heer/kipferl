@@ -112,16 +112,16 @@ def path(stdout: str) -> list[int]:
     return [int(next(group for group in match.groups() if group)) for match in MARK.finditer(stdout)]
 
 
-def unreached(points: list[tuple[int, str]], taken: list[int]) -> list[str]:
+def unreached(points: list[tuple[int, str]], taken: list[int], hidden: int = 0) -> list[str]:
     missing = sorted(set(range(len(points))) - set(taken))
-    return [f"line {points[index][0]}: {points[index][1]} never runs under CPython" for index in missing]
+    return [f"line {points[index][0] + hidden}: {points[index][1]} never runs under CPython" for index in missing]
 
 
-def divergence(points: list[tuple[int, str]], expected: list[int], actual: list[int], unordered: bool) -> str:
+def divergence(points: list[tuple[int, str]], expected: list[int], actual: list[int], unordered: bool, hidden: int = 0) -> str:
     if unordered:
         expected, actual = sorted(expected), sorted(actual)
     if expected == actual:
         return ""
     index = next((i for i, (a, b) in enumerate(zip(expected, actual)) if a != b), min(len(expected), len(actual)))
-    say = lambda taken: f"line {points[taken[index]][0]}, {points[taken[index]][1]}" if index < len(taken) and taken[index] < len(points) else "the end"
+    say = lambda taken: f"line {points[taken[index]][0] + hidden}, {points[taken[index]][1]}" if index < len(taken) and taken[index] < len(points) else "the end"
     return f"the output matches, but Kipferl takes another path: step {index + 1} is {say(expected)} in CPython and {say(actual)} in Kipferl"

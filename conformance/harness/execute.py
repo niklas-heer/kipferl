@@ -169,7 +169,7 @@ def run(case: Case, program: Program, source: bytes | None = None, hash_seed: st
             target = work / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
-        (work / "case.py").write_bytes(case.source if source is None else source)
+        (work / "case.py").write_bytes(case.program if source is None else source)
         before = snapshot(sandbox)
         with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
             stdin.write(case.stdin)

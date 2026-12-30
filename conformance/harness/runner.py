@@ -84,7 +84,7 @@ class Runtime:
         for relative, content in case.files.items():
             (directory / relative).parent.mkdir(parents=True, exist_ok=True)
             (directory / relative).write_bytes(content)
-        (directory / "case.py").write_bytes(case.source)
+        (directory / "case.py").write_bytes(case.program)
         output = directory / "built-app"
         environ = {**environment(case, directory), "PATH": os.environ.get("PATH", "")}
         built = subprocess.run([self.binary, "build", "case.py", "-o", str(output), "--mode", "universal"], cwd=directory, env=environ, capture_output=True, text=True, check=False, timeout=60)
@@ -237,10 +237,10 @@ def _observe(case: Case, program: Program, expected: Observation, times: int, re
 
 def _follow(case: Case, program: Program, expected: list[int], expected_stdout: str, result: Result) -> None:
     """The output matches. Check that Kipferl also ran the same branches, and that a slightly different file gives the same."""
-    marked, points = trace.instrument(case.source)
+    marked, points = trace.instrument(case.program)
     observed, work = run(case, program, source=marked)
     unordered = any(name in case.source for name in (b"threading", b"concurrent", b"asyncio"))
-    problem = trace.divergence(points, expected, trace.path(observed.stdout), unordered)
+    problem = trace.divergence(points, expected, trace.path(observed.stdout), unordered, case.hidden_lines)
     if not problem and not unordered and normalise(observed, case.volatile, work).stdout != expected_stdout:
         problem = "the output matches, but not when the same code stands in a slightly different file"
     if problem:

@@ -25,6 +25,7 @@ RUNTIME_TOPICS = {"traceback", "exit-status", "argv", "stdin", "stdout", "stderr
 BEHAVIOUR = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*\.[a-z0-9_]+(-[a-z0-9_]+)+")
 HEADER_LINE = re.compile(r"#\s?([A-Za-z-]+)(?:\[([a-z,]+)\])?:\s*(.*)")
 SINGLE = {"argv", "stdin", "timeout", "targets", "profiles", "modes", "note"}
+KNOWN_LINE = re.compile(rb"#\s?known-(failure|signature)")
 MULTI = {"behaviour", "file", "env", "volatile", "known-failure", "known-signature"}
 
 
@@ -63,10 +64,20 @@ class Case:
     def symbols(self) -> list[str]:
         return sorted({symbol_of(behaviour) for behaviour in self.behaviours})
 
+    @property
+    def program(self) -> bytes:
+        """What runs: the file without its known-failure lines. Listing a failure must not move a line number that the program prints."""
+        header, body = split_header(self.source)
+        return b"".join(line for line in header if not KNOWN_LINE.match(line)) + body
+
+    @property
+    def hidden_lines(self) -> int:
+        return self.source.count(b"\n") - self.program.count(b"\n")
+
     def fingerprint(self) -> str:
         """Hash of everything that defines the case. The known-failure lines do not count."""
         header, body = split_header(self.source)
-        kept = [line for line in header if not re.match(rb"#\s?known-(failure|signature)", line)]
+        kept = [line for line in header if not KNOWN_LINE.match(line)]
         return hashlib.sha256(b"".join(kept) + b"\0" + body).hexdigest()
 
     def known_for(self, tags: set[str]) -> Known | None:

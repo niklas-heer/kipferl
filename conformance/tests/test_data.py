@@ -144,6 +144,13 @@ class KnownFailures(HarnessTest):
         self.assertEqual(known.fingerprint(), original.fingerprint())
         self.assertEqual(runner.judge(known, self.runtime, self.baseline).outcome, "known")
 
+    def test_recording_does_not_move_a_line_number(self):
+        text = "# behaviour: runtime.traceback.names-the-line\n# known-failure: one two\n# known-signature: x\nraise ValueError(1)\n"
+        case = parse(text.encode(), Path("p.py"), "area/p")
+        self.assertEqual(case.program, b"# behaviour: runtime.traceback.names-the-line\nraise ValueError(1)\n")
+        self.assertEqual(case.hidden_lines, 2)
+        self.assertIn('case.py", line 2,', self.baseline.observe(case)[0].stderr)
+
     def test_another_failure_is_not_the_known_one(self):
         known, _ = self.recorded("TypeError: something else")
         self.assertEqual(runner.judge(known, self.runtime, self.baseline).outcome, "changed")

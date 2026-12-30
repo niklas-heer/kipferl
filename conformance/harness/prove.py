@@ -64,11 +64,11 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
     problems, evidence = [], {}
     slow = False
 
-    marked, points = trace.instrument(case.source)
+    marked, points = trace.instrument(case.program)
     observation, marked_work = run(case, python_program(python), source=marked, hash_seed="0")
     slow |= observation.status == "timeout"
     taken = trace.path(observation.stdout)
-    problems += trace.unreached(points, taken)
+    problems += trace.unreached(points, taken, case.hidden_lines)
 
     observed, work = run(case, python_program(python))
     plain = _comparable(case, observed, work)
