@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 41,
+  "patchset_version": 42,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -188,7 +188,8 @@
         "kipferl patch: bounds of any size, bool and objects with `__index__`",
         "kipferl patch: the caller raises the IndexError, because its text depends on the type",
         "kipferl patch: the length of a list is an int",
-        "kipferl patch: slice(stop), slice(start, stop) and slice(start, stop, step)"
+        "kipferl patch: slice(stop), slice(start, stop) and slice(start, stop, step)",
+        "kipferl patch: the empty bytes default of bytes() and bytearray()"
       ]
     }
   ],
@@ -376,6 +377,10 @@
     {
       "id": "0046-text-positions",
       "file": "pocketpy/patches/0046-text-positions.patch"
+    },
+    {
+      "id": "0047-bytes-default",
+      "file": "pocketpy/patches/0047-bytes-default.patch"
     }
   ]
 }

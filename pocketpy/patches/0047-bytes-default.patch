@@ -1,0 +1,17 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index da44ac5..d4c9609 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -32413,6 +32413,12 @@ static bool pk__parse_simple_default(const char** p, py_TValue* out) {
+         *p = s + 3;
+         return true;
+     }
++    // kipferl patch: the empty bytes default of bytes() and bytearray()
++    if(strncmp(s, "b''", 3) == 0) {
++        py_newbytes(out, 0);
++        *p = s + 3;
++        return true;
++    }
+     if(*s == '\'' || *s == '"') {
+         char quote = *s++;
+         char buf[64];

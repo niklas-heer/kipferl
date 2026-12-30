@@ -763,3 +763,8 @@ place. The code is in `kipferl/text.c`.
   an encoding. `b"a" in data` looks for a part instead of a number.
 - `str(data, encoding)` decodes. `encode` and `decode` moved to the Rust runtime, which knows more
   encodings and error handlers. Text that is not valid UTF-8 no longer ends the program.
+
+### Default values in signatures of C functions
+
+`0047-bytes-default.patch` lets the fast signature parser read the default `b''`. The signatures of `bytes()` and
+`bytearray()` went through the whole compiler at each start.
