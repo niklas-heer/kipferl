@@ -5,13 +5,13 @@ See https://docs.python.org/3.12/library/logging.html
 This is Lib/logging/__init__.py of CPython 3.12 without comments. Copyright (c) 2001-2023
 Python Software Foundation; All Rights Reserved. See LICENSE-PSF.txt.
 
-There are no threads, so there are no locks. The engine cannot say where a call comes
-from or which exception is being handled: records have no line number, and exc_info
-needs the exception itself.
+There are no threads, so there are no locks. The engine cannot say which exception is
+being handled: exc_info needs the exception itself.
 """
 
-import sys, os, time, io, re, warnings, collections.abc
+import sys, os, time, io, re, warnings, collections.abc, linecache
 
+from _kipferl_frames import caller as _caller, frame as _frame
 from string import Template
 from string import Formatter as StrFormatter
 
@@ -109,6 +109,53 @@ def _acquireLock():
 
 def _releaseLock():
     pass
+
+try:
+    _start_directory = os.getcwd()
+except OSError:
+    _start_directory = ""
+
+_source_paths = {}
+
+def _source_path(file):
+    """Return the absolute path of a source file named in a call frame.
+
+    The engine names files as they were given when the program started.
+    """
+    path = os.path.join(_start_directory, file[2:] if file.startswith("./") else file)
+    if not os.path.exists(path):
+        path = file
+    _source_paths[file] = path
+    return path
+
+def _format_stack(level):
+    """Return the text of traceback.print_stack() from the caller's `level` upward."""
+    frames = []
+    level += 1
+    frame = _frame(level)
+    while frame is not None:
+        frames.append((_source_paths.get(frame[0]) or _source_path(frame[0]),
+                       frame[1], frame[2]))
+        level += 1
+        frame = _frame(level)
+    frames.reverse()
+    text = "Stack (most recent call last):\n"
+    last = None
+    count = 0
+    for frame in frames + [None]:
+        if frame != last:
+            if count > 3:
+                text += "  [Previous line repeated %d more time%s]\n" % (
+                    count - 3, "s" if count > 4 else "")
+            last = frame
+            count = 0
+        count += 1
+        if frame is not None and count <= 3:
+            text += '  File "%s", line %d, in %s\n' % frame
+            line = linecache.getline(frame[0], frame[1]).strip()
+            if line:
+                text += "    " + line + "\n"
+    return text[:-1]
 
 def _handled_exception():
     if hasattr(sys, "exc_info"):
@@ -817,7 +864,9 @@ class Logger(Filterer):
             self._log(level, msg, args, **kwargs)
 
     def findCaller(self, stack_info=False, stacklevel=1):
-        return "(unknown file)", 0, "(unknown function)", None
+        file, line, function, level = _caller(stacklevel)
+        return (_source_paths.get(file) or _source_path(file), line, function,
+                _format_stack(level) if stack_info else None)
 
     def makeRecord(self, name, level, fn, lno, msg, args, exc_info,
                    func=None, extra=None, sinfo=None):
