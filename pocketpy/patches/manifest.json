@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 27,
+  "patchset_version": 28,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -301,6 +301,10 @@
     {
       "id": "0032-lazy-modules",
       "file": "pocketpy/patches/0032-lazy-modules.patch"
+    },
+    {
+      "id": "0033-precompiled-bytecode",
+      "file": "pocketpy/patches/0033-precompiled-bytecode.patch"
     }
   ]
 }

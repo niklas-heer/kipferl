@@ -559,3 +559,15 @@ first import instead of every process launch. Reserve `tp_vec2..tp_chunked_array
 slots so subsequent exception type indices stay unchanged, export `py_newpackage`
 and `py_load_builtin_module` for the Rust lazy module finder without recursing
 through `py_import`, and propagate exceptions raised inside `callbacks.lazyimport`.
+
+
+## 0033-precompiled-bytecode
+
+Support build-time precompiled bytecode for embedded modules and v2 apps:
+serialize and deserialize `tp_bytes` constants in `CodeObject` (bumping
+`CODEOBJECT_VER_MINOR` to 3), scan attached `SourceData` lines on demand in
+`SourceData__get_line` so tracebacks from bytecode keep exact source lines,
+export `py_compile_to_bytecode`, `py_free_bytecode`, and `py_execo_with_source`,
+and add a process-wide `py_set_precompiled_exec` hook consulted by `py_exec`
+before compiling `EXEC_MODE` sources (including `kPythonLibs_builtins` inside
+`VM__ctor`).

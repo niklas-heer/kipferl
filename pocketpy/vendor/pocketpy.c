@@ -11560,7 +11560,20 @@ bool SourceData__get_line(const struct SourceData* self,
     if(lineno < 0 || !self->source) return false;
     lineno -= 1;
     if(lineno < 0) lineno = 0;
-    const char* _start = c11__getitem(const char*, &self->line_starts, lineno);
+    const char* _start;
+    if(lineno < self->line_starts.length) {
+        _start = c11__getitem(const char*, &self->line_starts, lineno);
+    } else {
+        // Precompiled bytecode with attached source skips lexing, so scan on demand.
+        const char* p = self->source->data;
+        int current = 0;
+        while(current < lineno && *p != '\0') {
+            if(*p == '\n') current++;
+            p++;
+        }
+        if(current < lineno) return false;
+        _start = p;
+    }
     const char* i = _start;
     // max 300 chars
     while(*i != '\n' && *i != '\0' && i - _start < 300)
@@ -32665,9 +32678,10 @@ void Function__dtor(Function* self) {
 // Magic number for CodeObject serialization: "CO" = 0x434F
 #define CODEOBJECT_MAGIC 0x434F
 #define CODEOBJECT_VER_MAJOR 1
-// kipferl patch: function declarations record positional-only and keyword-only parameters
-#define CODEOBJECT_VER_MINOR 2
-#define CODEOBJECT_VER_MINOR_MIN 2
+// kipferl patch: function declarations record positional-only and keyword-only parameters,
+// and TValue serialization supports bytes defaults.
+#define CODEOBJECT_VER_MINOR 3
+#define CODEOBJECT_VER_MINOR_MIN 3
 
 // Forward declarations
 static void FuncDecl__serialize(c11_serializer* s,
@@ -32677,7 +32691,10 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded
 static void CodeObject__serialize(c11_serializer* s,
                                   const CodeObject* co,
                                   const struct SourceData* parent_src);
-static CodeObject CodeObject__deserialize(c11_deserializer* d, const char* filename, SourceData_ embedded_src);
+static CodeObject CodeObject__deserialize(c11_deserializer* d,
+                                          const char* filename,
+                                          const char* source,
+                                          SourceData_ embedded_src);
 
 // Serialize a py_TValue constant
 static void TValue__serialize(c11_serializer* s, py_Ref val) {
@@ -32691,6 +32708,13 @@ static void TValue__serialize(c11_serializer* s, py_Ref val) {
             c11_sv sv = py_tosv((py_Ref)val);
             c11_serializer__write_i32(s, sv.size);
             c11_serializer__write_bytes(s, sv.data, sv.size);
+            break;
+        }
+        case tp_bytes: {
+            int size;
+            unsigned char* data = py_tobytes((py_Ref)val, &size);
+            c11_serializer__write_i32(s, size);
+            c11_serializer__write_bytes(s, data, size);
             break;
         }
         case tp_bool: {
@@ -32732,6 +32756,13 @@ static void TValue__deserialize(c11_deserializer* d, py_OutRef out) {
             int size = c11_deserializer__read_i32(d);
             char* dst = py_newstrn(out, size);
             char* src = c11_deserializer__read_bytes(d, size);
+            memcpy(dst, src, size);
+            break;
+        }
+        case tp_bytes: {
+            int size = c11_deserializer__read_i32(d);
+            unsigned char* dst = py_newbytes(out, size);
+            void* src = c11_deserializer__read_bytes(d, size);
             memcpy(dst, src, size);
             break;
         }
@@ -32846,7 +32877,10 @@ static void CodeObject__serialize(c11_serializer* s,
 }
 
 // Deserialize CodeObject (initialize co before calling)
-static CodeObject CodeObject__deserialize(c11_deserializer* d, const char* filename, SourceData_ embedded_src) {
+static CodeObject CodeObject__deserialize(c11_deserializer* d,
+                                          const char* filename,
+                                          const char* source,
+                                          SourceData_ embedded_src) {
     CodeObject co;
 
     // SourceData
@@ -32857,7 +32891,7 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d, const char* filen
         PK_INCREF(src);
     } else {
         c11__rtassert(filename != NULL);
-        src = SourceData__rcnew(NULL, filename, EXEC_MODE, false);
+        src = SourceData__rcnew(source, filename, EXEC_MODE, false);
     }
 
     // name
@@ -33002,7 +33036,7 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded
 
     // CodeObject (embedded)
     c11_deserializer__consume_mark(d, '{');
-    self->code = CodeObject__deserialize(d, NULL, embedded_src);
+    self->code = CodeObject__deserialize(d, NULL, NULL, embedded_src);
     c11_deserializer__consume_mark(d, '}');
     
     // args
@@ -33067,7 +33101,11 @@ void* CodeObject__dumps(const CodeObject* co, int* size) {
 
 // Public API: Deserialize CodeObject from bytes
 // Returns error message or NULL on success
-char* CodeObject__loads(const void* data, int size, const char* filename, CodeObject* out) {
+static char* CodeObject__loads_with_source(const void* data,
+                                           int size,
+                                           const char* filename,
+                                           const char* source,
+                                           CodeObject* out) {
     c11_deserializer d;
     c11_deserializer__ctor(&d, data, size);
 
@@ -33080,9 +33118,13 @@ char* CodeObject__loads(const void* data, int size, const char* filename, CodeOb
         return error_msg;
     }
 
-    *out = CodeObject__deserialize(&d, filename, NULL);
+    *out = CodeObject__deserialize(&d, filename, source, NULL);
     c11_deserializer__dtor(&d);
     return NULL;
+}
+
+char* CodeObject__loads(const void* data, int size, const char* filename, CodeObject* out) {
+    return CodeObject__loads_with_source(data, size, filename, NULL, out);
 }
 
 #undef CODEOBJECT_MAGIC
@@ -33600,7 +33642,31 @@ bool py_compile(const char* source,
     return ok;
 }
 
+static py_PrecompiledExecFn pk_precompiled_exec = NULL;
+
+void py_set_precompiled_exec(py_PrecompiledExecFn fn) { pk_precompiled_exec = fn; }
+
+bool py_compile_to_bytecode(const char* source,
+                            const char* filename,
+                            enum py_CompileMode mode,
+                            void** out_data,
+                            int* out_size) {
+    CodeObject co;
+    if(!_py_compile(&co, source, filename, mode, false)) return false;
+    *out_data = CodeObject__dumps(&co, out_size);
+    CodeObject__dtor(&co);
+    return true;
+}
+
+void py_free_bytecode(void* data) { PK_FREE(data); }
+
 bool py_exec(const char* source, const char* filename, enum py_CompileMode mode, py_Ref module) {
+    if(mode == EXEC_MODE && pk_precompiled_exec != NULL) {
+        bool handled_ok = false;
+        if(pk_precompiled_exec(source, filename, mode, module, &handled_ok)) {
+            return handled_ok;
+        }
+    }
     CodeObject co;
     if(!_py_compile(&co, source, filename, mode, false)) return false;
     bool ok = pk_exec(&co, module);
@@ -33608,9 +33674,13 @@ bool py_exec(const char* source, const char* filename, enum py_CompileMode mode,
     return ok;
 }
 
-bool py_execo(const void* data, int size, const char* filename, py_Ref module) {
+bool py_execo_with_source(const void* data,
+                          int size,
+                          const char* filename,
+                          const char* source,
+                          py_Ref module) {
     CodeObject co;
-    char* err = CodeObject__loads(data, size, filename, &co);
+    char* err = CodeObject__loads_with_source(data, size, filename, source, &co);
     if(err == NULL) {
         c11__rtassert(co.src->mode == EXEC_MODE);
         c11__rtassert(co.src->is_dynamic == false);
@@ -33622,6 +33692,10 @@ bool py_execo(const void* data, int size, const char* filename, py_Ref module) {
         PK_FREE(err);
         return ok;
     }
+}
+
+bool py_execo(const void* data, int size, const char* filename, py_Ref module) {
+    return py_execo_with_source(data, size, filename, NULL, module);
 }
 
 bool py_eval(const char* source, py_Ref module) {
