@@ -363,13 +363,19 @@ REFUSED = {
     "builtins.exec": ("closure=", "only for code objects of functions, which Kipferl does not have"),
     "copy.deepcopy": ("3 _nil=", "a private argument that CPython passes to itself"),
     "dis.dis": ("0 adaptive= depth= file= show_caches= x=", "the bytecode of Kipferl is another one, so its listing can never match"),
+    **{f"{owner}.{name}": (f"{argument}=", "a decorator gets its function by position, never by name") for owner in ("enum.property", "types.DynamicClassAttribute") for name, argument in (("getter", "fget"), ("setter", "fset"), ("deleter", "fdel"))},
+    "functools.singledispatchmethod.register": ("method=", "a script uses it as a decorator, or passes the method by position"),
+    "gzip.GzipFile.flush": ("1 zlib_mode=", "flush() without it works. The other modes of zlib are for programs that build a stream by hand"),
+    "gzip.GzipFile.peek": ("n=", "the number works by position"),
     "inspect.Signature": ("__validate_parameters__=", "a private argument that CPython passes to itself"),
     "json.JSONDecoder.decode": ("2 _w=", "a private argument for the pattern that skips spaces"),
     "os.mkfifo": ("dir_fd=", "paths relative to an open folder are rare for a pipe"),
     "os.mknod": ("dir_fd=", "paths relative to an open folder are rare for a device file"),
     "typing.ForwardRef": ("2 3 is_argument= is_class= module=", "typing makes these objects itself, and a script hardly ever does"),
     "typing.ParamSpec": ("contravariant= covariant= infer_variance=", "only a type checker reads them"),
+    "unittest.TestLoader.loadTestsFromTestCase": ("testCaseClass=", "the class works by position"),
     "unittest.TestResult": ("1 2 3 descriptions= stream= verbosity=", "CPython ignores them too. They are there for subclasses"),
+    "unittest.TestSuite.run": ("2 debug=", "a private argument that CPython passes to itself in TestSuite.debug()"),
 }
 # Exception classes with another base or identity than in CPython, each with a reason. STATUS.md shows it, and the gate fails for any other.
 EXCEPTIONS: dict[str, str] = {
