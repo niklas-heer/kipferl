@@ -7,6 +7,8 @@ use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
+use kipferl_format::{V2AssetFile, V2Module, V2Payload};
+
 use crate::{dependencies, project_config, run_command, tree_shake};
 
 const MAX_FILES: usize = 1024;
@@ -16,6 +18,7 @@ const HELPER: &str = "__kipferl_bundle_runtime";
 
 pub struct Bundle {
     pub(crate) python: Vec<u8>,
+    pub(crate) v2_payload: V2Payload,
     pub(crate) analysis: tree_shake::Analysis,
     pub(crate) module_count: usize,
     pub(crate) asset_count: usize,
@@ -27,6 +30,7 @@ pub struct Bundle {
 struct Module {
     path: PathBuf,
     import_root: PathBuf,
+    raw_source: String,
     source: String,
 }
 
@@ -89,8 +93,8 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
         collector.import_roots.push(packages.clone());
     }
     let entry_path = collector.entry.clone();
-    let entry_source = collector.read_source(&entry_path)?;
-    let entry_source = collector.prepare_source(&entry_path, None, &entry_source)?;
+    let raw_entry_source = collector.read_source(&entry_path)?;
+    let entry_source = collector.prepare_source(&entry_path, None, &raw_entry_source)?;
     if let Some(packages) = &installed {
         // Keep package resources available in both development and standalone
         // execution. Imported Python sources are replaced by prepared wrappers.
@@ -124,6 +128,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
         );
     }
     let python = collector.bootstrap(&entry_source)?;
+    let v2_payload = collector.build_v2_payload(&raw_entry_source)?;
     if !development {
         collector.preflight(&entry_source, &python)?;
     }
@@ -135,6 +140,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
     Ok(Bundle {
         inputs,
         python: python.into_bytes(),
+        v2_payload,
         analysis,
         module_count: collector.modules.len(),
         has_dependencies: installed.is_some(),
@@ -290,6 +296,7 @@ impl Collector {
             Module {
                 path: path.clone(),
                 import_root,
+                raw_source: source.clone(),
                 source: String::new(),
             },
         );
@@ -569,6 +576,42 @@ impl Collector {
             run_command::python_string(entry_source),
             run_command::python_string(&original)
         ))
+    }
+
+    fn build_v2_payload(&self, entry_source: &str) -> io::Result<V2Payload> {
+        let entry_filename = path_text(&self.entry)?;
+        let mut modules = Vec::with_capacity(self.modules.len());
+        for (name, module) in &self.modules {
+            let filename = path_text(&module.path)?;
+            let is_package = module
+                .path
+                .file_name()
+                .is_some_and(|file_name| file_name == "__init__.py");
+            modules.push(V2Module {
+                name: name.clone(),
+                filename,
+                is_package,
+                source: module.raw_source.clone(),
+            });
+        }
+        let mut asset_directories = Vec::with_capacity(self.asset_directories.len());
+        for directory in &self.asset_directories {
+            asset_directories.push(path_text(directory)?);
+        }
+        let mut asset_files = Vec::with_capacity(self.assets.len());
+        for (path, data) in &self.assets {
+            asset_files.push(V2AssetFile {
+                path: path_text(path)?,
+                data: data.clone(),
+            });
+        }
+        Ok(V2Payload {
+            entry_filename,
+            entry_source: entry_source.to_owned(),
+            modules,
+            asset_directories,
+            asset_files,
+        })
     }
 }
 

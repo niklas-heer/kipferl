@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use kipferl_format::Trailer;
+use kipferl_format::{V2Trailer, macho};
 use sha2::{Digest, Sha256};
 
 use crate::tree_shake::{self, RuntimeProfile};
@@ -21,22 +21,6 @@ const GREEN: &str = "\x1b[32m";
 const YELLOW: &str = "\x1b[33m";
 const CYAN: &str = "\x1b[36m";
 const HEADER_LINE: &str = "\x1b[2m─────────────────────────────────────────\x1b[0m";
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-macos-aarch64");
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-macos-x86_64");
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-linux-x86_64");
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-linux-aarch64");
-#[cfg(not(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "macos", target_arch = "x86_64"),
-    all(target_os = "linux", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
-)))]
-const EMBEDDED_LOADER: &[u8] = &[];
 
 // Components lying in a source checkout carry no checksum, so only development
 // builds of the CLI may package them.
@@ -114,13 +98,8 @@ impl Target {
         }
     }
 
-    const fn loader_filename(self) -> &'static str {
-        match self {
-            Self::MacosAarch64 => "kipferl-loader-macos-aarch64",
-            Self::MacosX86_64 => "kipferl-loader-macos-x86_64",
-            Self::LinuxX86_64 => "kipferl-loader-linux-x86_64",
-            Self::LinuxAarch64 => "kipferl-loader-linux-aarch64",
-        }
+    const fn is_macos(self) -> bool {
+        matches!(self, Self::MacosAarch64 | Self::MacosX86_64)
     }
 }
 
@@ -400,7 +379,6 @@ fn build_universal(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<()> {
-    let python = &bundle.python;
     let forced_analysis;
     let analysis = if force_full_runtime {
         forced_analysis = tree_shake::Analysis::forced_full();
@@ -416,7 +394,6 @@ fn build_universal(
         stdout,
         stderr,
     )?;
-    let loader = loader_for(target, assume_yes, current_directory, stdout, stderr)?;
 
     writeln!(
         stdout,
@@ -437,53 +414,56 @@ fn build_universal(
         target.name(),
         runtime.len() / 1024
     )?;
-    writeln!(
-        stdout,
-        "{GREEN}✓{RESET} Selected loader {BOLD}{}{RESET}{DIM} ({} KB){RESET}",
-        target.name(),
-        loader.len() / 1024
-    )?;
 
-    let size = |length| {
-        u64::try_from(length).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "component size exceeds the executable format limit",
-            )
-        })
+    let encoded_payload = bundle
+        .v2_payload
+        .encode()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+    let total_size = if target.is_macos() {
+        let identifier = output_path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("kipferl-app");
+        let signed =
+            macho::inject_and_sign(runtime.as_ref(), &encoded_payload, identifier, |chunk| {
+                Sha256::digest(chunk).into()
+            })
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        write_executable(output_path, &[&signed], &bundle.inputs)?;
+        signed.len()
+    } else {
+        let size = |length| {
+            u64::try_from(length).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "component size exceeds the executable format limit",
+                )
+            })
+        };
+        let trailer = V2Trailer {
+            payload_offset: size(runtime.len())?,
+            payload_size: size(encoded_payload.len())?,
+        }
+        .encode();
+        write_executable(
+            output_path,
+            &[runtime.as_ref(), &encoded_payload, &trailer],
+            &bundle.inputs,
+        )?;
+        [runtime.len(), encoded_payload.len(), trailer.len()]
+            .into_iter()
+            .try_fold(0_usize, |total, part| {
+                total
+                    .checked_add(part)
+                    .ok_or_else(|| io::Error::other("executable size exceeds platform limits"))
+            })?
     };
-    let runtime_offset = size(loader.len())?;
-    let runtime_size = size(runtime.len())?;
-    let python_offset = runtime_offset.checked_add(runtime_size).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "combined component size exceeds the executable format limit",
-        )
-    })?;
-    let trailer = Trailer {
-        runtime_offset,
-        runtime_size,
-        python_offset,
-        python_size: size(python.len())?,
-    }
-    .encode();
-    write_executable(
-        output_path,
-        &[loader.as_ref(), runtime.as_ref(), python, &trailer],
-        &bundle.inputs,
-    )?;
 
-    let total_size = [loader.len(), runtime.len(), python.len(), trailer.len()]
-        .into_iter()
-        .try_fold(0_usize, |total, size| {
-            total
-                .checked_add(size)
-                .ok_or_else(|| io::Error::other("executable size exceeds platform limits"))
-        })?;
     let total_kb = total_size / 1024;
     writeln!(
         stdout,
-        "{GREEN}✓{RESET} Wrote universal binary {DIM}({total_kb} KB){RESET}"
+        "{GREEN}✓{RESET} Wrote self-executing v2 binary {DIM}({total_kb} KB){RESET}"
     )?;
     writeln!(stdout, "\n{HEADER_LINE}")?;
     writeln!(stdout, "{GREEN}{BOLD}✓ Built successfully!{RESET}")?;
@@ -537,26 +517,6 @@ fn runtime_for(
     )
 }
 
-fn loader_for(
-    target: Target,
-    assume_yes: bool,
-    current_directory: &Path,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> io::Result<Cow<'static, [u8]>> {
-    component_for(
-        target,
-        target.loader_filename(),
-        EMBEDDED_LOADER,
-        "universal loader",
-        "~450KB",
-        assume_yes,
-        current_directory,
-        stdout,
-        stderr,
-    )
-}
-
 #[expect(
     clippy::too_many_arguments,
     reason = "Component selection receives immutable build context and separate output writers; keeping these explicit avoids mutable shared download state"
@@ -572,6 +532,13 @@ fn component_for(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<Cow<'static, [u8]>> {
+    if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR") {
+        let component = PathBuf::from(directory).join(filename);
+        if component.is_file() {
+            return fs::read(component).map(Cow::Owned);
+        }
+    }
+
     if target == Target::host()? {
         if embedded.is_empty() {
             return Err(io::Error::new(
@@ -580,13 +547,6 @@ fn component_for(
             ));
         }
         return Ok(Cow::Borrowed(embedded));
-    }
-
-    if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR") {
-        let component = PathBuf::from(directory).join(filename);
-        if component.is_file() {
-            return fs::read(component).map(Cow::Owned);
-        }
     }
 
     if let Some(source_path) =
@@ -970,5 +930,29 @@ mod tests {
         .expect("parse checksum");
         assert_eq!(digest[0..4], [0xea, 0x81, 0x7b, 0x8b]);
         assert!(parse_sha256(b"invalid\n").is_err());
+    }
+
+    #[test]
+    fn macho_verifier_accepts_real_apple_signed_arm64_asset_and_rejects_unpadded_injection() {
+        use kipferl_format::macho;
+        use sha2::{Digest, Sha256};
+
+        let asset_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/pocketpy-kipferl-core-macos-aarch64");
+        let binary = fs::read(asset_path).expect("read macos arm64 asset");
+        macho::verify_ad_hoc_signature(&binary, |chunk| Sha256::digest(chunk).into())
+            .expect("real Apple linker signature must verify");
+        let layout = macho::inspect(&binary).expect("inspect real macos arm64 asset");
+        assert!(!layout.has_kipferl_segment);
+        assert!(layout.has_code_signature);
+        assert!(layout.free_header_space < 152);
+        let error = macho::inject_and_sign(&binary, b"payload", "app", |chunk| {
+            Sha256::digest(chunk).into()
+        })
+        .expect_err("legacy 0.9.7 asset without __KIPFERL or headerpad must fail safely");
+        assert!(matches!(
+            error,
+            macho::MachoError::InsufficientHeaderPadding { .. }
+        ));
     }
 }
