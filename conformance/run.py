@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import calls, claims, corpus, differences, edit, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
+from harness import calls, claims, corpus, differences, edit, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status, undefined  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 from harness.surface_config import EXCEPTIONS  # noqa: E402
 
@@ -381,6 +381,20 @@ def command_hooks(arguments: list[str]) -> int:
     return 1 if problems else 0
 
 
+def command_undefined(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py undefined", description="Does the Python source inside Kipferl use a name that exists nowhere? Fail for a global name, an import or an attribute of a module that the build does not know. The build has to come from this source.")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    runtime = make_runtime(options, "raw")
+    print(f"Kipferl {runtime.version} {runtime.profile} {runtime.digest[:12]} {runtime.source}")
+    if runtime.profile != "full":
+        parser.error("this needs the full profile, because the other one lacks many modules")
+    found = undefined.sources()
+    problems = undefined.problems(Program([runtime.binary, "case.py"]), found)
+    print(*problems, f"{len(found)} sources, {len(problems)} problems", sep="\n")
+    return 1 if problems else 0
+
+
 def command_calls(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py calls", description="Call library functions with random small values. Fail for a crash, for an answer that changes, and for another result without a reason.")
     parser.add_argument("names", nargs="*", help="modules, classes or functions, such as cmath or builtins.str (default: all that are safe)")
@@ -453,6 +467,7 @@ def command_gate(arguments: list[str]) -> int:
         "Every refused form of a call has a reason": ["forms", "--refused", "--runtime", options.runtime, "--jobs", str(options.jobs)],
         "Every exception class is the right one, or has a reason": ["identity", "--runtime", options.runtime],
         "Every special method is called, or has a reason": ["hooks", "--runtime", options.runtime],
+        "The Python source of the modules uses no name that is missing": ["undefined", "--runtime", options.runtime],
         "Every name that is different or unknown has a cause": ["differences"],
         "Claims come from the data": ["claims"],
     }
@@ -502,7 +517,7 @@ def command_control(arguments: list[str]) -> int:
     return int(bool(alarms))
 
 
-COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences, "hooks": command_hooks, "calls": command_calls}
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences, "hooks": command_hooks, "calls": command_calls, "undefined": command_undefined}
 
 
 def use_pinned_python() -> None:

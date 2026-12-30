@@ -53,6 +53,7 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `python3 conformance/run.py ratchet --base origin/main` | Refuse to lose what an earlier commit had |
 | `python3 conformance/run.py claims` | Refuse hand-written compatibility claims in public text |
 | `python3 conformance/run.py fuzz [domain ...]` | Compare random small expressions |
+| `python3 conformance/run.py undefined` | Look for names in Kipferl's own Python source that exist nowhere, in about 5 seconds. The build has to come from the same source |
 | `python3 conformance/run.py calls [name ...] --seed N` | Call library functions with random small values, in about 20 seconds. See [Random calls](#random-calls) |
 | `python3 conformance/run.py matrix [construct ...]` | Compare operators, built-in functions and methods for every combination of values |
 | `python3 conformance/run.py forms [name ...]` | List the forms of a call that no case checks, for a module, a class or a function |
@@ -347,8 +348,11 @@ The command reads `status.json`, so run `status` first. It also updates STATUS.m
 3. **Refused forms.** Kipferl refuses no [form of a call](#forms-of-a-call) without a reason in `REFUSED`.
 4. **Exception classes.** Each one has the bases and the identity of CPython, or a reason in `EXCEPTIONS`.
 5. **Special methods.** Each one is [called](#special-methods), or has a reason in `KNOWN`.
-6. **Causes.** Every name that is `different` or `unknown` has a [cause](#causes-of-differences).
-7. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
+6. **Undefined names.** The Python source inside Kipferl uses no global name, no import and no attribute of a module that is missing in the
+   build. This covers the files in `modules/python/`, the Python text in the Rust files and in `pocketpy.c`. A function with such a name works
+   until somebody calls it. An exception needs a reason in `ALLOWED` in `harness/undefined.py`.
+7. **Causes.** Every name that is `different` or `unknown` has a [cause](#causes-of-differences).
+8. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
    the examples, the package descriptions and every Markdown file outside `conformance/` and `pocketpy/`. The release workflow checks its
    generated notes with `run.py claims --file`. Numbers belong between `<!-- conformance:summary -->` and
    `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.
