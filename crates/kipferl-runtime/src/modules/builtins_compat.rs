@@ -173,27 +173,18 @@ def _kipferl_str_capitalize(self):
 
 def _kipferl_str_title(self):
     out = []
-    previous_cased = False
+    word = ""
     for char in self:
-        if char.isalpha():
-            out.append(char.lower() if previous_cased else char.upper())
-            previous_cased = True
+        if char.isupper() or char.islower():
+            word += char
         else:
-            out.append(char)
-            previous_cased = False
-    return "".join(out)
+            out.append(word[:1].upper() + word[1:].lower() + char)
+            word = ""
+    return "".join(out) + word[:1].upper() + word[1:].lower()
 
 
 def _kipferl_str_swapcase(self):
     return "".join(c.lower() if c.isupper() else c.upper() for c in self)
-
-
-def _kipferl_str_center(self, width, fillchar=" "):
-    padding = width - len(self)
-    if padding <= 0:
-        return self
-    left = padding // 2 + (padding & width & 1)
-    return fillchar * left + self + fillchar * (padding - left)
 
 
 def _kipferl_str_expandtabs(self, tabsize=8):
@@ -221,8 +212,7 @@ str.rpartition = _kipferl_str_rpartition
 str.capitalize = _kipferl_str_capitalize
 str.title = _kipferl_str_title
 str.swapcase = _kipferl_str_swapcase
-str.casefold = str.lower
-str.center = _kipferl_str_center
+str.casefold = lambda self: self.lower().replace("ß", "ss").replace("ς", "σ")
 str.expandtabs = _kipferl_str_expandtabs
 
 
@@ -356,6 +346,17 @@ def _kipferl_bytes_hex(self, sep=None):
 
 
 bytes.hex = _kipferl_bytes_hex
+
+
+def _kipferl_bytearray_iter(self):
+    index = 0
+    while index < len(self):
+        yield self[index]
+        index += 1
+
+
+bytearray.__iter__ = _kipferl_bytearray_iter
+bytearray.__contains__ = lambda self, item: (bytes(item) if type(item) is bytearray else item) in bytes(self)
 "#;
 
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {

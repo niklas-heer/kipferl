@@ -743,3 +743,23 @@ improvements without changing `pocketpy.h`:
   converting a number to `int` that does not fit.
 
 The code is in `kipferl/stack.c`, `kipferl/range.c` and `kipferl/object.c`.
+
+### Positions, widths and searches in text
+
+`0046-text-positions.patch` counts characters where PocketPy counted bytes. Strings are stored as UTF-8, so
+`"aüb".find("b")` gave 3 instead of 2, and every script that cut text at the result cut at the wrong
+place. The code is in `kipferl/text.c`.
+
+- `find`, `index`, `count`, `startswith` and `endswith` take `start` and `end` with CPython's rules.
+  `startswith` and `endswith` take a tuple. `rfind` and `rindex` are new.
+- `ljust`, `rjust` and `center` pad to a width in characters, with any fill character.
+- `strip()` takes `None` and removes every kind of white space.
+- Text with a NUL character is searched and compared as a whole. `"\0" in "abc"` was true.
+- Indexes, slice bounds and counts of any size work for str, bytes, list and tuple. They were cut to
+  32 bits, so `text[:sys.maxsize]` lost the last character and `[1][2**32]` was 1. A `bool` and an
+  object with `__index__` are accepted. The error texts follow CPython.
+- `slice()` takes one to three arguments.
+- `bytes()` takes a count, bytes, a bytearray, any iterable, an object with `__bytes__`, and text with
+  an encoding. `b"a" in data` looks for a part instead of a number.
+- `str(data, encoding)` decodes. `encode` and `decode` moved to the Rust runtime, which knows more
+  encodings and error handlers. Text that is not valid UTF-8 no longer ends the program.

@@ -1,11 +1,10 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 40,
+  "patchset_version": 41,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
       "anchors": [
-        "kipferl patch: bytes.decode accepts encoding/errors args for CPython compatibility",
         "kipferl patch: WITH_EXIT_EXC opcode for exception-aware __exit__",
         "kipferl patch: ensure __exit__ runs on exceptions and can suppress",
         "kipferl patch: module identity survives removal and retry of its cache entry",
@@ -180,7 +179,16 @@
         "kipferl patch: a list can contain itself",
         "kipferl patch: every reference to an object carries its type",
         "kipferl patch: a tuple can contain itself through a list",
-        "kipferl patch: nested containers call this again and again"
+        "kipferl patch: nested containers call this again and again",
+        "kipferl patch: str(data, encoding, errors)",
+        "kipferl patch: text may contain NUL characters, which strstr() takes for the end",
+        "kipferl patch: positions count characters",
+        "kipferl patch: text that is not valid UTF-8 must not end the program",
+        "kipferl patch: text may contain NUL characters",
+        "kipferl patch: bounds of any size, bool and objects with `__index__`",
+        "kipferl patch: the caller raises the IndexError, because its text depends on the type",
+        "kipferl patch: the length of a list is an int",
+        "kipferl patch: slice(stop), slice(start, stop) and slice(start, stop, step)"
       ]
     }
   ],
@@ -364,6 +372,10 @@
     {
       "id": "0045-containers-and-stack-limits",
       "file": "pocketpy/patches/0045-containers-and-stack-limits.patch"
+    },
+    {
+      "id": "0046-text-positions",
+      "file": "pocketpy/patches/0046-text-positions.patch"
     }
   ]
 }
