@@ -207,7 +207,7 @@ fn starter_argument_errors_go_to_stderr_with_a_failure_status() {
         ("cli", &["--unknown"][..]),
         ("interactive", &["unexpected"][..]),
         ("api", &["https://example.com"][..]),
-        ("api", &["example.com", "no-slash"][..]),
+        ("api", &["owner/name", "no-slash"][..]),
     ] {
         let name = format!("{template}_starter");
         let created = fixture.cli(&["new", &name, "--template", template]);
@@ -225,7 +225,7 @@ fn starter_argument_errors_go_to_stderr_with_a_failure_status() {
         assert_eq!(output.status.code(), Some(2), "{template} {arguments:?}");
         assert!(output.stdout.is_empty(), "{template} {arguments:?}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).starts_with("Error: "),
+            String::from_utf8_lossy(&output.stderr).starts_with("usage: "),
             "{template} {arguments:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );

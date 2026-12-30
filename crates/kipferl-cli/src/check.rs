@@ -157,6 +157,11 @@ fn load_support(options: &Options, current_directory: &Path) -> io::Result<Suppo
     embedded()
 }
 
+/// Whether Python or Kipferl brings a module with this name.
+pub fn has_module(name: &str) -> bool {
+    embedded().is_ok_and(|support| support.is(name, "module"))
+}
+
 fn embedded() -> io::Result<Support> {
     let mut json = Vec::new();
     GzDecoder::new(STATUS).read_to_end(&mut json)?;
