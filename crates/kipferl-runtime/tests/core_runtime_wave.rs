@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::{Command, Output};
+use support::cpython;
 
 #[test]
 fn passes_all_core_runtime_compatibility_fixtures() {
@@ -54,7 +57,7 @@ fn matches_cpython_for_deterministic_math_time_and_sys_operations() {
     );
     let rust = run(source);
     assert!(rust.status.success(), "{}", diagnostic(&rust));
-    let cpython = Command::new("python3")
+    let cpython = Command::new(cpython())
         .args(["-c", source])
         .output()
         .expect("run CPython differential oracle");

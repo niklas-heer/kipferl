@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::{Command, Output};
+use support::cpython;
 
 #[test]
 fn passes_all_tooling_format_wave_compatibility_fixtures() {
@@ -100,7 +103,7 @@ fn matches_cpython_for_deterministic_tooling_and_format_operations() {
     );
     let rust = run(source);
     assert!(rust.status.success(), "{}", diagnostic(&rust));
-    let cpython = Command::new("python3")
+    let cpython = Command::new(cpython())
         .args(["-c", source])
         .output()
         .expect("run CPython differential oracle");

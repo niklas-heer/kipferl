@@ -1,6 +1,9 @@
 //! Syntax and behavior regressions for package-friendly literal/import grammar.
+mod support;
+
 use std::io;
 use std::process::{Command, Output};
+use support::cpython;
 
 fn check(condition: bool, message: impl std::fmt::Display) -> io::Result<()> {
     if condition {
@@ -24,7 +27,7 @@ fn matches_cpython(source: &str) -> io::Result<()> {
             String::from_utf8_lossy(&actual.stderr)
         ),
     )?;
-    let expected = run("python3", source)?;
+    let expected = run(cpython(), source)?;
     check(
         expected.status.success(),
         format!(
@@ -182,7 +185,7 @@ fn malformed_commas_and_mixed_literal_types_remain_syntax_errors() -> io::Result
         "value = b'a' f'b'",
         "value = f'a' b'b'",
     ] {
-        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), "python3"] {
+        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = run(program, source)?;
             check(
                 output.status.code() == Some(1),

@@ -1,6 +1,9 @@
 //! Everyday Python constructs, checked against the reference interpreter's output.
+mod support;
+
 use std::io;
 use std::process::{Command, Output};
+use support::cpython;
 
 fn check(condition: bool, message: impl std::fmt::Display) -> io::Result<()> {
     if condition {
@@ -16,7 +19,7 @@ fn run(program: &str, source: &str) -> io::Result<Output> {
 
 fn matches_cpython(source: &str) -> io::Result<()> {
     let actual = run(env!("CARGO_BIN_EXE_pocketpy-kipferl"), source)?;
-    let expected = run("python3", source)?;
+    let expected = run(cpython(), source)?;
     check(
         expected.status.success(),
         format!(
@@ -53,7 +56,7 @@ fn raises_like_cpython(source: &str) -> io::Result<()> {
             .to_owned()
     };
     let actual = run(env!("CARGO_BIN_EXE_pocketpy-kipferl"), source)?;
-    let expected = run("python3", source)?;
+    let expected = run(cpython(), source)?;
     check(
         !expected.status.success() && !actual.status.success(),
         format!("{source:?} did not fail in both interpreters"),
@@ -477,7 +480,7 @@ fn malformed_try_statements_remain_syntax_errors() -> io::Result<()> {
         "try:\n    pass\nfinally:\n    pass\nexcept:\n    pass\n",
         "try:\n    pass\nelse:\n    pass\nfinally:\n    pass\n",
     ] {
-        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), "python3"] {
+        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = run(program, source)?;
             check(
                 !output.status.success()
@@ -558,7 +561,7 @@ fn malformed_generator_expressions_remain_syntax_errors() -> io::Result<()> {
         "(x for x)",
         "[x for x in]",
     ] {
-        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), "python3"] {
+        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = run(program, source)?;
             check(
                 !output.status.success()
@@ -931,7 +934,7 @@ print(star_then(1, 2, flag=True))
         "def f(a=1, b): pass",
         "def f(*a, *b): pass",
     ] {
-        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), "python3"] {
+        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = run(program, source)?;
             check(
                 !output.status.success()

@@ -4,9 +4,12 @@
 //! seed. Kipferl compiles every finally clause once per way out of its try
 //! statement and must keep the value stack balanced on each of them, so the
 //! cases and their traces must match the reference interpreter line for line.
+mod support;
+
 use std::fmt::Write as _;
 use std::io;
 use std::process::{Command, Output};
+use support::cpython;
 
 const SEED: u64 = 0x6b69_7066_6572_6c21;
 const CASES: usize = 1000;
@@ -255,7 +258,7 @@ fn nested_exits_match_cpython() -> io::Result<()> {
         let last = first.saturating_add(CASES_PER_PROGRAM).min(CASES);
         let cases: Vec<String> = (first..last).map(|number| generator.case(number)).collect();
         let source = generator.source.clone();
-        let expected = run("python3", &source)?;
+        let expected = run(cpython(), &source)?;
         let actual = run(env!("CARGO_BIN_EXE_pocketpy-kipferl"), &source)?;
         check(
             expected.status.success(),

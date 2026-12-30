@@ -1,9 +1,12 @@
 //! Native dotted-import behavior against real package trees and a `CPython` oracle.
+mod support;
+
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+use support::cpython;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 struct Fixture(PathBuf);
@@ -27,7 +30,7 @@ impl Fixture {
 
     fn run(&self, program: &str, source: &str) -> io::Result<Output> {
         let mut command = Command::new(program);
-        if program == "python3" {
+        if program == cpython() {
             // Instrument the runtime under test, not the system CPython oracle.
             for variable in [
                 "LD_PRELOAD",
@@ -56,7 +59,7 @@ fn check(condition: bool, message: impl std::fmt::Display) -> io::Result<()> {
 }
 fn matches_cpython(files: &[(&str, &str)], source: &str) -> io::Result<()> {
     let actual = Fixture::new(files)?.run(env!("CARGO_BIN_EXE_pocketpy-kipferl"), source)?;
-    let expected = Fixture::new(files)?.run("python3", source)?;
+    let expected = Fixture::new(files)?.run(cpython(), source)?;
     for (name, output) in [("Kipferl", &actual), ("CPython", &expected)] {
         check(
             output.status.success(),
@@ -387,7 +390,7 @@ fn malformed_dotted_import_grammar_is_rejected() -> io::Result<()> {
         "import orchard,",
         "import orchard.apple as",
     ] {
-        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), "python3"] {
+        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = Fixture::new(&[])?.run(program, source)?;
             check(
                 output.status.code() == Some(1),

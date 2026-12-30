@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::{Command, Output};
+use support::cpython;
 
 #[expect(
     clippy::expect_used,
@@ -60,7 +63,7 @@ print('float boundaries passed')
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"float boundaries passed\n");
     assert!(output.stderr.is_empty(), "{output:?}");
-    let reference = Command::new("python3")
+    let reference = Command::new(cpython())
         .args(["-c", source])
         .output()
         .expect("run CPython differential oracle");

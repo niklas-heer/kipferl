@@ -1,12 +1,15 @@
 //! Differential checks for the supported Python octal regex escape forms.
+mod support;
+
 use std::io;
 use std::process::{Command, Output};
+use support::cpython;
 
 #[test]
 fn octal_escapes_match_cpython_across_regex_operations() -> io::Result<()> {
     let source = include_str!("fixtures/re_octal.py");
     let runtime = run_runtime(source)?;
-    let cpython = Command::new("python3")
+    let cpython = Command::new(cpython())
         .args(["-I", "-S", "-c", source])
         .output()?;
     check(

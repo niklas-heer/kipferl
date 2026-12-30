@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::{Command, Output};
+use support::cpython;
 
 #[test]
 fn passes_all_crypto_compression_and_archive_fixtures() {
@@ -71,7 +74,7 @@ fn matches_cpython_for_deterministic_crypto_compression_and_buffer_operations() 
     let rust = run_runtime(source);
     assert!(rust.status.success(), "{}", diagnostic(&rust));
 
-    let cpython = Command::new("python3")
+    let cpython = Command::new(cpython())
         .args(["-c", source])
         .output()
         .expect("run CPython differential oracle");
