@@ -1620,3 +1620,10 @@ fn percent_format_rejects_positional_after_mapping_key() -> io::Result<()> {
     raises_like_cpython("'%(a)s %*d' % {'a': 1}")?;
     matches_cpython("print('%s %(a)s' % {'a': 1}, '%(a)s %%' % {'a': 1})")
 }
+
+/// `~True` is -2. The conformance suite cannot cover it, because `CPython` 3.12 also prints a
+/// deprecation warning.
+#[test]
+fn inverting_a_bool_gives_an_int() -> io::Result<()> {
+    matches_cpython("print(~True, ~False, ~(1 > 2), not True)")
+}
