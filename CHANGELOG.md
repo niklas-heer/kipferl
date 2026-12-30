@@ -101,7 +101,9 @@ edits. The entries marked "Breaking" name them.
 - On Linux, built apps start four to nine times as fast as with 0.9.7. On our test
   machine, hello world starts in 1.6 ms instead of 12 ms, an app with `argparse`
   and `json` in 3.1 ms instead of 12 ms, and one with `sqlite3` in 2.0 ms instead
-  of 18 ms. A check in CI fails if startup becomes much slower again.
+  of 18 ms. The gain is smaller on a Mac, 1.6 to 5 times as fast: macOS itself
+  needs a few milliseconds to start any program. A check in CI fails if startup
+  becomes much slower again.
 - Apps are larger, because more of Python works. Hello world has 2.8 MB on Linux
   instead of 1.9 MB. An app that needs the larger runtime has about 5.6 MB, a
   little less than before.

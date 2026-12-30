@@ -24,8 +24,9 @@ kipferl build hello.py -o hello
 
 - **One small file.** A simple app has about 2.8 MB on Linux. It holds your code,
   your data files and the runtime.
-- **Starts fast.** Hello world starts in under 2 ms, a tool with `argparse` and
-  `json` in about 3 ms. Python itself needs 8 ms and 21 ms on the same machine.
+- **Starts fast.** On Linux, hello world starts in under 2 ms and a tool with
+  `argparse` and `json` in about 3 ms. Python itself needs 8 ms and 21 ms on the
+  same machine. On a Mac with Apple Silicon, it is about 5 ms and 7 ms.
 - **Looks good.** Boxes, tables, progress bars, menus and prompts are built in.
 - **Says what it can't do.** `kipferl check` lists everything in your program
   that Kipferl does not support, before you build it.
