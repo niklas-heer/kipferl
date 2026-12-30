@@ -1,4 +1,4 @@
-# behaviour: errno.module.has-every-common-name
+# behaviour: errno.errorcode.names-every-common-error
 import errno
 import os
 

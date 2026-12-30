@@ -1,4 +1,4 @@
-# behaviour: sys.exit.reports-output-that-could-not-be-written
+# behaviour: sys.stdout.reports-lost-output-at-exit
 import os
 import sys
 
