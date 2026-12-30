@@ -46,6 +46,10 @@ edits. The entries marked "Breaking" name them.
 - `frozenset`, `ascii()`, `oct()`, `iter(function, stop)`, `str.translate()`,
   exception notes, and the missing methods of numbers, text, `bytes`,
   `bytearray` and `tuple`. Programs can derive from every built-in exception.
+- Tracebacks show the exceptions that led to an error, name the function of
+  every frame and the module of the exception. `__traceback__`, `__context__`
+  and `sys.exc_info()` work, and `traceback` has `print_exception()` and
+  `format_tb()`.
 - `int | str` works in `isinstance()`, and `typing.get_args()` and
   `typing.get_type_hints()` return what you wrote.
 - New modules: `abc`, `collections.abc`, `difflib`, `keyword`, `linecache`,
@@ -124,6 +128,8 @@ edits. The entries marked "Breaking" name them.
   one used 2 GB and now uses 70 MB.
 - `contextlib.contextmanager` passes exceptions to the generator, so its
   `except` and `finally` blocks run.
+- `dir()` without an argument lists the names of the current scope.
+- `os.link()` links a symbolic link itself. It followed the link before.
 - `list.sort(reverse=True)` keeps the order of equal items, and `vars(obj)`
   keeps the order of assignment.
 - `dict.keys()`, `values()` and `items()` can be read more than once and show
