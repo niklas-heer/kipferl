@@ -2,6 +2,7 @@
 # behaviour: types.ModuleType.stays-alive-while-something-needs-it
 # behaviour: builtins.exec.keeps-its-module-alive
 # behaviour: sys.modules.keeps-the-real-module-beside-a-made-one
+# timeout: 30
 import json
 import sys
 from types import ModuleType
