@@ -13490,7 +13490,7 @@ FrameResult VM__run_top_frame(VM* self) {
     if(!py_isnil(&self->unhandled_exc)) goto __ERROR;
 
 __NEXT_FRAME:
-    if(self->recursion_depth >= self->max_recursion_depth) {
+    if(self->recursion_depth > self->max_recursion_depth) {  // kipferl patch: as in CPython
         py_exception(tp_RecursionError, "maximum recursion depth exceeded");
         goto __ERROR;
     }

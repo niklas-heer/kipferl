@@ -1158,3 +1158,7 @@ Different from CPython: `reversed(dict)` reads the keys once, at the start. An i
 
 `0079-integer-precision.patch` uses the precision of `%d`, `%x`, `%X` and `%o` as the least number of digits: `'%.3d' % 7` is `007`. It
 was ignored without an error. The precision of `%c` has no effect.
+
+## 0080: the recursion limit counts like CPython
+
+`0080-recursion-limit.patch` allows as many calls as `sys.getrecursionlimit()` says. The error came one call too early.
