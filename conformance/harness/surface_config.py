@@ -25,7 +25,8 @@ ALSO_PUBLIC = {
     "warnings": ["WarningMessage"],
 }
 
-# Instances to look at. An attribute such as os.stat_result.st_mode may exist on the instance only. Their methods are never called.
+# Instances to look at. An attribute such as os.stat_result.st_mode may exist on the instance only. An entry of SAMPLES also lists the
+# attributes that the constructor sets.
 INSTANCES = {
     "builtins.UnicodeDecodeError": "UnicodeDecodeError('utf-8', b'a', 0, 1, 'm')",
     "builtins.UnicodeEncodeError": "UnicodeEncodeError('utf-8', 'a', 0, 1, 'm')",
@@ -68,7 +69,6 @@ INSTANCES = {
     "tarfile.TarInfo": "tarfile.TarInfo('n')",
     "threading.Event": "threading.Event()",
     "time.struct_time": "time.gmtime(0)",
-    "types.CodeType": "(lambda: None).__code__",
     "types.MappingProxyType": "types.MappingProxyType({})",
     "types.MethodType": "types.MethodType(len, 'a')",
     "types.NotImplementedType": "NotImplemented",
@@ -82,11 +82,98 @@ INSTANCES = {
     "zipfile.ZipInfo": "zipfile.ZipInfo('n')",
 }
 
-# Expressions that make a receiver for method probes. Without one, a method's signature stays unknown.
+# What a class has to define before the abstract class of collections.abc gives it the rest. Removing an item fails, because clear() removes
+# items until that happens.
+_MAPPING = {"__getitem__": "lambda self, key: {'a': 1}[key]", "__iter__": "lambda self: iter(['a'])", "__len__": "lambda self: 1"}
+_SEQUENCE = {"__getitem__": "lambda self, index: [1][index]", "__len__": "lambda self: 1"}
+_SET = {"__contains__": "lambda self, item: item == 1", "__iter__": "lambda self: iter([1])", "__len__": "lambda self: 1"}
+_ABSTRACT = {
+    "AsyncGenerator": {"asend": "lambda self, value: None", "athrow": "lambda self, *error: None"},
+    "ByteString": _SEQUENCE,
+    "Coroutine": {"__await__": "lambda self: iter([])", "send": "lambda self, value: None", "throw": "lambda self, *error: None"},
+    "Generator": {"send": "lambda self, value: None", "throw": "lambda self, *error: None"},
+    "ItemsView": {"__init__": "lambda self: None", **_SET},
+    "KeysView": {"__init__": "lambda self: None", **_SET},
+    "Mapping": _MAPPING,
+    "MutableMapping": _MAPPING | {"__setitem__": "lambda self, key, value: None", "__delitem__": "lambda self, key: {}[key]"},
+    "MutableSequence": _SEQUENCE | {"__setitem__": "lambda self, index, value: None", "__delitem__": "lambda self, index: [][0]", "insert": "lambda self, index, value: None"},
+    "MutableSet": _SET | {"add": "lambda self, value: None", "discard": "lambda self, value: {}[1]"},
+    "Sequence": _SEQUENCE,
+    "Set": _SET,
+}
+
+# Expressions that make a receiver for method probes. Without one here or in INSTANCES, a method's signature stays unknown.
 SAMPLES = {
+    "abc.abstractproperty": "abc.abstractproperty(len)",
+    "abc.abstractstaticmethod": "abc.abstractstaticmethod(lambda: None)",
+    "argparse.Action": "argparse.Action([], 'd')",
+    "argparse.BooleanOptionalAction": "argparse.BooleanOptionalAction(['--a'], 'a')",
+    **{f"argparse.{name}": f"argparse.{name}('p')" for name in ("ArgumentDefaultsHelpFormatter", "HelpFormatter", "MetavarTypeHelpFormatter", "RawDescriptionHelpFormatter", "RawTextHelpFormatter")},
+    "array.ArrayType": "array.array('i', [1])",
+    "builtins.type": "type('T', (), {})",
+    **{f"calendar.{name}": f"calendar.{name}()" for name in ("Calendar", "HTMLCalendar", "TextCalendar")},
+    "collections.UserDict": "collections.UserDict({'a': 1})",
+    "collections.UserList": "collections.UserList([1])",
+    "collections.UserString": "collections.UserString('a')",
+    **{f"collections.abc.{name}": f"type('A', (collections.abc.{name},), {{{', '.join(f'{method!r}: {body}' for method, body in methods.items())}}})()" for name, methods in _ABSTRACT.items()},
+    **{f"configparser.{name}": f"configparser.{name}()" for name in ("BasicInterpolation", "ExtendedInterpolation", "Interpolation", "LegacyInterpolation", "RawConfigParser")},
+    "configparser.ConverterMapping": "configparser.ConfigParser().converters",
+    "configparser.MissingSectionHeaderError": "configparser.MissingSectionHeaderError('f', 1, 'l')",
+    "configparser.SectionProxy": "configparser.ConfigParser()['DEFAULT']",
+    "contextlib.AsyncExitStack": "contextlib.AsyncExitStack()",
+    "contextlib.ExitStack": "contextlib.ExitStack()",
+    "csv.Sniffer": "csv.Sniffer()",
+    "dataclasses.InitVar": "dataclasses.InitVar(int)",
+    "datetime.tzinfo": "datetime.tzinfo()",
+    "difflib.Differ": "difflib.Differ()",
+    "difflib.HtmlDiff": "difflib.HtmlDiff()",
+    "enum.IntEnum": "enum.IntEnum('E', ['A']).A",
+    "enum.IntFlag": "enum.IntFlag('E', ['A']).A",
+    "enum.StrEnum": "enum.StrEnum('E', ['A']).A",
+    "enum.property": "enum.property(len)",
+    "fileinput.FileInput": "fileinput.FileInput(['probe-dir/a.txt'])",
+    "functools.singledispatchmethod": "functools.singledispatchmethod(len)",
+    "grp.struct_group": "grp.getgrgid(0)",
+    "gzip.GzipFile": "gzip.GzipFile(fileobj=io.BytesIO(), mode='wb')",
+    "http.client.HTTPResponse": "http.client.HTTPResponse(type('S', (), {'makefile': lambda self, mode: io.BytesIO(b'')})())",
+    **{f"io.{name}": f"io.{name}()" for name in ("BufferedIOBase", "IOBase", "RawIOBase", "TextIOBase")},
+    "logging.BufferingFormatter": "logging.BufferingFormatter()",
+    "logging.FileHandler": "logging.FileHandler('a.log', delay=True)",
+    "logging.Filter": "logging.Filter()",
+    "logging.LoggerAdapter": "logging.LoggerAdapter(logging.Logger('n'), {})",
+    "logging.NullHandler": "logging.NullHandler()",
+    "optparse.HelpFormatter": "optparse.HelpFormatter(2, 24, 80, 1)",
+    "optparse.IndentedHelpFormatter": "optparse.IndentedHelpFormatter()",
+    "optparse.Option": "optparse.Option('-a')",
+    "optparse.OptionGroup": "optparse.OptionGroup(optparse.OptionParser(prog='p'), 't')",
+    "optparse.OptionParser": "optparse.OptionParser(prog='p')",
+    "optparse.TitledHelpFormatter": "optparse.TitledHelpFormatter()",
+    "optparse.Values": "optparse.Values()",
+    "pathlib.PosixPath": "pathlib.PosixPath('probe-dir/a.txt')",
+    "pathlib.PureWindowsPath": "pathlib.PureWindowsPath('a/b')",
+    "pprint.PrettyPrinter": "pprint.PrettyPrinter()",
+    "pwd.struct_passwd": "pwd.getpwuid(0)",
+    "reprlib.Repr": "reprlib.Repr()",
+    "shlex.shlex": "shlex.shlex('a b')",
+    "signal.Handlers": "signal.SIG_DFL",
+    "statistics.NormalDist": "statistics.NormalDist()",
+    "tempfile.SpooledTemporaryFile": "tempfile.SpooledTemporaryFile()",
+    "types.BuiltinFunctionType": "len",
+    "types.CodeType": "compile('1', 'n', 'eval')",
+    "types.DynamicClassAttribute": "types.DynamicClassAttribute(len)",
+    "types.FunctionType": "(lambda: None)",
+    "types.GeneratorType": "(x for x in [])",
+    "types.GenericAlias": "list[int]",
+    "types.NoneType": "None",
+    "types.UnionType": "int | str",
+    **{f"typing.{name}": f"typing.{name}()" for name in ("BinaryIO", "IO", "TextIO")},
+    "urllib.parse.DefragResult": "urllib.parse.urldefrag('http://a/b#c')",
+    "urllib.parse.DefragResultBytes": "urllib.parse.urldefrag(b'http://a/b#c')",
+    "urllib.parse.ParseResultBytes": "urllib.parse.urlparse(b'http://a/b')",
+    "urllib.parse.SplitResultBytes": "urllib.parse.urlsplit(b'http://a/b')",
+    "zoneinfo.ZoneInfo": "zoneinfo.ZoneInfo('UTC')",
     "argparse.ArgumentParser": "argparse.ArgumentParser(prog='p')",
     "argparse.Namespace": "argparse.Namespace(a=1)",
-    "array.array": "array.array('i', [1])",
     "builtins.BaseException": "BaseException('m')",
     "builtins.Exception": "Exception('m')",
     "builtins.BaseExceptionGroup": "BaseExceptionGroup('m', [ValueError(1)])",
@@ -167,7 +254,38 @@ NEVER_CALL = {
     "os.setsid", "os.setpgrp", "os.sync", "os.times", "select.select", "signal.pause", "signal.sigwait", "signal.sigwaitinfo", "signal.sigtimedwait",
     "signal.default_int_handler", "sys.breakpointhook", "sys.exit", "sys.TextIO.close", "sys.TextIO.detach", "sys.settrace", "sys.setprofile", "threading.settrace", "threading.setprofile",
     "threading.settrace_all_threads", "threading.setprofile_all_threads", "timeit.main", "timeit.default_timer", "unittest.main",
-    "threading.main_thread", "warnings.resetwarnings", "warnings.simplefilter",
+    "threading.Event.wait", "threading.main_thread", "warnings.resetwarnings", "warnings.simplefilter",
+}
+
+# For the random calls of calls.py. Modules that change the computer, wait, or answer differently each time. SAFE_CALLS are the exceptions.
+NOT_RANDOM = set("""
+asyncio atexit concurrent.futures dis faulthandler gc getpass glob grp http http.client importlib inspect os platform pwd queue random secrets shutil
+signal subprocess sys tempfile threading time unittest urllib.request
+""".split())
+SAFE_CALLS = {
+    "os.access", "os.fsdecode", "os.fsencode", "os.fspath", "os.getenv", "os.listdir", "os.stat", "os.strerror", "os.path.join",
+    "shutil.which", "shutil.get_archive_formats", "shutil.get_unpack_formats", "signal.strsignal", "subprocess.list2cmdline", "sys.intern",
+    "time.asctime", "time.gmtime", "time.localtime", "time.mktime", "time.strftime", "time.strptime", "inspect.cleandoc", "inspect.isclass",
+    "inspect.isfunction", "inspect.signature", "http.HTTPStatus", "random.Random.choice", "random.Random.randint", "random.Random.sample", "random.Random.shuffle",
+}
+NEVER_RANDOM = {
+    "abc.get_cache_token",  # any number that changes with a registration
+    "builtins.__import__", "builtins.hash", "builtins.id", "builtins.open", "builtins.print", "enum.global_enum", "io.FileIO", "io.open", "io.open_code", "logging.basicConfig",
+    "tarfile.TarFile.makefifo", "tarfile.TarFile.makedev", "uuid.getnode", "uuid.uuid1", "uuid.uuid4",
+}
+# There a small number is an open file, for example the output of the test program.
+FILE_NUMBERS = {"configparser", "fileinput", "gzip", "io", "linecache", "optparse", "os", "pathlib", "tarfile", "tomllib", "xml.etree.ElementTree", "zipfile"}
+# Accepted differences that random calls find again and again, each with a reason.
+KNOWN_CALLS = {
+    "builtins.dir": "the special methods of built-in types are not all the same",
+    "builtins.vars": "Kipferl shows the names of a built-in class as a dict, CPython as a read-only mapping",
+    "gzip.GzipFile.seek": "CPython gives the position without the bytes that it still holds back",
+    "io.BytesIO.getbuffer": "Kipferl has no memoryview and gives bytes",
+    "itertools.count": "count(True) starts with 1 in Kipferl, CPython gives the start value back as it is",
+    "json.JSONEncoder.iterencode": "CPython sometimes gives a tuple, Kipferl always an iterator",
+    "pickle.dumps": "Kipferl writes a format of its own",
+    "shutil.get_archive_formats": "bztar and xztar are missing",
+    "shutil.get_unpack_formats": "bztar and xztar are missing",
 }
 
 # These pass their extra keywords on, so inspect does not show them.

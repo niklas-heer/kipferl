@@ -87,7 +87,7 @@ json.f = f
         """date(value) complains about the type of the year and not about the missing month. So a runtime may do both."""
         entry = {"kind": "function", "signature": None, "parameters": [], "accepts": {"counts": [3], "keywords": [], "any_keyword": False, "unclear": [1, 2]}}
         answers = {"kind": "function", f"keyword {inventory.BOGUS} 3": "TypeError: f() got an unexpected keyword argument"}
-        for taken, reasons in ([1, 2, 3], []), ([3], []), ([2], ["rejects calls with 3 arguments"]), ([0, 3], ["also accepts calls with 0 arguments"]):
+        for taken, reasons in ([1, 2, 3], []), ([3], []), ([2], ["rejects calls with 3 arguments"]), ([0, 3], ["takes too few arguments: a call with 0 arguments gives a value"]):
             counts = {f"count {count}": "" if count in taken else "TypeError: f() takes exactly 3 arguments" for count in range(5)}
             self.assertEqual(inventory.judge_symbol("json.f", entry, answers | counts).reasons, reasons, taken)
 

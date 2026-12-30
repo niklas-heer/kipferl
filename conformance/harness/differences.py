@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .case import ROOT
+from .inventory import A_VALUE, TOO_FEW
 
 FILE = ROOT / "conformance" / "differences.toml"
 HEAD = """# Why names are different, by cause. harness/differences.py explains it. `about`, `effect` and `wrong_result` are written by people. The
@@ -82,7 +83,9 @@ def needless(found: dict[str, list[str]], causes: dict[str, Cause]) -> list[tupl
 
 
 def problems(found: dict[str, list[str]], causes: dict[str, Cause]) -> list[str]:
-    lines = [f"{name}: {reason}. No cause" for name, reason in open_reasons(found, causes)]
+    fatal = [(name, reason) for name, reasons in sorted(found.items()) for reason in reasons if reason.startswith(TOO_FEW) and reason.endswith(A_VALUE)]
+    lines = [f"{name}: {reason}. Fix it, no cause can excuse that" for name, reason in fatal]
+    lines += [f"{name}: {reason}. No cause" for name, reason in open_reasons(found, causes) if (name, reason) not in fatal]
     lines += [f"{name}: '{reason}' is no longer true. Remove it from {key}" for key, name, reason in needless(found, causes)]
     owner: dict[tuple[str, str], str] = {}
     for key, cause in causes.items():

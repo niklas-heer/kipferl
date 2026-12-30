@@ -40,10 +40,13 @@ def attempt(call):
     return ""
 
 def look(make, member, fallback):
+    global not_made
+    not_made = ""
     try:
         value = make()
-    except BaseException:
+    except BaseException as error:
         value = z
+        not_made = type(error).__name__ + ": " + str(error)
     if value is not z:
         try:
             return member(value)
@@ -58,7 +61,11 @@ def look(make, member, fallback):
     except BaseException as error:
         raise LookupError(NO_INSTANCE)
 
+not_made = ""
+
 def probe(name, get, counts, keywords, bases):
+    global not_made
+    not_made = ""
     out(name, "begin", "")
     try:
         value = get()
@@ -79,6 +86,9 @@ def probe(name, get, counts, keywords, bases):
             out(name, "value", value)
         except BaseException as error:
             pass
+    if not_made and counts:  # the class has the method, but without an object the numbers of arguments mean something else
+        out(name, "not made", not_made)
+        return
     for count in counts:
         out(name, "count " + str(count), attempt(lambda: get()(*([z] * count))))
     for keyword, before in keywords:
@@ -138,7 +148,7 @@ def _probe_line(name: str, surface: dict) -> str:
             make = f"lambda: {receiver}" if receiver else "lambda: z"
             get = f"lambda: look({make}, lambda it: it.{last}, lambda: {on_class})"
     counts, keywords = [], []
-    bound = not owner or entry["kind"] in ("class", "class-method") or owner in SAMPLES
+    bound = not owner or entry["kind"] in ("class", "class-method") or owner in SAMPLES or "instance" in surface[owner]
     if entry["kind"] in CALLABLE and name not in NEVER_CALL and bound:
         counts = _counts(name, entry)
         parameters = entry["parameters"] + surface.get(FORWARDS.get(name, ""), {}).get("parameters", [])
@@ -299,6 +309,7 @@ def dump_lines(entries: dict[str, dict]) -> str:
     return "{\n" + ",\n".join(lines) + "\n}\n"
 
 
+TOO_FEW, A_VALUE = "takes too few arguments: ", "gives a value"  # never harmless: the function reads something that nobody passed
 ALSO_ACCEPTS, ANY_KEYWORD = "also accepts calls with ", "accepts keywords that do not exist"
 
 
@@ -346,8 +357,12 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
         if lost:
             reasons.append("rejects calls with " + _numbers(lost))
             refused["rejected_counts"] = lost
-        if gained:
-            reasons.append(ALSO_ACCEPTS + _numbers(gained))
+        few = [count for count in gained if expected["counts"] and count < min(expected["counts"])]
+        answers = {count: " ".join(result[f"count {count}"].split()) for count in few}
+        for answer in dict.fromkeys(answers.values()):
+            reasons.append(f"{TOO_FEW}a call with {_numbers([count for count in few if answers[count] == answer])} {f'raises {answer[:100]}' if answer else A_VALUE}")
+        if more := [count for count in gained if count not in few]:
+            reasons.append(ALSO_ACCEPTS + _numbers(more))
         if actual["any_keyword"] and expected["any_keyword"] is False:
             reasons.append(ANY_KEYWORD)
         undecided = [name for name in actual["undecided"] if name in expected["keywords"]]
@@ -357,6 +372,8 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
             refused["not_compared"] = undecided
     if reasons:
         return Judgement("different", reasons, refused)
+    if "not made" in result:
+        return Judgement("unknown", [f"no object to call it on: {' '.join(str(result['not made']).split())[:120]}"])
     if entry["kind"] in CALLABLE and not (expected and actual):
         return Judgement("unknown", ["its parameters could not be compared"])
     return Judgement("same", [], refused)

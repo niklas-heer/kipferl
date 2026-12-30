@@ -613,7 +613,6 @@ KNOWN = [
         "__reduce__: copy, deepcopy and pickle", "__reduce_ex__", "__getstate__", "__setstate__", "__getnewargs__", "__getnewargs_ex__"],
         ["copy/own_state", "pickle/own_state"]),
     ("refused", "pickle takes a function and its arguments from __reduce__, and no state", ["__reduce__: with a state"]),
-    ("different", "inspect.signature() shows the function itself and not what the function says about itself", ["__wrapped__", "__signature__"]),
     ("different", "operator.length_hint() never asks the object and gives the default", ["__length_hint__"], ["operator/length_hint_method"]),
     ("different", "a hash of -1 stays -1. CPython needs -1 for errors and gives -2", ["__hash__: hash(o) (it returns -1)"], ["builtins/hash_of_minus_one"]),
     ("refused", "operator.index() takes only an int", ["__index__: operator.index(o)"]),

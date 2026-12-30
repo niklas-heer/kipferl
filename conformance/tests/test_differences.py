@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .support import HarnessTest  # First, because it makes `harness` importable.
 
-from harness import differences  # isort: skip
+from harness import differences, inventory  # isort: skip
 from harness.differences import Cause
 
 KNOWN = {"a/case": {"known_failures": {"all": {"reason": "a person wrote this", "fails_as": "x", "about": ["m.b"]}}}}
@@ -59,6 +59,18 @@ class Differences(HarnessTest):
     def test_one_reason_has_one_cause(self):
         twice = CAUSES | {"types": CAUSES["types"]._replace(names={"m.a": ["has another type", "rejects key"]})}
         self.assertEqual(self.problems(causes=twice), ["m.a: 'rejects key' stands in keys and in types"])
+
+    def test_no_cause_excuses_a_value_for_too_few_arguments(self):
+        entry = {"kind": "function", "accepts": {"counts": [1, 2], "keywords": [], "any_keyword": False}, "parameters": []}
+        answers = {"kind": "function", "count 0": "", "count 1": "", "count 2": "", "count 3": "TypeError: f() takes 2 arguments", "keyword kf_no_such_parameter 1": "TypeError: f() got an unexpected keyword argument"}
+        value = inventory.judge_symbol("m.d", entry, answers).reasons
+        self.assertEqual(value, ["takes too few arguments: a call with 0 arguments gives a value"])
+        causes = CAUSES | {"few": Cause("it needs no arguments at all here", "error", "", {"m.d": value})}
+        self.assertEqual(self.problems(lambda symbols: symbols["m.d"].update(status="different", reasons=value), causes), [f"m.d: {value[0]}. Fix it, no cause can excuse that"])
+        error = inventory.judge_symbol("m.d", entry, answers | {"count 0": "UnsupportedOperation: write"}).reasons
+        self.assertEqual(error, ["takes too few arguments: a call with 0 arguments raises UnsupportedOperation: write"])
+        causes["few"] = causes["few"]._replace(names={"m.d": error})
+        self.assertEqual(self.problems(lambda symbols: symbols["m.d"].update(status="different", reasons=error), causes), [])
 
     def test_assign_and_prune(self):
         found = differences.from_status(STATUS)
