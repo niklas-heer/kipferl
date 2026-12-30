@@ -176,7 +176,8 @@ for name in ('stray', 'pack.stray', 'source.stray', 'extra'):
 try:
     from pack import absent
 except ImportError as error:
-    print(type(error).__name__, error)
+    # the file of the package follows, and every form has another one
+    print(type(error).__name__, str(error).partition(' (')[0])
 sys.path.insert(0, os.path.abspath('added'))
 sys.path.append('./relative')
 for name in ('extra', 'extra.more', 'last', 'late', 'pack.stray', 'pack.late', 'stray'):
