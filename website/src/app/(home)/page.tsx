@@ -249,8 +249,7 @@ function WorkflowDemo() {
             </p>
             <ol>
               <li>
-                Create a CLI project, run its greeting, and execute its starter
-                test.
+                Create a CLI project, run it, and execute its starter test.
               </li>
               <li>
                 Install the reviewed tzdata 2025.2 wheel and check the installed
@@ -262,7 +261,7 @@ function WorkflowDemo() {
                 run the executable independently.
               </li>
             </ol>
-            <pre>{`kipferl new hello --template cli\ncd hello\nkipferl run -- --name Ada\nkipferl test\nkipferl add 'tzdata==2025.2'\nkipferl deps check\nkipferl build`}</pre>
+            <pre>{`kipferl new hello --template cli\ncd hello\nkipferl run\nkipferl test\nkipferl add 'tzdata==2025.2'\nkipferl deps check\nkipferl build`}</pre>
             <p>
               Save this as <code>zones.py</code> inside the project:
             </p>

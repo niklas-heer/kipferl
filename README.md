@@ -82,7 +82,7 @@ other ways. Now create a project, run it and build it:
 ```bash
 kipferl new hello --template cli
 cd hello
-kipferl run -- --name Ada
+kipferl run -- tools git python3
 kipferl dev
 # Press Ctrl-C when you finish editing
 kipferl test

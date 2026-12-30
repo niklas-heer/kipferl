@@ -35,6 +35,7 @@ making changes:
 
 ```bash
 kipferl run -- --help
+kipferl run -- tools git python3
 ```
 
 For an API client or a guided interactive app, choose `--template api` or
@@ -48,8 +49,8 @@ arguments. See [project commands](/docs/commands/projects) for the full layout.
 kipferl dev
 ```
 
-Kipferl runs `hello.py` immediately. Open it in your editor, change its greeting,
-and save: the app restarts. The watcher stays open after the app exits and
+Kipferl runs `hello.py` immediately. Open it in your editor, change the text in
+`description`, and save: the app restarts. The watcher stays open after the app exits and
 restores terminal settings after interactive prompts. Stop it with `Ctrl-C`.
 Use `kipferl run` for one execution, or `kipferl dev --clear` for a fresh screen
 on each restart. Configuration and template files are watched too.
