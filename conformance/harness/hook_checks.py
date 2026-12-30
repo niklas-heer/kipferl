@@ -616,7 +616,6 @@ KNOWN = [
     ("different", "operator.length_hint() never asks the object and gives the default", ["__length_hint__"], ["operator/length_hint_method"]),
     ("different", "a hash of -1 stays -1. CPython needs -1 for errors and gives -2", ["__hash__: hash(o) (it returns -1)"], ["builtins/hash_of_minus_one"]),
     ("refused", "operator.index() takes only an int", ["__index__: operator.index(o)"]),
-    ("refused", "complex() takes only numbers and text", ["__complex__"]),
     ("refused", "int() asks __int__ and __index__, and not __trunc__, which CPython deprecated", ["__trunc__: int(o)"]),
     ("refused", "pow() with three arguments takes only integers", ["__pow__: pow(o, 2, 3)"]),
     ("refused", "Kipferl has no sys.getsizeof()", ["__sizeof__"]),
