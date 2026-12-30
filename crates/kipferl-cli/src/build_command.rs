@@ -304,6 +304,12 @@ fn finish_build(
     if reports_missing {
         report_left_out(&bundle.left_out, stdout, stderr)?;
     }
+    if let Some(warning) = &bundle.preflight_warning {
+        writeln!(
+            stderr,
+            "{YELLOW}Warning:{RESET} Could not run build-time syntax check ({warning}; check that the cache or temporary directory is writable and executable (not mounted noexec))."
+        )?;
+    }
     if bundle.has_dependencies && (mode != Mode::Universal || build_target != Target::host()?) {
         writeln!(
             stdout,

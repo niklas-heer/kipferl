@@ -28,6 +28,9 @@ pub struct Bundle {
     pub(crate) inputs: Vec<PathBuf>,
     /// Imports without a module that do not stop the program at its start.
     pub(crate) left_out: Vec<LeftOut>,
+    /// Reason build-time syntax checking was skipped (for example, `noexec` or
+    /// unwritable cache/temp directories). Actual syntax errors still fail the build.
+    pub(crate) preflight_warning: Option<String>,
 }
 
 /// An import whose module is not in the bundle.
@@ -293,8 +296,16 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
     }
     let python = collector.bootstrap(&entry_source)?;
     let v2_payload = collector.build_v2_payload(&raw_entry_source)?;
-    if !development {
-        collector.preflight(&entry_source, &python)?;
+    let mut preflight_warning = None;
+    if !development && let Err(error) = collector.preflight(&entry_source, &python) {
+        if matches!(
+            error.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+        ) {
+            preflight_warning = Some(error.to_string());
+        } else {
+            return Err(error);
+        }
     }
     Ok(Bundle {
         inputs: collector.inputs(),
@@ -304,6 +315,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
         module_count: collector.modules.len(),
         has_dependencies,
         left_out,
+        preflight_warning,
         asset_count: collector
             .assets
             .len()
