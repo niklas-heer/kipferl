@@ -64,9 +64,10 @@ Kipferl chooses the full profile for dynamic code or import operations such as
 `__import__`, `importlib`, `exec`, and `eval`. Relative imports within local
 packages are resolved during bundling, so they do not automatically force the
 full runtime. Projects with installed PyPI dependencies select the full runtime
-used for their compatibility checks. Unsupported static imports fail the build; a larger runtime does
-not install missing dependencies. The build output shows the selected profile
-and its reasons.
+used for their compatibility checks. A missing module stops the build unless the
+program can do without it (see [Optional imports](#optional-imports)). A larger
+runtime does not install missing packages. The build output shows the selected
+profile and its reasons.
 
 ```text
 ✓ Runtime profile full (all built-in modules)
@@ -79,6 +80,53 @@ It does not discover local files referenced only by dynamic import names:
 ```bash
 kipferl build app.py -o app --full-runtime
 ```
+
+## Optional imports
+
+Some programs use a package only if it is installed:
+
+```python
+import sys
+try:
+    import rich
+except ImportError:
+    rich = None
+```
+
+If `rich` is installed with `kipferl add`, `kipferl build` packs it. If it is
+missing, the build continues and tells you:
+
+```text
+Left out optional modules that are missing here: rich (hello.py:3)
+```
+
+In the finished app, the import raises `ModuleNotFoundError`, as in Python, so
+your `except` clause runs.
+
+The place of the import decides what happens when a module is missing:
+
+| Import | Build |
+| --- | --- |
+| In a `try` that catches `ImportError`, `ModuleNotFoundError` or `Exception`, or in a `try` with a bare `except:` | Continues and names the module |
+| In `with contextlib.suppress(ImportError):` | Continues and names the module |
+| Under `if TYPE_CHECKING:`, or in a branch for Windows or an older Python | Continues and names the module |
+| Inside a function or an `except` clause | Continues with a warning |
+| Anywhere else | Stops |
+
+The warning looks like this:
+
+```text
+Warning: a module is missing. The app fails if it gets to this import:
+  matplotlib (hello.py:8)
+  Use 'kipferl add <distribution>' for a PyPI package, or catch ImportError around the import.
+```
+
+Python looks for a module only when it reaches the import. A function that is
+never called does no harm, so the build continues. If your app does call it, add
+the package or handle the error.
+
+[`kipferl check`](/docs/commands/check) is stricter here. It reports such an import as `unsupported`
+and exits with 1.
 
 ## Targets
 

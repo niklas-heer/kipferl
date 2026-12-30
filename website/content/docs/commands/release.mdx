@@ -1,0 +1,120 @@
+---
+title: Release an app
+description: Build an app for every platform and share it.
+---
+
+`kipferl release` builds your app for macOS and Linux and writes the files that
+other people need to install it. It uploads nothing unless you ask for it.
+
+## 1. Describe the app
+
+Add these keys to `kipferl.json`:
+
+```json
+{
+  "entry": "hello.py",
+  "output": "dist/hello",
+  "name": "hello",
+  "version": "1.0.0",
+  "description": "Greets people by name",
+  "license": "MIT",
+  "repository": "ada/hello"
+}
+```
+
+Only `version` is required. [All keys](/docs/commands/projects#describe-the-app-for-a-release) are listed on the projects page. Each key also exists as an option, such as
+`--version 1.0.0`, and the option wins. A single script needs no `kipferl.json`:
+
+```bash
+kipferl release hello.py --version 1.0.0 --repository ada/hello
+```
+
+## 2. Look at the plan
+
+```bash
+kipferl release --dry-run
+```
+
+This shows the files and builds nothing:
+
+```text
+  hello-1.0.0-macos-aarch64.tar.gz  macOS (Apple Silicon)
+  hello-1.0.0-macos-x86_64.tar.gz   macOS (Intel)
+  hello-1.0.0-linux-aarch64.tar.gz  Linux (ARM64)
+  hello-1.0.0-linux-x86_64.tar.gz   Linux (x86_64)
+  install.sh                        install script for macOS and Linux
+  hello.rb                          Homebrew formula
+  RELEASE_NOTES.md                  text for the release page
+  SHA256SUMS                        SHA-256 checksums of the files
+```
+
+The install script and the Homebrew formula contain the download address. They
+need `repository`, or `--download-url` if your files are not on GitHub. The
+address must start with `https://`.
+
+## 3. Build the files
+
+```bash
+kipferl release
+```
+
+The files are in `dist/release/1.0.0`. Choose another directory with `--output`,
+or only some platforms with `--target linux-x86_64`. You can repeat `--target`.
+A licence file next to `kipferl.json`, such as `LICENSE`, goes into every
+archive.
+
+Building for another platform may need a download. Kipferl asks first. In CI,
+add `--yes`.
+
+## 4. Publish on GitHub
+
+You can upload the files yourself. Or let Kipferl create the release with the
+[GitHub CLI](https://cli.github.com), `gh`. Log in with `gh auth login` first,
+and push the tag:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+kipferl release --github --confirm v1.0.0
+```
+
+A public release is hard to take back, so `--github` alone does not publish.
+`--confirm` must name the tag of this release: `v` and the version. If the two
+differ, Kipferl stops before it builds anything. It also stops if GitHub already
+has a release with this tag. To see the plan first, use
+`kipferl release --github --dry-run`.
+
+Your users can then install the app with one command:
+
+```bash
+curl -fsSL https://github.com/ada/hello/releases/download/v1.0.0/install.sh | sh
+```
+
+The script installs the app into `~/.local/bin`, checks the SHA-256 checksum of
+the download and never needs root. For Homebrew, copy `hello.rb` into the
+`Formula` directory of your tap, which is a Git repository with Homebrew
+formulas.
+
+The macOS binaries are not notarised, which means that Apple has not checked
+them. macOS blocks them after a download with a browser. The install script and
+Homebrew still work.
+
+## Release into the same directory again
+
+`kipferl release` replaces only files that it created itself. It keeps a list of
+them, with checksums, in `.kipferl-release` next to the files. You can repeat a
+release without any extra option.
+
+If a file with the same name is your own, or if you have edited a generated
+file, the release stops and changes nothing:
+
+```text
+Error: a release replaces only files that it created itself. These are in the way:
+  dist/release/1.0.0/RELEASE_NOTES.md (changed since the last release)
+Nothing was changed. Rename or delete them, or choose another directory with --output
+```
+
+Users of your app do not need `.kipferl-release`, so do not upload it.
+`--github` leaves it out. If you delete it, Kipferl no longer knows its own
+files. Delete the old release files too before you release into that directory
+again.

@@ -49,6 +49,10 @@ CPython installation does not make that package available in the standalone
 app. `--full-runtime` includes optional built-in capabilities; it does not add
 dependencies or CPython compatibility.
 
+If the program works without the module, put the import in a `try` and catch
+`ImportError`. See [Optional imports](/docs/commands/build#optional-imports).
+[`kipferl check`](/docs/commands/check) lists every problem before you build.
+
 Dynamic import names cannot always be checked ahead of time. Test every
 application path that computes module names, and use the supported dependency
 list and [packaging guide](/docs/guides/packaging) to make inclusion explicit.

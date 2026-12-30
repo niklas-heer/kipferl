@@ -59,6 +59,23 @@ an explanation so you can fix the file before running the application. Unknown
 keys, absolute paths, parent-directory escapes, non-regular files, and
 configurations larger than 64 KiB are rejected.
 
+## Describe the app for a release
+
+[`kipferl release`](/docs/commands/release) reads these keys from `kipferl.json`. All of them are text.
+Other commands ignore them.
+
+| Key | Meaning | Without it |
+| --- | --- | --- |
+| `name` | The command that users type. Lower-case letters, digits, `-` and `_`, at most 40 | The file name in `output`, or of the script if you name one |
+| `version` | Such as `1.4.0` or `2.0.0-rc.1`, without a leading `v` | The release stops and asks for it |
+| `description` | One line for Homebrew and the release page | Left out |
+| `homepage` | The website of the app. Must start with `https://` | The GitHub repository |
+| `license` | An [SPDX identifier](https://spdx.org/licenses/), such as `MIT` or `MIT OR Apache-2.0` | Left out |
+| `repository` | The GitHub repository, such as `ada/hello` | No install script and no Homebrew formula, unless you pass `--download-url` |
+
+Kipferl 0.9 and older do not know these keys and report them as unknown
+settings. Everyone who works on the project needs Kipferl 0.10.
+
 ## Add Python dependencies
 
 Use `kipferl add <requirement>` to resolve compatible PyPI wheels. The command

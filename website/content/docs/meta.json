@@ -9,6 +9,8 @@
     "commands/projects",
     "commands/build",
     "commands/dev",
+    "commands/check",
+    "commands/release",
     "---Modules---",
     "modules/index",
     "modules/data-formats",

@@ -1,0 +1,68 @@
+---
+title: Check a program
+description: Find out what Kipferl does not support before you build.
+---
+
+`kipferl check` reads your program and lists what will not work in Kipferl. It
+does not run the program, so it is safe for scripts that delete files or call a
+server.
+
+```bash
+kipferl check            # the project around the current directory
+kipferl check app.py     # one script and the local files it imports
+kipferl check scripts/   # every Python file in a directory
+```
+
+Take this script:
+
+```python
+import sys
+import asyncio
+try:
+    import rich
+except ImportError:
+    rich = None
+
+def plot():
+    import matplotlib
+
+print("Hello", *sys.argv[1:])
+```
+
+The check finds two problems:
+
+```text
+hello.py:2:8 unsupported Kipferl does not support the module asyncio yet.
+    Run the steps one after another, or start programs with subprocess.Popen.
+hello.py:9:12 unsupported The module matplotlib is not part of Kipferl and not a file of this program.
+    If it is a pure Python package, try: kipferl add matplotlib
+
+✗ 1 file: 2 unsupported
+  1 finding that the program handles itself (see --json)
+```
+
+`rich` is missing too, but the script handles that itself. The check only
+counts it.
+
+## What the results mean
+
+| Result | Meaning |
+| --- | --- |
+| `unsupported` | Fails in Kipferl when the program gets there |
+| `different` | Works, with a known difference from Python |
+| `unknown` | Cannot be decided by reading the source |
+| `invalid` | Not valid Python 3.12 |
+
+The check compares your program with the results of Kipferl's own tests against
+CPython, the standard Python. It can miss a problem, so test the finished app
+as well.
+
+## Use it in CI
+
+The exit status is 0 if nothing is unsupported or invalid, 1 if something is,
+and 2 if the check could not run. With `--strict`, differences and unknown
+results also give 1.
+
+`kipferl check --json` prints the result as JSON. `kipferl check --schema`
+prints the JSON Schema that describes it. In the JSON, `"guarded": true` marks
+a problem that the program handles itself.

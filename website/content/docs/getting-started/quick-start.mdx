@@ -74,7 +74,7 @@ kipferl build
 ```
 
 The default build embeds the runtime and your application's local Python
-modules. It reports unsupported imports before producing a successful build.
+modules. A missing module stops the build, unless the program handles it.
 You do not need a Rust compiler. Try the result from a directory containing
 only the executable:
 
