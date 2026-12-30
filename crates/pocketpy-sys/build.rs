@@ -42,6 +42,11 @@ fn main() {
             .flag_if_supported("-fno-asynchronous-unwind-tables");
     }
 
+    if std::env::var("PROFILE").as_deref() != Ok("release") {
+        // A C function that reads more arguments than it got ends the process.
+        build.define("K_CHECK_ARGUMENTS", None);
+    }
+
     build.compile("pocketpy");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {

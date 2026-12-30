@@ -1057,3 +1057,14 @@ engine formatted `str(value)` before. `complex` has its own `__format__()`.
 
 Different from CPython: a frame object has only `f_lineno` and `f_code`, a code object only `co_filename` and `co_name`,
 and `tb_next` cannot be set. The markers under the source line are missing. The marker of a `SyntaxError` ends with its line.
+
+## 0071: arguments that a call does not have
+
+`0071-argument-count.patch` fixes a memory safety bug. `{}.get()` and `getattr(x)` read an argument from behind the arguments of the call,
+where the stack holds what an earlier call left there. A script could end with a segmentation fault. `slice.__eq__()` and the
+unused `array2d.get()` did the same. They count their arguments first now, with CPython's texts.
+
+- Test builds define `K_CHECK_ARGUMENTS`. `k_call_checked` in `pocketpy/kipferl/stack.c` then puts values behind the
+  arguments that no function can use, and the process ends with "a C function read behind its arguments". Release builds do
+  not have this check.
+- `crates/kipferl-runtime/tests/missing_arguments.rs` calls every native function with fewer arguments than it needs.

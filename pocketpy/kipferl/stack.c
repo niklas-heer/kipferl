@@ -170,3 +170,17 @@ static bool k_repr_append(c11_sbuf* buf, py_Ref value) {
     if(ok) py_pop();
     return ok;
 }
+
+#ifdef K_CHECK_ARGUMENTS
+// Put values behind the arguments that no function can use: they have no type, and their address is
+// invalid. A function that reads more arguments than it got ends the process at once. In other
+// builds it would read what an earlier call left on the stack.
+static bool k_call_checked(py_CFunction f, int argc, py_Ref argv) {
+    ValueStack* stack = &pk_current_vm->stack;
+    if(argv + argc == stack->sp) {
+        for(int i = 0; i < 6; i++)
+            stack->sp[i] = (py_TValue){.type = K_NO_ARGUMENT, .is_ptr = true, ._obj = (void*)16};
+    }
+    return f(argc, argv);
+}
+#endif

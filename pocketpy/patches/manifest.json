@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 65,
+  "patchset_version": 66,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -253,7 +253,9 @@
         "kipferl patch: NULL for the code of a module",
         "kipferl patch: `__context__` and `__cause__`, nil when there is none",
         "kipferl patch: the object that owns the frames, nil while they are in `stacktrace`",
-        "kipferl patch: with a cause, a context and a traceback"
+        "kipferl patch: with a cause, a context and a traceback",
+        "kipferl patch: builds for tests stop when a C function reads behind its arguments",
+        "kipferl patch: count before reading an argument"
       ]
     }
   ],
@@ -537,6 +539,10 @@
     {
       "id": "0070-exception-chain",
       "file": "pocketpy/patches/0070-exception-chain.patch"
+    },
+    {
+      "id": "0071-argument-count",
+      "file": "pocketpy/patches/0071-argument-count.patch"
     }
   ]
 }

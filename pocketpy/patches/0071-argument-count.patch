@@ -1,0 +1,73 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 38a72c2..5191ae7 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -6373,6 +6373,13 @@ typedef struct Function {
+ 
+ void Function__ctor(Function* self, FuncDecl_ decl, py_GlobalRef module, py_Ref globals);
+ bool pk__check_receiver(int receiver, int argc, py_Ref argv);  // kipferl patch
++#ifdef K_CHECK_ARGUMENTS
++// kipferl patch: builds for tests stop when a C function reads behind its arguments
++#define K_NO_ARGUMENT 0xFFFF
++static bool k_call_checked(py_CFunction f, int argc, py_Ref argv);
++#undef py_callcfunc
++#define py_callcfunc(f, argc, argv) k_call_checked((f), (argc), (argv))
++#endif
+ void Function__dtor(Function* self);
+ 
+ 
+@@ -16122,6 +16129,9 @@ py_ItemRef pk_tpfindname(py_TypeInfo* ti, py_Name name) {
+ }
+ 
+ PK_INLINE py_TypeInfo* pk_typeinfo(py_Type type) {
++#ifdef K_CHECK_ARGUMENTS
++    if(type == K_NO_ARGUMENT) c11__abort("a C function read behind its arguments");
++#endif
+ #ifndef NDEBUG
+     int length = pk_current_vm->types.length;
+     if(type == 0 || type >= length) {
+@@ -17408,6 +17418,7 @@ static bool array2d_like_is_valid(int argc, py_Ref argv) {
+ }
+ 
+ static bool array2d_like_get(int argc, py_Ref argv) {
++    if(argc < 3) return TypeError("get() expected 2 or 3 arguments");  // kipferl patch
+     PY_CHECK_ARG_TYPE(1, tp_int);
+     PY_CHECK_ARG_TYPE(2, tp_int);
+     py_Ref default_;
+@@ -19373,6 +19384,8 @@ static bool builtins_callable(int argc, py_Ref argv) {
+ }
+ 
+ static bool builtins_getattr(int argc, py_Ref argv) {
++    // kipferl patch: count before reading an argument
++    if(argc < 2) return TypeError("getattr expected at least 2 arguments, got %d", argc);
+     PY_CHECK_ARG_TYPE(1, tp_str);
+     py_Name name = py_namev(py_tosv(py_arg(1)));
+     if(argc == 2) {
+@@ -19386,7 +19399,7 @@ static bool builtins_getattr(int argc, py_Ref argv) {
+         }
+         return ok;
+     } else {
+-        return TypeError("getattr() expected 2 or 3 arguments");
++        return TypeError("getattr expected at most 3 arguments, got %d", argc);
+     }
+     return true;
+ }
+@@ -29112,7 +29125,9 @@ static bool dict__or__(int argc, py_Ref argv) {
+ 
+ static bool dict_get(int argc, py_Ref argv) {
+     Dict* self = py_touserdata(argv);
+-    if(argc > 3) return TypeError("get() takes at most 3 arguments (%d given)", argc);
++    // kipferl patch: count before reading an argument
++    if(argc < 2) return TypeError("get expected at least 1 argument, got 0");
++    if(argc > 3) return TypeError("get expected at most 2 arguments, got %d", argc - 1);
+     py_Ref default_val = argc == 3 ? py_arg(2) : py_None();
+     DictEntry* entry;
+     if(!Dict__try_get(self, py_arg(1), &entry)) return false;
+@@ -30011,6 +30026,7 @@ static bool slice_step(int argc, py_Ref argv) {
+ }
+ 
+ static bool slice__eq__(int argc, py_Ref argv) {
++    PY_CHECK_ARGC(2);  // kipferl patch
+     py_Ref self = py_arg(0);
+     py_Ref other = py_arg(1);
+     if(!py_istype(other, tp_slice)) {
