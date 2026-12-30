@@ -7,7 +7,7 @@
     clippy::panic_in_result_fn
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -15,6 +15,12 @@ use std::path::{Path, PathBuf};
 
 use flate2::{Compression, GzBuilder};
 use serde_json::Value;
+
+const DELTA_MAGIC: &[u8; 8] = b"KPFRLD1\0";
+const DELTA_MODE_RAW: u8 = 0;
+const DELTA_MODE_COPY: u8 = 1;
+const DELTA_WINDOW: usize = 12;
+const DELTA_STRIDE: usize = 4;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let operating_system = env::var("CARGO_CFG_TARGET_OS")?;
@@ -37,7 +43,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output_directory =
         PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo must supply OUT_DIR")?);
     compress(&full_content, &output_directory.join("full-runtime.gz"))?;
-    compress(&core_content, &output_directory.join("core-runtime.gz"))?;
+    write_core_patch(
+        &full_content,
+        &core_content,
+        &output_directory.join("core-runtime.patch.gz"),
+    )?;
     let evidence = assets.join("../../../compatibility/packages");
     for name in ["catalog", "popularity-catalog", "popularity-audit"] {
         let source = evidence.join(format!("{name}.json"));
@@ -120,19 +130,305 @@ fn read_asset(path: &Path) -> io::Result<Vec<u8>> {
     })
 }
 
+fn compress_bytes(content: &[u8]) -> io::Result<Vec<u8>> {
+    let mut encoder = GzBuilder::new()
+        .mtime(0)
+        .write(Vec::new(), Compression::best());
+    encoder.write_all(content)?;
+    encoder.finish()
+}
+
 fn compress(content: &[u8], output: &Path) -> io::Result<()> {
-    let file = fs::File::create(output).map_err(|error| {
+    let compressed = compress_bytes(content)?;
+    fs::write(output, &compressed).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!(
-                "cannot create compressed runtime {}: {error}",
+                "cannot write compressed runtime {}: {error}",
                 output.display()
             ),
         )
-    })?;
-    let mut encoder = GzBuilder::new().mtime(0).write(file, Compression::best());
-    encoder.write_all(content)?;
-    encoder.finish()?;
+    })
+}
+
+fn write_core_patch(
+    full: &[u8],
+    core: &[u8],
+    output: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut raw_payload = Vec::with_capacity(
+        DELTA_MAGIC
+            .len()
+            .saturating_add(1)
+            .saturating_add(core.len()),
+    );
+    raw_payload.extend_from_slice(DELTA_MAGIC);
+    raw_payload.push(DELTA_MODE_RAW);
+    raw_payload.extend_from_slice(core);
+    let raw_gz = compress_bytes(&raw_payload)?;
+
+    let delta_payload = encode_copy_delta(full, core)?;
+    verify_copy_delta(full, &delta_payload, core)?;
+    let delta_gz = compress_bytes(&delta_payload)?;
+
+    let best = if delta_gz.len() < raw_gz.len() {
+        &delta_gz
+    } else {
+        &raw_gz
+    };
+    fs::write(output, best)?;
+    Ok(())
+}
+
+fn encode_varint_u64(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let low = u8::try_from(value & 0x7f).unwrap_or(0);
+        value >>= 7;
+        let byte = if value != 0 { low | 0x80 } else { low };
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+fn encode_zigzag_i64(out: &mut Vec<u8>, value: i64) {
+    let zigzag = if value >= 0 {
+        u64::try_from(value).unwrap_or(0).wrapping_shl(1)
+    } else {
+        u64::try_from(value.wrapping_neg().wrapping_sub(1))
+            .unwrap_or(0)
+            .wrapping_shl(1)
+            | 1
+    };
+    encode_varint_u64(out, zigzag);
+}
+
+fn extend_match_bounds(
+    base: &[u8],
+    target: &[u8],
+    cur_lit: &mut Vec<u8>,
+    index_in_target: usize,
+    match_pos: usize,
+) -> (usize, usize, usize) {
+    let mut back = 0_usize;
+    while back < cur_lit.len() && back < match_pos {
+        let lit_idx = cur_lit.len().saturating_sub(1).saturating_sub(back);
+        let base_idx = match_pos.saturating_sub(1).saturating_sub(back);
+        if cur_lit.get(lit_idx) == base.get(base_idx) {
+            back = back.saturating_add(1);
+        } else {
+            break;
+        }
+    }
+    if back > 0 {
+        cur_lit.truncate(cur_lit.len().saturating_sub(back));
+    }
+    let adjusted_i = index_in_target.saturating_sub(back);
+    let start = match_pos.saturating_sub(back);
+    let mut mlen = DELTA_WINDOW.saturating_add(back);
+    while adjusted_i.saturating_add(mlen) < target.len()
+        && start.saturating_add(mlen) < base.len()
+        && target.get(adjusted_i.saturating_add(mlen)) == base.get(start.saturating_add(mlen))
+    {
+        mlen = mlen.saturating_add(1);
+    }
+    (adjusted_i, start, mlen)
+}
+
+fn encode_copy_delta(base: &[u8], target: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut index: HashMap<&[u8], usize> = HashMap::new();
+    if let Some(limit) = base.len().checked_sub(DELTA_WINDOW) {
+        let mut pos = 0_usize;
+        while pos <= limit {
+            if let Some(window) = base.get(pos..pos.saturating_add(DELTA_WINDOW)) {
+                index.entry(window).or_insert(pos);
+            }
+            pos = pos.saturating_add(DELTA_STRIDE);
+        }
+    }
+
+    let mut kinds = Vec::new();
+    let mut lens = Vec::new();
+    let mut offs = Vec::new();
+    let mut lits = Vec::new();
+    let mut cur_lit = Vec::new();
+    let mut copy_count = 0_u32;
+    let mut prev_end = 0_i64;
+    let mut pos = 0_usize;
+
+    while let Some(window) = target.get(pos..pos.saturating_add(DELTA_WINDOW)) {
+        if let Some(&match_pos) = index.get(window) {
+            let (adjusted_pos, start, mlen) =
+                extend_match_bounds(base, target, &mut cur_lit, pos, match_pos);
+            if !cur_lit.is_empty() {
+                kinds.push(0_u8);
+                encode_varint_u64(&mut lens, u64::try_from(cur_lit.len())?);
+                lits.extend_from_slice(&cur_lit);
+                cur_lit.clear();
+            }
+            kinds.push(1_u8);
+            encode_varint_u64(&mut lens, u64::try_from(mlen)?);
+            let start_i64 = i64::try_from(start)?;
+            let delta = start_i64
+                .checked_sub(prev_end)
+                .ok_or("copy delta offset underflow")?;
+            encode_zigzag_i64(&mut offs, delta);
+            prev_end = i64::try_from(start.saturating_add(mlen))?;
+            copy_count = copy_count
+                .checked_add(1)
+                .ok_or("copy delta operation count overflow")?;
+            pos = adjusted_pos.saturating_add(mlen);
+        } else {
+            if let Some(&byte) = target.get(pos) {
+                cur_lit.push(byte);
+            }
+            pos = pos.saturating_add(1);
+        }
+    }
+    if let Some(tail) = target.get(pos..) {
+        cur_lit.extend_from_slice(tail);
+    }
+    if !cur_lit.is_empty() {
+        kinds.push(0_u8);
+        encode_varint_u64(&mut lens, u64::try_from(cur_lit.len())?);
+        lits.extend_from_slice(&cur_lit);
+    }
+
+    let target_len = u32::try_from(target.len())?;
+    let op_count = u32::try_from(kinds.len())?;
+    let lits_len = u32::try_from(lits.len())?;
+    let capacity = DELTA_MAGIC
+        .len()
+        .saturating_add(17)
+        .saturating_add(kinds.len())
+        .saturating_add(lens.len())
+        .saturating_add(offs.len())
+        .saturating_add(lits.len());
+    let mut out = Vec::with_capacity(capacity);
+    out.extend_from_slice(DELTA_MAGIC);
+    out.push(DELTA_MODE_COPY);
+    out.extend_from_slice(&target_len.to_le_bytes());
+    out.extend_from_slice(&op_count.to_le_bytes());
+    out.extend_from_slice(&copy_count.to_le_bytes());
+    out.extend_from_slice(&lits_len.to_le_bytes());
+    out.extend_from_slice(&kinds);
+    out.extend_from_slice(&lens);
+    out.extend_from_slice(&offs);
+    out.extend_from_slice(&lits);
+    Ok(out)
+}
+
+fn read_u32_le(slice: &[u8], offset: usize) -> Result<usize, Box<dyn std::error::Error>> {
+    let bytes: [u8; 4] = slice
+        .get(offset..offset.saturating_add(4))
+        .and_then(|chunk| chunk.try_into().ok())
+        .ok_or("truncated core delta header")?;
+    Ok(usize::try_from(u32::from_le_bytes(bytes))?)
+}
+
+fn decode_varint_u64(data: &[u8], cursor: &mut usize) -> Result<u64, Box<dyn std::error::Error>> {
+    let mut value = 0_u64;
+    let mut shift = 0_u32;
+    loop {
+        let byte = *data.get(*cursor).ok_or("truncated varint in core delta")?;
+        *cursor = cursor
+            .checked_add(1)
+            .ok_or("cursor overflow in core delta")?;
+        if shift >= 64 || (shift == 63 && byte > 1) {
+            return Err("varint overflow in core delta".into());
+        }
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+        shift = shift.saturating_add(7);
+    }
+}
+
+fn decode_zigzag_i64(data: &[u8], cursor: &mut usize) -> Result<i64, Box<dyn std::error::Error>> {
+    let raw = decode_varint_u64(data, cursor)?;
+    let half = i64::try_from(raw >> 1)?;
+    Ok(if raw & 1 == 0 { half } else { !half })
+}
+
+fn verify_copy_delta(
+    base: &[u8],
+    payload: &[u8],
+    expected: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if payload.get(..8) != Some(DELTA_MAGIC.as_slice()) || payload.get(8) != Some(&DELTA_MODE_COPY) {
+        return Err("invalid core delta header".into());
+    }
+    let target_len = read_u32_le(payload, 9)?;
+    let op_count = read_u32_le(payload, 13)?;
+    let copy_count = read_u32_le(payload, 17)?;
+    let lits_len = read_u32_le(payload, 21)?;
+
+    let mut cursor = 25_usize;
+    let kinds_end = cursor
+        .checked_add(op_count)
+        .ok_or("core delta op count overflow")?;
+    let kinds = payload
+        .get(cursor..kinds_end)
+        .ok_or("truncated core delta kinds")?;
+    cursor = kinds_end;
+    let mut lengths = Vec::with_capacity(op_count);
+    for _ in 0..op_count {
+        lengths.push(usize::try_from(decode_varint_u64(payload, &mut cursor)?)?);
+    }
+    let mut copy_deltas = Vec::with_capacity(copy_count);
+    for _ in 0..copy_count {
+        copy_deltas.push(decode_zigzag_i64(payload, &mut cursor)?);
+    }
+    let lits_end = cursor
+        .checked_add(lits_len)
+        .ok_or("core delta literal length overflow")?;
+    let lits = payload
+        .get(cursor..lits_end)
+        .ok_or("truncated core delta literals")?;
+    if lits_end != payload.len() {
+        return Err("trailing bytes in core delta".into());
+    }
+
+    let mut out = Vec::with_capacity(target_len);
+    let mut lit_cursor = 0_usize;
+    let mut copy_cursor = 0_usize;
+    let mut prev_end = 0_i64;
+    for (&kind, &len) in kinds.iter().zip(&lengths) {
+        if kind == 0 {
+            let end = lit_cursor
+                .checked_add(len)
+                .ok_or("core delta literal cursor overflow")?;
+            let chunk = lits
+                .get(lit_cursor..end)
+                .ok_or("core delta literal out of bounds")?;
+            out.extend_from_slice(chunk);
+            lit_cursor = end;
+        } else if kind == 1 {
+            let delta = *copy_deltas
+                .get(copy_cursor)
+                .ok_or("core delta copy count underflow")?;
+            copy_cursor = copy_cursor.saturating_add(1);
+            let start_i64 = prev_end
+                .checked_add(delta)
+                .ok_or("core delta copy offset overflow")?;
+            let start = usize::try_from(start_i64)?;
+            let end = start
+                .checked_add(len)
+                .ok_or("core delta copy end overflow")?;
+            let chunk = base
+                .get(start..end)
+                .ok_or("core delta copy out of bounds")?;
+            out.extend_from_slice(chunk);
+            prev_end = i64::try_from(end)?;
+        } else {
+            return Err("invalid core delta op kind".into());
+        }
+    }
+    if copy_cursor != copy_count || lit_cursor != lits_len || out != expected {
+        return Err("core delta verification mismatch".into());
+    }
     Ok(())
 }
 
