@@ -521,3 +521,12 @@ static bool builtins_dir(int argc, py_Ref argv) {
     py_pop();
     return true;
 }
+
+/************ enum classes ************/
+
+// The module enum gives `type` the methods that EnumType has in CPython. They belong to the enum
+// classes only. The subscript of `type` serves list[int] and is no attribute of a class either.
+static bool k_is_enum_only(py_Ref type, py_Ref attribute, py_Name name) {
+    if(attribute->type != tp_function && !k_name_is(name, "__getitem__")) return false;
+    return !pk_tpfindname(py_touserdata(type), py_name("_member_map_"));
+}

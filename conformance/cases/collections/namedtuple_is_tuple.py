@@ -1,6 +1,4 @@
 # behaviour: collections.namedtuple.makes-real-tuples
-# known-failure: classes cannot extend tuple, so % formatting does not see one
-# known-signature: TypeError: %d format: a real number is required, not Size
 import json
 from collections import namedtuple
 

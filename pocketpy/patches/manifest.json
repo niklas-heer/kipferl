@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 71,
+  "patchset_version": 72,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -270,7 +270,10 @@
         "kipferl patch: flags must be 0; dont_inherit changes nothing here",
         "kipferl patch: or super(type[T])",
         "kipferl patch: a module that is no package has no modules in it",
-        "kipferl patch: it owns the type"
+        "kipferl patch: it owns the type",
+        "kipferl patch: the result of reversed(list)",
+        "kipferl patch: the end is final, also when the list grows",
+        "kipferl patch: the end is final"
       ]
     }
   ],
@@ -578,6 +581,10 @@
     {
       "id": "0076-types-of-unimported-modules",
       "file": "pocketpy/patches/0076-types-of-unimported-modules.patch"
+    },
+    {
+      "id": "0077-iterators-that-end",
+      "file": "pocketpy/patches/0077-iterators-that-end.patch"
     }
   ]
 }

@@ -180,3 +180,37 @@ static bool k_list_count(int argc, py_Ref argv) {
     py_newint(py_retval(), count);
     return true;
 }
+
+/************ reversed(list) ************/
+
+// It reads the list at every step, and the end is final.
+static bool list_reverseiterator__next__(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    list_iterator* self = py_touserdata(argv);
+    if(self->index < 0 || self->index >= self->vec->length) {
+        self->index = -1;
+        return StopIteration();
+    }
+    *py_retval() = *c11__at(py_TValue, self->vec, self->index);
+    self->index--;
+    return true;
+}
+
+static bool list__reversed__(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    list_iterator* self = py_newobject(py_retval(),
+                                       pk_current_vm->tp_list_reverseiterator,
+                                       1,
+                                       sizeof(list_iterator));
+    self->vec = py_touserdata(argv);
+    self->index = self->vec->length - 1;
+    py_setslot(py_retval(), 0, argv);  // keep a reference to the list
+    return true;
+}
+
+static void k_list_reverseiterator_register(void) {
+    py_Type type = pk_newtype("list_reverseiterator", tp_object, NULL, NULL, false, true);
+    pk_current_vm->tp_list_reverseiterator = type;
+    py_bindmagic(type, __iter__, pk_wrapper__self);
+    py_bindmagic(type, __next__, list_reverseiterator__next__);
+}

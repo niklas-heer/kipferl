@@ -1133,3 +1133,19 @@ or `array2d` does not exist before that.
 - `!=` of vectors and matrices passes on an error of the comparison. It returned the pending exception as its result.
 - `vec2i // 0` and `vec2i % 0` are a `ZeroDivisionError`. They stopped the process.
 - `k_new_complex()` writes all bytes of the value, so that a pickle of it is always the same.
+
+## 0077: iterators that end, and the methods of enum classes
+
+`0077-iterators-that-end.patch` corrects results that were wrong without an error:
+
+- The iterator of a list started again when the list had grown after the end, and the one of a dict or set raised a
+  `RuntimeError`. The end is final now.
+- `reversed(list)` is a `list_reverseiterator` that reads the list at every step. It copied the list at the start.
+  `list.__reversed__()` exists.
+- The module `enum` puts `__iter__`, `__len__` and others on `type`, because the engine has no metaclasses. Only enum
+  classes show them now. After `import enum`, `hasattr(int, "__iter__")` was True and `reversed({1: 2})` failed.
+- `reversed()` of a `MappingProxyType` gives its keys.
+- `"%d x %d" % point` takes the values of a named tuple.
+
+Different from CPython: `reversed(dict)` reads the keys once, at the start. An iterator of a set that changed says
+"dictionary changed size during iteration".
