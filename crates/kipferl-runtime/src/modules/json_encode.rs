@@ -329,7 +329,14 @@ impl Encoder {
             }
         }
         if !value.is_instance(predefined_type(ffi::py_PredefinedType_tp_dict)) {
-            return Ok(None);
+            // The names of an object, as `vars()` and `__dict__` give them.
+            if !value.is_instance(predefined_type(ffi::py_PredefinedType_tp_namedict)) {
+                return Ok(None);
+            }
+            let dict = builtin(c"dict").ok_or_else(|| type_error("dict() is not available"))?;
+            let names = dict.call(&[Py::Obj(*value)])?;
+            self.roots.push(&names);
+            return self.items(&names);
         }
         let mut items = entries(value)?;
         if self.default.is_some() {
