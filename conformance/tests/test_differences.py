@@ -99,6 +99,10 @@ class Differences(HarnessTest):
     def test_an_unknown_name_needs_a_cause_unless_a_case_passes(self):
         self.assertEqual(self.problems(lambda symbols: symbols["m.e"].pop("passing")), ["m.e: nobody could decide. No cause"])
 
+    def test_the_reason_of_a_failing_case_is_enough(self):
+        self.assertEqual(self.problems(lambda symbols: symbols["m.c"].update(status="unknown")), [])
+        self.assertEqual(self.problems(lambda symbols: (symbols["m.c"].update(status="unknown"), symbols["m.c"].pop("failing"))), [f"m.c: {differences.NO_CAUSE}. No cause"])
+
 
 if __name__ == "__main__":
     unittest.main()

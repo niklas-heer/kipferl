@@ -64,7 +64,7 @@ def from_status(status: dict) -> dict[str, list[str]]:
         if entry["status"] == "different" or entry["status"] == "unknown" and "passing" not in entry:
             reasons = entry.get("reasons", [])
             by_a_case = "failing" in entry or not written.isdisjoint(reasons)
-            found[name] = [reason for reason in reasons if reason not in written and (reason != NO_CAUSE or entry["status"] == "unknown")] or ([] if by_a_case else ["gives no reason"])
+            found[name] = [reason for reason in reasons if reason not in written and (reason != NO_CAUSE or entry["status"] == "unknown" and not by_a_case)] or ([] if by_a_case else ["gives no reason"])
     return found
 
 
