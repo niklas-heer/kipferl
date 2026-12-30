@@ -72,6 +72,10 @@ class Struct:
         self.format = format
         self.size = calcsize(format)
 
+    def __reduce_ex__(self, protocol):
+        name = "Struct" if protocol < 2 else "_struct.Struct"
+        raise TypeError(f"cannot pickle '{name}' object")
+
     def pack(self, *values):
         return _pack("pack", self.format, values)
 
