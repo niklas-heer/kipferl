@@ -1,3 +1,4 @@
+mod abc;
 mod ansi;
 mod ansi_core;
 mod args;
@@ -9,7 +10,6 @@ mod bytearray;
 mod bytes_methods;
 mod calendar_core;
 mod codec;
-mod collections;
 mod configparser;
 mod contextlib;
 mod copy;
@@ -25,7 +25,6 @@ mod float_text;
 mod fnmatch;
 mod fnmatch_core;
 mod frames;
-mod functools;
 mod glob;
 #[cfg(feature = "archives")]
 mod gzip;
@@ -116,6 +115,15 @@ const MODULES: &[NativeModule] = &[
     re::MODULE,
     python_modules::TEXTWRAP,
     python_modules::ARGPARSE,
+    abc::MODULE,
+    python_modules::COLLECTIONS,
+    python_modules::DIFFLIB,
+    python_modules::ENUM,
+    python_modules::FUNCTOOLS,
+    python_modules::KEYWORD,
+    python_modules::REPRLIB,
+    python_modules::SHLEX,
+    python_modules::TYPES,
     datetime::NATIVE,
     python_modules::DATETIME,
     python_modules::ZONEINFO,
@@ -130,7 +138,6 @@ const MODULES: &[NativeModule] = &[
     tui::MODULE,
     copy::MODULE,
     typing::MODULE,
-    collections::MODULE,
     configparser::MODULE,
     contextlib::MODULE,
     io::MODULE,
@@ -144,7 +151,6 @@ const MODULES: &[NativeModule] = &[
     os_path::MODULE,
     pathlib::MODULE,
     glob::MODULE,
-    functools::MODULE,
     #[cfg(feature = "archives")]
     gzip::MODULE,
     #[cfg(feature = "crypto")]
