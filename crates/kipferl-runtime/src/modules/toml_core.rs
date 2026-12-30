@@ -22,6 +22,20 @@ def _restore(value):
     import datetime
     return getattr(datetime, kind).fromisoformat(content)
 
+def _encode(value):
+    """Wrap dictionaries whose keys are not all text."""
+    if isinstance(value, (list, tuple)):
+        return [_encode(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if all([isinstance(key, str) and key != "\0" for key in value]):
+        return {key: _encode(item) for key, item in value.items()}
+    try:
+        keys = sorted(value)
+    except TypeError:
+        keys = list(value)
+    return {"\0": "map", "value": [[key, _encode(value[key])] for key in keys]}
+
 def _decode(text):
     value = _json.loads(text)
     return _restore(value) if "\\u0000" in text else value

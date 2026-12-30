@@ -35,7 +35,7 @@ def load(source):
     return loads(text)
 
 def dumps(data):
-    return _dumps(_json.dumps(data))
+    return _dumps(_json.dumps(_encode(data)))
 
 def safe_dump(data, stream=None):
     return dump(data, stream)
@@ -88,6 +88,45 @@ unsafe extern "C" fn loads(argc: c_int, stack: ffi::py_StackRef) -> bool {
     match write_value(&mut output, &value) {
         Ok(()) => return_string(&output),
         Err(message) => value_error_message(message),
+    }
+}
+
+/// Turn the data from `_encode` into YAML values with their own key types.
+fn yaml_value(value: serde_json::Value) -> yaml_serde::Value {
+    use yaml_serde::Value as Yaml;
+    match value {
+        serde_json::Value::Null => Yaml::Null,
+        serde_json::Value::Bool(value) => value.into(),
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .map(Yaml::from)
+            .or_else(|| number.as_u64().map(Yaml::from))
+            .or_else(|| number.as_f64().map(Yaml::from))
+            .unwrap_or(Yaml::Null),
+        serde_json::Value::String(text) => text.into(),
+        serde_json::Value::Array(items) => {
+            Yaml::Sequence(items.into_iter().map(yaml_value).collect())
+        }
+        serde_json::Value::Object(mut items) if items.contains_key("\0") => {
+            let pairs = match items.remove("value") {
+                Some(serde_json::Value::Array(pairs)) => pairs,
+                _ => Vec::new(),
+            };
+            let pairs = pairs.into_iter().filter_map(|pair| {
+                let serde_json::Value::Array(pair) = pair else {
+                    return None;
+                };
+                let mut pair = pair.into_iter().map(yaml_value);
+                Some((pair.next()?, pair.next()?))
+            });
+            Yaml::Mapping(pairs.collect())
+        }
+        serde_json::Value::Object(items) => Yaml::Mapping(
+            items
+                .into_iter()
+                .map(|(key, item)| (key.into(), yaml_value(item)))
+                .collect(),
+        ),
     }
 }
 
@@ -161,7 +200,7 @@ unsafe extern "C" fn dumps(argc: c_int, stack: ffi::py_StackRef) -> bool {
         Ok(value) => value,
         Err(error) => return value_error_message(&format!("unsupported YAML data: {error}")),
     };
-    match yaml_serde::to_string(&value) {
+    match yaml_serde::to_string(&yaml_value(value)) {
         Ok(value) => return_string(&value),
         Err(error) => value_error_message(&format!("could not encode YAML: {error}")),
     }
