@@ -40,9 +40,18 @@ unimplemented = "deny"
 unchecked_time_subtraction = "deny"
 
 [profile.release]
-opt-level = 2
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
 overflow-checks = true
+
+# Keep the C bytecode interpreter and musl allocator optimized for speed while
+# letting the much larger Rust stdlib bindings, format parsers, TLS stack, and
+# CLI crates optimize for binary size.
+[profile.release.package.kipferl-pocketpy-sys]
+opt-level = 2
+
+[profile.release.package.libmimalloc-sys]
+opt-level = 2
