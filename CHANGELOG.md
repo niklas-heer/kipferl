@@ -137,6 +137,7 @@ edits. The entries marked "Breaking" name them.
   `TypeError`. `|`, `&`, `-` and `^` of sets accept only sets. `copy.deepcopy()`
   copies objects and sets. `math.sqrt(-1)` raises `ValueError` instead of
   returning NaN. A comprehension does not leave its variable behind.
+  Changing a class through its `__dict__` raises `TypeError`.
 - **Breaking: the smaller modules follow CPython too.** Look here if a script
   behaves differently: `argparse`, `array`, `base64`, `binascii`, `collections`,
   `dataclasses`, `datetime`, `functools`, `glob`, `hmac`, `http.client`, `io`,
@@ -157,6 +158,9 @@ edits. The entries marked "Breaking" name them.
 
 ### Fixed
 
+- Classes can control their attributes. `__setattr__`, `__delattr__`,
+  `__getattribute__` and descriptors were ignored without a message, so a class
+  that checks its values this way ran without its checks.
 - Endless recursion, deeply nested data, a container that contains itself and
   functions with many variables raise an error or work. They could end the
   program with a crash.
@@ -172,6 +176,8 @@ edits. The entries marked "Breaking" name them.
 - `operator` follows CPython. `operator.abs()` calls `__abs__`, `countOf()` and
   `indexOf()` accept every iterable, `concat()` accepts tuples, and
   `length_hint()` works for sets, dicts, bytes and ranges.
+- A `with` statement raises `TypeError` before its block runs if the object has
+  no `__exit__`. `"%.3d" % 5` gives `005`, and `"ß".capitalize()` gives `Ss`.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.
 - `dir()` without an argument lists the names of the current scope.
 - `os.link()` links a symbolic link itself. It followed the link before.
