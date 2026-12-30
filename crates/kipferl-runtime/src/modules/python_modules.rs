@@ -83,6 +83,8 @@ python_module!(DIFFLIB, c"difflib", "python/difflib.py");
 python_module!(ENUM, c"enum", "python/enum.py");
 python_module!(FUNCTOOLS, c"functools", "python/functools.py");
 python_module!(KEYWORD, c"keyword", "python/keyword.py");
+python_module!(LOGGING, c"logging", "python/logging.py");
 python_module!(REPRLIB, c"reprlib", "python/reprlib.py");
 python_module!(SHLEX, c"shlex", "python/shlex.py");
+python_module!(STRING, c"string", "python/string.py");
 python_module!(TYPES, c"types", "python/types.py");

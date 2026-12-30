@@ -13,7 +13,6 @@ pub const STUBS: &[(&str, &str)] = &[
     ("input.pyi", include_str!("../../../stubs/input.pyi")),
     ("itertools.pyi", include_str!("../../../stubs/itertools.pyi")),
     ("kdl.pyi", include_str!("../../../stubs/kdl.pyi")),
-    ("logging.pyi", include_str!("../../../stubs/logging.pyi")),
     ("operator.pyi", include_str!("../../../stubs/operator.pyi")),
     ("random.pyi", include_str!("../../../stubs/random.pyi")),
     ("shutil.pyi", include_str!("../../../stubs/shutil.pyi")),

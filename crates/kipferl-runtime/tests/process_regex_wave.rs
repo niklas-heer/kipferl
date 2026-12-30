@@ -143,7 +143,7 @@ fn completed_processes_still_answer_like_the_old_dictionary() {
 }
 
 #[test]
-fn preserves_logging_thresholds_and_legacy_stderr_format() {
+fn logs_like_cpython_with_and_without_a_configured_root() {
     let output = run_runtime(concat!(
         "import logging\n",
         "logger = logging.getLogger('output')\n",
@@ -151,10 +151,14 @@ fn preserves_logging_thresholds_and_legacy_stderr_format() {
         "logger.info('hidden')\n",
         "logger.error('visible')\n",
         "logging.warning('root')\n",
+        "logger.error('attempt %d of %s', 2, 'three')\n",
     ));
     assert!(output.status.success(), "{}", diagnostic(&output));
     assert_eq!(text(&output.stdout), "");
-    assert_eq!(text(&output.stderr), "ERROR: visible\nWARNING: root\n");
+    assert_eq!(
+        text(&output.stderr),
+        "visible\nWARNING:root:root\nERROR:output:attempt 2 of three\n"
+    );
 }
 #[expect(
     clippy::expect_used,

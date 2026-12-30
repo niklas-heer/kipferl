@@ -48,7 +48,6 @@ mod json_encode;
 mod json_scan;
 #[cfg(feature = "formats")]
 mod kdl;
-mod logging;
 mod math;
 mod operator;
 mod os;
@@ -83,7 +82,6 @@ mod temporary;
 mod term;
 mod term_core;
 mod text_stream;
-#[cfg(feature = "timezone")]
 mod time;
 mod time_format;
 #[cfg(feature = "formats")]
@@ -116,6 +114,8 @@ const MODULES: &[NativeModule] = &[
     re::MODULE,
     python_modules::TEXTWRAP,
     python_modules::ARGPARSE,
+    python_modules::LOGGING,
+    python_modules::STRING,
     abc::MODULE,
     python_modules::COLLECTIONS,
     python_modules::DIFFLIB,
@@ -167,7 +167,6 @@ const MODULES: &[NativeModule] = &[
     itertools::MODULE,
     #[cfg(feature = "formats")]
     kdl::MODULE,
-    logging::MODULE,
     math::MODULE,
     operator::MODULE,
     random::MODULE,
@@ -181,7 +180,6 @@ const MODULES: &[NativeModule] = &[
     tarfile::MODULE,
     tempfile::MODULE,
     term::MODULE,
-    #[cfg(feature = "timezone")]
     time::MODULE,
     #[cfg(feature = "formats")]
     toml::MODULE,
