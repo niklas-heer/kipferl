@@ -1025,3 +1025,8 @@ CPython does. Built-in exceptions and those of the program itself have no module
 `0067-printable-text.patch` lets `repr()` escape every character that CPython 3.12 escapes, for example `\x85`, `\u200b` and
 lone surrogates. `pocketpy/kipferl/printable.h` holds the ranges of Unicode 15.0 in 1,500 bytes and is written by
 `scripts/generate_unicode_tables.py`. `str.isprintable()` uses the same table. A test compares all characters with CPython.
+
+## 0068: format specifications of other objects
+
+`0068-object-format.patch` raises `TypeError` for `f"{None:>8}"` and every other object without its own `__format__()`. The
+engine formatted `str(value)` before. `complex` has its own `__format__()`.
