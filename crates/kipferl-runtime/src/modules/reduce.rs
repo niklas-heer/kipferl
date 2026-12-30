@@ -10,7 +10,7 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::bytearray;
 use super::py_api::{
-    self, Args, Kept, Obj, Py, PyResult, attempt, bind, builtin, callback, module, object_type,
+    self, Args, Kept, Obj, Py, PyResult, attempt, builtin, callback, method, module, object_type,
     run_python_asset, type_error, type_object, value_error,
 };
 use super::py_containers::{entries, insert, new_dict, none};
@@ -55,20 +55,12 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 /// Give `object` its methods.
 pub fn register() {
-    let object = type_object(object_type());
-    bind(
-        object,
-        c"__reduce_ex__(self, protocol, /)",
-        object_reduce_ex,
-    );
-    bind(object, c"__reduce__(self, /)", object_reduce);
-    bind(object, c"__getstate__(self, /)", object_get_state);
+    // Every program runs this at its start, and a signature takes time to read.
+    method(object_type(), REDUCE_EX, object_reduce_ex);
+    method(object_type(), REDUCE, object_reduce);
+    method(object_type(), GET_STATE, object_get_state);
     let exception = predefined_type(ffi::py_PredefinedType_tp_BaseException);
-    bind(
-        type_object(exception),
-        c"__setstate__(self, state, /)",
-        exception_set_state,
-    );
+    method(exception, c"__setstate__", exception_set_state);
     if let (Some(reduce_ex), Some(reduce), Some(get_state)) = (
         find(object_type(), REDUCE_EX),
         find(object_type(), REDUCE),
@@ -82,20 +74,40 @@ pub fn register() {
     }
 }
 
+/// Check the number of arguments after `self`, which is none or one.
+fn check_count(arguments: &Args, name: &str, takes_one: bool) -> PyResult<()> {
+    let given = arguments.len().saturating_sub(1);
+    if given == usize::from(takes_one) {
+        return Ok(());
+    }
+    let wanted = if takes_one {
+        "exactly one argument"
+    } else {
+        "no arguments"
+    };
+    Err(type_error(&format!(
+        "{name}() takes {wanted} ({given} given)"
+    )))
+}
+
 callback!(object_reduce_ex, |arguments: &Args| {
+    check_count(arguments, "object.__reduce_ex__", true)?;
     let protocol = arguments.get(1)?.index()?;
     default_reduce_ex(arguments.get(0)?, protocol).map(Obj::to_py)
 });
 
 callback!(object_reduce, |arguments: &Args| {
+    check_count(arguments, "object.__reduce__", false)?;
     default_reduce(arguments.get(0)?, 0).map(Obj::to_py)
 });
 
 callback!(object_get_state, |arguments: &Args| {
+    check_count(arguments, "object.__getstate__", false)?;
     default_state(arguments.get(0)?, false).map(Obj::to_py)
 });
 
 callback!(exception_set_state, |arguments: &Args| {
+    check_count(arguments, "BaseException.__setstate__", true)?;
     let state = arguments.get(1)?;
     if is_dict(state) {
         set_slots(arguments.get(0)?, state)?;
@@ -107,10 +119,16 @@ callback!(exception_set_state, |arguments: &Args| {
 
 /// An attribute of a class or one of its bases, without calling any hooks.
 fn find(value_type: ffi::py_Type, name: &CStr) -> Option<Obj> {
-    // SAFETY: the type is live and the name is NUL-terminated. A non-null
+    // SAFETY: the VM is active and the name is NUL-terminated.
+    find_name(value_type, unsafe { ffi::py_name(name.as_ptr()) })
+}
+
+/// The same for a name that the engine already knows.
+pub fn find_name(value_type: ffi::py_Type, name: ffi::py_Name) -> Option<Obj> {
+    // SAFETY: the type is live and the name comes from the engine. A non-null
     // reference points to an initialized value.
     unsafe {
-        let found = py_tpfindname(value_type, ffi::py_name(name.as_ptr()));
+        let found = py_tpfindname(value_type, name);
         (!found.is_null()).then(|| Obj::read(found))
     }
 }

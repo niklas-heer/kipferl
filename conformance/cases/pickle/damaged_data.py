@@ -19,7 +19,7 @@ for data in [b"", b".", b"\x80", b"N", b"(.", b"N(.", b"a.", b"Na.", b"e.", b"(e
              b"Pid\n.", b"NQ.", b"h\x05.", b"g5\n.", b"p1\nN.", b"\x94.", b"K", b"I\n.", b"\x8b\xff\xff\xff\xff.",
              b"Sabc\n.", b"T\xff\xff\xff\xff.", b"X\x05\x00\x00\x00ab", b"C\x05a.", b"\x97.", b"cos", b"c\n\n.",
              b"\x80\x04N\x8c\x04nope\x93.", b"\x93.", b"cbuiltins\nint\nN\x81.", b"N)\x81.", b"N)}\x92.", b"(o.",
-             b"NNb.", b"\x82\x00.", b"\x95\x09\x00\x00\x00\x00\x00\x00\x00N.", b"(((((", b"PK\n0\n\x1f"]:
+             b"NNb.", b"\x82\x00.", b"\x95\x09\x00\x00\x00\x00\x00\x00\x00N.", b"(((((", b"PK\n"]:
     for read in (pickle.loads, lambda data: pickle.load(io.BytesIO(data))):
         try:
             read(data)

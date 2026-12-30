@@ -114,7 +114,7 @@ pub fn register() {
     unsafe { libc::atexit(finish_streams) };
 }
 
-fn method_like_function(target: Obj, name: &'static CStr, callback: crate::native::Callback) {
+pub fn method_like_function(target: Obj, name: &'static CStr, callback: crate::native::Callback) {
     // SAFETY: the module is live, the name static, and the callback uses the
     // engine's ABI.
     unsafe { ffi::py_bindfunc(target.raw(), name.as_ptr(), Some(callback)) };

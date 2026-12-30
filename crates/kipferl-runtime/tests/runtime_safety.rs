@@ -342,6 +342,80 @@ for value in (grid, vmath.vec2(1.5, 2.0), vmath.vec4i(1, 2, 3, 4), vmath.color32
     }
 }
 
+// `isinstance()` reads `__class__` only from objects whose class can answer for itself.
+#[test]
+fn isinstance_asks_a_class_with_its_own_attribute_hook() {
+    let output = run(r"
+class Real:
+    pass
+class Proxy:
+    def __getattribute__(self, name):
+        return Real if name == '__class__' else object.__getattribute__(self, name)
+class Inherited(Proxy):
+    pass
+for value in (Proxy(), Inherited()):
+    assert isinstance(value, Real) and isinstance(value, (int, Real)) and isinstance(value, Proxy)
+    assert not isinstance(value, int)
+assert not isinstance(Real(), Proxy)
+print('asked')
+");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"asked\n");
+}
+
+// The published Kipferl 0.9.7 wrote the fixture with `pickle.dumps()`: a dict with a
+// date and an object of the program. Its format copied values from memory, so there is
+// no reader for it.
+#[test]
+fn a_pickle_of_kipferl_0_9_is_refused_with_advice() {
+    let output = run(&format!(
+        r"
+import io, pickle, tempfile
+with open('{}', 'rb') as file:
+    OLD = file.read()
+class Reader(pickle.Unpickler):
+    def persistent_load(self, id):
+        return 'object ' + id
+def sources(data):
+    yield io.BytesIO(data)
+    with tempfile.TemporaryFile() as file:
+        file.write(data)
+        file.seek(0)
+        yield file
+def refused(load, *words):
+    try:
+        load()
+    except pickle.UnpicklingError as error:
+        for word in words:
+            assert word in str(error), error
+    else:
+        raise AssertionError('loaded')
+# The second one is dumps(b'ab') of 0.9.7, which needs no types.
+for data in (OLD, b'PK\n1\n\x1e\x07ab\x01\x05-'):
+    advice = 'written by Kipferl 0.9 or older', 'JSON'
+    refused(lambda: pickle.loads(data), *advice)
+    for file in sources(data):
+        refused(lambda: pickle.load(file), *advice)
+    # A file that cannot show what follows gives no advice here.
+    for file, words in zip(sources(data), ((), advice)):
+        refused(lambda: Reader(file).load(), *words)
+# Such IDs are valid when an instruction follows the line.
+for data, value in ((b'PK\n.', 'object K'), (b'PK\n0PK(1)\n.', 'object K(1)'), (b'PK\n2.', 'object K')):
+    for file in sources(data):
+        assert Reader(file).load() == value
+    for file in sources(data):
+        refused(lambda: pickle.load(file), 'persistent id')
+print('advice')
+",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pickle_0_9_7.pkl"
+        )
+    ));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"advice\n");
+}
+
 // C methods and constructors trusted their first argument's type: `dict.clear([1])`
 // read a list as a dict, `dict.__new__(list)` made a list with a dict's payload, and
 // a class could borrow another type's C magic method. Each now raises TypeError.

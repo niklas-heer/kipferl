@@ -58,11 +58,9 @@ fn setup() -> PyResult<()> {
     signal::register();
     file_types::register();
     temporary::register();
-    run_python_asset!(
-        new_module(c"_structseq"),
-        c"_structseq.py",
-        "python/structseq.py"
-    );
+    let records = new_module(c"_structseq");
+    file_types::method_like_function(records, c"_fill", fill);
+    run_python_asset!(records, c"_structseq.py", "python/structseq.py");
     let sys = module(c"sys").ok_or_else(|| raise(Error::Runtime, "sys is missing"))?;
     run_python_asset!(sys, c"sys.py", "python/sys.py");
     let engine = sys
@@ -100,6 +98,24 @@ fn setup() -> PyResult<()> {
     modules.call_method(c"__setitem__", &[Py::from("sys"), sys.to_py()])?;
     file_types::install_standard_streams(sys)
 }
+
+callback!(
+    /// Set the attributes of a record. A name can be empty, and there can be
+    /// fewer values than names, or more.
+    fill,
+    |arguments| {
+        let (record, names, values) = (arguments.get(0)?, arguments.get(1)?, arguments.get(2)?);
+        let pairs = (0..).map_while(|index| Some((names.item(index)?, values.item(index)?)));
+        for (name, value) in pairs {
+            let name = CString::new(name.str_bytes().unwrap_or_default())
+                .map_err(|_| value_error("a name contains a NUL byte"))?;
+            if !name.is_empty() {
+                record.set_dict(&name, &value.to_py())?;
+            }
+        }
+        Ok(Py::None)
+    }
+);
 
 callback!(
     /// Turn a program that `kipferl build` wrote as one Python file into a

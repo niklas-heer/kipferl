@@ -26,6 +26,7 @@ const HIGHEST_PROTOCOL: u8 = 5;
 /// How much a file is asked to show at once.
 const PREFETCH: usize = 128 * 1024;
 const TRUNCATED: &str = "pickle data was truncated";
+const OLD_FORMAT: &str = "this pickle was written by Kipferl 0.9 or older, which used another format. Load it with that version and save it as JSON, or create it again";
 
 /// Where the data comes from.
 pub enum Source {
@@ -666,6 +667,9 @@ impl Reader {
                 if !line.is_ascii() {
                     return Err(error("persistent IDs in protocol 0 must be ASCII strings"));
                 }
+                if self.is_old_format(&line)? {
+                    return Err(error(OLD_FORMAT));
+                }
                 let result = self.load_persistent(&Py::Str(line))?;
                 self.push(result);
             }
@@ -861,12 +865,36 @@ impl Reader {
         Ok(())
     }
 
-    fn load_persistent(&self, id: &Py) -> PyResult<Obj> {
-        let hook = match self.unpickler {
-            Some(unpickler) => unpickler.lookup(c"persistent_load")?,
-            None => None,
+    fn persistent_hook(&self) -> PyResult<Option<Obj>> {
+        self.unpickler
+            .map_or(Ok(None), |unpickler| unpickler.lookup(c"persistent_load"))
+    }
+
+    /// Whether Kipferl 0.9 wrote the data. It starts with `PK`, the types that
+    /// it uses, as in `12(module.Name)`, and a line with a number. `id` is the
+    /// first line without the `P`. No pickle looks like this, because `P` with
+    /// its line is an instruction, and none is a line end after digits.
+    fn is_old_format(&mut self, id: &[u8]) -> PyResult<bool> {
+        if id != b"K" && !(id.starts_with(b"K") && id.ends_with(b")")) {
+            return Ok(false);
+        }
+        let is_number = |line: &[u8]| {
+            let end = line.iter().position(|byte| !byte.is_ascii_digit());
+            end.is_some_and(|end| end > 0 && line.get(end) == Some(&b'\n'))
         };
-        let Some(hook) = hook else {
+        if let Source::File(_, readline, _) = self.source
+            && self.position == self.data.len()
+            // Reading on is right only if the program cannot load the data.
+            && self.persistent_hook()?.is_none()
+        {
+            self.skip_peeked()?;
+            return Ok(is_number(&readline.call(&[])?.bytes_like()?));
+        }
+        Ok(is_number(self.data.get(self.position..).unwrap_or(&[])))
+    }
+
+    fn load_persistent(&self, id: &Py) -> PyResult<Obj> {
+        let Some(hook) = self.persistent_hook()? else {
             return Err(error(
                 "A load persistent id instruction was encountered, but no persistent_load function was specified.",
             ));
