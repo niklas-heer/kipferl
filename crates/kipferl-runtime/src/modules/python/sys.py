@@ -74,6 +74,18 @@ def intern(string):
     return _interned.setdefault(string, string)
 
 
+def audit(event, *args):
+    """Tell audit hooks about an event. Kipferl has none, so nothing runs."""
+
+
+def get_int_max_str_digits():
+    return 0
+
+
+def getswitchinterval():
+    return 0.005
+
+
 def getdefaultencoding():
     return "utf-8"
 
