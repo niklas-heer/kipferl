@@ -53,8 +53,8 @@ on macOS, 2.5 MB runtime on static Linux, and 3.5 MB for the release CLI.
 | Linux x86_64 | 2,875,932 | Executed in native CI and printed `rust cutover` |
 
 Local gates passed: `cargo fmt`, strict workspace Clippy, all workspace tests,
-CLI end-to-end tests with Rust assets, optimized builds, and the full
-1,668/1,668 compatibility report. The canonical CI matrix additionally runs
+CLI end-to-end tests with Rust assets, optimized builds, and all 1,668 of our
+own module checks, which do not measure compatibility. The canonical CI matrix additionally runs
 the runtime, CLI, and universal build/execution smoke on every native release
 runner. The checked-in Linux x86_64 component pair is taken directly from that
 successful native run rather than an emulated local build.

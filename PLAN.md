@@ -28,7 +28,7 @@ This is the single source of truth for priorities and next steps.
 
 ## Stable v0.6.0 Release
 
-- Phase 5 implementation is complete at 1,669/1,669 available checks.
+- Phase 5 implementation is complete.
 - Phase 6 has cut the canonical CI, release workflow, embedded assets, public
   binary names, local commands, and contributor guidance over to Rust/Cargo.
 - The Rust optimization, safety, native CI, and prerelease gates are complete.
@@ -60,10 +60,12 @@ The detailed inventory, architecture, acceptance gates, PR sequence, and risks a
 - MicroPython has been removed from the project.
 - `tests/compat_runner.py` defaults to PocketPy.
 
-### Phase 2: Module parity + API surface (COMPLETE FOR CURRENT TARGET SET)
+### Phase 2: Module parity + API surface (OPEN)
 - Native modules remain the standard during the Rust port; avoid introducing temporary Python fallbacks that change behavior.
-- Targeted stdlib parity is now at 100% for the current module set (see `tests/compat_report_pocketpy.md`).
-- Maintain parity by re-running `python3 tests/compat_runner.py --report` after runtime changes.
+- An earlier version of this plan called this phase complete. The tests behind that
+  accepted results that differ from CPython.
+- `conformance/STATUS.md` lists the gaps. Run `mise run conformance-gate` after
+  runtime changes.
 
 ### Phase 3: DX + packaging alignment
 - **Complete:** align stubs with the PocketPy import surface and regenerate
