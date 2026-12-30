@@ -19,6 +19,15 @@ from posix import (
     symlink, sync, system, times, truncate, ttyname, umask, uname, unlink,
     unsetenv, urandom, utime, waitpid, write, _exit)
 
+for _name in ("pread", "pwrite", "lockf", "fchown", "chroot", "setuid", "seteuid",
+              "setreuid", "setgid", "setegid", "setregid", "getpriority",
+              "setpriority", "sched_yield", "tcgetpgrp", "tcsetpgrp",
+              "openpty", "sysconf", "major", "minor", "listxattr",
+              "getxattr", "setxattr", "removexattr"):
+    if hasattr(_posix, _name):
+        globals()[_name] = getattr(_posix, _name)
+sysconf_names = dict(_posix.sysconf_table)
+
 error = OSError
 name = "posix"
 linesep = "\n"
@@ -507,12 +516,62 @@ def execvpe(file, args, env):
     raise failure
 
 
-def spawnvp(mode, file, args):
+def execlpe(file, *args):
+    execvpe(file, args[:-1], args[-1])
+
+
+def _spawn(mode, file, args, env, search):
+    if not isinstance(args, (tuple, list)):
+        raise TypeError("argv must be a tuple or a list")
+    if not args or not args[0]:
+        raise ValueError("argv first element cannot be empty")
+    if mode not in (P_WAIT, P_NOWAIT):
+        raise ValueError("unsupported mode: %r" % (mode,))
     import subprocess
-    process = subprocess.Popen(list(args), executable=file)
+    if not search and not path.dirname(file):
+        file = path.join(curdir, file)
+    try:
+        process = subprocess.Popen(list(args), executable=file, env=env)
+    except OSError:
+        if mode == P_NOWAIT:
+            raise
+        return 127
     if mode == P_NOWAIT:
         return process.pid
     return process.wait()
+
+
+def spawnv(mode, file, args):
+    """Execute file with arguments from args in a new process."""
+    return _spawn(mode, file, args, None, False)
+
+
+def spawnve(mode, file, args, env):
+    return _spawn(mode, file, args, env, False)
+
+
+def spawnvp(mode, file, args):
+    return _spawn(mode, file, args, None, True)
+
+
+def spawnvpe(mode, file, args, env):
+    return _spawn(mode, file, args, env, True)
+
+
+def spawnl(mode, file, *args):
+    return spawnv(mode, file, args)
+
+
+def spawnle(mode, file, *args):
+    return spawnve(mode, file, args[:-1], args[-1])
+
+
+def spawnlp(mode, file, *args):
+    return spawnvp(mode, file, args)
+
+
+def spawnlpe(mode, file, *args):
+    return spawnvpe(mode, file, args[:-1], args[-1])
 
 
 def wait():
@@ -537,6 +596,10 @@ def WIFSIGNALED(status):
 
 def WCOREDUMP(status):
     return bool(status & 0x80)
+
+
+def WIFCONTINUED(status):
+    return status == 0xFFFF
 
 
 def WIFSTOPPED(status):

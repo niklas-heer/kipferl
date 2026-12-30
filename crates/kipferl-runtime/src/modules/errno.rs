@@ -26,6 +26,23 @@ const CONSTANTS: &[NativeIntConstant] = constants! {
     EINPROGRESS ESTALE EDQUOT ECANCELED EOWNERDEAD ENOTRECOVERABLE
 };
 
+#[cfg(target_os = "linux")]
+const PLATFORM: &[NativeIntConstant] = constants! {
+    ECHRNG EL2NSYNC EL3HLT EL3RST ELNRNG EUNATCH ENOCSI EL2HLT EBADE EBADR EXFULL ENOANO EBADRQC
+    EBADSLT EBFONT ENONET ENOPKG EADV ESRMNT ECOMM EDOTDOT ENOTUNIQ EBADFD EREMCHG ELIBACC ELIBBAD
+    ELIBSCN ELIBMAX ELIBEXEC ERESTART ESTRPIPE EUCLEAN ENOTNAM ENAVAIL EISNAM EREMOTEIO ENOMEDIUM
+    EMEDIUMTYPE ENOKEY EKEYEXPIRED EKEYREVOKED EKEYREJECTED ERFKILL ENOTSUP EDEADLOCK
+};
+
+#[cfg(not(target_os = "linux"))]
+const PLATFORM: &[NativeIntConstant] = constants! {
+    ENOTSUP EAUTH EBADARCH EBADEXEC EBADMACHO EBADRPC EDEVERR EFTYPE ENEEDAUTH ENOATTR ENOPOLICY
+    EPROCLIM EPROCUNAVAIL EPROGMISMATCH EPROGUNAVAIL EPWROFF ERPCMISMATCH ESHLIBVERS
+};
+
+/// Second names of errors, which `errorcode` leaves out.
+const ALIASES: &[NativeIntConstant] = constants! { EWOULDBLOCK };
+
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"errno",
     kind: NativeModuleKind::Create,
@@ -49,7 +66,13 @@ fn initialize(module: Value) {
     let errorcode = module
         .attribute(c"errorcode")
         .expect("errno.errorcode was just installed");
-    for constant in CONSTANTS {
+    for constant in PLATFORM.iter().chain(ALIASES) {
+        let mut roots = RootFrame::new();
+        let value = roots.integer(constant.value);
+        module.set_attribute(constant.name, value);
+    }
+    // The later of two names for one number wins, as in `CPython`.
+    for constant in CONSTANTS.iter().chain(PLATFORM) {
         let mut roots = RootFrame::new();
         let name = roots
             .string(constant.name.to_str().expect("errno names are UTF-8"))

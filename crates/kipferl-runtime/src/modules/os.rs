@@ -12,9 +12,10 @@ use super::py_api::{
     raise, run_source, type_error, value_error,
 };
 use super::stream::{
-    Fail, file_status, flush_all, has_unwritten, last_error, read_descriptor, write_descriptor,
+    Fail, file_status, flush_all, has_unwritten, last_error, read_descriptor, set_error,
+    write_descriptor,
 };
-use super::{os_path, signal};
+use super::{os_calls, os_path, signal};
 use crate::native::{Callback, NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -208,7 +209,7 @@ fn setup() -> PyResult<()> {
     let Some(os) = module(c"os") else {
         return Ok(());
     };
-    for (name, value) in CONSTANTS {
+    for (name, value) in CONSTANTS.iter().chain(os_calls::CONSTANTS) {
         os.set_dict(name, &Py::Int(i64::from(*value)))?;
     }
     os.set_dict(c"path", &path.to_py())?;
@@ -223,9 +224,10 @@ fn initialize_core(_: Value) {
     for (signature, function) in FUNCTIONS {
         bind(core, signature, *function);
     }
-    for (name, value) in CONSTANTS {
+    for (name, value) in CONSTANTS.iter().chain(os_calls::CONSTANTS) {
         let _ = core.set_dict(name, &Py::Int(i64::from(*value)));
     }
+    let _ = os_calls::register(core);
 }
 
 fn initialize_stat(_: Value) {
@@ -239,7 +241,7 @@ fn initialize_stat(_: Value) {
 // ---------------------------------------------------------------------------
 
 /// Any integer of the C library. Its types differ between platforms.
-fn number<T: TryInto<i64>>(value: T) -> Py {
+pub fn number<T: TryInto<i64>>(value: T) -> Py {
     Py::Int(value.try_into().unwrap_or(i64::MAX))
 }
 
@@ -258,7 +260,7 @@ fn retry(mut call: impl FnMut() -> c_int) -> PyResult<Result<c_int, c_int>> {
 }
 
 /// A system call without a path in its error.
-fn plain(call: impl FnMut() -> c_int) -> PyResult<Py> {
+pub fn plain(call: impl FnMut() -> c_int) -> PyResult<Py> {
     match retry(call)? {
         Ok(_) => Ok(Py::None),
         Err(errno) => Err(raise_errno(errno, None, None)),
@@ -286,7 +288,7 @@ fn mode(arguments: &Args, index: usize) -> PyResult<libc::mode_t> {
     libc::mode_t::try_from(value.cast_unsigned() & 0o7777).map_err(|_| value_error("invalid mode"))
 }
 
-fn identifier(arguments: &Args, index: usize) -> PyResult<u32> {
+pub fn identifier(arguments: &Args, index: usize) -> PyResult<u32> {
     let value = arguments.get(index)?.index()?;
     if value == -1 {
         return Ok(u32::MAX);
@@ -502,7 +504,7 @@ fn read_directory(target: Option<Obj>) -> PyResult<(Vec<Entry>, bool)> {
     unsafe { libc::rewinddir(handle.0) };
     let mut entries = Vec::new();
     loop {
-        clear_error();
+        set_error(0);
         // SAFETY: the handle is open; the entry stays valid until the next
         // call, and its name is copied before that.
         let entry = unsafe { libc::readdir(handle.0).as_ref() };
@@ -522,20 +524,6 @@ fn read_directory(target: Option<Obj>) -> PyResult<(Vec<Entry>, bool)> {
             });
         }
     }
-}
-
-/// `readdir` reports errors only through a changed `errno`.
-fn clear_error() {
-    #[cfg(target_os = "linux")]
-    // SAFETY: the C library returns the address of this thread's `errno`.
-    unsafe {
-        *libc::__errno_location() = 0;
-    };
-    #[cfg(target_os = "macos")]
-    // SAFETY: the C library returns the address of this thread's `errno`.
-    unsafe {
-        *libc::__error() = 0;
-    };
 }
 
 callback!(list_directory, |arguments| {
@@ -1173,7 +1161,7 @@ callback!(kill_group, |arguments| {
 
 callback!(nice, |arguments| {
     let increment = c_integer(arguments.get(0)?)?;
-    clear_error();
+    set_error(0);
     // SAFETY: `nice` only takes an integer.
     let value = unsafe { libc::nice(increment) };
     if value == -1 && last_error() != 0 {

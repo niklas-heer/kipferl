@@ -20,7 +20,7 @@ use super::py_api::{
     new_type, object_type, raise, run_source, type_error, value_error,
 };
 use super::signal;
-use super::stream::last_error;
+use super::stream::{last_error, set_error};
 use crate::native::{NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -205,19 +205,6 @@ fn close_at_exec() {
         for descriptor in 3..c_int::try_from(limit).unwrap_or(65_536) {
             libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC);
         }
-    }
-}
-
-fn set_error(errno: c_int) {
-    #[cfg(target_os = "linux")]
-    // SAFETY: the C library returns this thread's own `errno`.
-    unsafe {
-        *libc::__errno_location() = errno;
-    }
-    #[cfg(not(target_os = "linux"))]
-    // SAFETY: the C library returns this thread's own `errno`.
-    unsafe {
-        *libc::__error() = errno;
     }
 }
 

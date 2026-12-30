@@ -52,6 +52,7 @@ mod logging;
 mod math;
 mod operator;
 mod os;
+mod os_calls;
 mod os_error;
 mod os_path;
 mod pathlib;
