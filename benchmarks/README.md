@@ -72,9 +72,13 @@ slower on purpose, change the numbers in the same pull request and say why.
 python3 benchmarks/startup_gate.py \
   --baseline-release v0.9.7 \
   --candidate-kipferl target/release/kipferl \
-  --candidate-runtime-dir path/to/runtimes \
   --rounds 40 --warmups 5
 ```
+
+The new programs use the runtimes inside the CLI, as they do for users. So
+embed the runtimes of the same commit before you build the CLI. With
+`--candidate-runtime-dir` you measure other runtimes. Such a result does not
+belong in `startup_speed.json`.
 
 Pass `--download-dir DIR` to keep the 0.9.7 download for the next run, or
 `--baseline-hi`, `--baseline-cli` and `--baseline-full` to use programs that you
@@ -96,10 +100,10 @@ strictly below the listed number of bytes:
 | Full runtime | 5,750,000 |
 | Core runtime | 2,500,000 |
 | Loader | 1,000,000 |
-| CLI with embedded runtimes | 6,750,000 |
+| CLI with embedded runtimes | 9,250,000 |
 
-The source of truth is the size-budget step in
-[CI](../.github/workflows/ci.yml). These limits are regression budgets, not
+The source of truth is
+[check_release_sizes.py](../scripts/check_release_sizes.py). These limits are regression budgets, not
 measurements. Cross-target release acceptance also requires native smoke tests
 and static-link checks for Linux; local benchmarking alone does not establish
 that a release works on all four targets.
