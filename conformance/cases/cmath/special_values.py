@@ -85,3 +85,13 @@ class AsIndex:
         return 9
 
 print(cmath.sqrt(AsComplex()), cmath.sqrt(AsFloat()), cmath.sqrt(AsIndex()))
+
+# Function names stay intact even when bound to another global name (like `f`).
+for f in (cmath.log, cmath.log10, cmath.acos, cmath.rect, cmath.isclose):
+    print(f.__name__)
+
+# Ellipsis is rejected as a base, not treated as omitted.
+try:
+    cmath.log(2, ...)
+except TypeError as exc:
+    print("log(2,...)", type(exc).__name__)

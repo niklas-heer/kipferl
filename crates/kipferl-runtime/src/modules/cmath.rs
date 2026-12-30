@@ -6,7 +6,7 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::cmath_core::{self, Complex, MathError};
 use super::py_api::{self, Error};
-use crate::native::{self, NativeFunction, NativeModule, NativeModuleKind, NativeSignature, Value};
+use crate::native::{self, NativeModule, NativeModuleKind, NativeSignature, Value};
 
 unsafe extern "C" {
     fn pk_newcomplex(out: ffi::py_OutRef, real: f64, imag: f64);
@@ -16,10 +16,7 @@ unsafe extern "C" {
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"cmath",
     kind: NativeModuleKind::Create,
-    functions: &[NativeFunction {
-        name: c"log",
-        callback: cmath_log,
-    }],
+    functions: &[],
     signatures: &[
         NativeSignature {
             signature: c"acos(z, /)",
@@ -72,6 +69,10 @@ pub(super) const MODULE: NativeModule = NativeModule {
         NativeSignature {
             signature: c"isnan(z, /)",
             callback: cmath_isnan,
+        },
+        NativeSignature {
+            signature: c"log(*args)",
+            callback: cmath_log,
         },
         NativeSignature {
             signature: c"log10(z, /)",
@@ -153,6 +154,21 @@ fn initialize(_module: Value) {
     }
 }
 
+/// Convert a live VM reference to [`Complex`].
+///
+/// # Safety
+/// `value` must point to a live, GC-rooted VM slot or tuple element.
+unsafe fn cast_complex_ref(value: ffi::py_Ref) -> Option<Complex> {
+    let mut real = 0.0;
+    let mut imag = 0.0;
+    // SAFETY: upheld by the caller.
+    if unsafe { pk_castcomplex(value, &raw mut real, &raw mut imag) } {
+        Some(Complex::new(real, imag))
+    } else {
+        None
+    }
+}
+
 /// Read argument `index` from the callback stack and convert it to [`Complex`].
 ///
 /// # Safety
@@ -163,15 +179,9 @@ unsafe fn cast_complex_arg(argc: c_int, stack: ffi::py_StackRef, index: usize) -
         native::type_error(c"too few arguments");
         return None;
     }
-    let mut real = 0.0;
-    let mut imag = 0.0;
     // SAFETY: `index < count`, and the PocketPy value stack is fixed-size so
     // `stack.add(index)` stays valid and GC-rooted across `pk_castcomplex`.
-    if unsafe { pk_castcomplex(stack.add(index), &raw mut real, &raw mut imag) } {
-        Some(Complex::new(real, imag))
-    } else {
-        None
-    }
+    unsafe { cast_complex_ref(stack.add(index)) }
 }
 
 /// Read argument `index` from the callback stack and convert it to `f64`.
@@ -288,29 +298,35 @@ unary_predicate!(cmath_isinf, cmath_core::isinf);
 unary_predicate!(cmath_isnan, cmath_core::isnan);
 
 unsafe extern "C" fn cmath_log(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    match argc {
+    if argc < 1 {
+        return native::type_error(c"log expected at least 1 argument, got 0");
+    }
+    // SAFETY: `log(*args)` binds all positional arguments into the rooted tuple
+    // at `stack[0]`.
+    let count = unsafe { ffi::py_tuple_len(stack) };
+    match count {
         1 => {
-            // SAFETY: PocketPy passes the active callback frame.
-            let Some(z) = (unsafe { cast_complex_arg(argc, stack, 0) }) else {
+            // SAFETY: `count == 1`; element 0 stays rooted in `stack[0]`.
+            let Some(z) = (unsafe { cast_complex_ref(ffi::py_tuple_getitem(stack, 0)) }) else {
                 return false;
             };
             return_complex_result(cmath_core::ln(z))
         }
         2 => {
-            // SAFETY: PocketPy passes the active callback frame; both slots stay
-            // rooted across Python conversions (`__complex__` / `__float__`).
-            let Some(z) = (unsafe { cast_complex_arg(argc, stack, 0) }) else {
+            // SAFETY: `count == 2`; both elements stay rooted in `stack[0]`
+            // across Python conversions (`__complex__` / `__float__`).
+            let Some(z) = (unsafe { cast_complex_ref(ffi::py_tuple_getitem(stack, 0)) }) else {
                 return false;
             };
-            // SAFETY: `argc == 2` and `stack` is the live fixed-size VM stack.
-            let Some(base) = (unsafe { cast_complex_arg(argc, stack, 1) }) else {
+            // SAFETY: `count == 2` and `stack[0]` stays rooted on the VM stack.
+            let Some(base) = (unsafe { cast_complex_ref(ffi::py_tuple_getitem(stack, 1)) }) else {
                 return false;
             };
             return_complex_result(cmath_core::log_base(z, base))
         }
         0 => native::type_error(c"log expected at least 1 argument, got 0"),
         _ => {
-            let message = format!("log expected at most 2 arguments, got {argc}");
+            let message = format!("log expected at most 2 arguments, got {count}");
             let _ = py_api::raise(Error::Type, &message);
             false
         }
