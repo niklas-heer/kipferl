@@ -379,19 +379,6 @@ unsafe extern "C" {
     fn py_tpname(value_type: ffi::py_Type) -> *const c_char;
 }
 
-/// Mirror of the leading fields of `PocketPy`'s `PyObject` header so
-/// `Value::has_dict` can verify that a heap object owns an attribute
-/// dictionary (`slots == -1`) before touching `py_getdict` / `py_setdict`.
-#[repr(C)]
-struct ObjectHeader {
-    value_type: ffi::py_Type,
-    size: u8,
-    marks: u8,
-    slots: c_int,
-}
-
-const HAS_DICT: c_int = -1;
-
 impl Value {
     /// # Safety
     ///
@@ -668,17 +655,8 @@ impl Value {
     }
 
     fn has_dict(self) -> bool {
-        // SAFETY: `self.raw` points to an initialized `py_TValue`. When
-        // `is_ptr` is true, `_obj` points to a live `PyObject` whose prefix
-        // layout matches `ObjectHeader`.
-        unsafe {
-            let value = &*self.raw;
-            if !value.is_ptr {
-                return false;
-            }
-            let header = value.__bindgen_anon_1._obj.cast::<ObjectHeader>();
-            !header.is_null() && (*header).slots == HAS_DICT
-        }
+        // SAFETY: `self.raw` points to an initialized `py_TValue`.
+        unsafe { ffi::py_hasdict(self.raw) }
     }
 
     pub fn attribute(self, name: &'static CStr) -> Option<Self> {
