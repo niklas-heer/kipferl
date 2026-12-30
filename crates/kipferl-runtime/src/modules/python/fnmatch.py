@@ -6,6 +6,9 @@ __all__ = ["filter", "fnmatch", "fnmatchcase", "translate"]
 def translate(pat):
     """Translate a shell pattern to a regular expression."""
     from re import escape
+    if not hasattr(pat, "__len__"):
+        # The engine's len() raises AttributeError here.
+        raise TypeError(f"object of type '{type(pat).__name__}' has no len()")
     STAR = "*STAR*"
     res = []
     i, n = 0, len(pat)

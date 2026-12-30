@@ -40,31 +40,57 @@ fn initialize(_: Value) {
     }
 }
 
-/// Code points of a `str`, or the numbers in `bytes`.
-fn points(value: Obj) -> PyResult<(Vec<u32>, bool)> {
-    if let Some(text) = value.str_bytes() {
-        return Ok((code_points(&text).collect(), false));
+/// Code points of a `str`, or the numbers in `bytes`; the flag tells `bytes`.
+fn points(value: Obj) -> Option<(Vec<u32>, bool)> {
+    value.str_bytes().map_or_else(
+        || {
+            let bytes = value.bytes()?;
+            Some((bytes.into_iter().map(u32::from).collect(), true))
+        },
+        |text| Some((code_points(&text).collect(), false)),
+    )
+}
+
+/// A pattern that knows which type of name it accepts.
+struct Matcher {
+    pattern: Pattern,
+    is_bytes: bool,
+}
+
+impl Matcher {
+    fn new(pattern: Obj) -> PyResult<Self> {
+        let (points, is_bytes) = points(pattern).ok_or_else(|| {
+            type_error(&format!(
+                "object of type '{}' has no len()",
+                pattern.type_name()
+            ))
+        })?;
+        Ok(Self {
+            pattern: Pattern::new(&points),
+            is_bytes,
+        })
     }
-    if let Some(bytes) = value.bytes() {
-        return Ok((bytes.into_iter().map(u32::from).collect(), true));
+
+    fn matches(&self, name: Obj) -> PyResult<bool> {
+        let (points, is_bytes) = points(name).ok_or_else(|| {
+            type_error(&format!(
+                "expected string or bytes-like object, got '{}'",
+                name.type_name()
+            ))
+        })?;
+        if self.is_bytes != is_bytes {
+            return Err(type_error(if is_bytes {
+                "cannot use a string pattern on a bytes-like object"
+            } else {
+                "cannot use a bytes pattern on a string-like object"
+            }));
+        }
+        Ok(self.pattern.matches(&points))
     }
-    Err(type_error(&format!(
-        "expected str, bytes or os.PathLike object, not {}",
-        value.type_name()
-    )))
 }
 
 fn is_match(name: Obj, pattern: Obj) -> PyResult<Py> {
-    let (pattern, pattern_is_bytes) = points(pattern)?;
-    let (name, name_is_bytes) = points(name)?;
-    if pattern_is_bytes != name_is_bytes {
-        return Err(type_error(if name_is_bytes {
-            "cannot use a string pattern on a bytes-like object"
-        } else {
-            "cannot use a bytes pattern on a string-like object"
-        }));
-    }
-    Ok(Py::Bool(Pattern::new(&pattern).matches(&name)))
+    Ok(Py::Bool(Matcher::new(pattern)?.matches(name)?))
 }
 
 callback!(match_path, |arguments| is_match(
@@ -77,11 +103,10 @@ callback!(match_name, |arguments| is_match(
 ));
 
 callback!(filter, |arguments| {
-    let (pattern, _) = points(fspath(arguments.get(1)?)?)?;
-    let pattern = Pattern::new(&pattern);
+    let matcher = Matcher::new(fspath(arguments.get(1)?)?)?;
     let mut kept = Vec::new();
     arguments.get(0)?.for_each(|name| {
-        if pattern.matches(&points(fspath(name)?)?.0) {
+        if matcher.matches(name)? {
             kept.push(name.to_py());
         }
         Ok(())
@@ -110,7 +135,10 @@ fn part_list(arguments: &Args, index: usize, ignore_case: bool) -> PyResult<Vec<
         .sequence()
         .unwrap_or_default()
         .into_iter()
-        .map(|part| points(part).map(|(part, _)| folded(part, ignore_case)))
+        .map(|part| {
+            let (part, _) = points(part).ok_or_else(|| type_error("path parts must be str"))?;
+            Ok(folded(part, ignore_case))
+        })
         .collect()
 }
 
