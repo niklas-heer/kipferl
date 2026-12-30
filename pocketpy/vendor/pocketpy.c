@@ -19544,8 +19544,9 @@ static bool builtins_setattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(3);
     if(!k_check_attribute_name(argv)) return false;  // kipferl patch
     py_Name name = py_namev(py_tosv(py_arg(1)));
-    py_newnone(py_retval());
-    return py_setattr(py_arg(0), name, py_arg(2));
+    if(!py_setattr(py_arg(0), name, py_arg(2))) return false;
+    py_newnone(py_retval());  // kipferl patch: a setter can return something
+    return true;
 }
 
 static bool builtins_hasattr(int argc, py_Ref argv) {
@@ -19569,8 +19570,9 @@ static bool builtins_delattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     if(!k_check_attribute_name(argv)) return false;  // kipferl patch
     py_Name name = py_namev(py_tosv(py_arg(1)));
-    py_newnone(py_retval());
-    return py_delattr(py_arg(0), name);
+    if(!py_delattr(py_arg(0), name)) return false;
+    py_newnone(py_retval());  // kipferl patch
+    return true;
 }
 
 static bool builtins_chr(int argc, py_Ref argv) {

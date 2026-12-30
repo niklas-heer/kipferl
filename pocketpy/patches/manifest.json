@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 78,
+  "patchset_version": 79,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -287,7 +287,8 @@
         "kipferl patch: a debug build needs the stack for nested calls",
         "kipferl patch: a special method can be an object",
         "kipferl patch: both methods are looked up before the block runs",
-        "kipferl patch: only a statement such as `Class.name = value` changes the names of a class"
+        "kipferl patch: only a statement such as `Class.name = value` changes the names of a class",
+        "kipferl patch: a setter can return something"
       ]
     }
   ],
@@ -623,6 +624,10 @@
     {
       "id": "0083-read-only-class-names",
       "file": "pocketpy/patches/0083-read-only-class-names.patch"
+    },
+    {
+      "id": "0084-setattr-gives-none",
+      "file": "pocketpy/patches/0084-setattr-gives-none.patch"
     }
   ]
 }

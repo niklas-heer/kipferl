@@ -1191,3 +1191,8 @@ Different from CPython: `reversed(x)` does not take a descriptor object as `__re
 
 `0083-read-only-class-names.patch` refuses every change through `Class.__dict__`. The object is a `mappingproxy` in CPython. `setattr()` still
 changes the class.
+
+## 0084: `setattr()` and `delattr()` return None
+
+`0084-setattr-gives-none.patch` drops the result of `__setattr__`, `__delattr__` and the setter or deleter of a property. The two functions
+returned it.
