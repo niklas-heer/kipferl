@@ -41,18 +41,53 @@ class HTTPResponse:
         return self.headers.get(name.lower(), default)
 
 
+class HTTPException(Exception):
+    pass
+
+
+class InvalidURL(HTTPException):
+    pass
+
+
 class HTTPConnection:
     _scheme = "http"
+    default_port = 80
 
-    def __init__(self, host, port=80, timeout=None):
+    def __init__(self, host, port=None, timeout=None, source_address=None, blocksize=8192):
         if not isinstance(host, str):
             raise TypeError("host must be str")
+        if source_address is not None:
+            raise NotImplementedError("Kipferl does not support source_address: "
+                                      "the system chooses the local address of a connection")
+        if port is None:
+            port = self.default_port
+            colon = host.rfind(":")
+            if colon > host.rfind("]"):
+                text = host[colon + 1:]
+                host = host[:colon]
+                if text:
+                    try:
+                        port = int(text)
+                    except ValueError:
+                        raise InvalidURL(f"nonnumeric port: '{text}'") from None
+        if host[:1] == "[" and host[-1:] == "]":
+            host = host[1:-1]
         self.host = host
         self.port = port
         self.timeout = timeout
+        self.source_address = source_address
+        # The size of the pieces of a body that is a file. Bodies here are text or bytes.
+        self.blocksize = blocksize
         self._last_response = None
 
-    def request(self, method, url, body=None, headers=None):
+    def request(self, method, url, body=None, headers={}, *, encode_chunked=False):
+        if body and isinstance(headers, dict):
+            names = {str(name).lower(): value for name, value in headers.items()}
+            coding = names.get("transfer-encoding")
+            if coding is not None and (coding != "chunked" or not encode_chunked or "content-length" in names):
+                # CPython sends such a body as it is.
+                raise NotImplementedError("Kipferl divides a chunked body itself: pass the whole body with "
+                                          "encode_chunked=True and 'Transfer-Encoding': 'chunked' only")
         result = _request(self._scheme, self.host, self.port, method, url, body, headers, self.timeout)
         self._last_response = HTTPResponse(result[0], result[1], result[2], result[3])
 
@@ -70,9 +105,15 @@ class HTTPConnection:
 
 class HTTPSConnection(HTTPConnection):
     _scheme = "https"
+    default_port = 443
 
-    def __init__(self, host, port=443, timeout=None):
-        HTTPConnection.__init__(self, host, port, timeout)
+    def __init__(self, host, port=None, *, timeout=None, source_address=None, context=None,
+                 blocksize=8192):
+        if context is not None:
+            # Going on without it could trust a certificate that the caller refuses.
+            raise NotImplementedError("Kipferl does not support an SSL context: "
+                                      "it always checks certificates and host names itself")
+        HTTPConnection.__init__(self, host, port, timeout, source_address, blocksize)
 "#;
 
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {

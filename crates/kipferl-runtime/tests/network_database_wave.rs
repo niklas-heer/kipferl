@@ -118,6 +118,59 @@ fn sends_text_bodies_as_latin_1() {
 }
 
 #[test]
+fn divides_a_body_into_chunks_only_when_asked() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback server");
+    let port = listener.local_addr().expect("loopback address").port();
+    let server = std::thread::spawn(move || {
+        [&b"\r\n\r\n5\r\nhello\r\n0\r\n\r\n"[..], b"\r\n\r\nhello"].map(|ending| {
+            let (mut stream, _) = listener.accept().expect("accept HTTP request");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .expect("set server timeout");
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !request.ends_with(ending) {
+                let count = stream.read(&mut buffer).expect("read HTTP request");
+                assert_ne!(count, 0, "client closed after {:?}", text(&request));
+                request.extend_from_slice(&buffer[..count]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .expect("write HTTP response");
+            text(&request).to_lowercase()
+        })
+    });
+    let output = run(&format!(
+        concat!(
+            "import http.client\n",
+            "chunked = {{'Transfer-Encoding': 'chunked'}}\n",
+            "for headers in (chunked, {{}}):\n",
+            "    connection = http.client.HTTPConnection('127.0.0.1', {port}, 2)\n",
+            "    connection.request('POST', '/', b'hello', headers, encode_chunked=True)\n",
+            "    print(connection.getresponse().status)\n",
+            "for options in ({{}}, {{'encode_chunked': False}}):\n",
+            "    try:\n",
+            "        connection.request('POST', '/', b'1\\r\\na\\r\\n0\\r\\n\\r\\n', chunked, **options)\n",
+            "    except NotImplementedError as error:\n",
+            "        print(error)\n",
+        ),
+        port = port,
+    ));
+    let [chunked, plain] = server.join().expect("loopback server completed");
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    let refused = "Kipferl divides a chunked body itself: pass the whole body with \
+                   encode_chunked=True and 'Transfer-Encoding': 'chunked' only\n";
+    assert_eq!(
+        text(&output.stdout),
+        format!("200\n200\n{refused}{refused}")
+    );
+    assert!(
+        chunked.contains("transfer-encoding: chunked\r\n") && !chunked.contains("content-length")
+    );
+    assert!(plain.contains("content-length: 5\r\n") && !plain.contains("transfer-encoding"));
+}
+
+#[test]
 fn closes_sqlite_connections_when_the_program_ends() {
     let directory =
         std::env::temp_dir().join(format!("kipferl-sqlite-exit-{}", std::process::id()));
