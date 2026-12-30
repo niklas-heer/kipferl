@@ -95,7 +95,7 @@ def _start():
         explicit = any(isinstance(node, ast.Attribute) and node.attr == name for node in ast.walk(tree))
         if name.startswith("__") and name.endswith("__") and not explicit:
             # Operators never mention the method, so break the class instead, or the operator for a built-in type.
-            if getattr(owner, "__module__", "") == "builtins":
+            if getattr(owner, "__module__", "") == "builtins" or symbol.rpartition(".")[0] in RETURNED:
                 record["kind"] = "operator"
                 operators = (ast.BinOp, ast.UnaryOp, ast.Compare, ast.Subscript, ast.AugAssign, ast.Call, ast.For, ast.With, ast.FormattedValue)
                 tree = RemoveStatements(lambda node: isinstance(node, operators)).visit(tree)

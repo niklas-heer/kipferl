@@ -22,7 +22,7 @@ MODES = ("raw", "run", "built")
 # Behaviour of the program as a whole, which has no Python symbol to point at.
 RUNTIME_TOPICS = {"traceback", "exit-status", "argv", "stdin", "stdout", "stderr", "signals", "imports"}
 
-BEHAVIOUR = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*\.[a-z0-9]+(-[a-z0-9]+)+")
+BEHAVIOUR = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*\.[a-z0-9_]+(-[a-z0-9_]+)+")
 HEADER_LINE = re.compile(r"#\s?([A-Za-z-]+)(?:\[([a-z,]+)\])?:\s*(.*)")
 SINGLE = {"argv", "stdin", "timeout", "targets", "profiles", "modes", "note"}
 MULTI = {"behaviour", "file", "env", "volatile", "known-failure", "known-signature"}

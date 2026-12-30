@@ -16,6 +16,7 @@ from .compare import Difference, compare, normalise, render, signature
 from .execute import Cache, Observation, Program, digest, environment, find_python, python_program, run, to_json
 from .prove import prove
 
+BUILD_FAILED = "kipferl build failed: "
 GOOD = {"pass", "known", "skipped"}
 
 
@@ -86,12 +87,19 @@ class Runtime:
         environ = {**environment(case, directory), "PATH": os.environ.get("PATH", "")}
         built = subprocess.run([self.binary, "build", "case.py", "-o", str(output), "--mode", "universal"], cwd=directory, env=environ, capture_output=True, text=True, check=False, timeout=60)
         if built.returncode or not output.exists():
-            raise BuildError((built.stderr or built.stdout).strip()[-400:])
+            raise BuildError(_build_message((built.stderr or built.stdout).replace(str(directory), "<build>")))
         return str(output)
 
 
 class BuildError(RuntimeError):
     pass
+
+
+def _build_message(text: str) -> str:
+    """The exception that the syntax check found, or the CLI's own first error."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    errors = [line for line in lines if re.match(r"[A-Za-z]+(Error|Exception)\b", line)]
+    return (errors or [line for line in lines if line.startswith("Error:")] or lines or ["no message"])[-1 if errors else 0]
 
 
 def target_os() -> str:
@@ -171,7 +179,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
         program = runtime.program(case)
     except (BuildError, subprocess.TimeoutExpired) as error:
         text = " ".join(str(error).split())
-        result.signature = f"kipferl build failed: {text}"[:200]
+        result.signature = f"{BUILD_FAILED}{text}"[:200]
         result.detail = f"  {result.signature}"
     else:
         observed, work = run(case, program)
@@ -189,7 +197,8 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
             result.detail = "  listed as a known failure but it passes now. Run again with --promote."
     elif not known:
         result.outcome = "fail"
-    elif known.signature == result.signature:
+    elif known.signature == result.signature or (known is case.known.get(()) and result.signature.startswith(BUILD_FAILED)):
+        # `kipferl build` may refuse earlier what the runtime would fail on later.
         result.outcome = "known"
     else:
         result.outcome = "changed"
