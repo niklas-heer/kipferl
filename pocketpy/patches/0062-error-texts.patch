@@ -1,0 +1,81 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index c6c41b1..c446b2d 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -6630,6 +6630,7 @@ bool pk_execdyn(CodeObject* co, py_Ref module, py_Ref globals, py_Ref locals);
+ /// The stack remains unchanged.
+ bool pk_stack_binaryop(VM* self, py_Name op, py_Name rop);
+ int pk_stack_inplaceop(VM* self, py_Name op);  // kipferl patch
++static bool k_binaryop(VM* self, py_Name op, py_Name rop, bool is_assignment);  // kipferl patch
+ 
+ void pk_print_stack(VM* self, py_Frame* frame, Bytecode byte);
+ 
+@@ -7255,6 +7256,7 @@ static bool object__eq__(int argc, py_Ref argv) {
+     return true;
+ }
+ 
++static py_Type k_type_of(py_Ref value);
+ #include "../kipferl/type.c"
+ 
+ static py_Ref k_wrapped_function(py_Ref self);
+@@ -7275,8 +7277,7 @@ static bool object__dict__(int argc, py_Ref argv) {
+ 
+ static bool type__new__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+-    py_Type type = py_typeof(py_arg(1));
+-    py_assign(py_retval(), py_tpobject(type));
++    py_assign(py_retval(), py_tpobject(k_type_of(py_arg(1))));  // kipferl patch
+     return true;
+ }
+ 
+@@ -13917,7 +13918,7 @@ __NEXT_STEP:
+     case label: {                                                                                  \
+         int inplace = byte.arg == 1 ? pk_stack_inplaceop(self, op) : 0;                            \
+         if(inplace == -1) goto __ERROR;                                                            \
+-        if(inplace == 0 && !pk_stack_binaryop(self, op, rop)) goto __ERROR;                        \
++        if(inplace == 0 && !k_binaryop(self, op, rop, byte.arg == 1)) goto __ERROR;                \
+         POP();                                                                                     \
+         *TOP() = self->last_retval;                                                                \
+         DISPATCH();                                                                                \
+@@ -14705,7 +14706,7 @@ static bool k_is_ordering(py_Name op) {
+     return op == __lt__ || op == __le__ || op == __gt__ || op == __ge__;
+ }
+ 
+-static bool k_binaryop_counted(VM* self, py_Name op, py_Name rop) {
++static bool k_binaryop_counted(VM* self, py_Name op, py_Name rop, bool is_assignment) {
+     // [a, b]
+     py_Ref magic = py_tpfindmagic(SECOND()->type, op);
+     if(magic) {
+@@ -14747,16 +14748,21 @@ static bool k_binaryop_counted(VM* self, py_Name op, py_Name rop) {
+                          lhs_t,
+                          rhs_t);
+     }
+-    return k_unsupported_operands(op, lhs_t, rhs_t);
++    return k_unsupported_operands(op, lhs_t, rhs_t, is_assignment);
+ }
+ 
+ // kipferl patch: comparing nested containers calls this again and again
+ bool pk_stack_binaryop(VM* self, py_Name op, py_Name rop) {
++    return k_binaryop(self, op, rop, false);
++}
++
++// `is_assignment` is set for `a op= b`, which has its own error text
++static bool k_binaryop(VM* self, py_Name op, py_Name rop, bool is_assignment) {
+     bool compares = op == __eq__ || op == __ne__ || k_is_ordering(op);
+     if(!k_enter_call(self, compares ? " in comparison" : " while calling a Python object")) {
+         return false;
+     }
+-    bool ok = k_binaryop_counted(self, op, rop);
++    bool ok = k_binaryop_counted(self, op, rop, is_assignment);
+     k_leave_call(self);
+     return ok;
+ }
+@@ -19298,7 +19304,7 @@ static int k_matches_class(py_Type type, py_Ref parent, const char* error, const
+ 
+ static bool builtins_isinstance(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+-    int result = k_matches_class(py_arg(0)->type,
++    int result = k_matches_class(k_type_of(py_arg(0)),
+                                  py_arg(1),
+                                  "isinstance() arg 2 must be a type, a tuple of types, or a union",
+                                  " in __instancecheck__");

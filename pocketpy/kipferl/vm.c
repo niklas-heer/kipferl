@@ -370,7 +370,7 @@ static bool k_copy_entry(py_Ref key, py_Ref value, void* ctx) {
 static bool k_call_type_of(VM* self, py_StackRef p, int argc, int kwargc) {
     py_Ref args = &p[2];
     if(argc == 1 && kwargc == 0) {
-        *py_retval() = *py_tpobject(args->type);
+        *py_retval() = *py_tpobject(k_type_of(args));
         self->stack.sp = p;
         return true;
     }

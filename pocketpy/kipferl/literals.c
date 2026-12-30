@@ -21,12 +21,19 @@ static void k_text_add(KC* c, KText* t, const char* s, int n) {
 
 static void k_text_char(KC* c, KText* t, char ch) { k_text_add(c, t, &ch, 1); }
 
+bool platform_getcwd(char* buf, size_t size);
+
 // CPython reports an unknown escape with a SyntaxWarning and keeps the backslash.
 static void k_warn_escape(KC* c, int line, const char* escape, int size) {
     // pk_compile also runs on source that the user did not write
     const char* filename = c->src->filename->data;
     if(filename[0] == '<' && strcmp(filename, "<string>") != 0) return;
     fflush(stdout);
+    // CPython knows the script by its complete path
+    char folder[1024];
+    if(filename[0] != '/' && filename[0] != '<' && platform_getcwd(folder, sizeof(folder))) {
+        fprintf(stderr, "%s/", folder);
+    }
     fprintf(stderr, "%s:%d: SyntaxWarning: invalid escape sequence '%.*s'\n", filename, line, size,
             escape);
     const char *st, *ed;
@@ -55,6 +62,7 @@ static void k_decode_text(KC* c, const char* p, const char* end, bool raw, bool 
                           int line, KText* out) {
     k_text_add(c, out, "", 0);
     const char* begin = p;
+    bool warned = false;  // a string gives one warning, for its first wrong escape
     while(p < end) {
         const char* run = p;
         while(p < end && *p != '\\' && *p != '\n' && !(braces && (*p == '{' || *p == '}')))
@@ -104,7 +112,8 @@ static void k_decode_text(KC* c, const char* p, const char* end, bool raw, bool 
             for(int i = 0; i < 2 && p < end && *p >= '0' && *p <= '7'; i++)
                 code = code * 8 + (uint32_t)(*p++ - '0');
             if(code > 0377) {
-                k_warn_escape(c, line, escape, (int)(p - escape));
+                if(!warned) k_warn_escape(c, line, escape, (int)(p - escape));
+                warned = true;
                 if(bytes) code &= 0xFF;
             }
         } else if(digits && !(bytes && ch != 'x')) {
@@ -133,7 +142,8 @@ static void k_decode_text(KC* c, const char* p, const char* end, bool raw, bool 
         } else {
             // unknown escapes stay as they are
             int size = 1 + c11__max(1, c11__u8_header((unsigned char)ch, true));
-            k_warn_escape(c, line, escape, size);
+            if(!warned) k_warn_escape(c, line, escape, size);
+            warned = true;
             k_text_char(c, out, '\\');
             p = escape + 1;
             if(braces && (*p == '{' || *p == '}')) continue;

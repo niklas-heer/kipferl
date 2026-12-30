@@ -100,7 +100,7 @@ static bool k_can_concatenate(py_Type type) {
 }
 
 // No operand has a method for the arithmetic operator `op`
-static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right) {
+static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right, bool is_assignment) {
     if(op == __add__ && k_can_concatenate(left)) {
         if(left == tp_bytes) return TypeError("can't concat %t to bytes", right);
         return TypeError("can only concatenate %t (not \"%t\") to %t", left, right, left);
@@ -109,8 +109,12 @@ static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right) {
         return TypeError("can't multiply sequence by non-int of type '%t'",
                          k_can_concatenate(left) ? right : left);
     }
-    return TypeError("unsupported operand type(s) for %s: '%t' and '%t'",
-                     op == __pow__ ? "** or pow()" : pk_op2str(op), left, right);
+    const char* text = op == __pow__ && !is_assignment ? "** or pow()" : pk_op2str(op);
+    return TypeError("unsupported operand type(s) for %s%s: '%t' and '%t'",
+                     text,
+                     is_assignment ? "=" : "",
+                     left,
+                     right);
 }
 
 static bool k_no_init_subclass(int argc, py_Ref argv);
@@ -209,7 +213,7 @@ static bool k_name_is(py_Name name, const char* text) { return strcmp(py_name2st
 // comes after the usual lookup.
 static bool k_object_attribute(py_Ref self, py_TypeInfo* type, py_Name name) {
     if(k_name_is(name, "__class__")) {
-        py_assign(py_retval(), &type->self);
+        *py_retval() = *py_tpobject(k_type_of(self));
         return true;
     }
     // The instances of a built-in type have no __module__, as in CPython

@@ -506,7 +506,9 @@ static KNode* k_parse_braces(KC* c) {
                 n->e = c->toks[c->pos - 1].e;
                 return n;
             }
-            if(last->kind == KE_STARRED) k_invalid_syntax(c);
+            if(last->kind == KE_STARRED || (last->kind == KE_NAMED && !last->parens)) {
+                k_invalid_syntax(c);
+            }
         }
         while(true) {
             KNode* value;
@@ -1772,11 +1774,28 @@ static bool k_is_match_statement(KC* c) {
     return false;
 }
 
+// The value after `match`: one expression, or a tuple without parentheses
+static KNode* k_parse_subject(KC* c) {
+    KNode* first = k_parse_star_named(c);
+    if(K_KIND(c) != KT_COMMA) {
+        if(first->kind == KE_STARRED) k_invalid_syntax(c);
+        return first;
+    }
+    KNode* n = k_node_from(c, KE_TUPLE, first);
+    k_append(c, &n->l, first);
+    while(k_accept(c, KT_COMMA)) {
+        if(K_KIND(c) == KT_COLON) break;
+        k_append(c, &n->l, k_parse_star_named(c));
+    }
+    n->e = c->toks[c->pos - 1].e;
+    return n;
+}
+
 static KNode* k_parse_match(KC* c) {
     KTok* start = K_TOK(c);
     c->pos++;
     KNode* n = k_node(c, KS_MATCH, start);
-    n->a = k_parse_star_expressions(c);
+    n->a = k_parse_subject(c);
     k_expect(c, KT_COLON);
     k_expect(c, KT_NEWLINE);
     k_expect(c, KT_INDENT);

@@ -184,6 +184,8 @@ fn malformed_commas_and_mixed_literal_types_remain_syntax_errors() -> io::Result
         "def f(value=(,)): pass",
         "value = b'a' f'b'",
         "value = f'a' b'b'",
+        "value = {key := 1: 2}",
+        "value = {key := 1: 2 for _ in [1]}",
     ] {
         for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = run(program, source)?;

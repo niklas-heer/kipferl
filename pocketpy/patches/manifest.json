@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 56,
+  "patchset_version": 57,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -491,6 +491,10 @@
     {
       "id": "0061-methods-and-types",
       "file": "pocketpy/patches/0061-methods-and-types.patch"
+    },
+    {
+      "id": "0062-error-texts",
+      "file": "pocketpy/patches/0062-error-texts.patch"
     }
   ]
 }

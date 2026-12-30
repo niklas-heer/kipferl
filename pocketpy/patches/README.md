@@ -973,3 +973,13 @@ classes.
   function was stored as its address, which failed in the next process. Modules cannot be pickled.
 - `obj.__dict__` of a built-in object is an `AttributeError` instead of None. A method has the attributes
   of its function.
+
+## 0062: error texts and small syntax
+
+`0062-error-texts.patch` makes texts and two rules of the syntax follow CPython.
+
+- `total += None` names the operator `+=` in its error.
+- `type([].append)` and `type(print)` are `builtin_function_or_method`. `k_type_of` in
+  `pocketpy/kipferl/method.c` decides what a program sees.
+- A string with wrong escapes gives one warning, with the complete path of the script.
+- `match name := value:` is accepted. `{name := 1: 2}` is a `SyntaxError`.

@@ -86,6 +86,17 @@ py_Type pk_nativefunc__register() {
     return type;
 }
 
+// The type that a program sees. A built-in function that takes arguments by name is a function object
+// inside, and a method of a built-in object is a bound method.
+static py_Type k_type_of(py_Ref value) {
+    py_Ref function = value->type == tp_boundmethod ? py_getslot(value, 1) : value;
+    if(function->type == tp_nativefunc) return tp_nativefunc;
+    if(function->type == tp_function && ((Function*)py_touserdata(function))->cfunc) {
+        return tp_nativefunc;
+    }
+    return value->type;
+}
+
 /************ bound methods ************/
 
 enum { K_METHOD_SELF, K_METHOD_FUNCTION };

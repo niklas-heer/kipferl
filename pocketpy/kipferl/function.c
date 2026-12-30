@@ -180,7 +180,11 @@ static bool function__repr__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     if(!function__qualname__(1, argv)) return false;
     py_TValue name = *py_retval();
-    py_newfstr(py_retval(), "<function %v at %p>", py_tosv(&name), argv->_obj);
+    if(k_self_function(argv)->cfunc) {
+        py_newfstr(py_retval(), "<built-in function %v>", py_tosv(&name));
+    } else {
+        py_newfstr(py_retval(), "<function %v at %p>", py_tosv(&name), argv->_obj);
+    }
     return true;
 }
 
