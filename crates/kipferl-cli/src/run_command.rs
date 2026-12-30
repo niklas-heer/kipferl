@@ -77,32 +77,16 @@ pub fn execute(
             return Ok(1);
         }
     };
-    let mut command = Command::new(&runtime_path);
-    if supports_payload {
-        let payload_path = match prepare_development_payload(&script_path) {
-            Ok(path) => path,
-            Err(error) => {
-                writeln!(
-                    stderr,
-                    "{RED}Error:{RESET} Cannot prepare '{script}': {error}"
-                )?;
-                return Ok(1);
-            }
-        };
-        command.arg("--run-payload").arg(payload_path).arg(script);
-    } else {
-        let transformed_path = match prepare_transformed_script(&script_path, script) {
-            Ok(path) => path,
-            Err(error) => {
-                writeln!(
-                    stderr,
-                    "{RED}Error:{RESET} Cannot prepare '{script}': {error}"
-                )?;
-                return Ok(1);
-            }
-        };
-        command.arg(transformed_path);
-    }
+    let mut command = match script_command(&runtime_path, supports_payload, &script_path, script) {
+        Ok(command) => command,
+        Err(error) => {
+            writeln!(
+                stderr,
+                "{RED}Error:{RESET} Cannot prepare '{script}': {error}"
+            )?;
+            return Ok(1);
+        }
+    };
 
     let error = command
         .args(script_arguments)
@@ -116,6 +100,26 @@ pub fn execute(
     Ok(1)
 }
 
+/// Start the script the same way for `kipferl run` and `kipferl dev`.
+/// `script_name` is what the user typed: the program finds it in `sys.argv[0]`.
+pub fn script_command(
+    runtime_path: &Path,
+    supports_payload: bool,
+    script_path: &Path,
+    script_name: &str,
+) -> io::Result<Command> {
+    let mut command = Command::new(runtime_path);
+    if supports_payload {
+        command
+            .arg("--run-payload")
+            .arg(prepare_development_payload(script_path)?)
+            .arg(script_name);
+    } else {
+        command.arg(prepare_transformed_script(script_path, script_name)?);
+    }
+    Ok(command)
+}
+
 pub fn help() -> String {
     format!(
         "{BOLD}Kipferl run{RESET} - Run a Python script with pocketpy-kipferl\n\n{DIM}USAGE:{RESET}\n    kipferl run <script.py> [args...]\n\n{DIM}ARGUMENTS:{RESET}\n    <script.py>    Python script to run\n    [args...]      Arguments passed to the script\n\n{DIM}DESCRIPTION:{RESET}\n    Runs your Python script using the embedded pocketpy-kipferl\n    interpreter with all native Kipferl modules available.\n\n    The script is automatically transformed to use native modules\n    instead of the kipferl Python package.\n\n{DIM}EXAMPLES:{RESET}\n    kipferl run app.py\n    kipferl run app.py --verbose\n    kipferl run examples/demo.py\n"
@@ -126,7 +130,8 @@ pub fn prepare_runtime() -> io::Result<PathBuf> {
     prepare_runtime_with_capabilities().map(|(path, _)| path)
 }
 
-fn prepare_runtime_with_capabilities() -> io::Result<(PathBuf, bool)> {
+/// The runtime, and whether it knows `--run-payload` with a script name.
+pub fn prepare_runtime_with_capabilities() -> io::Result<(PathBuf, bool)> {
     if let Some(directory) = std::env::var_os("KIPFERL_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
         let candidate = PathBuf::from(directory)
             .join(format!("pocketpy-kipferl-{}", embedded_runtime_target()));
@@ -158,7 +163,7 @@ fn runtime_supports_payload(bytes: &[u8]) -> bool {
         .any(|window| window == RUN_PAYLOAD_CAPABILITY)
 }
 
-pub fn prepare_development_payload(script_path: &Path) -> io::Result<PathBuf> {
+fn prepare_development_payload(script_path: &Path) -> io::Result<PathBuf> {
     let payload = crate::bundle::development_payload(script_path)?;
     let encoded = payload
         .encode()
@@ -167,8 +172,7 @@ pub fn prepare_development_payload(script_path: &Path) -> io::Result<PathBuf> {
     cache_file(&name, &encoded, 0o600)
 }
 
-/// `script_name` is what the user typed: the program finds it in `sys.argv[0]`.
-pub fn prepare_transformed_script(script_path: &Path, script_name: &str) -> io::Result<PathBuf> {
+fn prepare_transformed_script(script_path: &Path, script_name: &str) -> io::Result<PathBuf> {
     let transformed = crate::bundle::development_source(script_path, script_name)?;
     let name = format!("script-{:016x}.py", stable_hash(transformed.as_bytes()));
     cache_file(&name, transformed.as_bytes(), 0o600)

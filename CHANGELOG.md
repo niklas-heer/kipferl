@@ -180,6 +180,8 @@ edits. The entries marked "Breaking" name them.
   no `__exit__`. `"%.3d" % 5` gives `005`, and `"ß".capitalize()` gives `Ss`.
 - `sys.argv[0]` is the name of the script as you typed it, also with
   `kipferl run` and `kipferl dev`.
+- `kipferl dev` starts a script exactly like `kipferl run`. `sys.path[0]` is the
+  folder of the script.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.
 - `dir()` without an argument lists the names of the current scope.
 - `os.link()` links a symbolic link itself. It followed the link before.

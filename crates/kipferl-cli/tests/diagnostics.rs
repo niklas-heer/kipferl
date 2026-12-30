@@ -1,6 +1,7 @@
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -82,6 +83,45 @@ fn script_identity_and_resource_paths_refer_to_original_source() {
     assert_eq!(
         String::from_utf8_lossy(&result.stdout),
         "the resource\nargument\n"
+    );
+}
+
+#[test]
+fn dev_starts_a_script_like_run() {
+    let work = Directory::new();
+    fs::create_dir(work.0.join("project")).unwrap();
+    fs::write(
+        work.0.join("project/app.py"),
+        "import sys\nprint('SELF', sys.argv, __file__, sys.path[0])\n",
+    )
+    .unwrap();
+    let run = work.run(&["run", "project/app.py", "argument"]);
+    let expected = String::from_utf8_lossy(&run.stdout).into_owned();
+    assert!(
+        expected.starts_with("SELF ['project/app.py', 'argument'] /"),
+        "{}",
+        output(&run)
+    );
+
+    let mut dev = Command::new(env!("CARGO_BIN_EXE_kipferl"))
+        .args(["dev", "project/app.py", "argument"])
+        .current_dir(&work.0)
+        .env("KIPFERL_CACHE_DIR", work.0.join("cache"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // `dev` goes on until it is stopped. It says so when the script has ended.
+    let lines: Vec<String> = BufReader::new(dev.stdout.take().unwrap())
+        .lines()
+        .map(Result::unwrap)
+        .take_while(|line| !line.contains("Process exited"))
+        .collect();
+    dev.kill().unwrap();
+    dev.wait().unwrap();
+    assert!(
+        lines.iter().any(|line| *line == expected.trim_end()),
+        "{lines:?}"
     );
 }
 
