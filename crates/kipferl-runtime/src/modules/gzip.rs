@@ -2,7 +2,8 @@ use std::ffi::c_int;
 use std::io::{Read, Write};
 
 use flate2::Compression;
-use flate2::read::{DeflateDecoder, GzDecoder};
+use flate2::bufread::GzDecoder;
+use flate2::read::DeflateDecoder;
 use flate2::write::GzEncoder;
 use kipferl_pocketpy_sys as ffi;
 
@@ -12,6 +13,8 @@ use crate::native::{
 };
 
 const MAX_DATA_SIZE: usize = 64 * 1024 * 1024;
+/// One byte more than allowed, so that larger data is noticed.
+const DECODE_LIMIT: u64 = 64 * 1024 * 1024 + 1;
 
 const FUNCTIONS: &[NativeFunction] = &[
     NativeFunction {
@@ -59,7 +62,29 @@ unsafe extern "C" fn decompress(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some(input) = bytes_argument(argc, stack) else {
         return false;
     };
-    decode_limited(GzDecoder::new(input.as_slice()))
+    // A file can hold several members, and zero bytes can follow each of them.
+    let mut output = Vec::new();
+    let mut rest = input.as_slice();
+    while !rest.is_empty() {
+        let mut decoder = GzDecoder::new(rest);
+        let limit = DECODE_LIMIT.saturating_sub(u64::try_from(output.len()).unwrap_or(u64::MAX));
+        if decoder
+            .by_ref()
+            .take(limit)
+            .read_to_end(&mut output)
+            .is_err()
+        {
+            return value_error(c"invalid compressed data");
+        }
+        if output.len() > MAX_DATA_SIZE {
+            return value_error(c"decompressed data too large");
+        }
+        rest = decoder.into_inner();
+        while let Some((0, tail)) = rest.split_first() {
+            rest = tail;
+        }
+    }
+    return_bytes(&output)
 }
 
 unsafe extern "C" fn inflate_raw(argc: c_int, stack: ffi::py_StackRef) -> bool {
@@ -71,7 +96,7 @@ unsafe extern "C" fn inflate_raw(argc: c_int, stack: ffi::py_StackRef) -> bool {
 
 fn decode_limited(mut decoder: impl Read) -> bool {
     let mut output = Vec::new();
-    match decoder.by_ref().take(67_108_865).read_to_end(&mut output) {
+    match decoder.by_ref().take(DECODE_LIMIT).read_to_end(&mut output) {
         Ok(_) if output.len() <= MAX_DATA_SIZE => return_bytes(&output),
         Ok(_) => value_error(c"decompressed data too large"),
         Err(_) => value_error(c"invalid compressed data"),

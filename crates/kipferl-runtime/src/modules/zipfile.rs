@@ -39,6 +39,8 @@ class ZipFile:
         return list(self._entries)
 
     def read(self, name):
+        if self._closed:
+            raise ValueError("Attempt to use ZIP archive that was already closed")
         if name not in self._entries:
             raise KeyError(name)
         return _read_member(self._file, name)
