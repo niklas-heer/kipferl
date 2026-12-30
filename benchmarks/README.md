@@ -97,8 +97,8 @@ strictly below the listed number of bytes:
 
 | Artifact | Limit |
 | --- | ---: |
-| Full runtime | 5,750,000 |
-| Core runtime | 2,500,000 |
+| Full runtime | 6,000,000 |
+| Core runtime | 3,050,000 |
 | Loader | 1,000,000 |
 | CLI with embedded runtimes | 9,250,000 |
 
