@@ -50,6 +50,8 @@ pub(super) enum Base64DecodeError {
     /// One character is left over, after this many characters in all.
     SingleCharacter(usize),
     Padding,
+    /// The strict mode found this.
+    Refused(&'static str),
 }
 
 impl std::fmt::Display for Base64DecodeError {
@@ -61,30 +63,50 @@ impl std::fmt::Display for Base64DecodeError {
                  more than a multiple of 4"
             ),
             Self::Padding => output.write_str("Incorrect padding"),
+            Self::Refused(reason) => output.write_str(reason),
         }
     }
 }
 
-/// Decode like `binascii.a2b_base64()` outside its strict mode: skip characters
-/// that are not in the alphabet, and stop at the padding that ends the data.
-pub(super) fn base64_decode(input: &[u8], urlsafe: bool) -> Result<Vec<u8>, Base64DecodeError> {
+/// Decode like `binascii.a2b_base64()`. Outside the strict mode this skips
+/// characters that are not in the alphabet, and stops at the padding that ends
+/// the data. The strict mode takes only what an encoder writes.
+pub(super) fn base64_decode(input: &[u8], strict: bool) -> Result<Vec<u8>, Base64DecodeError> {
+    let refuse = |reason| Err(Base64DecodeError::Refused(reason));
+    if strict && input.first() == Some(&b'=') {
+        return refuse("Leading padding not allowed");
+    }
     let mut output = Vec::with_capacity(input.len().div_ceil(4).saturating_mul(3));
     let mut position = 0_u8;
     let mut left = 0_u8;
     let mut padding = 0_u8;
-    for byte in input {
+    let mut padded = false;
+    for (at, byte) in input.iter().enumerate() {
         if *byte == b'=' {
+            padded = true;
+            if strict && position == 0 {
+                return refuse("Excess padding not allowed");
+            }
             if position >= 2 {
                 padding = padding.saturating_add(1);
                 if position.saturating_add(padding) >= 4 {
+                    if strict && at.saturating_add(1) < input.len() {
+                        return refuse("Excess data after padding");
+                    }
                     return Ok(output);
                 }
             }
             continue;
         }
-        let Some(digit) = decode_digit(*byte, urlsafe) else {
+        let Some(digit) = decode_digit(*byte) else {
+            if strict {
+                return refuse("Only base64 data is allowed");
+            }
             continue;
         };
+        if strict && padded {
+            return refuse("Discontinuous padding not allowed");
+        }
         padding = 0;
         (position, left) = match position {
             0 => (1, digit),
@@ -115,15 +137,13 @@ pub(super) fn base64_decode(input: &[u8], urlsafe: bool) -> Result<Vec<u8>, Base
     clippy::arithmetic_side_effects,
     reason = "Match arms restrict ASCII inputs before subtracting their range start; resulting values are at most 61."
 )]
-const fn decode_digit(value: u8, urlsafe: bool) -> Option<u8> {
+const fn decode_digit(value: u8) -> Option<u8> {
     match value {
         b'A'..=b'Z' => Some(value - b'A'),
         b'a'..=b'z' => Some(value - b'a' + 26),
         b'0'..=b'9' => Some(value - b'0' + 52),
         b'+' => Some(62),
         b'/' => Some(63),
-        b'-' if urlsafe => Some(62),
-        b'_' if urlsafe => Some(63),
         _ => None,
     }
 }
@@ -194,10 +214,9 @@ mod tests {
         ] {
             assert_eq!(base64_encode(input, false), encoded);
             assert_eq!(base64_decode(encoded, false), Ok(input.to_vec()));
+            assert_eq!(base64_decode(encoded, true), Ok(input.to_vec()));
         }
         assert_eq!(base64_encode(b"\xfb\xfc", true), b"-_w=");
-        assert_eq!(base64_decode(b"-_w=", true), Ok(vec![0xfb, 0xfc]));
-        assert_eq!(base64_decode(b"+/w=", true), Ok(vec![0xfb, 0xfc]));
     }
 
     #[test]
@@ -214,6 +233,17 @@ mod tests {
         ] {
             assert_eq!(base64_decode(value, false), Ok(expected.to_vec()));
         }
+        for value in [
+            &b"=YQ=="[..],
+            &b"YQ==\n"[..],
+            &b"YWJj="[..],
+            &b"YQ=="[..3],
+            &b"YW\nJj"[..],
+            &b"YQ=Q"[..],
+            &b"YQ==YQ=="[..],
+        ] {
+            assert!(base64_decode(value, true).is_err());
+        }
         for value in [&b"abc"[..], &b"YQ="[..], &b"YQ"[..]] {
             assert_eq!(base64_decode(value, false), Err(Base64DecodeError::Padding));
         }
@@ -224,11 +254,11 @@ mod tests {
     }
 
     #[test]
-    fn all_bytes_roundtrip_both_alphabets() {
+    fn all_bytes_roundtrip() {
         let input: Vec<u8> = (0..=255).collect();
-        for urlsafe in [false, true] {
-            let encoded = base64_encode(&input, urlsafe);
-            assert_eq!(base64_decode(&encoded, urlsafe), Ok(input.clone()));
+        let encoded = base64_encode(&input, false);
+        for strict in [false, true] {
+            assert_eq!(base64_decode(&encoded, strict), Ok(input.clone()));
         }
     }
 

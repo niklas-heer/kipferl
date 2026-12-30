@@ -1,30 +1,24 @@
-use std::ffi::c_int;
-
-use kipferl_pocketpy_sys as ffi;
-
-use super::bytearray::buffer;
 use super::encoding_core;
-use super::py_api::{Args, Py, PyResult, callback, type_error as raise_type_error};
-use crate::native::{
-    Arguments, NativeFunction, NativeModule, NativeModuleKind, return_bytes, type_error,
-    value_error, value_error_message,
+use super::py_api::{
+    Args, Kept, Obj, Py, PyResult, Raised, callback, raise_named, type_error, value_error,
 };
+use crate::native::{NativeModule, NativeModuleKind, NativeSignature};
 
-const FUNCTIONS: &[NativeFunction] = &[
-    NativeFunction {
-        name: c"b64decode",
-        callback: b64decode,
-    },
-    NativeFunction {
-        name: c"b64encode",
+const SIGNATURES: &[NativeSignature] = &[
+    NativeSignature {
+        signature: c"b64encode(s, altchars=None)",
         callback: b64encode,
     },
-    NativeFunction {
-        name: c"urlsafe_b64encode",
+    NativeSignature {
+        signature: c"b64decode(s, altchars=None, validate=False)",
+        callback: b64decode,
+    },
+    NativeSignature {
+        signature: c"urlsafe_b64encode(s)",
         callback: urlsafe_b64encode,
     },
-    NativeFunction {
-        name: c"urlsafe_b64decode",
+    NativeSignature {
+        signature: c"urlsafe_b64decode(s)",
         callback: urlsafe_b64decode,
     },
 ];
@@ -32,57 +26,106 @@ const FUNCTIONS: &[NativeFunction] = &[
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"base64",
     kind: NativeModuleKind::Extend,
-    functions: FUNCTIONS,
-    signatures: &[],
+    functions: &[],
+    signatures: SIGNATURES,
     int_constants: &[],
     type_aliases: &[],
     initializer: None,
 };
 
-callback!(b64encode, |arguments| encode(arguments, false));
-callback!(urlsafe_b64encode, |arguments| encode(arguments, true));
+const STANDARD: [u8; 2] = *b"+/";
+const URLSAFE: [u8; 2] = *b"-_";
 
-fn encode(arguments: &Args, urlsafe: bool) -> PyResult<Py> {
-    if arguments.len() != 1 {
-        let given = arguments.len();
-        return Err(raise_type_error(&format!(
-            "base64 encoding takes 1 argument, but {given} were given"
-        )));
-    }
+callback!(b64encode, |arguments| {
     let input = arguments.get(0)?.bytes_like()?;
-    Ok(Py::Bytes(encoding_core::base64_encode(&input, urlsafe)))
-}
-
-unsafe extern "C" fn b64decode(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    decode(argc, stack, false)
-}
-
-unsafe extern "C" fn urlsafe_b64decode(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    decode(argc, stack, true)
-}
-
-fn decode(argc: c_int, stack: ffi::py_StackRef, urlsafe: bool) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
-    let Some(value) = arguments.get(0) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
-    };
-    let input = if let Some(bytes) = buffer(value) {
-        bytes
-    } else if let Some(string) = value.string() {
-        if !string.is_ascii() {
-            return value_error(c"string argument should contain only ASCII characters");
+    let mut output = encoding_core::base64_encode(&input, false);
+    if let Some(characters) = arguments.some(1) {
+        if characters
+            .string()
+            .is_some_and(|text| text.chars().count() != 2)
+        {
+            return Err(wrong_length(&characters.to_py()));
         }
-        string.into_bytes()
+        let wanted = pair(&characters, Obj::bytes_like)?;
+        translate(&mut output, STANDARD, wanted);
+    }
+    Ok(Py::Bytes(output))
+});
+
+callback!(b64decode, |arguments| {
+    let mut input = decodable(&arguments.get(0)?)?;
+    if let Some(characters) = arguments.some(1) {
+        translate(&mut input, pair(&characters, decodable)?, STANDARD);
+    }
+    decode(&input, arguments.get(2)?.truthy()?)
+});
+
+callback!(urlsafe_b64encode, |arguments: &Args| {
+    let input = arguments.get(0)?.bytes_like()?;
+    Ok(Py::Bytes(encoding_core::base64_encode(&input, true)))
+});
+
+callback!(urlsafe_b64decode, |arguments| {
+    let mut input = decodable(&arguments.get(0)?)?;
+    translate(&mut input, URLSAFE, STANDARD);
+    decode(&input, false)
+});
+
+fn decode(input: &[u8], strict: bool) -> PyResult<Py> {
+    encoding_core::base64_decode(input, strict)
+        .map(Py::Bytes)
+        .map_err(|error| value_error(&error.to_string()))
+}
+
+/// The bytes of a bytes-like object or of an ASCII string.
+fn decodable(value: &Obj) -> PyResult<Vec<u8>> {
+    if let Some(text) = value.str_bytes() {
+        if !text.is_ascii() {
+            return Err(value_error(
+                "string argument should contain only ASCII characters",
+            ));
+        }
+        return Ok(text);
+    }
+    value.bytes_like().map_err(|_| {
+        type_error(&format!(
+            "argument should be a bytes-like object or ASCII string, not '{}'",
+            value.type_name()
+        ))
+    })
+}
+
+/// The two characters that replace `+` and `/`.
+fn pair(value: &Obj, read: fn(&Obj) -> PyResult<Vec<u8>>) -> PyResult<[u8; 2]> {
+    let characters = read(value)?;
+    if let Ok(characters) = <[u8; 2]>::try_from(characters.as_slice()) {
+        return Ok(characters);
+    }
+    Err(wrong_length(&if value.is_str() {
+        Py::Bytes(characters)
     } else {
-        return type_error(c"argument should be a bytes-like object or ASCII string");
-    };
-    match encoding_core::base64_decode(&input, urlsafe) {
-        Ok(output) => return_bytes(&output),
-        Err(error) => value_error_message(&error.to_string()),
+        value.to_py()
+    }))
+}
+
+/// `CPython` states the length as an assertion with the value.
+fn wrong_length(characters: &Py) -> Raised {
+    let text = Kept::build(characters).and_then(|kept| kept.get().repr());
+    text.map_or_else(
+        |raised| raised,
+        |text| raise_named(c"AssertionError", &[text.to_py()]),
+    )
+}
+
+fn translate(data: &mut [u8], from: [u8; 2], to: [u8; 2]) {
+    let [first, second] = from;
+    let [new_first, new_second] = to;
+    for byte in data {
+        // Like bytes.maketrans(), the last of two equal characters counts.
+        if *byte == second {
+            *byte = new_second;
+        } else if *byte == first {
+            *byte = new_first;
+        }
     }
 }
