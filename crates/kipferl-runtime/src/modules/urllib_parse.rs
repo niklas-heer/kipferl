@@ -196,8 +196,7 @@ unsafe extern "C" fn quote(argc: c_int, stack: ffi::py_StackRef) -> bool {
     // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
     let arguments = unsafe { Arguments::from_raw(argc, stack) };
     let Some(input) = arguments.get(0).and_then(|value| {
-        value
-            .bytes()
+        super::bytearray::buffer(value)
             .or_else(|| value.string().map(String::into_bytes))
     }) else {
         return type_error(c"quote_from_bytes() expected bytes");

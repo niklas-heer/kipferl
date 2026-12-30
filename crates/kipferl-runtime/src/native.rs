@@ -557,17 +557,6 @@ impl Value {
         unsafe { ffi::py_isidentical(self.raw, other.raw) }
     }
 
-    pub fn cast_integer(self) -> Result<i64, ()> {
-        let mut output = 0;
-        // SAFETY: `self.raw` is initialized and `output` is writable. PocketPy
-        // raises TypeError when the value cannot be interpreted as an integer.
-        if unsafe { ffi::py_castint(self.raw, &raw mut output) } {
-            Ok(output)
-        } else {
-            Err(())
-        }
-    }
-
     pub fn list_len(self) -> Option<usize> {
         if !self.is_type(ffi::py_PredefinedType_tp_list) {
             return None;
@@ -725,35 +714,11 @@ impl Value {
         clippy::expect_used,
         reason = "Native slot callers use only indices 0 and 1, established by each type's fixed slot layout"
     )]
-    pub fn slot(self, index: usize) -> Self {
-        let index = c_int::try_from(index).expect("native object slot index fits c_int");
-        Self {
-            // SAFETY: callers use this only with native types and slot indices
-            // established when those objects were created.
-            raw: unsafe { ffi::py_getslot(self.raw, index) },
-        }
-    }
-
-    #[expect(
-        clippy::expect_used,
-        reason = "Native slot callers use only indices 0 and 1, established by each type's fixed slot layout"
-    )]
     pub fn set_slot(self, index: usize, value: Self) {
         let index = c_int::try_from(index).expect("native object slot index fits c_int");
         // SAFETY: callers use this only with native types and slot indices
         // established when those objects were created.
         unsafe { ffi::py_setslot(self.raw, index, value.raw) };
-    }
-
-    #[expect(
-        clippy::expect_used,
-        reason = "Native slot callers use only indices 0 and 1, established by each type's fixed slot layout"
-    )]
-    pub fn set_slot_snapshot(self, index: usize, value: ValueSnapshot) {
-        let index = c_int::try_from(index).expect("native object slot index fits c_int");
-        // SAFETY: the snapshot contains one initialized value and the native
-        // object owns the requested slot.
-        unsafe { ffi::py_setslot(self.raw, index, (&raw const value.raw).cast_mut()) };
     }
 
     /// # Safety
@@ -1064,38 +1029,6 @@ pub fn return_string_bytes(value: &[u8]) -> bool {
         // overlap; PocketPy owns the destination after this copy.
         unsafe { ptr::copy_nonoverlapping(value.as_ptr(), destination.cast::<u8>(), value.len()) };
     }
-    true
-}
-
-pub fn return_string_list(values: &[String]) -> bool {
-    // Global scratch registers have stable addresses and remain VM roots while
-    // list appends allocate. This avoids retaining pointers into PocketPy's
-    // movable value stack when a callback returns many strings.
-    // SAFETY: the VM is active and register zero exists for its lifetime.
-    let list = unsafe { ffi::py_getreg(0) };
-    // SAFETY: the VM is active and register one exists for its lifetime.
-    let item = unsafe { ffi::py_getreg(1) };
-    // SAFETY: `list` is a stable, writable global register.
-    unsafe { ffi::py_newlist(list) };
-    for value in values {
-        let Ok(length) = c_int::try_from(value.len()) else {
-            return type_error(c"return string is too large");
-        };
-        // SAFETY: `item` is writable and `length` matches the source buffer.
-        let destination = unsafe { ffi::py_newstrn(item, length) };
-        if !value.is_empty() {
-            // SAFETY: PocketPy reserved exactly `value.len()` writable bytes
-            // and the source and destination do not overlap.
-            unsafe {
-                ptr::copy_nonoverlapping(value.as_ptr(), destination.cast::<u8>(), value.len());
-            };
-        }
-        // SAFETY: both scratch registers contain initialized, globally rooted
-        // values and `list` is a list for the duration of this callback.
-        unsafe { ffi::py_list_append(list, item) };
-    }
-    // SAFETY: both locations contain initialized values and do not overlap.
-    unsafe { ptr::copy_nonoverlapping(list, ffi::py_retval(), 1) };
     true
 }
 

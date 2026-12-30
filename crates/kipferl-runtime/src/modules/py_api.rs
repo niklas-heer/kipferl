@@ -429,10 +429,10 @@ impl Obj {
         if let Some(bytes) = self.bytes() {
             return Ok(bytes);
         }
-        if matches!(
-            self.type_name().as_str(),
-            "bytearray" | "array" | "memoryview"
-        ) {
+        if let Some(bytes) = super::bytearray::view(self) {
+            return Ok(bytes.to_vec());
+        }
+        if self.type_name() == "array" {
             let mut data = Vec::new();
             let length = self.call_method(c"__len__", &[])?.index()?;
             let item = Kept::new(self.attribute(c"__getitem__")?);

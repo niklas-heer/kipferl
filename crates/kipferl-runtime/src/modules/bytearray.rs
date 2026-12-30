@@ -1,97 +1,92 @@
-use std::ffi::{c_int, c_void};
+use std::borrow::Cow;
+use std::ffi::{CStr, c_void};
 use std::ptr;
-use std::slice;
 use std::sync::atomic::{AtomicI16, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
 use super::bytes_methods::{DECODE, decode, encode_argument};
 use super::py_api::{
-    Args, Obj, Py, PyResult, callback, new_object, raise_named, type_error as wrong_type,
-    value_error as failure,
+    Args, Obj, Py, PyResult, Raised, callback, method, new_object, raise_named,
+    type_error as wrong_type, value_error as failure,
 };
+use super::text_methods::{self, arity, bytes_like, is_number};
 use crate::native::{
-    Arguments, RootFrame, Value, bind_type_method, bind_type_signature,
-    create_type_with_destructor, return_string, return_value, type_error, type_object, value_error,
+    Callback, Value, bind_type_signature, create_type_with_destructor, type_object,
 };
 
 static BYTEARRAY_TYPE: AtomicI16 = AtomicI16::new(0);
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct ByteArrayState {
-    data: *mut u8,
-    length: usize,
+/// The content is `data` without its first `start` bytes. Programs often take
+/// a message from the front of a buffer, which then moves no data.
+#[derive(Default)]
+struct Content {
+    data: Vec<u8>,
+    start: usize,
 }
 
-impl ByteArrayState {
-    const EMPTY: Self = Self {
-        data: ptr::null_mut(),
-        length: 0,
-    };
-
-    fn from_bytes(bytes: &[u8]) -> Self {
-        if bytes.is_empty() {
-            return Self::EMPTY;
-        }
-        let mut boxed = bytes.to_vec().into_boxed_slice();
-        let state = Self {
-            data: boxed.as_mut_ptr(),
-            length: boxed.len(),
-        };
-        Box::leak(boxed);
-        count_memory(size_of(state.length));
-        state
+impl Content {
+    fn view(&self) -> &[u8] {
+        self.data.get(self.start..).unwrap_or_default()
     }
 
-    const fn as_slice(&self) -> &[u8] {
-        if self.length == 0 {
-            return &[];
+    /// Put `new` in place of the bytes from `first` to `last`.
+    fn splice(&mut self, first: usize, last: usize, new: &[u8]) {
+        let removed = last.saturating_sub(first);
+        if first == 0 && new.len() <= removed {
+            self.start = self.start.saturating_add(removed.saturating_sub(new.len()));
+            if let Some(place) = self
+                .data
+                .get_mut(self.start..self.start.saturating_add(new.len()))
+            {
+                place.copy_from_slice(new);
+            }
+            if self.start > self.data.len() >> 1 {
+                self.data.drain(..self.start);
+                self.start = 0;
+            }
+            return;
         }
-        // SAFETY: non-empty states own exactly `length` initialized bytes until
-        // PocketPy invokes `bytearray_destructor`.
-        unsafe { slice::from_raw_parts(self.data, self.length) }
-    }
-
-    const fn as_mut_slice(&mut self) -> &mut [u8] {
-        if self.length == 0 {
-            return &mut [];
-        }
-        // SAFETY: non-empty states exclusively own exactly `length` writable
-        // bytes until PocketPy invokes `bytearray_destructor`.
-        unsafe { slice::from_raw_parts_mut(self.data, self.length) }
+        let (first, last) = (
+            self.start.saturating_add(first),
+            self.start.saturating_add(last),
+        );
+        self.data.splice(first..last, new.iter().copied());
     }
 }
 
 /// Tell the garbage collector about memory that it cannot see.
-fn count_memory(change: i64) {
+fn count_memory(before: usize, after: usize) {
+    let size = |length: usize| i64::try_from(length).unwrap_or(i64::MAX);
     // SAFETY: this only changes a counter of the active VM.
-    unsafe { ffi::py_addmemory(change) };
-}
-
-fn size_of(length: usize) -> i64 {
-    i64::try_from(length).unwrap_or(i64::MAX)
+    unsafe { ffi::py_addmemory(size(after).saturating_sub(size(before))) };
 }
 
 unsafe extern "C" fn bytearray_destructor(userdata: *mut c_void) {
-    if userdata.is_null() {
-        return;
-    }
-    // SAFETY: every instance initializes its userdata as `ByteArrayState`.
-    let state = unsafe { &mut *userdata.cast::<ByteArrayState>() };
-    if state.length != 0 {
-        let allocation = ptr::slice_from_raw_parts_mut(state.data, state.length);
-        // SAFETY: `from_bytes` leaked this exact boxed slice and ownership is
-        // transferred back exactly once by PocketPy's object destructor.
-        unsafe { drop(Box::from_raw(allocation)) };
-        count_memory(size_of(state.length).saturating_neg());
-    }
-    *state = ByteArrayState::EMPTY;
+    // SAFETY: `make` initializes the userdata of every instance as `Content`,
+    // and the engine drops it once.
+    let content = unsafe { ptr::read(userdata.cast::<Content>()) };
+    count_memory(content.data.capacity(), 0);
 }
 
 pub(super) fn is_bytearray(value: Value) -> bool {
     value.value_type() == BYTEARRAY_TYPE.load(Ordering::Acquire)
 }
+
+const METHODS: &[(&CStr, Callback)] = &[
+    (c"__bytes__", bytes),
+    (c"__delitem__", delete),
+    (c"__iadd__", extend_in_place),
+    (c"__imul__", repeat_in_place),
+    (c"append", append),
+    (c"extend", extend),
+    (c"insert", insert),
+    (c"pop", pop),
+    (c"remove", remove),
+    (c"reverse", reverse),
+    (c"clear", clear),
+    (c"copy", copy),
+];
 
 pub(super) fn register() {
     // SAFETY: the builtins module is created by PocketPy initialization and
@@ -117,8 +112,11 @@ pub(super) fn register() {
     );
     bind_type_signature(value_type, c"__eq__(self, other)", bytearray_eq);
     bind_type_signature(value_type, c"__repr__(self)", bytearray_repr);
-    bind_type_method(value_type, c"__bytes__", bytearray_bytes);
     bind_type_signature(value_type, DECODE, decode);
+    for (name, callback) in METHODS {
+        method(value_type, name, *callback);
+    }
+    text_methods::register(value_type);
     builtins.set_attribute(c"bytearray", type_object(value_type));
 }
 
@@ -126,14 +124,51 @@ pub(super) fn register() {
 /// end the program.
 const MAX_COUNT: usize = 64 * 1024 * 1024;
 
-fn state(value: Obj) -> Option<ByteArrayState> {
+/// The content of a `bytearray`, until it changes.
+pub(super) fn view(value: &Obj) -> Option<&[u8]> {
     is_bytearray(value.value()).then(|| {
         // SAFETY: the exact native type check establishes our userdata.
-        unsafe { *value.value().userdata::<ByteArrayState>() }
+        unsafe { &*value.value().userdata::<Content>() }.view()
     })
 }
 
-fn byte(item: Obj) -> PyResult<u8> {
+/// A copy of the content of `bytes` or a `bytearray`.
+pub(super) fn buffer(value: Value) -> Option<Vec<u8>> {
+    if !is_bytearray(value) {
+        return value.bytes();
+    }
+    // SAFETY: the exact native type check establishes our userdata.
+    let content = unsafe { &*value.userdata::<Content>() };
+    Some(content.view().to_vec())
+}
+
+fn receiver(value: &Obj) -> PyResult<&[u8]> {
+    view(value).ok_or_else(|| wrong_type("expected bytearray"))
+}
+
+/// Change the content. `change` must run no Python code and borrow nothing
+/// from this object.
+fn edit<T>(arguments: &Args, change: impl FnOnce(&mut Content) -> PyResult<T>) -> PyResult<T> {
+    let value = arguments.get(0)?;
+    if !is_bytearray(value.value()) {
+        return Err(wrong_type("expected bytearray"));
+    }
+    // SAFETY: the check above establishes our userdata, and nothing else
+    // borrows it while `change` runs.
+    let content = unsafe { &mut *value.value().userdata::<Content>() };
+    let before = content.data.capacity();
+    let result = change(content);
+    count_memory(before, content.data.capacity());
+    result
+}
+
+pub(super) fn make(data: Vec<u8>) -> Py {
+    count_memory(0, data.capacity());
+    let value_type = BYTEARRAY_TYPE.load(Ordering::Acquire);
+    new_object(value_type, Content { data, start: 0 }).to_py()
+}
+
+pub(super) fn byte(item: Obj) -> PyResult<u8> {
     u8::try_from(item.index()?).map_err(|_| failure("byte must be in range(0, 256)"))
 }
 
@@ -167,17 +202,21 @@ fn source_bytes(arguments: &Args) -> PyResult<Vec<u8>> {
     if encoded {
         return Err(wrong_type("encoding without a string argument"));
     }
-    if let Some(bytes) = source.bytes() {
-        return Ok(bytes);
-    }
-    if let Some(state) = state(source) {
-        return Ok(state.as_slice().to_vec());
-    }
-    if source.value().integer().is_some()
-        || source.value().boolean().is_some()
-        || source.lookup(c"__index__")?.is_some()
-    {
+    if is_number(&source)? {
         return zeros(source.index()?);
+    }
+    content(&source, || {
+        format!(
+            "cannot convert '{}' object to bytearray",
+            source.type_name()
+        )
+    })
+}
+
+/// The bytes of a bytes-like object or an iterable of numbers.
+fn content(source: &Obj, error: impl Fn() -> String) -> PyResult<Vec<u8>> {
+    if source.is_bytes() || is_bytearray(source.value()) {
+        return bytes_like(source).map(Cow::into_owned);
     }
     if let Some(convert) = source.lookup(c"tobytes")? {
         let converted = convert.call(&[])?;
@@ -186,10 +225,7 @@ fn source_bytes(arguments: &Args) -> PyResult<Vec<u8>> {
             .ok_or_else(|| wrong_type("tobytes() returned non-bytes"));
     }
     if source.as_type().is_some() || source.lookup(c"__iter__")?.is_none() {
-        return Err(wrong_type(&format!(
-            "cannot convert '{}' object to bytearray",
-            source.type_name()
-        )));
+        return Err(wrong_type(&error()));
     }
     let mut bytes = Vec::new();
     source.for_each(|item| {
@@ -199,42 +235,31 @@ fn source_bytes(arguments: &Args) -> PyResult<Vec<u8>> {
     Ok(bytes)
 }
 
-callback!(bytearray_new, |arguments| {
-    let bytes = source_bytes(arguments)?;
-    let value_type = BYTEARRAY_TYPE.load(Ordering::Acquire);
-    Ok(new_object(value_type, ByteArrayState::from_bytes(&bytes)).to_py())
+callback!(bytearray_new, |arguments| source_bytes(arguments).map(make));
+
+callback!(bytes, |arguments| {
+    let value = arguments.get(0)?;
+    Ok(Py::Bytes(receiver(&value)?.to_vec()))
 });
 
-callback!(bytearray_bytes, |arguments| {
-    let state = state(arguments.get(0)?).ok_or_else(|| wrong_type("expected bytearray"))?;
-    Ok(Py::Bytes(state.as_slice().to_vec()))
+callback!(copy, |arguments| {
+    arity(arguments, "copy", 0, 0)?;
+    let value = arguments.get(0)?;
+    Ok(make(receiver(&value)?.to_vec()))
 });
 
-unsafe extern "C" fn bytearray_len(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
-    let Some(instance) = arguments.get(0) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
-    };
-    // SAFETY: method binding guarantees a bytearray receiver.
-    let length = unsafe { (&*instance.userdata::<ByteArrayState>()).length };
-    let Ok(length) = i64::try_from(length) else {
-        return value_error(c"bytearray is too large");
-    };
-    let mut roots = RootFrame::new();
-    let length = roots.integer(length);
-    return_value(length)
+callback!(bytearray_len, |arguments| {
+    let value = arguments.get(0)?;
+    let length = receiver(&value)?.len();
+    Ok(Py::Int(i64::try_from(length).unwrap_or(i64::MAX)))
+});
+
+fn index_error(message: &str) -> Raised {
+    raise_named(c"IndexError", &[Py::from(message)])
 }
 
 fn number(key: Obj) -> PyResult<i64> {
-    let is_number = key.value().integer().is_some()
-        || key.value().boolean().is_some()
-        || key.lookup(c"__index__")?.is_some();
-    if is_number {
+    if is_number(&key)? {
         return key.index();
     }
     Err(wrong_type(&format!(
@@ -244,34 +269,209 @@ fn number(key: Obj) -> PyResult<i64> {
 }
 
 callback!(bytearray_getitem, |arguments| {
-    let receiver = arguments.get(0)?;
+    let value = arguments.get(0)?;
     let key = arguments.get(1)?;
     if key.is(ffi::py_PredefinedType_tp_slice) {
         let bounds = SliceBounds::read(key)?;
-        let state = state(receiver).ok_or_else(|| wrong_type("expected bytearray"))?;
-        // CPython gives a bytearray. `struct`, `binascii`, `base64` and `gzip`
-        // take only bytes here, so a slice stays bytes.
-        return Ok(Py::Bytes(bounds.select(state.as_slice())));
+        let data = receiver(&value)?;
+        let places = bounds.places(data.len());
+        return Ok(make(
+            places.filter_map(|at| data.get(at).copied()).collect(),
+        ));
     }
     let index = number(key)?;
-    let state = state(receiver).ok_or_else(|| wrong_type("expected bytearray"))?;
-    normalize_index(index, state.length)
-        .and_then(|index| state.as_slice().get(index).copied())
-        .map(|byte| Py::Int(i64::from(byte)))
-        .ok_or_else(|| raise_named(c"IndexError", &[Py::from("bytearray index out of range")]))
+    let data = receiver(&value)?;
+    normalize_index(index, data.len())
+        .and_then(|index| data.get(index))
+        .map(|byte| Py::Int(i64::from(*byte)))
+        .ok_or_else(|| index_error("bytearray index out of range"))
 });
 
 callback!(bytearray_setitem, |arguments| {
-    let receiver = arguments.get(0)?;
-    let index = number(arguments.get(1)?)?;
-    let value = byte(arguments.get(2)?)?;
-    // `__index__` ran above, so nothing changes the state from here on.
-    let mut state = state(receiver).ok_or_else(|| wrong_type("expected bytearray"))?;
-    let slot = normalize_index(index, state.length)
-        .and_then(|index| state.as_mut_slice().get_mut(index))
-        .ok_or_else(|| raise_named(c"IndexError", &[Py::from("bytearray index out of range")]))?;
-    *slot = value;
-    Ok(Py::None)
+    let key = arguments.get(1)?;
+    let value = arguments.get(2)?;
+    if key.is(ffi::py_PredefinedType_tp_slice) {
+        if value.is_str() || is_number(&value)? || value.is(ffi::py_PredefinedType_tp_float) {
+            return Err(wrong_type(
+                "can assign only bytes, buffers, or iterables of ints in range(0, 256)",
+            ));
+        }
+        let new = content(&value, || {
+            format!("cannot convert '{}' object to bytearray", value.type_name())
+        })?;
+        return set_slice(arguments, key, &new);
+    }
+    let index = number(key)?;
+    let value = byte(value)?;
+    edit(arguments, |content| {
+        let start = content.start;
+        let place = normalize_index(index, content.view().len())
+            .and_then(|index| content.data.get_mut(start.saturating_add(index)))
+            .ok_or_else(|| index_error("bytearray index out of range"))?;
+        *place = value;
+        Ok(Py::None)
+    })
+});
+
+callback!(delete, |arguments| {
+    arity(arguments, "__delitem__", 1, 1)?;
+    let key = arguments.get(1)?;
+    if key.is(ffi::py_PredefinedType_tp_slice) {
+        return set_slice(arguments, key, &[]);
+    }
+    let index = number(key)?;
+    take(arguments, index, "bytearray index out of range").map(|_| Py::None)
+});
+
+/// Assign to a slice. Nothing in place of a slice deletes it.
+fn set_slice(arguments: &Args, slice: Obj, new: &[u8]) -> PyResult<Py> {
+    let bounds = SliceBounds::read(slice)?;
+    edit(arguments, |content| {
+        let length = content.view().len();
+        if bounds.step == 1 {
+            let (first, last) = bounds.range(length);
+            content.splice(first, last.max(first), new);
+            return Ok(Py::None);
+        }
+        let start = content.start;
+        let mut places: Vec<usize> = bounds
+            .places(length)
+            .map(|at| start.saturating_add(at))
+            .collect();
+        if new.is_empty() {
+            places.sort_unstable();
+            let mut at = 0_usize;
+            content.data.retain(|_| {
+                let gone = places.binary_search(&at).is_ok();
+                at = at.saturating_add(1);
+                !gone
+            });
+            return Ok(Py::None);
+        }
+        if places.len() != new.len() {
+            return Err(failure(&format!(
+                "attempt to assign bytes of size {} to extended slice of size {}",
+                new.len(),
+                places.len()
+            )));
+        }
+        for (at, byte) in places.iter().zip(new) {
+            if let Some(place) = content.data.get_mut(*at) {
+                *place = *byte;
+            }
+        }
+        Ok(Py::None)
+    })
+}
+
+/// Remove one byte and return it.
+fn take(arguments: &Args, index: i64, error: &str) -> PyResult<u8> {
+    edit(arguments, |content| {
+        let index = normalize_index(index, content.view().len());
+        let found = index.and_then(|index| Some((index, *content.view().get(index)?)));
+        let (index, byte) = found.ok_or_else(|| index_error(error))?;
+        content.splice(index, index.saturating_add(1), &[]);
+        Ok(byte)
+    })
+}
+
+callback!(pop, |arguments| {
+    arity(arguments, "pop", 0, 1)?;
+    let index = arguments
+        .optional(1)
+        .map_or(Ok(-1), |index| index.index())?;
+    let value = arguments.get(0)?;
+    if receiver(&value)?.is_empty() {
+        return Err(index_error("pop from empty bytearray"));
+    }
+    take(arguments, index, "pop index out of range").map(|byte| Py::Int(i64::from(byte)))
+});
+
+callback!(append, |arguments| {
+    arity(arguments, "append", 1, 1)?;
+    let item = byte(arguments.get(1)?)?;
+    edit(arguments, |content| {
+        content.data.push(item);
+        Ok(Py::None)
+    })
+});
+
+callback!(insert, |arguments| {
+    arity(arguments, "insert", 2, 2)?;
+    let index = arguments.get(1)?.index()?;
+    let item = byte(arguments.get(2)?)?;
+    edit(arguments, |content| {
+        let bounds = SliceBounds {
+            start: Some(index),
+            stop: None,
+            step: 1,
+        };
+        let (at, _) = bounds.range(content.view().len());
+        content.splice(at, at, &[item]);
+        Ok(Py::None)
+    })
+});
+
+callback!(remove, |arguments| {
+    arity(arguments, "remove", 1, 1)?;
+    let item = byte(arguments.get(1)?)?;
+    let value = arguments.get(0)?;
+    let found = receiver(&value)?.iter().position(|byte| *byte == item);
+    let Some(index) = found.and_then(|index| i64::try_from(index).ok()) else {
+        return Err(failure("value not found in bytearray"));
+    };
+    take(arguments, index, "").map(|_| Py::None)
+});
+
+callback!(reverse, |arguments| {
+    arity(arguments, "reverse", 0, 0)?;
+    edit(arguments, |content| {
+        content
+            .data
+            .get_mut(content.start..)
+            .unwrap_or_default()
+            .reverse();
+        Ok(Py::None)
+    })
+});
+
+callback!(clear, |arguments| {
+    arity(arguments, "clear", 0, 0)?;
+    edit(arguments, |content| {
+        *content = Content::default();
+        Ok(Py::None)
+    })
+});
+
+callback!(extend, |arguments| {
+    arity(arguments, "extend", 1, 1)?;
+    let source = arguments.get(1)?;
+    let new = content(&source, || {
+        format!("can't extend bytearray with {}", source.type_name())
+    })?;
+    edit(arguments, |content| {
+        content.data.extend_from_slice(&new);
+        Ok(Py::None)
+    })
+});
+
+callback!(extend_in_place, |arguments| {
+    let new = text_methods::operand(&arguments.get(1)?, "bytearray")?;
+    edit(arguments, |content| {
+        content.data.extend_from_slice(&new);
+        Ok(())
+    })?;
+    arguments.get(0).map(Obj::to_py)
+});
+
+callback!(repeat_in_place, |arguments| {
+    let value = arguments.get(0)?;
+    let data = text_methods::repeated(receiver(&value)?, &arguments.get(1)?)?;
+    edit(arguments, |content| {
+        *content = Content { data, start: 0 };
+        Ok(())
+    })?;
+    Ok(value.to_py())
 });
 
 fn normalize_index(index: i64, length: usize) -> Option<usize> {
@@ -281,10 +481,7 @@ fn normalize_index(index: i64, length: usize) -> Option<usize> {
     } else {
         index
     };
-    (0..length)
-        .contains(&index)
-        .then(|| usize::try_from(index).ok())
-        .flatten()
+    usize::try_from(index).ok().filter(|_| index < length)
 }
 
 struct SliceBounds {
@@ -299,8 +496,12 @@ impl SliceBounds {
             let value = slice.attribute(name)?;
             if value.is_none() {
                 Ok(None)
-            } else {
+            } else if is_number(&value)? {
                 value.index().map(Some)
+            } else {
+                Err(wrong_type(
+                    "slice indices must be integers or None or have an __index__ method",
+                ))
             }
         };
         let step = bound(c"step")?.unwrap_or(1);
@@ -314,8 +515,9 @@ impl SliceBounds {
         })
     }
 
-    fn select(&self, bytes: &[u8]) -> Vec<u8> {
-        let length = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+    /// The first place and the one where the slice stops, both within reach.
+    fn ends(&self, length: usize) -> (i64, i64) {
+        let length = i64::try_from(length).unwrap_or(i64::MAX);
         let (lowest, highest) = if self.step > 0 {
             (0, length)
         } else {
@@ -331,35 +533,29 @@ impl SliceBounds {
         } else {
             (highest, lowest)
         };
-        let mut index = place(self.start, first);
-        let stop = place(self.stop, last);
-        let mut selected = Vec::new();
-        while if self.step > 0 {
-            index < stop
-        } else {
-            index > stop
-        } {
-            let byte = usize::try_from(index).ok().and_then(|at| bytes.get(at));
-            selected.extend(byte);
-            index = index.saturating_add(self.step);
-        }
-        selected
+        (place(self.start, first), place(self.stop, last))
+    }
+
+    /// The same for a step of one.
+    fn range(&self, length: usize) -> (usize, usize) {
+        let (first, last) = self.ends(length);
+        let place = |bound| usize::try_from(bound).unwrap_or(0);
+        (place(first), place(last))
+    }
+
+    fn places(&self, length: usize) -> impl Iterator<Item = usize> {
+        let (first, end) = self.ends(length);
+        let step = self.step;
+        std::iter::successors(Some(first), move |at| at.checked_add(step))
+            .take_while(move |at| if step > 0 { *at < end } else { *at > end })
+            .filter_map(|at| usize::try_from(at).ok())
     }
 }
 
-unsafe extern "C" fn bytearray_repr(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
-    let Some(instance) = arguments.get(0) else {
-        return type_error(c"missing native argument");
-    };
-    // SAFETY: method binding guarantees a bytearray receiver.
-    let bytes = unsafe { (&*instance.userdata::<ByteArrayState>()).as_slice() };
-    return_string(&repr(bytes))
-}
+callback!(bytearray_repr, |arguments| {
+    let value = arguments.get(0)?;
+    Ok(Py::from(repr(receiver(&value)?)))
+});
 
 /// `CPython` escapes the single quote here even between double quotes.
 fn repr(bytes: &[u8]) -> String {
@@ -391,31 +587,11 @@ fn repr(bytes: &[u8]) -> String {
     text
 }
 
-unsafe extern "C" fn bytearray_eq(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(2, 2) {
-        return false;
+callback!(bytearray_eq, |arguments| {
+    let (left, right) = (arguments.get(0)?, arguments.get(1)?);
+    if !right.is_bytes() && !is_bytearray(right.value()) {
+        return Ok(Py::Bool(false));
     }
-    let Some(instance) = arguments.get(0) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
-    };
-    let Some(other) = arguments.get(1) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
-    };
-    // SAFETY: method binding guarantees a bytearray receiver.
-    let bytes = unsafe { (&*instance.userdata::<ByteArrayState>()).as_slice() };
-    let equal = if other.value_type() == BYTEARRAY_TYPE.load(Ordering::Acquire) {
-        // SAFETY: the exact native type check establishes our userdata.
-        bytes == unsafe { (&*other.userdata::<ByteArrayState>()).as_slice() }
-    } else if other.is_type(ffi::py_PredefinedType_tp_bytes) {
-        other.bytes().is_some_and(|other| bytes == other)
-    } else {
-        false
-    };
-    let mut roots = RootFrame::new();
-    let equal = roots.boolean(equal);
-    return_value(equal)
-}
+    let equal = receiver(&left)? == &*bytes_like(&right)?;
+    Ok(Py::Bool(equal))
+});

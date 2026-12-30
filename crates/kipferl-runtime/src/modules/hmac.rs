@@ -2,6 +2,7 @@ use std::ffi::c_int;
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::bytearray::buffer;
 use super::hash_core::{self, Algorithm};
 use crate::native::{
     Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value, execute_module,
@@ -99,10 +100,10 @@ unsafe extern "C" fn hmac_digest(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some(name) = arguments.get(0).and_then(Value::string) else {
         return type_error(c"hash name must be a string");
     };
-    let Some(key) = arguments.get(1).and_then(Value::bytes) else {
+    let Some(key) = arguments.get(1).and_then(buffer) else {
         return type_error(c"key must be bytes");
     };
-    let Some(message) = arguments.get(2).and_then(Value::bytes) else {
+    let Some(message) = arguments.get(2).and_then(buffer) else {
         return type_error(c"msg must be bytes");
     };
     let Some(algorithm) = Algorithm::parse(&name) else {
@@ -125,7 +126,7 @@ unsafe extern "C" fn compare_digest(argc: c_int, stack: ffi::py_StackRef) -> boo
         crate::native::type_error(c"missing native argument");
         return false;
     };
-    let (left, right) = if let (Some(left), Some(right)) = (left.bytes(), right.bytes()) {
+    let (left, right) = if let (Some(left), Some(right)) = (buffer(left), buffer(right)) {
         (left, right)
     } else if let (Some(left), Some(right)) = (left.string(), right.string()) {
         if !left.is_ascii() || !right.is_ascii() {

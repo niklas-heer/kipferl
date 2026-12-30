@@ -30,7 +30,7 @@ fn reports_base64_errors() {
     for (source, expected) in [
         (
             "import base64; base64.urlsafe_b64encode('x')",
-            "TypeError: expected bytes",
+            "TypeError: a bytes-like object is required, not 'str'",
         ),
         (
             "import base64; base64.urlsafe_b64decode(1)",

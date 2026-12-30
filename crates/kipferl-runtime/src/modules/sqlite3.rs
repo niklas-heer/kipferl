@@ -9,7 +9,7 @@ use rusqlite::OpenFlags;
 use rusqlite::config::DbConfig;
 use rusqlite::types::Value as SqlValue;
 
-use super::random::bytearray_content;
+use super::bytearray::buffer;
 use crate::native::{
     Arguments, NativeModule, NativeModuleKind, NativeSignature, RootFrame, Value,
     create_type_with_destructor, execute_inline_module, return_value, type_error, value_error,
@@ -1049,9 +1049,7 @@ fn sql_value(item: Value) -> Option<SqlValue> {
     } else if let Some(value) = item.string() {
         Some(SqlValue::Text(value))
     } else {
-        item.bytes()
-            .or_else(|| bytearray_content(item))
-            .map(SqlValue::Blob)
+        buffer(item).map(SqlValue::Blob)
     }
 }
 

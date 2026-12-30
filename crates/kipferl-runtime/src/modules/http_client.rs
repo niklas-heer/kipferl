@@ -180,7 +180,7 @@ unsafe extern "C" fn request(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let body = match arguments.get(5) {
         Some(value) if value.is_none() => Vec::new(),
         Some(value) => {
-            if let Some(body) = value.bytes() {
+            if let Some(body) = super::bytearray::buffer(value) {
                 body
             } else if let Some(text) = value.string() {
                 // HTTP text is Latin-1 unless the caller encodes it.

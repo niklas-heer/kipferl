@@ -86,6 +86,7 @@ mod tempfile;
 mod temporary;
 mod term;
 mod term_core;
+mod text_methods;
 mod text_stream;
 mod time;
 mod time_format;

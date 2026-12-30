@@ -2,6 +2,7 @@ use std::ffi::c_int;
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::bytearray::buffer;
 use super::hash_core::{self, Algorithm};
 use crate::native::{
     Arguments, NativeFunction, NativeModule, NativeModuleKind, Value, execute_module, return_bytes,
@@ -116,7 +117,7 @@ unsafe extern "C" fn digest(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some(name) = arguments.get(0).and_then(Value::string) else {
         return type_error(c"hash name must be a string");
     };
-    let Some(input) = arguments.get(1).and_then(Value::bytes) else {
+    let Some(input) = arguments.get(1).and_then(buffer) else {
         return type_error(c"a bytes-like object is required");
     };
     let Some(algorithm) = Algorithm::parse(&name) else {

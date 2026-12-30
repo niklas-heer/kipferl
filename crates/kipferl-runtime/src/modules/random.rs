@@ -3,11 +3,11 @@ use std::sync::atomic::{AtomicI16, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::bytearray::is_bytearray;
+use super::bytearray::buffer;
 use super::random_core::{Twister, float_hash, text_key};
 use crate::native::{
     Arguments, Callback, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value,
-    bind_type_method, call_type, create_type, execute_inline_module, predefined_type,
+    bind_type_method, create_type, execute_inline_module,
     return_number,
     return_value, runtime_error, type_error, value_error,
 };
@@ -249,17 +249,6 @@ fn integer_key(number: u64) -> Vec<u32> {
     }
 }
 
-/// The content of a `bytearray`, or `None` for every other type.
-pub(super) fn bytearray_content(value: Value) -> Option<Vec<u8>> {
-    if !is_bytearray(value)
-        || !call_type(predefined_type(ffi::py_PredefinedType_tp_bytes), &[value])
-    {
-        return None;
-    }
-    // SAFETY: the successful call left its result in the return register.
-    unsafe { Value::from_raw(ffi::py_retval()) }.bytes()
-}
-
 unsafe extern "C" fn seed(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some((state, Some(value))) = receiver(argc, stack, 2) else {
         return false;
@@ -281,8 +270,7 @@ unsafe extern "C" fn seed(argc: c_int, stack: ffi::py_StackRef) -> bool {
     } else if let Some(text) = value
         .string()
         .map(String::into_bytes)
-        .or_else(|| value.bytes())
-        .or_else(|| bytearray_content(value))
+        .or_else(|| buffer(value))
     {
         text_key(text)
     } else {

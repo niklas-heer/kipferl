@@ -143,32 +143,6 @@ def round(number, ndigits=None):
     return float(_kipferl_half_even(number / scale)) * scale
 
 
-def _kipferl_str_removeprefix(self, prefix):
-    return self[len(prefix):] if prefix and self.startswith(prefix) else self
-
-
-def _kipferl_str_removesuffix(self, suffix):
-    return self[:-len(suffix)] if suffix and self.endswith(suffix) else self
-
-
-def _kipferl_str_partition(self, sep):
-    if not sep:
-        raise ValueError("empty separator")
-    index = self.find(sep)
-    if index < 0:
-        return (self, "", "")
-    return (self[:index], sep, self[index + len(sep):])
-
-
-def _kipferl_str_rpartition(self, sep):
-    if not sep:
-        raise ValueError("empty separator")
-    parts = self.rsplit(sep, 1)
-    if len(parts) == 1:
-        return ("", "", self)
-    return (parts[0], sep, parts[1])
-
-
 def _kipferl_str_capitalize(self):
     return self[:1].upper() + self[1:].lower()
 
@@ -189,33 +163,10 @@ def _kipferl_str_swapcase(self):
     return "".join(c.lower() if c.isupper() else c.upper() for c in self)
 
 
-def _kipferl_str_expandtabs(self, tabsize=8):
-    out = []
-    column = 0
-    for char in self:
-        if char == "\t":
-            if tabsize > 0:
-                spaces = tabsize - column % tabsize
-                out.append(" " * spaces)
-                column += spaces
-        elif char in "\n\r":
-            out.append(char)
-            column = 0
-        else:
-            out.append(char)
-            column += 1
-    return "".join(out)
-
-
-str.removeprefix = _kipferl_str_removeprefix
-str.removesuffix = _kipferl_str_removesuffix
-str.partition = _kipferl_str_partition
-str.rpartition = _kipferl_str_rpartition
 str.capitalize = _kipferl_str_capitalize
 str.title = _kipferl_str_title
 str.swapcase = _kipferl_str_swapcase
 str.casefold = lambda self: self.lower().replace("ß", "ss").replace("ς", "σ")
-str.expandtabs = _kipferl_str_expandtabs
 
 
 def _kipferl_set_pop(self):
@@ -342,14 +293,6 @@ int.from_bytes = staticmethod(_kipferl_int_from_bytes)
 int.bit_count = _kipferl_int_bit_count
 
 
-def _kipferl_bytes_hex(self, sep=None):
-    digits = [format(byte, "02x") for byte in self]
-    return "".join(digits) if sep is None else sep.join(digits)
-
-
-bytes.hex = _kipferl_bytes_hex
-
-
 def _kipferl_bytearray_iter(self):
     index = 0
     while index < len(self):
@@ -358,7 +301,6 @@ def _kipferl_bytearray_iter(self):
 
 
 bytearray.__iter__ = _kipferl_bytearray_iter
-bytearray.__contains__ = lambda self, item: (bytes(item) if type(item) is bytearray else item) in bytes(self)
 
 
 # globals(), vars() and __dict__ give a view of an object's names, not a dict.

@@ -2,6 +2,7 @@ use std::ffi::c_int;
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::bytearray::buffer;
 use super::encoding_core::{self, HexDecodeError};
 use crate::native::{
     Arguments, NativeFunction, NativeModule, NativeModuleKind, NativeSignature, NativeTypeAlias,
@@ -111,7 +112,7 @@ fn has_string_argument(argc: c_int, stack: ffi::py_StackRef) -> bool {
 unsafe extern "C" fn crc32(argc: c_int, stack: ffi::py_StackRef) -> bool {
     // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
     let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(input) = arguments.get(0).and_then(Value::bytes) else {
+    let Some(input) = arguments.get(0).and_then(buffer) else {
         return type_error(c"a bytes-like object is required");
     };
     // The declaration binder supplies the default second argument.
@@ -137,7 +138,7 @@ fn one_bytes_argument(argc: c_int, stack: ffi::py_StackRef) -> Option<Vec<u8>> {
     if !arguments.require_arity(1, 1) {
         return None;
     }
-    let Some(input) = arguments.get(0).and_then(Value::bytes) else {
+    let Some(input) = arguments.get(0).and_then(buffer) else {
         type_error(c"a bytes-like object is required");
         return None;
     };
@@ -154,7 +155,7 @@ fn one_bytes_or_string_argument(argc: c_int, stack: ffi::py_StackRef) -> Option<
         crate::native::type_error(c"missing native argument");
         return None;
     };
-    if let Some(bytes) = value.bytes() {
+    if let Some(bytes) = buffer(value) {
         return Some(bytes);
     }
     if let Some(string) = value.string() {
