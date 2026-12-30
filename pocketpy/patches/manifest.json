@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 38,
+  "patchset_version": 39,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -168,7 +168,9 @@
         "kipferl patch: allow non-sanitizer musl runtimes to install a custom allocator before py_initialize",
         "kipferl patch: skip redundant checksum for read-only precompiled stdlib bytecode",
         "kipferl patch: reserve stdc type slots without constructing unused types at startup",
-        "kipferl patch: decompress LZ4-compressed build-time precompiled stdlib bytecode in C"
+        "kipferl patch: decompress LZ4-compressed build-time precompiled stdlib bytecode in C",
+        "kipferl patch: builtins.exit and builtins.quit raise SystemExit like CPython",
+        "kipferl patch: reject reserved or unloaded type slots (such as disabled stdc types)"
       ]
     }
   ],
@@ -344,6 +346,10 @@
     {
       "id": "0043-musl-allocator-and-lz4-bytecode",
       "file": "pocketpy/patches/0043-musl-allocator-and-lz4-bytecode.patch"
+    },
+    {
+      "id": "0044-builtins-exit-and-null-type-guards",
+      "file": "pocketpy/patches/0044-builtins-exit-and-null-type-guards.patch"
     }
   ]
 }

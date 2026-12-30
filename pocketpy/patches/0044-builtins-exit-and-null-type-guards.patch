@@ -1,0 +1,56 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index b42c7aa..baabfc7 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -20014,15 +20014,19 @@ void pk__add_module_base64(){
+ }
+ 
+ // src/modules\builtins.c
++// kipferl patch: builtins.exit and builtins.quit raise SystemExit like CPython
+ static bool builtins_exit(int argc, py_Ref argv) {
+-    int code = 0;
+     if(argc > 1) return TypeError("exit() takes at most 1 argument");
+-    if(argc == 1) {
+-        PY_CHECK_ARG_TYPE(0, tp_int);
+-        code = py_toint(argv);
++    py_Ref code = py_pushtmp();
++    if(argc == 0) {
++        py_newnone(code);
++    } else {
++        *code = argv[0];
+     }
+-    exit(code);
+-    return false;
++    bool ok = py_tpcall(tp_SystemExit, 1, code);
++    py_pop();
++    if(!ok) return false;
++    return py_raise(py_retval());
+ }
+ 
+ // kipferl patch: `\r\n` terminates one line, so consume the `\n` that follows `\r`
+@@ -20621,6 +20625,7 @@ static bool NotImplementedType__repr__(int argc, py_Ref argv) {
+ py_GlobalRef pk_builtins__register() {
+     py_GlobalRef builtins = py_newmodule("builtins");
+     py_bindfunc(builtins, "exit", builtins_exit);
++    py_bindfunc(builtins, "quit", builtins_exit);
+     py_bindfunc(builtins, "input", builtins_input);
+     py_bindfunc(builtins, "repr", builtins_repr);
+     py_bindfunc(builtins, "format", builtins_format);
+@@ -23132,6 +23137,8 @@ static bool pkl__read_type(const unsigned char** p,
+     if(!pkl__read_int(p, end, &index) || index <= 0 || index > INT16_MAX) return false;
+     py_Type type = pkl__fix_type((py_Type)index, type_mapping);
+     if(type <= 0 || type >= pk_current_vm->types.length) return false;
++    // kipferl patch: reject reserved or unloaded type slots (such as disabled stdc types)
++    if(c11__at(TypePointer, &pk_current_vm->types, type)->ti == NULL) return false;
+     *out = type;
+     return true;
+ }
+@@ -23148,6 +23155,8 @@ static bool pkl__read_raw_value(const unsigned char* src,
+     memcpy(&val, src, sizeof(py_TValue));
+     if(val.type <= 0) return false;
+     val.type = pkl__fix_type(val.type, type_mapping);
++    if(val.type <= 0 || val.type >= pk_current_vm->types.length) return false;
++    if(c11__at(TypePointer, &pk_current_vm->types, val.type)->ti == NULL) return false;
+     switch(val.type) {
+         case tp_int:
+         case tp_float:

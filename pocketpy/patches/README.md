@@ -706,3 +706,15 @@ improvements without changing `pocketpy.h`:
   build time and stored in `.rodata`.
 - `py_execo_trusted_lz4` decompresses LZ4-block-compressed build-time stdlib
   bytecode in ~50 lines of bounds-checked C11 before deserializing it.
+
+### Builtins exit/quit and reserved type guards
+
+`0044-builtins-exit-and-null-type-guards.patch` fixes two engine boundaries:
+
+- `builtins.exit` and `builtins.quit` now raise `SystemExit(code)` (with `None`
+  when called with no argument, accepting any object like CPython) instead of
+  calling C `exit()`, so `finally` blocks, `with` blocks, `except SystemExit`,
+  `atexit` handlers, stream flushes, and temporary asset cleanup always run.
+- `pkl__read_type` and `pkl__read_raw_value` reject reserved or unloaded type
+  slots (`ti == NULL`), closing raw-type forging through crafted pickles
+  against disabled `stdc` slots or unimported optional C modules.
