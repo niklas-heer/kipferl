@@ -1,0 +1,135 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 78e1b6f..522506c 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -7559,6 +7559,9 @@ static bool int__new__(int argc, py_Ref argv) {
+     if(argc == 1 + 2) {
+         PY_CHECK_ARG_TYPE(2, tp_int);
+         base = py_toint(py_arg(2));
++        if(base != 0 && (base < 2 || base > 36)) {
++            return ValueError("int() base must be >= 2 and <= 36, or 0");
++        }
+     }
+ 
+     PY_CHECK_ARG_TYPE(1, tp_str);
+@@ -7577,6 +7580,24 @@ static bool int__new__(int argc, py_Ref argv) {
+         sv.data++;
+         sv.size--;
+     }
++    // kipferl patch: a prefix selects the base 0 and may repeat the base
++    int given_base = base;
++    if(argc == 1 + 2 && sv.size > 1 && sv.data[0] == '0') {
++        char letter = (char)tolower((unsigned char)sv.data[1]);
++        int prefix = letter == 'x' ? 16 : letter == 'o' ? 8 : letter == 'b' ? 2 : 0;
++        if(prefix != 0 && (base == 0 || base == prefix)) {
++            base = prefix;
++            int skip = sv.size > 3 && sv.data[2] == '_' ? 3 : 2;
++            sv.data += skip;
++            sv.size -= skip;
++        } else if(base == 0) {
++            // 012 is ambiguous, 00 is not
++            for(int k = 0; k < sv.size; k++) {
++                if(sv.data[k] != '0' && sv.data[k] != '_') sv.size = 0;
++            }
++        }
++    }
++    if(base == 0) base = 10;
+     char digits[128];
+     if(sv.size < (int)sizeof(digits) && memchr(sv.data, '_', sv.size)) {
+         int length = 0;
+@@ -7586,9 +7607,9 @@ static bool int__new__(int argc, py_Ref argv) {
+                 continue;
+             }
+             bool after_digit = k > 0 && isalnum((unsigned char)sv.data[k - 1]);
+-            bool before_digit = k + 1 < sv.size && isxdigit((unsigned char)sv.data[k + 1]);
++            bool before_digit = k + 1 < sv.size && isalnum((unsigned char)sv.data[k + 1]);
+             if(!after_digit || !before_digit) {
+-                return ValueError("invalid literal for int() with base %d: %q", base, py_tosv(py_arg(1)));
++                return ValueError("invalid literal for int() with base %d: %q", given_base, py_tosv(py_arg(1)));
+             }
+         }
+         sv = (c11_sv){digits, length};
+@@ -7605,7 +7626,7 @@ static bool int__new__(int argc, py_Ref argv) {
+         return pk_int_overflow();
+     }
+     if(parsed != IntParsing_SUCCESS) {
+-        return ValueError("invalid literal for int() with base %d: %q", base, py_tosv(py_arg(1)));
++        return ValueError("invalid literal for int() with base %d: %q", given_base, py_tosv(py_arg(1)));
+     }
+     py_newint(py_retval(), negative ? -val : val);
+     return true;
+@@ -11550,10 +11571,16 @@ void c11_sbuf__write_f64(c11_sbuf* self, double val, int precision) {
+     char b[32];
+     int size;
+     if(precision < 0) {
+-        for(int g = 15; g <= 17; g++) {
++        // kipferl patch: CPython writes an exponent from 1e16 on; %g does so from 10**precision on
++        double magnitude = fabs(val);
++        int g = magnitude >= 1e15 && magnitude < 1e16 ? 16 : magnitude < 1e-300 ? 1 : 15;
++        for(; g <= 17; g++) {
+             size = snprintf(b, sizeof(b), "%.*g", g, val);
+             if(strtod(b, NULL) == val) break;
+         }
++        if(g == 17 && magnitude >= 1e16 && magnitude < 1e17) {
++            size = snprintf(b, sizeof(b), "%.16e", val);
++        }
+         c11_sbuf__write_cstr(self, b);
+         bool all_is_digit = true;
+         for(int i = 1; i < size; i++) {
+@@ -12177,21 +12204,8 @@ unsigned char* c11_memdup(const unsigned char* src, int size) {
+ IntParsingResult c11__parse_uint(c11_sv text, int64_t* out, int base) {
+     *out = 0;
+ 
+-    c11_sv prefix = {.data = text.data, .size = c11__min(2, text.size)};
+-    if(base == -1) {
+-        if(c11__sveq2(prefix, "0b"))
+-            base = 2;
+-        else if(c11__sveq2(prefix, "0o"))
+-            base = 8;
+-        else if(c11__sveq2(prefix, "0x"))
+-            base = 16;
+-        else
+-            base = 10;
+-    }
+-    if(base == 2 && c11__sveq2(prefix, "0b")) text = (c11_sv){text.data + 2, text.size - 2};
+-    if(base == 8 && c11__sveq2(prefix, "0o")) text = (c11_sv){text.data + 2, text.size - 2};
+-    if(base == 16 && c11__sveq2(prefix, "0x")) text = (c11_sv){text.data + 2, text.size - 2};
+-    if(base != 2 && base != 8 && base != 10 && base != 16) return IntParsing_FAILURE;
++    // kipferl patch: int() removes a prefix itself
++    if(base < 2 || base > 36) return IntParsing_FAILURE;
+     if(text.size == 0) return IntParsing_FAILURE;
+ 
+     uint64_t value = 0;
+@@ -12201,9 +12215,9 @@ IntParsingResult c11__parse_uint(c11_sv text, int64_t* out, int base) {
+         int digit;
+         if(c >= '0' && c <= '9') {
+             digit = c - '0';
+-        } else if(c >= 'a' && c <= 'f') {
++        } else if(c >= 'a' && c <= 'z') {
+             digit = c - 'a' + 10;
+-        } else if(c >= 'A' && c <= 'F') {
++        } else if(c >= 'A' && c <= 'Z') {
+             digit = c - 'A' + 10;
+         } else {
+             return IntParsing_FAILURE;
+@@ -17782,8 +17796,9 @@ FrameResult VM__vectorcall(VM* self, uint16_t argc, uint16_t kwargc, bool opcall
+ 
+     if(p0->type == tp_nativefunc) {
+         if(kwargc && p0->_cfunc != pk__object_new) {
+-            TypeError("nativefunc does not accept keyword arguments");
+-            return RES_ERROR;
++            // kipferl patch: a few natives take their last argument by name
++            if(!k_native_keyword(p0->_cfunc, argv, p1, kwargc)) return RES_ERROR;
++            p1++;
+         }
+         if(!pk__check_receiver(p0->extra, p1 - argv, argv)) return RES_ERROR;
+         bool ok = py_callcfunc(p0->_cfunc, p1 - argv, argv);
+@@ -20102,6 +20117,8 @@ static bool builtins_divmod(int argc, py_Ref argv) {
+ static bool builtins_round(int argc, py_Ref argv) {
+     py_i64 ndigits;
+ 
++    // kipferl patch: round(x, None) is round(x)
++    if(argc == 2 && py_isnone(py_arg(1))) argc = 1;
+     if(argc == 1) {
+         ndigits = -1;
+     } else if(argc == 2) {

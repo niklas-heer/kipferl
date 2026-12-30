@@ -127,6 +127,30 @@ static bool k_divmod(py_Ref argv) {
                      argv[0].type, argv[1].type);
 }
 
+static bool int__new__(int argc, py_Ref argv);
+static bool builtins_round(int argc, py_Ref argv);
+
+// Move the only keyword argument at `p1`, a pair of name and value, to the end of the positional
+// arguments, or raise TypeError
+static bool k_native_keyword(py_CFunction function, py_Ref argv, py_Ref p1, int kwargc) {
+    static const struct {
+        py_CFunction function;
+        const char* name;
+        int position;
+    } keywords[] = {
+        {int__new__, "base", 2},
+        {builtins_round, "ndigits", 1},
+    };
+    for(int i = 0; i < (int)(sizeof(keywords) / sizeof(keywords[0])); i++) {
+        if(function != keywords[i].function || kwargc != 1) continue;
+        if((py_Name)py_toint(p1) != py_name(keywords[i].name)) continue;
+        if(p1 - argv != keywords[i].position) break;
+        p1[0] = p1[1];
+        return true;
+    }
+    return TypeError("nativefunc does not accept keyword arguments");
+}
+
 static void k_type_register(void) {
     py_bindproperty(tp_type, "__qualname__", type__qualname__, NULL);
     py_bindproperty(tp_type, "__doc__", type__doc__, type__doc__set);

@@ -679,3 +679,11 @@ rejects sets and generators. `abs`, `round` and `-` accept a `bool`.
 - `set.intersection(iterator)` and `difference` tested each item against an
   iterator that the first test used up. The set operators now decline operands
   that are not sets, as in CPython.
+
+### Text and numbers
+
+`0042-number-text.patch` lets `int(text, base=16)` and `round(x, ndigits=1)` take their last
+argument by name. `int()` accepts every base from 2 to 36, the base 0 and both
+cases of a prefix. The text of a float follows CPython from 1e15 to 1e17 and
+for the smallest numbers: `1e15` is `1000000000000000.0`, and `5e-324` is no
+longer `4.94065645841247e-324`.
