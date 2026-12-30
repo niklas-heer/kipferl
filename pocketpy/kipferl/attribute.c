@@ -220,24 +220,11 @@ static bool object__delattr__(int argc, py_Ref argv) {
 
 /************ __class__ ************/
 
-// Whether the class of `self` decides what its `__class__` is, as a proxy does
-static bool k_can_claim_class(py_Ref self) {
+// Whether the class of `self` decides what its `__class__` is, as a proxy does.
+// isinstance() in abc.rs asks for it then.
+PK_API bool pk_can_claim_class(py_Ref self) {
     if(self->type <= tp_KeyError) return false;
     return pk_typeinfo(self->type)->getattribute || py_tpfindname(self->type, __class__);
-}
-
-// Find the class that `self` names if that is not its type, for isinstance()
-static bool k_claimed_class(py_Ref self, py_Type* claimed) {
-    if(!k_can_claim_class(self)) return true;
-    if(!py_getattr(self, __class__)) {
-        if(!py_matchexc(tp_AttributeError)) return false;
-        py_clearexc(NULL);
-        return true;
-    }
-    if(py_istype(py_retval(), tp_type) && py_totype(py_retval()) != self->type) {
-        *claimed = py_totype(py_retval());
-    }
-    return true;
 }
 
 /************ which methods a type has ************/

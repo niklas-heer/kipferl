@@ -632,15 +632,3 @@ static bool builtins_ascii(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     return k_ascii(argv);
 }
-
-/************ named tuples ************/
-
-// The tuple in a value: the tuple itself, or the one that a named tuple holds. NULL if there is none.
-static py_Ref k_held_tuple(py_Ref value) {
-    if(value->type == tp_tuple) return value;
-    if(value->type < tp_object || !value->is_ptr || value->_obj->slots != -1) return NULL;
-    py_Ref base = py_tpfindname(value->type, py_name("_kipferl_base"));
-    if(!base || base->type != tp_type || py_totype(base) != tp_tuple) return NULL;
-    py_Ref held = py_getdict(value, py_name("_kipferl_native"));
-    return held && held->type == tp_tuple ? held : NULL;
-}

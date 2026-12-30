@@ -47,8 +47,19 @@ unsafe extern "C" {
         getter: ffi::py_CFunction,
         setter: ffi::py_CFunction,
     );
+    fn pk_held_type(value_type: ffi::py_Type) -> ffi::py_Type;
+    fn pk_held_value(value: ffi::py_Ref) -> ffi::py_Ref;
+    fn pk_can_claim_class(value: ffi::py_Ref) -> bool;
+    fn pk_union_members(value: ffi::py_Ref) -> ffi::py_Ref;
     fn pk_formatexc(length: *mut c_int) -> *mut c_char;
     fn py_sys_settrace(function: Option<TraceFunction>, reset: bool);
+}
+
+/// The type that the instances of a class hold, see `Obj::held_value`.
+pub fn held_type(class: ffi::py_Type) -> Option<ffi::py_Type> {
+    // SAFETY: the type is live.
+    let held = unsafe { pk_held_type(class) };
+    (held != 0).then_some(held)
 }
 
 /// The report for the pending exception, as `CPython` prints it, without the
@@ -613,6 +624,31 @@ impl Obj {
             predefined_type(ffi::py_PredefinedType_tp_AttributeError),
             || self.attribute(name),
         )
+    }
+
+    /// The number, text or tuple inside a member of `IntEnum` or `StrEnum` or
+    /// a named tuple, which cannot extend these types themselves.
+    pub fn held_value(&self) -> Option<Self> {
+        // SAFETY: the value is initialized; a non-null reference points to one.
+        unsafe {
+            let held = pk_held_value(self.raw());
+            (!held.is_null()).then(|| Self(*held))
+        }
+    }
+
+    /// Whether a lookup of `__class__` could name another class than the type.
+    pub fn can_claim_class(&self) -> bool {
+        // SAFETY: the value is initialized.
+        unsafe { pk_can_claim_class(self.raw()) }
+    }
+
+    /// The members of a union such as `int | str`, a tuple.
+    pub fn union_members(&self) -> Option<Self> {
+        // SAFETY: the value is initialized; a non-null reference points to one.
+        unsafe {
+            let members = pk_union_members(self.raw());
+            (!members.is_null()).then(|| Self(*members))
+        }
     }
 
     /// Whether the value has an attribute dictionary. Numbers, strings and

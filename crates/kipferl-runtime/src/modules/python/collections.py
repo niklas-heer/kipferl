@@ -30,7 +30,7 @@ from reprlib import recursive_repr as _recursive_repr
 class deque:
     """A list-like sequence optimized for data accesses near its endpoints."""
 
-    # The items are _items[_head:]. Slots before _head are free and hold None,
+    # The items are _kipferl_items[_kipferl_head:]. Slots before _kipferl_head are free and hold None,
     # so both ends grow and shrink in constant time on average.
 
     def __init__(self, iterable=(), maxlen=None):
@@ -39,49 +39,49 @@ class deque:
                 raise TypeError("an integer is required")
             if maxlen < 0:
                 raise ValueError("maxlen must be non-negative")
-        self._maxlen = maxlen
-        self._head = 0
-        self._items = []
+        self._kipferl_maxlen = maxlen
+        self._kipferl_head = 0
+        self._kipferl_items = []
         self.extend(iterable)
 
     @property
     def maxlen(self):
         """maximum size of a deque or None if unbounded"""
-        return self._maxlen
+        return self._kipferl_maxlen
 
     def _list(self):
-        return self._items[self._head:] if self._head else self._items
+        return self._kipferl_items[self._kipferl_head:] if self._kipferl_head else self._kipferl_items
 
     def _set(self, items):
-        self._items = items
-        self._head = 0
+        self._kipferl_items = items
+        self._kipferl_head = 0
 
     def append(self, item):
         """Add an element to the right side of the deque."""
-        self._items.append(item)
-        if self._maxlen is not None and len(self) > self._maxlen:
+        self._kipferl_items.append(item)
+        if self._kipferl_maxlen is not None and len(self) > self._kipferl_maxlen:
             self.popleft()
 
     def appendleft(self, item):
         """Add an element to the left side of the deque."""
-        if self._maxlen is not None and len(self) >= self._maxlen:
-            if self._maxlen == 0:
+        if self._kipferl_maxlen is not None and len(self) >= self._kipferl_maxlen:
+            if self._kipferl_maxlen == 0:
                 return
             self.pop()
-        if self._head == 0:
-            free = len(self._items) + 8
-            self._items = [None] * free + self._items
-            self._head = free
-        self._head -= 1
-        self._items[self._head] = item
+        if self._kipferl_head == 0:
+            free = len(self._kipferl_items) + 8
+            self._kipferl_items = [None] * free + self._kipferl_items
+            self._kipferl_head = free
+        self._kipferl_head -= 1
+        self._kipferl_items[self._kipferl_head] = item
 
     def extend(self, iterable):
         """Extend the right side of the deque with elements from the iterable"""
         if iterable is self:
             iterable = list(self)
-        maxlen = self._maxlen
+        maxlen = self._kipferl_maxlen
         if maxlen is None:
-            self._items.extend(iterable)
+            self._kipferl_items.extend(iterable)
         else:
             for item in iterable:
                 self.append(item)
@@ -95,22 +95,22 @@ class deque:
 
     def pop(self):
         """Remove and return the rightmost element."""
-        if len(self._items) == self._head:
+        if len(self._kipferl_items) == self._kipferl_head:
             raise IndexError("pop from an empty deque")
-        return self._items.pop()
+        return self._kipferl_items.pop()
 
     def popleft(self):
         """Remove and return the leftmost element."""
-        head = self._head
-        if len(self._items) == head:
+        head = self._kipferl_head
+        if len(self._kipferl_items) == head:
             raise IndexError("pop from an empty deque")
-        item = self._items[head]
-        self._items[head] = None
+        item = self._kipferl_items[head]
+        self._kipferl_items[head] = None
         head += 1
-        if head > 32 and head * 2 > len(self._items):
-            self._items = self._items[head:]
+        if head > 32 and head * 2 > len(self._kipferl_items):
+            self._kipferl_items = self._kipferl_items[head:]
             head = 0
-        self._head = head
+        self._kipferl_head = head
         return item
 
     def clear(self):
@@ -119,14 +119,14 @@ class deque:
 
     def copy(self):
         """Return a shallow copy of a deque."""
-        return type(self)(self._list(), self._maxlen)
+        return type(self)(self._list(), self._kipferl_maxlen)
 
     def __copy__(self):
         return self.copy()
 
     def __reduce__(self):
-        arguments = () if self._maxlen is None else ((), self._maxlen)
-        state = _state_without(self, "_items", "_head", "_maxlen")
+        arguments = () if self._kipferl_maxlen is None else ((), self._kipferl_maxlen)
+        state = _state_without(self, "_kipferl_items", "_kipferl_head", "_kipferl_maxlen")
         return type(self), arguments, state, iter(self)
 
     def rotate(self, n=1):
@@ -157,7 +157,7 @@ class deque:
 
     def insert(self, index, value):
         """Insert value before index"""
-        if self._maxlen is not None and len(self) >= self._maxlen:
+        if self._kipferl_maxlen is not None and len(self) >= self._kipferl_maxlen:
             raise IndexError("deque already at its maximum size")
         items = self._list()
         items.insert(index, value)
@@ -172,50 +172,50 @@ class deque:
         self._set(items)
 
     def __len__(self):
-        return len(self._items) - self._head
+        return len(self._kipferl_items) - self._kipferl_head
 
     def __bool__(self):
-        return len(self._items) > self._head
+        return len(self._kipferl_items) > self._kipferl_head
 
     def _position(self, index):
         if not isinstance(index, int):
             raise TypeError("sequence index must be integer, not '%s'"
                             % type(index).__name__)
-        size = len(self._items) - self._head
+        size = len(self._kipferl_items) - self._kipferl_head
         if index < 0:
             index += size
         if not 0 <= index < size:
             raise IndexError("deque index out of range")
-        return self._head + index
+        return self._kipferl_head + index
 
     def __getitem__(self, index):
-        return self._items[self._position(index)]
+        return self._kipferl_items[self._position(index)]
 
     def __setitem__(self, index, value):
-        self._items[self._position(index)] = value
+        self._kipferl_items[self._position(index)] = value
 
     def __delitem__(self, index):
-        del self._items[self._position(index)]
+        del self._kipferl_items[self._position(index)]
 
     def __contains__(self, value):
         return value in self._list()
 
     def __iter__(self):
-        items = self._items
+        items = self._kipferl_items
         size = len(self)
         for position in range(size):
-            if len(self) != size or items is not self._items:
+            if len(self) != size or items is not self._kipferl_items:
                 raise RuntimeError("deque mutated during iteration")
-            yield items[self._head + position]
+            yield items[self._kipferl_head + position]
 
     def __reversed__(self):
         return iter(self._list()[::-1])
 
     @_recursive_repr("[...]")
     def __repr__(self):
-        if self._maxlen is None:
+        if self._kipferl_maxlen is None:
             return "%s(%r)" % (type(self).__name__, self._list())
-        return "%s(%r, maxlen=%d)" % (type(self).__name__, self._list(), self._maxlen)
+        return "%s(%r, maxlen=%d)" % (type(self).__name__, self._list(), self._kipferl_maxlen)
 
     def __eq__(self, other):
         if not isinstance(other, deque):
@@ -255,15 +255,15 @@ class deque:
         return self
 
     def __mul__(self, n):
-        return type(self)(self._list() * n, self._maxlen)
+        return type(self)(self._list() * n, self._kipferl_maxlen)
 
     def __rmul__(self, n):
         return self * n
 
     def __imul__(self, n):
         items = self._list() * n
-        self._set(items if self._maxlen is None or len(items) <= self._maxlen
-                  else items[len(items) - self._maxlen:])
+        self._set(items if self._kipferl_maxlen is None or len(items) <= self._kipferl_maxlen
+                  else items[len(items) - self._kipferl_maxlen:])
         return self
 
 
@@ -415,8 +415,6 @@ try:
 except TypeError:
     class _Tuple:
         # Named tuples hold a tuple while classes cannot extend `tuple` itself.
-        _kipferl_base = tuple
-
         def __new__(cls, values=()):
             self = object.__new__(cls)
             self._kipferl_native = tuple(values)
@@ -469,6 +467,8 @@ except TypeError:
 
         def count(self, value, /):
             return self._kipferl_native.count(value)
+
+    _kipferl_holds(_Tuple, tuple)
 
     def _plain(value):
         return value._kipferl_native if isinstance(value, _Tuple) else value

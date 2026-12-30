@@ -35,6 +35,7 @@ the result:
 | `names.c` | The dict methods of `__dict__`, `vars()` and `globals()`. |
 | `super.c` | `super()` in methods and class methods, and `super(Class, object)`. |
 | `type.c` | The names of types, and the default `repr()`. |
+| `held.c` | Named tuples and members of `IntEnum`, which hold a tuple or number because no class can derive from these types yet. |
 | `method.c` | Bound methods, `staticmethod`, `classmethod` and `iter(function, stop)`. |
 | `property.c` | The type `property`. |
 | `view.c` | The views that `dict.keys()`, `values()` and `items()` return. |

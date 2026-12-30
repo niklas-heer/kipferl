@@ -5,7 +5,7 @@
 //! uncaught `KeyboardInterrupt`. Programs that never import `atexit` pay only
 //! a single atomic flag check at exit.
 
-use std::ffi::{CStr, CString, c_int};
+use std::ffi::{CString, c_int};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 

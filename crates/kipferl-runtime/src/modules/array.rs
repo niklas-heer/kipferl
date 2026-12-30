@@ -65,7 +65,7 @@ class array:
             raise ValueError("bad typecode (must be b, B, u, h, H, i, I, l, L, q, Q, f or d)")
         self.typecode = typecode
         self.itemsize = _ITEM_SIZES[typecode]
-        self._values = []
+        self._kipferl_items = []
         if initializer is None:
             return
         if typecode != "u":
@@ -81,48 +81,48 @@ class array:
 
     def __repr__(self):
         name = type(self).__name__
-        if not self._values:
+        if not self._kipferl_items:
             return f"{name}('{self.typecode}')"
-        content = self.tounicode() if self.typecode == "u" else self._values
+        content = self.tounicode() if self.typecode == "u" else self._kipferl_items
         return f"{name}('{self.typecode}', {content!r})"
 
     def __len__(self):
-        return len(self._values)
+        return len(self._kipferl_items)
 
     def __iter__(self):
-        return iter(self._values)
+        return iter(self._kipferl_items)
 
     def __getitem__(self, key):
         if isinstance(key, slice):
-            return array(self.typecode, self._values[key])
-        return self._values[key]
+            return array(self.typecode, self._kipferl_items[key])
+        return self._kipferl_items[key]
 
     def __setitem__(self, key, value):
-        self._values[key] = self._coerce(value)
+        self._kipferl_items[key] = self._coerce(value)
 
     def __contains__(self, value):
-        return value in self._values
+        return value in self._kipferl_items
 
     def __add__(self, other):
         self._require_same_type(other)
-        return array(self.typecode, self._values + other._values)
+        return array(self.typecode, self._kipferl_items + other._kipferl_items)
 
     def __iadd__(self, other):
         self.extend(other)
         return self
 
     def __mul__(self, count):
-        return array(self.typecode, self._values * count)
+        return array(self.typecode, self._kipferl_items * count)
 
     def __rmul__(self, count):
         return self * count
 
     def __imul__(self, count):
-        self._values = self._values * count
+        self._kipferl_items = self._kipferl_items * count
         return self
 
     def __eq__(self, other):
-        return isinstance(other, array) and self.typecode == other.typecode and self._values == other._values
+        return isinstance(other, array) and self.typecode == other.typecode and self._kipferl_items == other._kipferl_items
 
     def __ne__(self, other):
         return not self == other
@@ -146,7 +146,7 @@ class array:
         return _integer(self.typecode, value)
 
     def append(self, value):
-        self._values.append(self._coerce(value))
+        self._kipferl_items.append(self._coerce(value))
 
     def extend(self, values):
         if isinstance(values, array) and self.typecode != values.typecode:
@@ -155,35 +155,35 @@ class array:
             self.append(value)
 
     def pop(self, index=-1):
-        return self._values.pop(index)
+        return self._kipferl_items.pop(index)
 
     def insert(self, index, value):
-        self._values.insert(index, self._coerce(value))
+        self._kipferl_items.insert(index, self._coerce(value))
 
     def remove(self, value, /):
-        if value not in self._values:
+        if value not in self._kipferl_items:
             raise ValueError("array.remove(x): x not in array")
-        self._values.remove(value)
+        self._kipferl_items.remove(value)
 
     def index(self, value, start=0, stop=0x7fffffffffffffff, /):
         try:
-            return self._values.index(value, start, stop)
+            return self._kipferl_items.index(value, start, stop)
         except ValueError:
             raise ValueError("array.index(x): x not in array") from None
 
     def count(self, value, /):
-        return self._values.count(value)
+        return self._kipferl_items.count(value)
 
     def reverse(self):
-        self._values.reverse()
+        self._kipferl_items.reverse()
 
     def tolist(self):
-        return self._values.copy()
+        return self._kipferl_items.copy()
 
     def tounicode(self):
         if self.typecode != "u":
             raise ValueError("tounicode() may only be called on unicode type arrays")
-        return "".join(self._values)
+        return "".join(self._kipferl_items)
 
     def fromunicode(self, text):
         if self.typecode != "u":
@@ -198,9 +198,9 @@ class array:
 
     def tobytes(self):
         import struct
-        if len(self._values) == 0:
+        if len(self._kipferl_items) == 0:
             return b""
-        values = self._values
+        values = self._kipferl_items
         if self.typecode == "u":
             values = [ord(value) for value in values]
         return struct.pack(f"={len(values)}{self._struct_code()}", *values)
@@ -224,7 +224,7 @@ class array:
         values = struct.unpack(f"={count}{self._struct_code()}", data)
         if self.typecode == "u":
             values = [chr(value) for value in values]
-        self._values.extend(values)
+        self._kipferl_items.extend(values)
 
 
 typecodes = "bBuhHiIlLqQfd"

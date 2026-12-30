@@ -31,15 +31,6 @@ pub struct Encoder {
     roots: Roots,
 }
 
-/// The number, text or tuple inside a member of `IntEnum` or `StrEnum` or a
-/// named tuple, which cannot extend these types themselves.
-fn held_value(value: &Obj) -> PyResult<Option<Obj>> {
-    if address(value) == 0 {
-        return Ok(None);
-    }
-    value.lookup(c"_kipferl_native")
-}
-
 /// A container whose items are still being written.
 struct Open {
     items: Items,
@@ -155,7 +146,7 @@ impl Encoder {
         if key.is_instance(predefined_type(ffi::py_PredefinedType_tp_str)) {
             return Ok(Some(with_text(key, <[u8]>::to_vec)));
         }
-        if let Some(held) = held_value(key)? {
+        if let Some(held) = key.held_value() {
             return self.key_text(&held);
         }
         match self.scalar(key)? {
@@ -272,7 +263,7 @@ impl Encoder {
                 self.newline(open.len());
                 return Ok(());
             }
-            if let Some(held) = held_value(&value)? {
+            if let Some(held) = value.held_value() {
                 value = held;
                 continue;
             }

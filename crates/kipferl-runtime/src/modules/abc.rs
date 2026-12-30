@@ -1,15 +1,14 @@
 //! `abc`: the module is written in Python. Virtual subclasses need a say in
 //! `isinstance()` and `issubclass()`, which this file replaces.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use kipferl_pocketpy_sys as ffi;
 
 use super::file_types::method_like_function;
 use super::py_api::{
-    self, Args, Obj, Py, PyResult, Raised, bind, callback, is_subclass, object_type, type_error,
+    self, Args, Obj, Py, PyResult, Raised, bind, callback, held_type, is_subclass, type_error,
 };
-use super::reduce::find_name;
 use crate::native::{NativeModule, NativeModuleKind, Value, predefined_type};
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -30,28 +29,6 @@ const PROTOCOL: u8 = 2;
 thread_local! {
     /// The marks of each type, by its number.
     static MARKS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static NAMES: Cell<Option<Names>> = const { Cell::new(None) };
-}
-
-/// Names that most calls look for. The engine keeps each one at its place, and
-/// asking for it by its text again takes longer than the lookup itself.
-#[derive(Clone, Copy)]
-struct Names {
-    base: ffi::py_Name,
-    class: ffi::py_Name,
-    get: ffi::py_Name,
-}
-
-fn names() -> Names {
-    NAMES.get().unwrap_or_else(|| {
-        // SAFETY: the VM is active and the texts are NUL-terminated.
-        let name = |text: &std::ffi::CStr| unsafe { ffi::py_name(text.as_ptr()) };
-        Names {
-            base: name(c"_kipferl_base"),
-            class: name(c"__class__"),
-            get: name(c"__getattribute__"),
-        }
-    })
 }
 
 fn mark(class: ffi::py_Type, mark: u8) {
@@ -76,10 +53,8 @@ pub fn register() {
     let Some(builtins) = py_api::module(c"builtins") else {
         return;
     };
-    // A new VM has new names and types.
-    NAMES.set(None);
+    // A new VM has new types.
     MARKS.with_borrow_mut(Vec::clear);
-    NAMES.set(Some(names()));
     let originals = py_api::new_module(c"_abc");
     for name in [c"isinstance", c"issubclass"] {
         if let Some(function) = builtins.dict_attribute(name) {
@@ -115,29 +90,24 @@ callback!(is_runtime_protocol, |args| {
     Ok(Py::None)
 });
 
-/// The builtin type that a class replaces. Classes cannot extend `int`, `str`
-/// and `tuple`, so members of `IntEnum` and named tuples hold a value instead.
-fn stands_in_for(class: ffi::py_Type) -> Option<ffi::py_Type> {
-    find_name(class, names().base).and_then(|held| held.as_type())
-}
-
 /// The class that `value` names as its `__class__`, if that is another one.
-/// A failed lookup of an attribute is slow, and a look at the class tells that
-/// most values cannot name another one.
 fn claimed_class(value: &Obj) -> PyResult<Option<ffi::py_Type>> {
-    let class = value.type_id();
-    let names = names();
-    let get = |class| find_name(class, names.get);
-    let is_usual = match (get(class), get(object_type())) {
-        (Some(own), Some(usual)) => own.value().is_identical(usual.value()),
-        (own, _) => own.is_none(),
-    };
-    if !is_builtin(class) && is_usual && find_name(class, names.class).is_none() {
+    if !value.can_claim_class() {
         return Ok(None);
     }
     let claimed = value.lookup(c"__class__")?;
     let claimed = claimed.and_then(|claimed| claimed.as_type());
-    Ok(claimed.filter(|claimed| *claimed != class))
+    Ok(claimed.filter(|claimed| *claimed != value.type_id()))
+}
+
+/// The same for an abstract class, which takes no other answer than a class.
+fn required_class(value: &Obj) -> PyResult<Option<ffi::py_Type>> {
+    if !value.can_claim_class() {
+        return Ok(None);
+    }
+    let claimed = value.attribute(c"__class__")?.as_type();
+    let claimed = claimed.ok_or_else(|| type_error("issubclass() arg 1 must be a class"))?;
+    Ok(Some(claimed).filter(|claimed| *claimed != value.type_id()))
 }
 
 /// Whether the engine itself has the type, and no Python code.
@@ -183,6 +153,10 @@ fn quick_check(derived: ffi::py_Type, base: &Obj) -> Option<bool> {
             return None;
         }
         let verdict = is_subclass(derived, base);
+        // An abstract class asks an object for its `__class__` first.
+        if verdict && base != derived && !is_builtin(derived) && marks(base) != 0 {
+            return None;
+        }
         (verdict || is_builtin(base) && is_data(derived)).then_some(verdict)
     };
     if !base.is(ffi::py_PredefinedType_tp_tuple) {
@@ -198,8 +172,8 @@ fn quick_check(derived: ffi::py_Type, base: &Obj) -> Option<bool> {
     Some(false)
 }
 
-/// The verdict of [`check_class`] for a class or a tuple of them, which can
-/// hold other tuples. `value` is empty for `issubclass()`.
+/// The verdict of [`check_one`] for a class, a union or a tuple of them, which
+/// can hold other tuples. `value` is empty for `issubclass()`.
 fn check(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<bool> {
     let mut levels = 0;
     let verdict = check_nested(derived, value, base, &mut levels);
@@ -208,29 +182,31 @@ fn check(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<boo
     verdict
 }
 
+/// The tuple of classes in the second argument, unless it is one class.
+fn several(base: &Obj) -> Option<Obj> {
+    if base.is(ffi::py_PredefinedType_tp_tuple) {
+        return Some(*base);
+    }
+    // A named tuple holds its tuple instead of being one.
+    let held = || {
+        base.held_value()
+            .filter(|held| held.is(ffi::py_PredefinedType_tp_tuple))
+    };
+    base.union_members().or_else(held)
+}
+
 fn check_nested(
     derived: ffi::py_Type,
     value: Option<&Obj>,
     base: &Obj,
     levels: &mut std::ffi::c_int,
 ) -> PyResult<bool> {
-    let decide = |base: &Obj| {
-        let verdict = check_class(derived, value, base)?;
-        verdict.map_or_else(|| original(derived, value, base), Ok)
-    };
     if base.as_type().is_some() {
-        return decide(base);
+        return check_one(derived, value, base);
     }
-    let mut base = *base;
-    if !base.is(ffi::py_PredefinedType_tp_tuple) {
-        // A named tuple holds its tuple instead of being one.
-        match base.dict_attribute(c"_kipferl_native") {
-            Some(held) if held.is(ffi::py_PredefinedType_tp_tuple) => {
-                base = held;
-            }
-            _ => return decide(&base),
-        }
-    }
+    let Some(base) = several(base) else {
+        return check_one(derived, value, base);
+    };
     let mut open: Vec<(Obj, usize)> = vec![(base, 0)];
     while let Some((bases, index)) = open.last_mut() {
         if *index == 0 {
@@ -253,20 +229,46 @@ fn check_nested(
             continue;
         };
         *index = index.saturating_add(1);
-        if base.is(ffi::py_PredefinedType_tp_tuple) {
-            open.push((base, 0));
+        if base.as_type().is_none()
+            && let Some(bases) = several(&base)
+        {
+            open.push((bases, 0));
             continue;
         }
-        if decide(&base)? {
+        if check_one(derived, value, &base)? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
+/// The verdict for one class. An object can say that it is of another class:
+/// an ordinary class asks after a look at the type, an abstract class before.
+fn check_one(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<bool> {
+    let decide = |class| {
+        let verdict = check_class(class, value, base)?;
+        verdict.map_or_else(|| original(class, value, base), Ok)
+    };
+    let (Some(value), Some(base_type)) = (value, base.as_type()) else {
+        return decide(derived);
+    };
+    if base_type != derived && marks(base_type) != 0 {
+        if let Some(claimed) = required_class(value)?
+            && decide(claimed)?
+        {
+            return Ok(true);
+        }
+        return decide(derived);
+    }
+    if decide(derived)? {
+        return Ok(true);
+    }
+    claimed_class(value)?.map_or(Ok(false), decide)
+}
+
 /// Whether `derived` counts as `base`, or nothing if only the original
-/// function knows, as for unions and wrong arguments. `isinstance()` gives the
-/// value too, because the attributes of an object count for a protocol.
+/// function knows, as for wrong arguments. `isinstance()` gives the value too,
+/// because the attributes of an object count for a protocol.
 fn check_class(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<Option<bool>> {
     let Some(base_type) = base.as_type() else {
         return Ok(None);
@@ -277,7 +279,7 @@ fn check_class(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResu
     if is_subclass(derived, base_type) {
         return Ok(Some(true));
     }
-    if stands_in_for(derived).is_some_and(|held| is_subclass(held, base_type)) {
+    if held_type(derived).is_some_and(|held| is_subclass(held, base_type)) {
         return Ok(Some(true));
     }
     let marks = marks(base_type);
@@ -297,13 +299,15 @@ fn check_class(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResu
     verdict.truthy().map(Some)
 }
 
-/// Ask the function of the engine.
+/// Ask the function of the engine. It knows only the type of a value.
 fn original(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<bool> {
     let module = py_api::import(c"_abc")?;
-    let (name, subject) = value.map_or_else(
-        || (c"issubclass", py_api::type_object(derived)),
-        |value| (c"isinstance", *value),
-    );
+    let (name, subject) = value
+        .filter(|value| value.type_id() == derived)
+        .map_or_else(
+            || (c"issubclass", py_api::type_object(derived)),
+            |value| (c"isinstance", *value),
+        );
     module
         .call_method(name, &[subject.to_py(), base.to_py()])?
         .truthy()
@@ -324,13 +328,7 @@ callback!(isinstance, |args| {
     if let Some(verdict) = quick_check(class, &classes) {
         return Ok(Py::Bool(verdict));
     }
-    if check(class, Some(&value), &classes)? {
-        return Ok(Py::Bool(true));
-    }
-    // an object can say that it is of another class
-    claimed_class(&value)?.map_or(Ok(Py::Bool(false)), |claimed| {
-        check(claimed, Some(&value), &classes).map(Py::Bool)
-    })
+    check(class, Some(&value), &classes).map(Py::Bool)
 });
 
 callback!(issubclass, |args| {

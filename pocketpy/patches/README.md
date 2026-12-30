@@ -1230,3 +1230,16 @@ Different from CPython: a NaN from `array.array` or `json.loads` is a new or the
 - `__new__`, `__init_subclass__`, `__class_getitem__`, `__reversed__` and `__length_hint__` follow the same rule, and
   `yield from` finds `send` as an ordinary attribute.
 - The hidden function `_kipferl_special(value, name)` does this lookup for library code in Python.
+
+## 0088: marks that a program cannot set, and the order of isinstance()
+
+`0088-held-types.patch` adds `pocketpy/kipferl/held.c`.
+
+- A class of the library can stand for a tuple, an int or a string, for example a named tuple. The type says so in its
+  new field `held`, which only `_kipferl_holds(cls, kind)` sets. The attribute `_kipferl_base` is gone, and an object
+  with an attribute `_kipferl_native` is no longer taken for a tuple of types.
+- `isinstance(value, (A, B))` asks each class in turn: first the type of the value, then its `__class__`. It read
+  `__class__` once, and earlier than CPython does.
+- `set`, `deque` and `array` keep their items in `_kipferl_items`, so a subclass can have its own `_a`, `_items` or
+  `_values`.
+- The bytecode version is 7, because cached library code uses the old attribute.

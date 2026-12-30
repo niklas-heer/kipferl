@@ -491,7 +491,7 @@ def _native(value):
     kind = type(value)
     if kind is int or kind is str or kind is float:
         return value
-    return getattr(value, '_kipferl_native', value)
+    return _kipferl_held(value)
 
 
 def _binary(function):
@@ -565,8 +565,8 @@ def _mixed(base, kind):
 
         class Mixed(base):
             _member_type_ = nonmember(kind)
-            _kipferl_base = nonmember(kind)
 
+        _kipferl_holds(Mixed, kind)
         _delegate(Mixed)
         _mixtures[base, kind] = Mixed
     return _mixtures[base, kind]
@@ -580,7 +580,6 @@ class IntEnum(ReprEnum):
     """Enum where members are also (and must be) ints"""
 
     _member_type_ = nonmember(int)
-    _kipferl_base = nonmember(int)
 
     def __str__(self):
         return repr(self._value_)
@@ -589,6 +588,7 @@ class IntEnum(ReprEnum):
         return format(self._value_, format_spec)
 
 
+_kipferl_holds(IntEnum, int)
 _delegate(IntEnum)
 
 
@@ -596,7 +596,6 @@ class StrEnum(ReprEnum):
     """Enum where members are also (and must be) strings"""
 
     _member_type_ = nonmember(str)
-    _kipferl_base = nonmember(str)
 
     @staticmethod
     def _generate_next_value_(name, start, count, last_values):
@@ -610,6 +609,7 @@ class StrEnum(ReprEnum):
         return format(self._value_, format_spec)
 
 
+_kipferl_holds(StrEnum, str)
 _delegate(StrEnum)
 
 
@@ -874,7 +874,6 @@ class IntFlag(Flag, boundary=KEEP):
     """Support for integer-based Flags"""
 
     _member_type_ = nonmember(int)
-    _kipferl_base = nonmember(int)
 
     def __str__(self):
         return repr(self._value_)
@@ -883,6 +882,7 @@ class IntFlag(Flag, boundary=KEEP):
         return format(self._value_, format_spec)
 
 
+_kipferl_holds(IntFlag, int)
 _delegate(IntFlag)
 for _name in ('__or__', '__and__', '__xor__', '__ror__', '__rand__', '__rxor__', '__invert__'):
     setattr(IntFlag, _name, getattr(Flag, _name))

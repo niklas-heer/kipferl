@@ -445,8 +445,6 @@ class NewType(_InUnions):
 
 
 class NamedTuple:
-    _kipferl_base = tuple  # for isinstance() and `match`
-
     def __init__(self, *args, **kwargs):
         fields = self._fields
         if len(args) > len(fields):
@@ -525,6 +523,9 @@ class NamedTuple:
         values = self._asdict()
         values.update(changes)
         return type(self)(**values)
+
+
+_kipferl_holds(NamedTuple, tuple)  # for isinstance() and `match`
 
 
 def final(f):
@@ -612,6 +613,13 @@ def _protocol_check(cls, other, *value):
     data = cls.__non_callable_proto_members__
     if data and not value:
         raise TypeError("Protocols with non-method members don't support issubclass()")
+    own = {}
+    if value:
+        # like inspect.getattr_static(), which calls no code of the object
+        try:
+            own = object.__getattribute__(value[0], "__dict__")
+        except AttributeError:
+            pass
     for name in cls.__protocol_attrs__:
         for base in other.__mro__:
             if name in base.__dict__:
@@ -622,8 +630,8 @@ def _protocol_check(cls, other, *value):
                 break
         else:
             found = False
-        if value and name in getattr(value[0], "__dict__", ()):
-            found = value[0].__dict__[name] is not None or name in data
+        if name in own:
+            found = own[name] is not None or name in data
         if not found:
             return False
     return True

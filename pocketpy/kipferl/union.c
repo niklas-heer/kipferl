@@ -9,6 +9,10 @@ static bool k_is_union(const py_TValue* value) {
 
 static py_Ref k_union_members(py_Ref value) { return py_getslot(value, 0); }
 
+PK_API py_Ref pk_union_members(py_Ref value) {
+    return k_is_union(value) ? k_union_members(value) : NULL;
+}
+
 static bool k_is_typing_union(py_Ref value) {
     return k_is_union(value) && *(bool*)py_touserdata(value);
 }

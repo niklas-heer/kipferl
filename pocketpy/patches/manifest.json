@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 82,
+  "patchset_version": 83,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -266,7 +266,6 @@
         "kipferl patch: write a formatted integer of `%` with at least `precision` digits",
         "kipferl patch: the precision of an integer is the least number of digits",
         "kipferl patch: see kipferl/attribute.c",
-        "kipferl patch: an object can say that it is of another class",
         "kipferl patch: descriptors and the special methods for attributes",
         "kipferl patch: what object.__getattribute__() does, which does not call `__getattr__`",
         "kipferl patch: a data descriptor comes before the attributes of the object",
@@ -287,7 +286,10 @@
         "kipferl patch: a string may contain NUL. `extra` is the size of a short one.",
         "kipferl patch: no method is needed for two plain values of one type",
         "kipferl patch: py_getattr() asks a descriptor",
-        "kipferl patch: a special method can be a descriptor or another object"
+        "kipferl patch: a special method can be a descriptor or another object",
+        "kipferl patch: what the instances hold, see kipferl/held.c",
+        "kipferl patch: see k_set_items()",
+        "kipferl patch: sets look it up often"
       ]
     }
   ],
@@ -639,6 +641,10 @@
     {
       "id": "0087-bound-special-methods",
       "file": "pocketpy/patches/0087-bound-special-methods.patch"
+    },
+    {
+      "id": "0088-held-types",
+      "file": "pocketpy/patches/0088-held-types.patch"
     }
   ]
 }

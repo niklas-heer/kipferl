@@ -41,7 +41,7 @@ def pickle_union(obj):
 def _reconstructor(cls, base, state):
     if base is object:
         obj = object.__new__(cls)
-    elif base is tuple and getattr(cls, "_kipferl_base", None) is tuple:
+    elif base is tuple and _kipferl_held_type(cls) is tuple:
         # The engine cannot subclass tuple; named tuples stand in for it.
         from collections import _Tuple
         obj = _Tuple.__new__(cls, state)
@@ -61,7 +61,7 @@ def _reduce_ex(self, proto):
     cls = self.__class__
     if isinstance(self, dict):
         args = (cls, dict, dict(self))
-    elif getattr(cls, "_kipferl_base", None) is tuple:
+    elif _kipferl_held_type(cls) is tuple:
         args = (cls, tuple, tuple(self))
     else:
         args = (cls, object, None)

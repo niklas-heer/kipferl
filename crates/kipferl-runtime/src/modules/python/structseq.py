@@ -1,12 +1,11 @@
 # Tuples with named fields, such as os.stat_result and time.struct_time.
 #
-# The engine cannot subclass tuple yet, so this class behaves like one. The two
-# names with "kipferl" tell isinstance(), `match` and json, as in named tuples. `_fill(record, names,
+# The engine cannot subclass tuple yet, so this class behaves like one, and `_kipferl_holds()`
+# tells isinstance(), `match` and json, as for named tuples. `_fill(record, names,
 # values)` is written in Rust: every program makes three records at its start.
 
 
 class StructSequence:
-    _kipferl_base = tuple
     __match_args__ = ()
     _fields = ()
     # Attributes after the tuple part.
@@ -121,3 +120,6 @@ class StructSequence:
 
     def index(self, value, start=0, stop=0x7fffffffffffffff, /):
         return self._kipferl_native.index(value, start, stop)
+
+
+_kipferl_holds(StructSequence, tuple)

@@ -60,7 +60,7 @@ print(Held.value, Held().value, Held.convert())
 try:
     Held.size()
 except TypeError as error:
-    print(error)
+    print(type(error).__name__, error)
 
 
 class Broken:
@@ -73,4 +73,4 @@ class Broken:
 try:
     Broken.value
 except AttributeError as error:
-    print(error)
+    print(type(error).__name__, error)

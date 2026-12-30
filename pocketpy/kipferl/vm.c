@@ -955,8 +955,8 @@ static int k_is_sequence(py_Ref value) {
     if(type == tp_str || type == tp_bytes || type == tp_dict || type < tp_object) return 0;
     if(py_issubclass(type, tp_list) || py_issubclass(type, tp_tuple)) return 1;
     // named tuples hold a tuple instead of being one
-    py_Ref held = py_tpfindname(type, py_name("_kipferl_base"));
-    if(held && held->type == tp_type) return py_totype(held) == tp_tuple;
+    py_Type held = pk_held_type(type);
+    if(held) return held == tp_tuple;
     int is_bytes = k_is_kind(value, "builtins", "bytearray");
     if(is_bytes) return is_bytes < 0 ? -1 : 0;
     static const KModuleClass kinds[] = {

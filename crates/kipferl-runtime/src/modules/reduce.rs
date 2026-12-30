@@ -10,8 +10,8 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::bytearray;
 use super::py_api::{
-    self, Args, Kept, Obj, Py, PyResult, attempt, builtin, callback, method, module, object_type,
-    run_python_asset, type_error, type_object, value_error,
+    self, Args, Kept, Obj, Py, PyResult, attempt, builtin, callback, held_type, method, module,
+    object_type, run_python_asset, type_error, type_object, value_error,
 };
 use super::py_containers::{entries, insert, new_dict, none};
 use crate::native::{NativeModule, NativeModuleKind, predefined_type};
@@ -307,9 +307,11 @@ fn hidden_names(object: Obj) -> &'static [&'static str] {
     } else if object.is_instance(predefined_type(ffi::py_PredefinedType_tp_ImportError)) {
         &["name", "path"]
     } else if is_set(object) {
-        &["_a"]
-    } else {
+        &["_kipferl_items"]
+    } else if held_type(object.type_id()).is_some() {
         &["_kipferl_native"]
+    } else {
+        &[]
     }
 }
 

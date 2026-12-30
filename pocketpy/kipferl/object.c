@@ -324,7 +324,7 @@ static void k_write_bytes(c11_sbuf* buf, const unsigned char* data, int size) {
 
 // The dict whose keys are the items of a set or a frozenset
 static py_Ref k_set_items(py_Ref self) {
-    py_Ref items = py_hasdict(self) ? py_getdict(self, py_name("_a")) : NULL;
+    py_Ref items = py_hasdict(self) ? py_getdict(self, pk_current_vm->items_name) : NULL;
     if(items && py_istype(items, tp_dict)) return items;
     TypeError("expected a set or a frozenset, got '%t'", self->type);
     return NULL;
