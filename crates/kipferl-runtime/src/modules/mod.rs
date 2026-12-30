@@ -1,6 +1,6 @@
 mod ansi;
-mod ansi_core;
 mod argparse;
+mod ansi_core;
 mod args;
 mod array;
 mod base64;
@@ -22,6 +22,7 @@ mod file_types;
 mod filesystem_core;
 mod fnmatch;
 mod fnmatch_core;
+mod frames;
 mod functools;
 mod glob;
 #[cfg(feature = "archives")]
@@ -50,9 +51,10 @@ mod os_error;
 mod os_path;
 mod pathlib;
 mod py_api;
+mod python_modules;
 mod random;
-#[cfg(feature = "regex")]
 mod re;
+mod regex_core;
 mod secrets;
 #[cfg(feature = "interactive")]
 mod selection_tui;
@@ -101,8 +103,13 @@ use crate::native::{NativeModule, register_modules};
 const MODULES: &[NativeModule] = &[
     builtins_compat::MODULE,
     sys::MODULE,
-    ansi::MODULE,
+    frames::MODULE,
+    python_modules::LINECACHE,
+    python_modules::WARNINGS,
+    re::MODULE,
+    textwrap::MODULE,
     argparse::MODULE,
+    ansi::MODULE,
     struct_module::MODULE,
     array::MODULE,
     args::MODULE,
@@ -144,8 +151,6 @@ const MODULES: &[NativeModule] = &[
     math::MODULE,
     operator::MODULE,
     random::MODULE,
-    #[cfg(feature = "regex")]
-    re::MODULE,
     secrets::MODULE,
     signal::MODULE,
     #[cfg(feature = "sqlite")]
@@ -156,7 +161,6 @@ const MODULES: &[NativeModule] = &[
     tarfile::MODULE,
     tempfile::MODULE,
     term::MODULE,
-    textwrap::MODULE,
     #[cfg(feature = "timezone")]
     time::MODULE,
     #[cfg(feature = "formats")]

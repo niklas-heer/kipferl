@@ -26,25 +26,24 @@ fn octal_escapes_match_cpython_across_regex_operations() -> io::Result<()> {
 }
 
 #[test]
-fn unsupported_numeric_backreferences_and_surrogate_patterns_remain_errors() -> io::Result<()> {
+fn backreferences_match_and_impossible_escapes_are_rejected() -> io::Result<()> {
     let output = run_runtime(
         r"import re
-for pattern in [r'(a)\1', r'(a)\11', r'[\1]', r'[\11]', r'\uD800', r'[\uD800-\uDBFF]']:
-    rejected = False
+assert re.fullmatch(r'(a|b)\1', 'aa') is not None
+assert re.fullmatch(r'(a|b)\1', 'ab') is None
+assert re.search(r'\\1', r'\1') is not None
+for pattern in [r'(a)\11', r'\1', r'[\8]', r'\400']:
     try:
         re.compile(pattern)
-    except Exception:
-        rejected = True
-    assert rejected
-assert re.search(r'\\1', r'\1') is not None
-print('unsupported constructs remain rejected')
+    except re.error:
+        continue
+    raise AssertionError(pattern)
 ",
     )?;
     check(
         output.status.success() && output.stderr.is_empty(),
         &diagnostic(&output),
-    )?;
-    Ok(())
+    )
 }
 
 fn check(condition: bool, detail: &str) -> io::Result<()> {
