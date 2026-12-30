@@ -1,4 +1,5 @@
-// Slices of a list that are assigned or deleted. Included by vendor/pocketpy.c.
+// Slices of a list that are assigned or deleted, and what lists and tuples have in common.
+// Included by vendor/pocketpy.c.
 
 // How many items a slice covers, after k_slice_adjust()
 static int k_slice_count(int start, int stop, int step) {
@@ -74,5 +75,108 @@ static bool k_list_delete_slice(py_Ref list, py_Ref slice) {
         }
     }
     self->length = kept;
+    return true;
+}
+
+/************ lists and tuples ************/
+
+// The items of a list or tuple
+static py_TValue* k_sequence_items(py_Ref self, int* length) {
+    if(self->type == tp_list) {
+        *length = py_list_len(self);
+        return py_list_data(self);
+    }
+    *length = py_tuple_len(self);
+    return py_tuple_data(self);
+}
+
+// A new list or tuple with `length` items to fill in, as the return value
+static py_TValue* k_new_sequence(py_Type type, int length) {
+    if(type == tp_tuple) return py_newtuple(py_retval(), length);
+    py_newlistn(py_retval(), length);
+    return py_list_data(py_retval());
+}
+
+static bool k_tuple__add__(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(2);
+    if(argv[1].type != tp_tuple) {
+        py_newnotimplemented(py_retval());
+        return true;
+    }
+    int left = py_tuple_len(&argv[0]), right = py_tuple_len(&argv[1]);
+    if(left == 0 || right == 0) {
+        py_assign(py_retval(), left == 0 ? &argv[1] : &argv[0]);
+        return true;
+    }
+    if(!k_check_memory(((int64_t)left + right) * (int64_t)sizeof(py_TValue), "joined tuple")) {
+        return false;
+    }
+    py_TValue* items = k_new_sequence(tp_tuple, left + right);
+    memcpy(items, py_tuple_data(&argv[0]), (size_t)left * sizeof(py_TValue));
+    memcpy(items + left, py_tuple_data(&argv[1]), (size_t)right * sizeof(py_TValue));
+    return true;
+}
+
+static bool k_sequence__mul__(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(2);
+    py_i64 count;
+    int found = k_to_index(&argv[1], &count);
+    if(found < 0) return false;
+    if(found == 0) {
+        py_newnotimplemented(py_retval());
+        return true;
+    }
+    int length;
+    k_sequence_items(argv, &length);
+    if(count <= 0 || length == 0) count = 0;
+    else if(!k_check_list_size(count, length)) return false;
+    py_TValue* items = k_new_sequence(argv->type, (int)count * length);
+    const py_TValue* source = k_sequence_items(argv, &length);
+    for(int i = 0; i < count; i++)
+        memcpy(items + i * length, source, (size_t)length * sizeof(py_TValue));
+    return true;
+}
+
+// A position argument of index(), clamped to the items
+static bool k_list_position(py_Ref value, int length, int* out) {
+    py_i64 position;
+    int found = k_to_index(value, &position);
+    if(found == 0) {
+        return TypeError("slice indices must be integers or have an __index__ method");
+    }
+    if(found < 0) return false;
+    if(position < 0) position += length;
+    *out = position < 0 ? 0 : k_clamp_index(position);
+    return true;
+}
+
+// Comparing two items may change the list, so its length is read again for each of them.
+static bool k_list_index(int argc, py_Ref argv) {
+    if(argc < 2) return TypeError("index expected at least 1 argument, got 0");
+    if(argc > 4) return TypeError("index expected at most 3 arguments, got %d", argc - 1);
+    int start = 0, stop = INT_MAX;
+    if(argc > 2 && !k_list_position(&argv[2], py_list_len(argv), &start)) return false;
+    if(argc > 3 && !k_list_position(&argv[3], py_list_len(argv), &stop)) return false;
+    for(int i = start; i < stop && i < py_list_len(argv); i++) {
+        int res = py_equal(py_list_getitem(argv, i), &argv[1]);
+        if(res < 0) return false;
+        if(res) {
+            py_newint(py_retval(), i);
+            return true;
+        }
+    }
+    if(!py_repr(&argv[1])) return false;
+    return ValueError("%v is not in list", py_tosv(py_retval()));
+}
+
+static bool k_list_count(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(2);
+    int count = 0;
+    for(int i = 0; i < py_list_len(argv); i++) {
+        int res = py_equal(py_list_getitem(argv, i), &argv[1]);
+        if(res < 0) return false;
+        count += res;
+    }
+    py_newint(py_retval(), count);
     return true;
 }

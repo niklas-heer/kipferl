@@ -866,3 +866,23 @@ memory of a list or a number as text.
 `0054-instance-attribute-over-method.patch` lets `value.method()` look at the names of the object before those of its class, as
 `getattr(value, "method")()` did already. A property of the class still wins. Calls of class methods and
 of functions in modules skip a search that never found anything.
+
+### Numbers, rounding and sequences as in CPython
+
+`0055-numbers-and-sequences.patch` moves the operators of `int`, `float` and `bool` to `kipferl/number.c`:
+
+- `repr()` of a float finds the shortest text also next to a power of two. PocketPy printed
+  `5.9604644775390625e-08` for `2**-24`, and CPython `5.960464477539063e-08`.
+- An `int` and a `float` are compared exactly, and `int / int` is rounded once. PocketPy converted
+  ints above 2**53 to a float first. `math.trunc()`, `floor()` and `ceil()` return an int unchanged.
+- `bool` works in every operator. `0.0 ** -1` and a power that is too large raise an error. A negative
+  number with a fractional power raises `ValueError`, because there are no complex powers.
+- `int()` and `float()` read what CPython reads: space of all scripts, single underscores between
+  digits, digits of all scripts, `bytes`. They refuse hex floats, an empty text and `nan(1)`. They ask
+  `__int__`, `__float__` and `__index__`.
+- `round()` and `sum()` are native. `round()` takes the even digit in the middle. `sum()` adds up the
+  rounding errors, as CPython does since 3.12.
+- The format option `z` drops the sign of a zero.
+- Tuples can be joined and repeated. `list.index()` accepts an end.
+- An object that only has `__getitem__` can be iterated. `range()` accepts `__index__` objects. A module
+  can define `__getattr__`. `map()` takes several iterables, and `filter(None, ...)` works.

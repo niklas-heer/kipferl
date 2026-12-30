@@ -95,7 +95,7 @@ fn preserves_itertools_binding_restriction_and_predicate_errors() {
         ),
         (
             "import itertools; next(itertools.takewhile(lambda x: 1 / 0, [1]))",
-            "ZeroDivisionError: float division by zero",
+            "ZeroDivisionError: division by zero",
         ),
     ] {
         let output = run(source);

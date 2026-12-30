@@ -255,7 +255,7 @@ while stack:
     if cls in seen:
         continue
     seen.add(cls)
-    for sub in cls.__subclasses__():
+    for sub in type.__subclasses__(cls):
         if sub not in seen:
             stack.append(sub)
 

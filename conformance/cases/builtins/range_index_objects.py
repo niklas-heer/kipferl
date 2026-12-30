@@ -1,6 +1,4 @@
 # behaviour: builtins.range.accepts-index-objects
-# known-failure: range() accepts only int, not objects with __index__ such as members of IntEnum
-# known-signature: TypeError: expected 'int', got 'Level'
 import enum
 
 

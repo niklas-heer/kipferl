@@ -119,13 +119,34 @@ static py_Name k_reflected(py_Name op) {
 }
 
 static bool k_divmod(py_Ref argv) {
-    py_Ref method = py_tpfindmagic(argv[0].type, __divmod__);
-    if(method) {
-        if(!py_call(method, 2, argv)) return false;
+    py_TValue swapped[2] = {argv[1], argv[0]};
+    for(int i = 0; i < 2; i++) {
+        py_Ref operands = i == 0 ? argv : swapped;
+        py_Ref method = py_tpfindmagic(operands->type, i == 0 ? __divmod__ : py_name("__rdivmod__"));
+        if(!method) continue;
+        if(!py_call(method, 2, operands)) return false;
         if(!py_istype(py_retval(), tp_NotImplementedType)) return true;
     }
     return TypeError("unsupported operand type(s) for divmod(): '%t' and '%t'",
                      argv[0].type, argv[1].type);
+}
+
+static bool k_can_concatenate(py_Type type) {
+    return type == tp_str || type == tp_bytes || type == tp_list || type == tp_tuple;
+}
+
+// No operand has a method for the arithmetic operator `op`
+static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right) {
+    if(op == __add__ && k_can_concatenate(left)) {
+        if(left == tp_bytes) return TypeError("can't concat %t to bytes", right);
+        return TypeError("can only concatenate %t (not \"%t\") to %t", left, right, left);
+    }
+    if(op == __mul__ && (k_can_concatenate(left) || k_can_concatenate(right))) {
+        return TypeError("can't multiply sequence by non-int of type '%t'",
+                         k_can_concatenate(left) ? right : left);
+    }
+    return TypeError("unsupported operand type(s) for %s: '%t' and '%t'",
+                     op == __pow__ ? "** or pow()" : pk_op2str(op), left, right);
 }
 
 static bool int__new__(int argc, py_Ref argv);

@@ -22,15 +22,17 @@ def pow(base, exp, mod=None):
     if mod == 0:
         raise ValueError("pow() 3rd argument cannot be 0")
     if exp < 0:
-        raise ValueError("pow() negative exponent is not supported with a modulus")
+        # the inverse of the base, by Euclid's algorithm
+        rest, next_rest = base % abs(mod), abs(mod)
+        base, factor = 1, 0
+        while next_rest:
+            quotient = rest // next_rest
+            rest, next_rest = next_rest, rest - quotient * next_rest
+            base, factor = factor, base - quotient * factor
+        if rest != 1:
+            raise ValueError("base is not invertible for the given modulus")
+        exp = -exp
     return _kipferl_powmod(base, exp, mod)
-
-
-def sum(iterable, start=0):
-    total = start
-    for item in iterable:
-        total = total + item
-    return total
 
 
 _kipferl_missing = object()
@@ -101,46 +103,6 @@ def zip(*iterables, strict=False):
                                             "-%d" % later if later > 1 else ""))
                 return
         yield tuple(values)
-
-
-_kipferl_round = round
-
-
-def _kipferl_half_even(value):
-    floor = int(value // 1)
-    remainder = value - floor
-    if remainder > 0.5 or (remainder == 0.5 and floor % 2 == 1):
-        floor += 1
-    return floor
-
-
-def round(number, ndigits=None):
-    if isinstance(number, bool) or not isinstance(number, (int, float)):
-        return _kipferl_round(number) if ndigits is None else _kipferl_round(number, ndigits)
-    if isinstance(number, int):
-        if ndigits is None or ndigits >= 0:
-            return number
-        if ndigits <= -19:
-            # 10**19 exceeds 64 bits: only a magnitude above half of it rounds away from zero
-            if ndigits == -19 and (number > 5 * 10**18 or number < -5 * 10**18):
-                raise OverflowError("integer overflow: the result does not fit in a 64-bit int")
-            return 0
-        scale = 10 ** -ndigits
-        quotient, remainder = divmod(number, scale)
-        if remainder * 2 > scale or (remainder * 2 == scale and quotient % 2 == 1):
-            quotient += 1
-        return quotient * scale
-    if number != number or number in (float("inf"), float("-inf")):
-        return _kipferl_round(number) if ndigits is None else number
-    if ndigits is None:
-        return _kipferl_half_even(number)
-    if ndigits > 300:
-        return number
-    if ndigits >= 0:
-        # printf rounds the exact binary value correctly, ties to even
-        return float(format(number, "." + str(ndigits) + "f"))
-    scale = 10.0 ** -ndigits
-    return float(_kipferl_half_even(number / scale)) * scale
 
 
 def _kipferl_str_capitalize(self):

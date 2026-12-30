@@ -6737,7 +6737,9 @@ bool pk_wrapper__arrayequal(py_Type type, int argc, py_Ref argv) {
         return true;
     }
     for(int i = 0; i < lhs_length; i++) {
-        int res = py_equal(p0 + i, p1 + i);
+        // kipferl patch: floats are not objects here, so two NaN could be different ones in CPython
+        bool are_floats = p0[i].type == tp_float && p1[i].type == tp_float;
+        int res = are_floats ? p0[i]._f64 == p1[i]._f64 : py_equal(p0 + i, p1 + i);
         if(res == -1) return false;
         // kipferl patch: the comparison may have changed a list
         if(pk_arrayview(py_arg(0), &p0) != lhs_length || pk_arrayview(py_arg(1), &p1) != lhs_length) {
@@ -7051,92 +7053,14 @@ static bool pk_int_overflow(void) {
                         "integer overflow: the result does not fit in a 64-bit int");
 }
 
-static bool try_castfloat(py_Ref self, double* out) {
-    switch(self->type) {
-        case tp_int: *out = (double)self->_i64; return true;
-        case tp_float: *out = self->_f64; return true;
-        case tp_bool: *out = (double)self->_bool; return true;
-        default: return false;
-    }
-}
-
-// kipferl patch: True == 1, so both are the same dict key
-#define DEF_NUM_BINARY_OP(name, op, rint, rfloat)                                                  \
-    static bool int##name(int argc, py_Ref argv) {                                                 \
-        PY_CHECK_ARGC(2);                                                                          \
-        if(py_isint(&argv[1])) {                                                                   \
-            py_i64 lhs = py_toint(&argv[0]);                                                       \
-            py_i64 rhs = py_toint(&argv[1]);                                                       \
-            rint(py_retval(), lhs op rhs);                                                         \
-        } else if(py_isfloat(&argv[1])) {                                                          \
-            py_i64 lhs = py_toint(&argv[0]);                                                       \
-            py_f64 rhs = py_tofloat(&argv[1]);                                                     \
-            rfloat(py_retval(), lhs op rhs);                                                       \
-        } else if(py_isbool(&argv[1])) {                                                           \
-            rint(py_retval(), py_toint(&argv[0]) op (py_i64)py_tobool(&argv[1]));                  \
-        } else {                                                                                   \
-            py_newnotimplemented(py_retval());                                                     \
-        }                                                                                          \
-        return true;                                                                               \
-    }                                                                                              \
-    static bool bool##name(int argc, py_Ref argv) {                                                \
-        PY_CHECK_ARGC(2);                                                                          \
-        py_TValue number;                                                                          \
-        py_newint(&number, py_tobool(&argv[0]));                                                   \
-        py_TValue args[2] = {number, argv[1]};                                                     \
-        return int##name(2, args);                                                                 \
-    }                                                                                              \
-    static bool float##name(int argc, py_Ref argv) {                                               \
-        PY_CHECK_ARGC(2);                                                                          \
-        py_f64 lhs = py_tofloat(&argv[0]);                                                         \
-        py_f64 rhs;                                                                                \
-        if(try_castfloat(&argv[1], &rhs)) {                                                        \
-            rfloat(py_retval(), lhs op rhs);                                                       \
-        } else {                                                                                   \
-            py_newnotimplemented(py_retval());                                                     \
-        }                                                                                          \
-        return true;                                                                               \
-    }
-
-// kipferl patch: checked integer arithmetic
-#define DEF_NUM_CHECKED_OP(name, op, checked)                                                      \
-    static bool int##name(int argc, py_Ref argv) {                                                 \
-        PY_CHECK_ARGC(2);                                                                          \
-        if(py_isint(&argv[1])) {                                                                   \
-            py_i64 out;                                                                            \
-            if(checked(py_toint(&argv[0]), py_toint(&argv[1]), &out)) return pk_int_overflow();    \
-            py_newint(py_retval(), out);                                                           \
-        } else if(py_isfloat(&argv[1])) {                                                          \
-            py_i64 lhs = py_toint(&argv[0]);                                                       \
-            py_f64 rhs = py_tofloat(&argv[1]);                                                     \
-            py_newfloat(py_retval(), lhs op rhs);                                                  \
-        } else {                                                                                   \
-            py_newnotimplemented(py_retval());                                                     \
-        }                                                                                          \
-        return true;                                                                               \
-    }                                                                                              \
-    static bool float##name(int argc, py_Ref argv) {                                               \
-        PY_CHECK_ARGC(2);                                                                          \
-        py_f64 lhs = py_tofloat(&argv[0]);                                                         \
-        py_f64 rhs;                                                                                \
-        if(try_castfloat(&argv[1], &rhs)) {                                                        \
-            py_newfloat(py_retval(), lhs op rhs);                                                  \
-        } else {                                                                                   \
-            py_newnotimplemented(py_retval());                                                     \
-        }                                                                                          \
-        return true;                                                                               \
-    }
-
-DEF_NUM_CHECKED_OP(__add__, +, __builtin_add_overflow)
-DEF_NUM_CHECKED_OP(__sub__, -, __builtin_sub_overflow)
-DEF_NUM_CHECKED_OP(__mul__, *, __builtin_mul_overflow)
-
-DEF_NUM_BINARY_OP(__eq__, ==, py_newbool, py_newbool)
-DEF_NUM_BINARY_OP(__ne__, !=, py_newbool, py_newbool)
-DEF_NUM_BINARY_OP(__lt__, <, py_newbool, py_newbool)
-DEF_NUM_BINARY_OP(__le__, <=, py_newbool, py_newbool)
-DEF_NUM_BINARY_OP(__gt__, >, py_newbool, py_newbool)
-DEF_NUM_BINARY_OP(__ge__, >=, py_newbool, py_newbool)
+// kipferl patch: the operators, conversions and rounding are in kipferl/number.c
+static void k_number__register(void);
+static bool int__new__(int argc, py_Ref argv);
+static bool float__new__(int argc, py_Ref argv);
+static void k_write_float_repr(c11_sbuf* self, double value);
+static int k_to_float(py_Ref value, double* out);
+static int k_to_index(py_Ref value, py_i64* index);
+static int k_convert(py_Ref value, const char* method, py_Type type, const char* kind);
 
 static bool int__neg__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
@@ -7150,67 +7074,6 @@ static bool float__neg__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_f64 val = py_tofloat(&argv[0]);
     py_newfloat(py_retval(), -val);
-    return true;
-}
-
-static bool int__truediv__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_toint(&argv[0]);
-    py_f64 rhs;
-    if(try_castfloat(&argv[1], &rhs)) {
-        if(rhs == 0.0) return ZeroDivisionError("float division by zero");
-        py_newfloat(py_retval(), lhs / rhs);
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
-static bool float__truediv__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_f64 lhs = py_tofloat(&argv[0]);
-    py_f64 rhs;
-    if(try_castfloat(&argv[1], &rhs)) {
-        if(rhs == 0.0) return ZeroDivisionError("float division by zero");
-        py_newfloat(py_retval(), lhs / rhs);
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
-static bool number__pow__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    if(py_isint(&argv[0]) && py_isint(&argv[1])) {
-        py_i64 lhs = py_toint(&argv[0]);
-        py_i64 rhs = py_toint(&argv[1]);
-        if(rhs < 0) {
-            if(lhs == 0) {
-                return ZeroDivisionError("0.0 cannot be raised to a negative power");
-            } else {
-                py_newfloat(py_retval(), dmath_pow(lhs, rhs));
-            }
-        } else {
-            // rhs >= 0
-            py_i64 ret = 1;
-            while(true) {
-                if((rhs & 1) && __builtin_mul_overflow(ret, lhs, &ret)) return pk_int_overflow();
-                rhs >>= 1;
-                if(!rhs) break;
-                // the remaining bits multiply at least this square into the result
-                if(__builtin_mul_overflow(lhs, lhs, &lhs)) return pk_int_overflow();
-            }
-            py_newint(py_retval(), ret);
-        }
-    } else {
-        py_f64 lhs, rhs;
-        if(!py_castfloat(&argv[0], &lhs)) return false;
-        if(try_castfloat(&argv[1], &rhs)) {
-            py_newfloat(py_retval(), dmath_pow(lhs, rhs));
-        } else {
-            py_newnotimplemented(py_retval());
-        }
-    }
     return true;
 }
 
@@ -7278,122 +7141,6 @@ void cpy312__float_divmod(double vx, double wx, double *floordiv, double *mod)
     }
 }
 
-static bool int__floordiv__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_toint(&argv[0]);
-    if(py_isint(&argv[1])) {
-        py_i64 rhs = py_toint(&argv[1]);
-        if(rhs == 0) return ZeroDivisionError("integer division by zero");
-        if(lhs == INT64_MIN && rhs == -1) return pk_int_overflow();
-        py_newint(py_retval(), cpy312__int_floordiv(lhs, rhs));
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
-static bool int__mod__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_toint(&argv[0]);
-    if(py_isint(&argv[1])) {
-        py_i64 rhs = py_toint(&argv[1]);
-        if(rhs == 0) return ZeroDivisionError("integer modulo by zero");
-        py_newint(py_retval(), cpy312__int_mod(lhs, rhs));
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
-static bool float__floordiv__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_f64 lhs = py_tofloat(&argv[0]);
-    py_f64 rhs;
-    if(try_castfloat(&argv[1], &rhs)) {
-        if(rhs == 0.0) return ZeroDivisionError("float modulo by zero");
-        double q, r;
-        cpy312__float_divmod(lhs, rhs, &q, &r);
-        py_newfloat(py_retval(), q);
-        return true;
-    }
-    py_newnotimplemented(py_retval());
-    return true;
-}
-
-static bool float__rfloordiv__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_f64 rhs = py_tofloat(&argv[0]);
-    py_f64 lhs;
-    if(try_castfloat(&argv[1], &lhs)) {
-        if(rhs == 0.0) return ZeroDivisionError("float modulo by zero");
-        double q, r;
-        cpy312__float_divmod(lhs, rhs, &q, &r);
-        py_newfloat(py_retval(), q);
-        return true;
-    }
-    py_newnotimplemented(py_retval());
-    return true;
-}
-
-static bool float__mod__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_f64 lhs = py_tofloat(&argv[0]);
-    py_f64 rhs;
-    if(try_castfloat(&argv[1], &rhs)) {
-        if(rhs == 0.0) return ZeroDivisionError("float modulo by zero");
-        double q, r;
-        cpy312__float_divmod(lhs, rhs, &q, &r);
-        py_newfloat(py_retval(), r);
-        return true;
-    }
-    py_newnotimplemented(py_retval());
-    return true;
-}
-
-static bool float__rmod__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_f64 rhs = py_tofloat(&argv[0]);
-    py_f64 lhs;
-    if(try_castfloat(&argv[1], &lhs)) {
-        if(rhs == 0.0) return ZeroDivisionError("float modulo by zero");
-        double q, r;
-        cpy312__float_divmod(lhs, rhs, &q, &r);
-        py_newfloat(py_retval(), r);
-        return true;
-    }
-    py_newnotimplemented(py_retval());
-    return true;
-}
-
-static bool float__divmod__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_f64 lhs = py_tofloat(&argv[0]);
-    py_f64 rhs;
-    if(try_castfloat(&argv[1], &rhs)) {
-        if(rhs == 0.0) return ZeroDivisionError("float modulo by zero");
-        double q, r;
-        cpy312__float_divmod(lhs, rhs, &q, &r);
-        py_Ref p = py_newtuple(py_retval(), 2);
-        py_newfloat(&p[0], q);
-        py_newfloat(&p[1], r);
-        return true;
-    }
-    return TypeError("divmod() expects int or float as divisor");
-}
-
-static bool int__divmod__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    PY_CHECK_ARG_TYPE(1, tp_int);
-    py_i64 lhs = py_toint(&argv[0]);
-    py_i64 rhs = py_toint(&argv[1]);
-    if(rhs == 0) return ZeroDivisionError("integer division or modulo by zero");
-    if(lhs == INT64_MIN && rhs == -1) return pk_int_overflow();
-    py_Ref p = py_newtuple(py_retval(), 2);
-    py_newint(&p[0], cpy312__int_floordiv(lhs, rhs));
-    py_newint(&p[1], cpy312__int_mod(lhs, rhs));
-    return true;
-}
-
 static bool int__invert__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_i64 val = py_toint(&argv[0]);
@@ -7412,57 +7159,6 @@ static bool int_bit_length(int argc, py_Ref argv) {
         bits++;
     }
     py_newint(py_retval(), bits);
-    return true;
-}
-
-#define DEF_INT_BITWISE_OP(name, op)                                                               \
-    static bool int##name(int argc, py_Ref argv) {                                                 \
-        PY_CHECK_ARGC(2);                                                                          \
-        py_i64 lhs = py_toint(&argv[0]);                                                           \
-        if(py_isint(&argv[1])) {                                                                   \
-            py_i64 rhs = py_toint(&argv[1]);                                                       \
-            py_newint(py_retval(), lhs op rhs);                                                    \
-        } else {                                                                                   \
-            py_newnotimplemented(py_retval());                                                     \
-        }                                                                                          \
-        return true;                                                                               \
-    }
-
-DEF_INT_BITWISE_OP(__and__, &)
-DEF_INT_BITWISE_OP(__or__, |)
-DEF_INT_BITWISE_OP(__xor__, ^)
-// kipferl patch: shift counts outside 0..63 are undefined in C
-static bool int__lshift__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_toint(&argv[0]);
-    if(!py_isint(&argv[1])) {
-        py_newnotimplemented(py_retval());
-        return true;
-    }
-    py_i64 rhs = py_toint(&argv[1]);
-    if(rhs < 0) return ValueError("negative shift count");
-    if(lhs == 0) {
-        py_newint(py_retval(), 0);
-        return true;
-    }
-    // kipferl patch: a shift that loses bits overflows
-    if(rhs >= 64) return pk_int_overflow();
-    py_i64 result = (py_i64)((uint64_t)lhs << rhs);
-    if(result >> rhs != lhs) return pk_int_overflow();
-    py_newint(py_retval(), result);
-    return true;
-}
-
-static bool int__rshift__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_toint(&argv[0]);
-    if(!py_isint(&argv[1])) {
-        py_newnotimplemented(py_retval());
-        return true;
-    }
-    py_i64 rhs = py_toint(&argv[1]);
-    if(rhs < 0) return ValueError("negative shift count");
-    py_newint(py_retval(), rhs >= 64 ? (lhs < 0 ? -1 : 0) : lhs >> rhs);
     return true;
 }
 
@@ -7532,165 +7228,6 @@ static bool pk_float_to_i64(py_f64 x, py_i64* out) {
     return true;
 }
 
-#include <ctype.h>  // kipferl patch: int() parsing below
-
-static bool int__new__(int argc, py_Ref argv) {
-    if(argc == 1 + 0) {
-        // int() == 0
-        py_newint(py_retval(), 0);
-        return true;
-    }
-    // 1 arg
-    if(argc == 1 + 1) {
-        switch(argv[1].type) {
-            case tp_float: {
-                // int(1.1) == 1
-                py_i64 value;
-                if(!pk_float_to_i64(py_tofloat(&argv[1]), &value)) return false;
-                py_newint(py_retval(), value);
-                return true;
-            }
-            case tp_int: {
-                // int(1) == 1
-                *py_retval() = argv[1];
-                return true;
-            }
-            case tp_bool: {
-                // int(True) == 1
-                py_newint(py_retval(), (py_i64)py_tobool(&argv[1]));
-                return true;
-            }
-            case tp_str: break;  // leave to the next block
-            default: return TypeError("int() argument must be a string, number or boolean");
-        }
-    }
-    // 2+ args -> error
-    if(argc > 1 + 2) return TypeError("int() takes at most 2 arguments");
-    // 1 or 2 args with str
-    int base = 10;
-    if(argc == 1 + 2) {
-        PY_CHECK_ARG_TYPE(2, tp_int);
-        base = py_toint(py_arg(2));
-        if(base != 0 && (base < 2 || base > 36)) {
-            return ValueError("int() base must be >= 2 and <= 36, or 0");
-        }
-    }
-
-    PY_CHECK_ARG_TYPE(1, tp_str);
-
-    c11_sv sv = py_tosv(py_arg(1));
-    // kipferl patch: int() ignores surrounding whitespace and accepts digit separators
-    while(sv.size && isspace((unsigned char)sv.data[0])) {
-        sv.data++;
-        sv.size--;
-    }
-    while(sv.size && isspace((unsigned char)sv.data[sv.size - 1]))
-        sv.size--;
-    bool negative = false;
-    if(sv.size && (sv.data[0] == '+' || sv.data[0] == '-')) {
-        negative = sv.data[0] == '-';
-        sv.data++;
-        sv.size--;
-    }
-    // kipferl patch: a prefix selects the base 0 and may repeat the base
-    int given_base = base;
-    if(argc == 1 + 2 && sv.size > 1 && sv.data[0] == '0') {
-        char letter = (char)tolower((unsigned char)sv.data[1]);
-        int prefix = letter == 'x' ? 16 : letter == 'o' ? 8 : letter == 'b' ? 2 : 0;
-        if(prefix != 0 && (base == 0 || base == prefix)) {
-            base = prefix;
-            int skip = sv.size > 3 && sv.data[2] == '_' ? 3 : 2;
-            sv.data += skip;
-            sv.size -= skip;
-        } else if(base == 0) {
-            // 012 is ambiguous, 00 is not
-            for(int k = 0; k < sv.size; k++) {
-                if(sv.data[k] != '0' && sv.data[k] != '_') sv.size = 0;
-            }
-        }
-    }
-    if(base == 0) base = 10;
-    char digits[128];
-    if(sv.size < (int)sizeof(digits) && memchr(sv.data, '_', sv.size)) {
-        int length = 0;
-        for(int k = 0; k < sv.size; k++) {
-            if(sv.data[k] != '_') {
-                digits[length++] = sv.data[k];
-                continue;
-            }
-            bool after_digit = k > 0 && isalnum((unsigned char)sv.data[k - 1]);
-            bool before_digit = k + 1 < sv.size && isalnum((unsigned char)sv.data[k + 1]);
-            if(!after_digit || !before_digit) {
-                return ValueError("invalid literal for int() with base %d: %q", given_base, py_tosv(py_arg(1)));
-            }
-        }
-        sv = (c11_sv){digits, length};
-    }
-    py_i64 val;
-    IntParsingResult parsed = c11__parse_uint(sv, &val, base);
-    // kipferl patch: a literal beyond 64 bits overflows instead of wrapping
-    if(parsed == IntParsing_OVERFLOW) {
-        // -9223372036854775808 is the one value whose magnitude does not fit
-        if(negative && base == 10 && c11__sveq2(sv, "9223372036854775808")) {
-            py_newint(py_retval(), INT64_MIN);
-            return true;
-        }
-        return pk_int_overflow();
-    }
-    if(parsed != IntParsing_SUCCESS) {
-        return ValueError("invalid literal for int() with base %d: %q", given_base, py_tosv(py_arg(1)));
-    }
-    py_newint(py_retval(), negative ? -val : val);
-    return true;
-}
-
-static bool float__new__(int argc, py_Ref argv) {
-    if(argc == 1 + 0) {
-        // float() == 0.0
-        py_newfloat(py_retval(), 0.0);
-        return true;
-    }
-    if(argc > 1 + 1) return TypeError("float() takes at most 1 argument");
-    // 1 arg
-    switch(argv[1].type) {
-        case tp_int: {
-            // float(1) == 1.0
-            py_newfloat(py_retval(), py_toint(&argv[1]));
-            return true;
-        }
-        case tp_float: {
-            // float(1.1) == 1.1
-            *py_retval() = argv[1];
-            return true;
-        }
-        case tp_bool: {
-            // float(True) == 1.0
-            py_newfloat(py_retval(), py_tobool(&argv[1]));
-            return true;
-        }
-        case tp_str: {
-            // str to float
-            c11_sv sv = py_tosv(py_arg(1));
-
-            if(c11__sveq2(sv, "inf")) {
-                py_newfloat(py_retval(), DMATH_INFINITY);
-                return true;
-            }
-            if(c11__sveq2(sv, "-inf")) {
-                py_newfloat(py_retval(), -DMATH_INFINITY);
-                return true;
-            }
-
-            char* p_end;
-            py_f64 float_out = strtod(sv.data, &p_end);
-            if(p_end != sv.data + sv.size) return ValueError("could not convert string to float: %q", sv);
-            py_newfloat(py_retval(), float_out);
-            return true;
-        }
-        default: return TypeError("float() argument must be a string or a real number");
-    }
-}
-
 // tp_bool
 static bool bool__new__(int argc, py_Ref argv) {
     assert(argc > 0);
@@ -7721,23 +7258,6 @@ static bool bool__repr__(int argc, py_Ref argv) {
     return true;
 }
 
-#define DEF_BOOL_BITWISE(name, op)                                                                 \
-    static bool bool##name(int argc, py_Ref argv) {                                                \
-        PY_CHECK_ARGC(2);                                                                          \
-        bool lhs = py_tobool(&argv[0]);                                                            \
-        if(argv[1].type == tp_bool) {                                                              \
-            bool rhs = py_tobool(&argv[1]);                                                        \
-            py_newbool(py_retval(), lhs op rhs);                                                   \
-        } else {                                                                                   \
-            py_newnotimplemented(py_retval());                                                     \
-        }                                                                                          \
-        return true;                                                                               \
-    }
-
-DEF_BOOL_BITWISE(__and__, &&)
-DEF_BOOL_BITWISE(__or__, ||)
-DEF_BOOL_BITWISE(__xor__, !=)
-
 static bool bool__invert__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     // kipferl patch: ~True is -2
@@ -7745,99 +7265,10 @@ static bool bool__invert__(int argc, py_Ref argv) {
     return true;
 }
 
-static bool bool_try_cast_i64(py_Ref arg, py_i64* out) {
-    if (arg->type == tp_int) {
-        *out = py_toint(arg);
-        return true;
-    } else if (arg->type == tp_bool) {
-        *out = py_tobool(arg);
-        return true;
-    } else {
-        return false;
-    }
-}
-
-static bool bool__add__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_tobool(py_arg(0));
-    py_i64 rhs;
-    if (bool_try_cast_i64(py_arg(1), &rhs)) {
-        // kipferl patch: bools are ints, so their arithmetic is checked as well
-        py_i64 out;
-        if(__builtin_add_overflow(lhs, rhs, &out)) return pk_int_overflow();
-        py_newint(py_retval(), out);
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
-static bool bool__sub__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_tobool(py_arg(0));
-    py_i64 rhs;
-    if (bool_try_cast_i64(py_arg(1), &rhs)) {
-        // kipferl patch: bools are ints, so their arithmetic is checked as well
-        py_i64 out;
-        if(__builtin_sub_overflow(lhs, rhs, &out)) return pk_int_overflow();
-        py_newint(py_retval(), out);
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
-static bool bool__rsub__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_tobool(py_arg(0));
-    py_i64 rhs;
-    if (bool_try_cast_i64(py_arg(1), &rhs)) {
-        // kipferl patch: bools are ints, so their arithmetic is checked as well
-        py_i64 out;
-        if(__builtin_sub_overflow(rhs, lhs, &out)) return pk_int_overflow();
-        py_newint(py_retval(), out);
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
-static bool bool__mul__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_i64 lhs = py_tobool(py_arg(0));
-    py_i64 rhs;
-    if (bool_try_cast_i64(py_arg(1), &rhs)) {
-        // kipferl patch: bools are ints, so their arithmetic is checked as well
-        py_i64 out;
-        if(__builtin_mul_overflow(lhs, rhs, &out)) return pk_int_overflow();
-        py_newint(py_retval(), out);
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
 void pk_number__register() {
-    /****** tp_int & tp_float ******/
-    py_bindmagic(tp_int, __add__, int__add__);
-    py_bindmagic(tp_float, __add__, float__add__);
-    py_bindmagic(tp_int, __sub__, int__sub__);
-    py_bindmagic(tp_float, __sub__, float__sub__);
-    py_bindmagic(tp_int, __mul__, int__mul__);
-    py_bindmagic(tp_float, __mul__, float__mul__);
+    k_number__register();
 
-    py_bindmagic(tp_int, __eq__, int__eq__);
-    py_bindmagic(tp_float, __eq__, float__eq__);
-    py_bindmagic(tp_int, __ne__, int__ne__);
-    py_bindmagic(tp_float, __ne__, float__ne__);
-    py_bindmagic(tp_int, __lt__, int__lt__);
-    py_bindmagic(tp_float, __lt__, float__lt__);
-    py_bindmagic(tp_int, __le__, int__le__);
-    py_bindmagic(tp_float, __le__, float__le__);
-    py_bindmagic(tp_int, __gt__, int__gt__);
-    py_bindmagic(tp_float, __gt__, float__gt__);
-    py_bindmagic(tp_int, __ge__, int__ge__);
-    py_bindmagic(tp_float, __ge__, float__ge__);
+    /****** tp_int & tp_float ******/
 
     // __neg__
     py_bindmagic(tp_int, __neg__, int__neg__);
@@ -7859,34 +7290,8 @@ void pk_number__register() {
     py_bindmagic(tp_int, __new__, int__new__);
     py_bindmagic(tp_float, __new__, float__new__);
 
-    // __truediv__
-    py_bindmagic(tp_int, __truediv__, int__truediv__);
-    py_bindmagic(tp_float, __truediv__, float__truediv__);
-
-    // __pow__
-    py_bindmagic(tp_int, __pow__, number__pow__);
-    py_bindmagic(tp_float, __pow__, number__pow__);
-
-    // __floordiv__ & __mod__ & __divmod__
-    py_bindmagic(tp_int, __floordiv__, int__floordiv__);
-    py_bindmagic(tp_int, __mod__, int__mod__);
-    py_bindmagic(tp_int, __divmod__, int__divmod__);
-
-    // fmod
-    py_bindmagic(tp_float, __floordiv__, float__floordiv__);
-    py_bindmagic(tp_float, __rfloordiv__, float__rfloordiv__);
-    py_bindmagic(tp_float, __mod__, float__mod__);
-    py_bindmagic(tp_float, __rmod__, float__rmod__);
-    py_bindmagic(tp_float, __divmod__, float__divmod__);
-
-    // int.__invert__ & int.<BITWISE OP>
+    // int.__invert__
     py_bindmagic(tp_int, __invert__, int__invert__);
-
-    py_bindmagic(tp_int, __and__, int__and__);
-    py_bindmagic(tp_int, __or__, int__or__);
-    py_bindmagic(tp_int, __xor__, int__xor__);
-    py_bindmagic(tp_int, __lshift__, int__lshift__);
-    py_bindmagic(tp_int, __rshift__, int__rshift__);
 
     // int.bit_length
     py_bindmethod(tp_int, "bit_length", int_bit_length);
@@ -7895,27 +7300,9 @@ void pk_number__register() {
     py_bindmagic(tp_bool, __new__, bool__new__);
     py_bindmagic(tp_bool, __hash__, bool__hash__);
     py_bindmagic(tp_bool, __repr__, bool__repr__);
-    py_bindmagic(tp_bool, __eq__, bool__eq__);
-    py_bindmagic(tp_bool, __ne__, bool__ne__);
-    py_bindmagic(tp_bool, __lt__, bool__lt__);
-    py_bindmagic(tp_bool, __le__, bool__le__);
-    py_bindmagic(tp_bool, __gt__, bool__gt__);
-    py_bindmagic(tp_bool, __ge__, bool__ge__);
-    py_bindmagic(tp_bool, __and__, bool__and__);
-    py_bindmagic(tp_bool, __or__, bool__or__);
-    py_bindmagic(tp_bool, __xor__, bool__xor__);
     py_bindmagic(tp_bool, __invert__, bool__invert__);
-    py_bindmagic(tp_bool, __add__, bool__add__);
-    py_bindmagic(tp_bool, __sub__, bool__sub__);
-    py_bindmagic(tp_bool, __mul__, bool__mul__);
-    py_bindmagic(tp_bool, __radd__, bool__add__);
-    py_bindmagic(tp_bool, __rsub__, bool__rsub__);
-    py_bindmagic(tp_bool, __rmul__, bool__mul__);
 }
 
-#undef DEF_NUM_BINARY_OP
-#undef DEF_INT_BITWISE_OP
-#undef DEF_BOOL_BITWISE
 // src/bindings\py_object.c
 bool pk__object_new(int argc, py_Ref argv) {
     if(argc == 0) return TypeError("object.__new__(): not enough arguments");
@@ -8146,36 +7533,20 @@ typedef struct Range {
     py_i64 step;
 } Range;
 #include "../kipferl/text.c"
+#include "../kipferl/number.c"
 #include "../kipferl/range.c"
 
 static bool range__new__(int argc, py_Ref argv) {
-    Range* ud = py_newobject(py_retval(), tp_range, 0, sizeof(Range));
-    switch(argc - 1) {  // skip cls
-        case 1: {
-            PY_CHECK_ARG_TYPE(1, tp_int);
-            ud->start = 0;
-            ud->stop = py_toint(py_arg(1));
-            ud->step = 1;
-            break;
-        }
-        case 2:
-            PY_CHECK_ARG_TYPE(1, tp_int);
-            PY_CHECK_ARG_TYPE(2, tp_int);
-            ud->start = py_toint(py_arg(1));
-            ud->stop = py_toint(py_arg(2));
-            ud->step = 1;
-            break;
-        case 3:
-            PY_CHECK_ARG_TYPE(1, tp_int);
-            PY_CHECK_ARG_TYPE(2, tp_int);
-            PY_CHECK_ARG_TYPE(3, tp_int);
-            ud->start = py_toint(py_arg(1));
-            ud->stop = py_toint(py_arg(2));
-            ud->step = py_toint(py_arg(3));
-            break;
-        default: return TypeError("range() expected at most 3 arguments, got %d", argc - 1);
+    // kipferl patch: the arguments can be any object with __index__
+    if(argc < 2) return TypeError("range expected at least 1 argument, got 0");
+    if(argc > 4) return TypeError("range expected at most 3 arguments, got %d", argc - 1);
+    py_i64 numbers[3] = {0, 0, 1};
+    for(int i = 1; i < argc; i++) {
+        if(!k_check_index(&argv[i], &numbers[argc == 2 ? 1 : i - 1])) return false;
     }
-    if(ud->step == 0) return ValueError("range() step must not be zero");
+    if(numbers[2] == 0) return ValueError("range() arg 3 must not be zero");
+    Range* ud = py_newobject(py_retval(), tp_range, 0, sizeof(Range));
+    *ud = (Range){numbers[0], numbers[1], numbers[2]};
     return true;
 }
 
@@ -8415,9 +7786,18 @@ static bool str__mod__(int argc, py_Ref argv) {
                     if(!py_tpcall(tp_int, 1, value)) PERCENT_FAIL((void)0);
                     *value = *py_retval();
                 } else if(!py_isint(value) && !py_isbool(value)) {
-                    PERCENT_FAIL(TypeError("%%%c format: a real number is required, not %t",
-                                           type,
-                                           value->type));
+                    py_i64 number;
+                    int found = type == 'd' ? k_convert(value, "__int__", tp_int, "int") : 0;
+                    if(found == 1) number = py_toint(py_retval());
+                    if(found == 0) found = k_to_index(value, &number);
+                    if(found < 0) PERCENT_FAIL((void)0);
+                    if(found == 0) {
+                        PERCENT_FAIL(TypeError("%%%c format: %s is required, not %t",
+                                               type,
+                                               type == 'd' ? "a real number" : "an integer",
+                                               value->type));
+                    }
+                    py_newint(value, number);
                 }
                 break;
             case 'e':
@@ -8426,12 +7806,11 @@ static bool str__mod__(int argc, py_Ref argv) {
             case 'F':
             case 'g':
             case 'G':
-                if(!py_isint(value) && !py_isfloat(value) && !py_isbool(value)) {
-                    PERCENT_FAIL(TypeError("must be real number, not %t", value->type));
+                if(!py_isfloat(value)) {
+                    double number;
+                    if(!py_castfloat(value, &number)) PERCENT_FAIL((void)0);
+                    py_newfloat(value, number);
                 }
-                // bool is an int subclass with its own representation
-                if(py_isbool(value)) py_newfloat(value, py_tobool(value) ? 1.0 : 0.0);
-                if(!py_isfloat(value)) py_newfloat(value, (py_f64)py_toint(value));
                 break;
             case 'c':
                 if(py_isstr(value)) {
@@ -11445,32 +10824,14 @@ void c11_sbuf__write_f64(c11_sbuf* self, double val, int precision) {
         c11_sbuf__write_cstr(self, "nan");
         return;
     }
-    char b[32];
-    int size;
+    // kipferl patch: the shortest text, laid out as in CPython
     if(precision < 0) {
-        // kipferl patch: CPython writes an exponent from 1e16 on; %g does so from 10**precision on
-        double magnitude = fabs(val);
-        int g = magnitude >= 1e15 && magnitude < 1e16 ? 16 : magnitude < 1e-300 ? 1 : 15;
-        for(; g <= 17; g++) {
-            size = snprintf(b, sizeof(b), "%.*g", g, val);
-            if(strtod(b, NULL) == val) break;
-        }
-        if(g == 17 && magnitude >= 1e16 && magnitude < 1e17) {
-            size = snprintf(b, sizeof(b), "%.16e", val);
-        }
-        c11_sbuf__write_cstr(self, b);
-        bool all_is_digit = true;
-        for(int i = 1; i < size; i++) {
-            if(!isdigit(b[i])) {
-                all_is_digit = false;
-                break;
-            }
-        }
-        if(all_is_digit) c11_sbuf__write_cstr(self, ".0");
-    } else {
-        size = snprintf(b, sizeof(b), "%.*f", precision, val);
-        c11_sbuf__write_cstr(self, b);
+        k_write_float_repr(self, val);
+        return;
     }
+    char b[32];
+    snprintf(b, sizeof(b), "%.*f", precision, val);
+    c11_sbuf__write_cstr(self, b);
 }
 
 void c11_sbuf__write_sv(c11_sbuf* self, c11_sv sv) {
@@ -12929,8 +12290,8 @@ void c11_vector__extend(c11_vector* self, const void* p, int size) {
 // generated by prebuild.py
 #include <string.h>
 const char kPythonLibs_bisect[] = "\"\"\"Bisection algorithms.\"\"\"\n\ndef insort_right(a, x, lo=0, hi=None):\n    \"\"\"Insert item x in list a, and keep it sorted assuming a is sorted.\n\n    If x is already in a, insert it to the right of the rightmost x.\n\n    Optional args lo (default 0) and hi (default len(a)) bound the\n    slice of a to be searched.\n    \"\"\"\n\n    lo = bisect_right(a, x, lo, hi)\n    a.insert(lo, x)\n\ndef bisect_right(a, x, lo=0, hi=None):\n    \"\"\"Return the index where to insert item x in list a, assuming a is sorted.\n\n    The return value i is such that all e in a[:i] have e <= x, and all e in\n    a[i:] have e > x.  So if x already appears in the list, a.insert(x) will\n    insert just after the rightmost x already there.\n\n    Optional args lo (default 0) and hi (default len(a)) bound the\n    slice of a to be searched.\n    \"\"\"\n\n    if lo < 0:\n        raise ValueError('lo must be non-negative')\n    if hi is None:\n        hi = len(a)\n    while lo < hi:\n        mid = (lo+hi)//2\n        if x < a[mid]: hi = mid\n        else: lo = mid+1\n    return lo\n\ndef insort_left(a, x, lo=0, hi=None):\n    \"\"\"Insert item x in list a, and keep it sorted assuming a is sorted.\n\n    If x is already in a, insert it to the left of the leftmost x.\n\n    Optional args lo (default 0) and hi (default len(a)) bound the\n    slice of a to be searched.\n    \"\"\"\n\n    lo = bisect_left(a, x, lo, hi)\n    a.insert(lo, x)\n\n\ndef bisect_left(a, x, lo=0, hi=None):\n    \"\"\"Return the index where to insert item x in list a, assuming a is sorted.\n\n    The return value i is such that all e in a[:i] have e < x, and all e in\n    a[i:] have e >= x.  So if x already appears in the list, a.insert(x) will\n    insert just before the leftmost x already there.\n\n    Optional args lo (default 0) and hi (default len(a)) bound the\n    slice of a to be searched.\n    \"\"\"\n\n    if lo < 0:\n        raise ValueError('lo must be non-negative')\n    if hi is None:\n        hi = len(a)\n    while lo < hi:\n        mid = (lo+hi)//2\n        if a[mid] < x: lo = mid+1\n        else: hi = mid\n    return lo\n\n# Create aliases\nbisect = bisect_right\ninsort = insort_right\n";
-const char kPythonLibs_builtins[] = "def all(iterable):\n    for i in iterable:\n        if not i:\n            return False\n    return True\n\ndef any(iterable):\n    for i in iterable:\n        if i:\n            return True\n    return False\n\ndef enumerate(iterable, start=0):\n    n = start\n    for elem in iterable:\n        yield n, elem\n        n += 1\n\ndef __minmax_reduce(op, args):\n    if len(args) == 2:  # min(1, 2)\n        return args[0] if op(args[0], args[1]) else args[1]\n    if len(args) == 0:  # min()\n        raise TypeError('expected 1 arguments, got 0')\n    if len(args) == 1:  # min([1, 2, 3, 4]) -> min(1, 2, 3, 4)\n        args = args[0]\n    args = iter(args)\n    try:\n        res = next(args)\n    except StopIteration:\n        raise ValueError('args is an empty sequence')\n    while True:\n        try:\n            i = next(args)\n        except StopIteration:\n            break\n        if op(i, res):\n            res = i\n    return res\n\ndef min(*args, key=None):\n    key = key or (lambda x: x)\n    return __minmax_reduce(lambda x,y: key(x)<key(y), args)\n\ndef max(*args, key=None):\n    key = key or (lambda x: x)\n    return __minmax_reduce(lambda x,y: key(x)>key(y), args)\n\ndef sum(iterable):\n    res = 0\n    for i in iterable:\n        res += i\n    return res\n\ndef map(f, iterable):\n    for i in iterable:\n        yield f(i)\n\ndef filter(f, iterable):\n    for i in iterable:\n        if f(i):\n            yield i\n\nclass zip:\n    def __init__(self, *iterables):\n        self.iterables = [iter(it) for it in iterables]\n\n    def __iter__(self):\n        return self\n\n    def __next__(self):\n        result = []\n        for it in self.iterables:\n            result.append(next(it))\n        return tuple(result)\n\ndef __reversed_items(obj, i):\n    while i > 0:\n        i -= 1\n        yield obj[i]\n\ndef reversed(obj):\n    t = type(obj)\n    if t not in (list, tuple, str, bytes):\n        f = getattr(t, '__reversed__', t)\n        if f is not t and f is not None:\n            return f(obj)\n        if f is t and (isinstance(obj, dict) or t.__name__ == 'dict_iterator'):\n            pass\n        elif f is t and hasattr(obj, '__getitem__') and hasattr(obj, '__len__'):\n            return __reversed_items(obj, len(obj))\n        else:\n            raise TypeError(f\"'{t.__name__}' object is not reversible\")\n    a = list(obj)\n    a.reverse()\n    return iter(a)\n\ndef sorted(iterable, key=None, reverse=False):\n    a = list(iterable)\n    a.sort(key=key, reverse=reverse)\n    return a\n\n\ndef help(obj):\n    if hasattr(obj, '__func__'):\n        obj = obj.__func__\n    # print(obj.__signature__)\n    if obj.__doc__:\n        print(obj.__doc__)\n\ndef complex(real, imag=0):\n    import cmath\n    return cmath.complex(real, imag) # type: ignore\n\ndef dir(obj) -> list[str]:\n    tp_module = type(__import__('math'))\n    if isinstance(obj, tp_module):\n        return [k for k, _ in obj.__dict__.items()]\n    names = set()\n    if not isinstance(obj, type):\n        obj_d = obj.__dict__\n        if obj_d is not None:\n            names.update([k for k, _ in obj_d.items()])\n        cls = type(obj)\n    else:\n        cls = obj\n    while cls is not None:\n        names.update([k for k, _ in cls.__dict__.items()])\n        cls = cls.__base__\n    return sorted(list(names))\n\ndef _set_operand(value):\n    if isinstance(value, set) or isinstance(value, frozenset):\n        return value\n    if type(value).__name__ == 'dict_iterator':\n        return set(value)\n    return None\n\ndef _set_like(owner, members):\n    result = frozenset() if isinstance(owner, frozenset) else set()\n    result._a = members\n    return result\n\nclass set:\n    def __init__(self, iterable=()):\n        self._a = {}\n        self.update(iterable)\n\n    add = _set_add\n    discard = _set_discard\n    remove = _set_remove\n\n    def clear(self):\n        self._a.clear()\n\n    def update(self, *others):\n        members = self._a\n        for other in others:\n            if other is self:\n                continue\n            for elem in other:\n                members[elem] = None\n\n    __len__ = _set_len\n\n    def copy(self):\n        return _set_like(self, self._a.copy())\n\n    def __and__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        other = other._a\n        return _set_like(self, {elem: None for elem in self._a if elem in other})\n\n    def __sub__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        other = other._a\n        return _set_like(self, {elem: None for elem in self._a if elem not in other})\n\n    def __or__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        return self.union(other)\n\n    def __xor__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        members = {elem: None for elem in self._a if elem not in other._a}\n        for elem in other._a:\n            if elem not in self._a:\n                members[elem] = None\n        return _set_like(self, members)\n\n    def union(self, *others):\n        members = self._a.copy()\n        for other in others:\n            for elem in other:\n                members[elem] = None\n        return _set_like(self, members)\n\n    def intersection(self, *others):\n        result = _set_like(self, self._a.copy())\n        for other in others:\n            result = result & set(other)\n        return result\n\n    def difference(self, *others):\n        result = _set_like(self, self._a.copy())\n        for other in others:\n            result = result - set(other)\n        return result\n\n    def symmetric_difference(self, other):\n        return self ^ set(other)\n\n    def __eq__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return len(self._a) == len(other._a) and self.issubset(other)\n\n    def __ne__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return not (len(self._a) == len(other._a) and self.issubset(other))\n\n    def __le__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return len(self._a) <= len(other._a) and self.issubset(other)\n\n    def __lt__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return len(self._a) < len(other._a) and self.issubset(other)\n\n    def __ge__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return other <= self\n\n    def __gt__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return other < self\n\n    def isdisjoint(self, other):\n        return len(self & set(other)) == 0\n\n    def issubset(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            other = set(other)\n        other = other._a\n        for elem in self._a:\n            if elem not in other:\n                return False\n        return True\n\n    def issuperset(self, other):\n        return set(other).issubset(self)\n\n    __contains__ = _set_contains\n    __repr__ = _set_repr\n\n    def __iter__(self):\n        return iter(self._a.keys())\n\nclass frozenset:\n    def __new__(cls, iterable=()):\n        if cls is frozenset and type(iterable) is frozenset:\n            return iterable\n        self = object.__new__(cls)\n        self._a = {elem: None for elem in iterable}\n        return self\n\n    __hash__ = _set_hash\n\n    def copy(self):\n        return self if type(self) is frozenset else frozenset(self)\n\n    __len__ = set.__len__\n    __and__ = set.__and__\n    __sub__ = set.__sub__\n    __or__ = set.__or__\n    __xor__ = set.__xor__\n    union = set.union\n    intersection = set.intersection\n    difference = set.difference\n    symmetric_difference = set.symmetric_difference\n    __eq__ = set.__eq__\n    __ne__ = set.__ne__\n    __le__ = set.__le__\n    __lt__ = set.__lt__\n    __ge__ = set.__ge__\n    __gt__ = set.__gt__\n    isdisjoint = set.isdisjoint\n    issubset = set.issubset\n    issuperset = set.issuperset\n    __contains__ = set.__contains__\n    __repr__ = _set_repr\n    __iter__ = set.__iter__";
-const char kPythonLibs_cmath[] = "import math\n\nclass complex:\n    def __init__(self, real, imag=0):\n        self._real = float(real)\n        self._imag = float(imag)\n\n    @property\n    def real(self):\n        return self._real\n    \n    @property\n    def imag(self):\n        return self._imag\n\n    def conjugate(self):\n        return complex(self.real, -self.imag)\n    \n    def __repr__(self):\n        s = ['(', str(self.real)]\n        s.append('-' if self.imag < 0 else '+')\n        s.append(str(abs(self.imag)))\n        s.append('j)')\n        return ''.join(s)\n    \n    def __eq__(self, other):\n        if type(other) is complex:\n            return self.real == other.real and self.imag == other.imag\n        if type(other) in (int, float):\n            return self.real == other and self.imag == 0\n        return NotImplemented\n    \n    def __ne__(self, other):\n        res = self == other\n        if res is NotImplemented:\n            return res\n        return not res\n    \n    def __add__(self, other):\n        if type(other) is complex:\n            return complex(self.real + other.real, self.imag + other.imag)\n        if type(other) in (int, float):\n            return complex(self.real + other, self.imag)\n        return NotImplemented\n        \n    def __radd__(self, other):\n        return self.__add__(other)\n    \n    def __sub__(self, other):\n        if type(other) is complex:\n            return complex(self.real - other.real, self.imag - other.imag)\n        if type(other) in (int, float):\n            return complex(self.real - other, self.imag)\n        return NotImplemented\n    \n    def __rsub__(self, other):\n        if type(other) is complex:\n            return complex(other.real - self.real, other.imag - self.imag)\n        if type(other) in (int, float):\n            return complex(other - self.real, -self.imag)\n        return NotImplemented\n    \n    def __mul__(self, other):\n        if type(other) is complex:\n            return complex(self.real * other.real - self.imag * other.imag,\n                           self.real * other.imag + self.imag * other.real)\n        if type(other) in (int, float):\n            return complex(self.real * other, self.imag * other)\n        return NotImplemented\n    \n    def __rmul__(self, other):\n        return self.__mul__(other)\n    \n    def __truediv__(self, other):\n        if type(other) is complex:\n            denominator = other.real ** 2 + other.imag ** 2\n            real_part = (self.real * other.real + self.imag * other.imag) / denominator\n            imag_part = (self.imag * other.real - self.real * other.imag) / denominator\n            return complex(real_part, imag_part)\n        if type(other) in (int, float):\n            return complex(self.real / other, self.imag / other)\n        return NotImplemented\n    \n    def __pow__(self, other: int | float):\n        if type(other) in (int, float):\n            return complex(self.__abs__() ** other * math.cos(other * phase(self)),\n                           self.__abs__() ** other * math.sin(other * phase(self)))\n        return NotImplemented\n    \n    def __abs__(self) -> float:\n        return math.sqrt(self.real ** 2 + self.imag ** 2)\n\n    def __neg__(self):\n        return complex(-self.real, -self.imag)\n    \n    def __hash__(self):\n        return hash((self.real, self.imag))\n\n\n# Conversions to and from polar coordinates\n\ndef phase(z: complex):\n    return math.atan2(z.imag, z.real)\n\ndef polar(z: complex):\n    return z.__abs__(), phase(z)\n\ndef rect(r: float, phi: float):\n    return r * math.cos(phi) + r * math.sin(phi) * 1j\n\n# Power and logarithmic functions\n\ndef exp(z: complex):\n    return math.exp(z.real) * rect(1, z.imag)\n\ndef log(z: complex, base=2.718281828459045):\n    return math.log(z.__abs__(), base) + phase(z) * 1j\n\ndef log10(z: complex):\n    return log(z, 10)\n\ndef sqrt(z: complex):\n    return z ** 0.5\n\n# Trigonometric functions\n\ndef acos(z: complex):\n    return -1j * log(z + sqrt(z * z - 1))\n\ndef asin(z: complex):\n    return -1j * log(1j * z + sqrt(1 - z * z))\n\ndef atan(z: complex):\n    return 1j / 2 * log((1 - 1j * z) / (1 + 1j * z))\n\ndef cos(z: complex):\n    return (exp(1j * z) + exp(-1j * z)) / 2\n\ndef sin(z: complex):\n    return (exp(1j * z) - exp(-1j * z)) / (2 * 1j)\n\ndef tan(z: complex):\n    return sin(z) / cos(z)\n\n# Hyperbolic functions\n\ndef acosh(z: complex):\n    return log(z + sqrt(z * z - 1))\n\ndef asinh(z: complex):\n    return log(z + sqrt(z * z + 1))\n\ndef atanh(z: complex):\n    return 1 / 2 * log((1 + z) / (1 - z))\n\ndef cosh(z: complex):\n    return (exp(z) + exp(-z)) / 2\n\ndef sinh(z: complex):\n    return (exp(z) - exp(-z)) / 2\n\ndef tanh(z: complex):\n    return sinh(z) / cosh(z)\n\n# Classification functions\n\ndef isfinite(z: complex):\n    return math.isfinite(z.real) and math.isfinite(z.imag)\n\ndef isinf(z: complex):\n    return math.isinf(z.real) or math.isinf(z.imag)\n\ndef isnan(z: complex):\n    return math.isnan(z.real) or math.isnan(z.imag)\n\ndef isclose(a: complex, b: complex):\n    return math.isclose(a.real, b.real) and math.isclose(a.imag, b.imag)\n\n# Constants\n\npi = math.pi\ne = math.e\ntau = 2 * pi\ninf = math.inf\ninfj = complex(0, inf)\nnan = math.nan\nnanj = complex(0, nan)\n";
+const char kPythonLibs_builtins[] = "def all(iterable):\n    for i in iterable:\n        if not i:\n            return False\n    return True\n\ndef any(iterable):\n    for i in iterable:\n        if i:\n            return True\n    return False\n\ndef enumerate(iterable, start=0):\n    n = start\n    for elem in iterable:\n        yield n, elem\n        n += 1\n\ndef __minmax_reduce(op, args):\n    if len(args) == 2:  # min(1, 2)\n        return args[0] if op(args[0], args[1]) else args[1]\n    if len(args) == 0:  # min()\n        raise TypeError('expected 1 arguments, got 0')\n    if len(args) == 1:  # min([1, 2, 3, 4]) -> min(1, 2, 3, 4)\n        args = args[0]\n    args = iter(args)\n    try:\n        res = next(args)\n    except StopIteration:\n        raise ValueError('args is an empty sequence')\n    while True:\n        try:\n            i = next(args)\n        except StopIteration:\n            break\n        if op(i, res):\n            res = i\n    return res\n\ndef min(*args, key=None):\n    key = key or (lambda x: x)\n    return __minmax_reduce(lambda x,y: key(x)<key(y), args)\n\ndef max(*args, key=None):\n    key = key or (lambda x: x)\n    return __minmax_reduce(lambda x,y: key(x)>key(y), args)\n\ndef _map(f, iterators):\n    if len(iterators) == 1:\n        for i in iterators[0]:\n            yield f(i)\n        return\n    while True:\n        args = []\n        for iterator in iterators:\n            try:\n                args.append(next(iterator))\n            except StopIteration:\n                return\n        yield f(*args)\n\ndef map(f, *iterables):\n    if not iterables:\n        raise TypeError(\"map() must have at least two arguments.\")\n    return _map(f, [iter(i) for i in iterables])\n\ndef _filter(f, iterator):\n    for i in iterator:\n        if i if f is None else f(i):\n            yield i\n\ndef filter(f, iterable):\n    return _filter(f, iter(iterable))\n\nclass zip:\n    def __init__(self, *iterables):\n        self.iterables = [iter(it) for it in iterables]\n\n    def __iter__(self):\n        return self\n\n    def __next__(self):\n        result = []\n        for it in self.iterables:\n            result.append(next(it))\n        return tuple(result)\n\ndef __sequence_items(obj):\n    i = 0\n    while True:\n        try:\n            item = obj[i]\n        except (IndexError, StopIteration):\n            return\n        yield item\n        i += 1\n\ndef __reversed_items(obj, i):\n    while i > 0:\n        i -= 1\n        yield obj[i]\n\ndef reversed(obj):\n    t = type(obj)\n    if t not in (list, tuple, str, bytes):\n        f = getattr(t, '__reversed__', t)\n        if f is not t and f is not None:\n            return f(obj)\n        if f is t and (isinstance(obj, dict) or t.__name__ == 'dict_iterator'):\n            pass\n        elif f is t and hasattr(obj, '__getitem__') and hasattr(obj, '__len__'):\n            return __reversed_items(obj, len(obj))\n        else:\n            raise TypeError(f\"'{t.__name__}' object is not reversible\")\n    a = list(obj)\n    a.reverse()\n    return iter(a)\n\ndef sorted(iterable, key=None, reverse=False):\n    a = list(iterable)\n    a.sort(key=key, reverse=reverse)\n    return a\n\n\ndef help(obj):\n    if hasattr(obj, '__func__'):\n        obj = obj.__func__\n    # print(obj.__signature__)\n    if obj.__doc__:\n        print(obj.__doc__)\n\ndef complex(real, imag=0):\n    import cmath\n    return cmath.complex(real, imag) # type: ignore\n\ndef dir(obj) -> list[str]:\n    tp_module = type(__import__('math'))\n    if isinstance(obj, tp_module):\n        return [k for k, _ in obj.__dict__.items()]\n    names = set()\n    if not isinstance(obj, type):\n        obj_d = obj.__dict__\n        if obj_d is not None:\n            names.update([k for k, _ in obj_d.items()])\n        cls = type(obj)\n    else:\n        cls = obj\n    while cls is not None:\n        names.update([k for k, _ in cls.__dict__.items()])\n        cls = cls.__base__\n    return sorted(list(names))\n\ndef _set_operand(value):\n    if isinstance(value, set) or isinstance(value, frozenset):\n        return value\n    if type(value).__name__ == 'dict_iterator':\n        return set(value)\n    return None\n\ndef _set_like(owner, members):\n    result = frozenset() if isinstance(owner, frozenset) else set()\n    result._a = members\n    return result\n\nclass set:\n    def __init__(self, iterable=()):\n        self._a = {}\n        self.update(iterable)\n\n    add = _set_add\n    discard = _set_discard\n    remove = _set_remove\n\n    def clear(self):\n        self._a.clear()\n\n    def update(self, *others):\n        members = self._a\n        for other in others:\n            if other is self:\n                continue\n            for elem in other:\n                members[elem] = None\n\n    __len__ = _set_len\n\n    def copy(self):\n        return _set_like(self, self._a.copy())\n\n    def __and__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        other = other._a\n        return _set_like(self, {elem: None for elem in self._a if elem in other})\n\n    def __sub__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        other = other._a\n        return _set_like(self, {elem: None for elem in self._a if elem not in other})\n\n    def __or__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        return self.union(other)\n\n    def __xor__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        members = {elem: None for elem in self._a if elem not in other._a}\n        for elem in other._a:\n            if elem not in self._a:\n                members[elem] = None\n        return _set_like(self, members)\n\n    def union(self, *others):\n        members = self._a.copy()\n        for other in others:\n            for elem in other:\n                members[elem] = None\n        return _set_like(self, members)\n\n    def intersection(self, *others):\n        result = _set_like(self, self._a.copy())\n        for other in others:\n            result = result & set(other)\n        return result\n\n    def difference(self, *others):\n        result = _set_like(self, self._a.copy())\n        for other in others:\n            result = result - set(other)\n        return result\n\n    def symmetric_difference(self, other):\n        return self ^ set(other)\n\n    def __eq__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return len(self._a) == len(other._a) and self.issubset(other)\n\n    def __ne__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return not (len(self._a) == len(other._a) and self.issubset(other))\n\n    def __le__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return len(self._a) <= len(other._a) and self.issubset(other)\n\n    def __lt__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return len(self._a) < len(other._a) and self.issubset(other)\n\n    def __ge__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return other <= self\n\n    def __gt__(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            return NotImplemented\n        return other < self\n\n    def isdisjoint(self, other):\n        return len(self & set(other)) == 0\n\n    def issubset(self, other):\n        if not isinstance(other, set) and not isinstance(other, frozenset):\n            other = set(other)\n        other = other._a\n        for elem in self._a:\n            if elem not in other:\n                return False\n        return True\n\n    def issuperset(self, other):\n        return set(other).issubset(self)\n\n    __contains__ = _set_contains\n    __repr__ = _set_repr\n\n    def __iter__(self):\n        return iter(self._a.keys())\n\nclass frozenset:\n    def __new__(cls, iterable=()):\n        if cls is frozenset and type(iterable) is frozenset:\n            return iterable\n        self = object.__new__(cls)\n        self._a = {elem: None for elem in iterable}\n        return self\n\n    __hash__ = _set_hash\n\n    def copy(self):\n        return self if type(self) is frozenset else frozenset(self)\n\n    __len__ = set.__len__\n    __and__ = set.__and__\n    __sub__ = set.__sub__\n    __or__ = set.__or__\n    __xor__ = set.__xor__\n    union = set.union\n    intersection = set.intersection\n    difference = set.difference\n    symmetric_difference = set.symmetric_difference\n    __eq__ = set.__eq__\n    __ne__ = set.__ne__\n    __le__ = set.__le__\n    __lt__ = set.__lt__\n    __ge__ = set.__ge__\n    __gt__ = set.__gt__\n    isdisjoint = set.isdisjoint\n    issubset = set.issubset\n    issuperset = set.issuperset\n    __contains__ = set.__contains__\n    __repr__ = _set_repr\n    __iter__ = set.__iter__";
+const char kPythonLibs_cmath[] = "import math\n\ndef _whole(number):\n    text = repr(number)\n    return text[:-2] if text.endswith('.0') else text\n\n\nclass complex:\n    def __init__(self, real, imag=0):\n        self._real = float(real)\n        self._imag = float(imag)\n\n    @property\n    def real(self):\n        return self._real\n    \n    @property\n    def imag(self):\n        return self._imag\n\n    def conjugate(self):\n        return complex(self.real, -self.imag)\n    \n    def __repr__(self):\n        imag = _whole(self._imag) + 'j'\n        if repr(self._real) == '0.0':\n            return imag\n        return '(' + _whole(self._real) + ('' if imag[0] == '-' else '+') + imag + ')'\n\n    def __eq__(self, other):\n        if type(other) is complex:\n            return self.real == other.real and self.imag == other.imag\n        if type(other) in (int, float):\n            return self.real == other and self.imag == 0\n        return NotImplemented\n    \n    def __ne__(self, other):\n        res = self == other\n        if res is NotImplemented:\n            return res\n        return not res\n    \n    def __add__(self, other):\n        if type(other) is complex:\n            return complex(self.real + other.real, self.imag + other.imag)\n        if type(other) in (int, float):\n            return complex(self.real + other, self.imag)\n        return NotImplemented\n        \n    def __radd__(self, other):\n        return self.__add__(other)\n    \n    def __sub__(self, other):\n        if type(other) is complex:\n            return complex(self.real - other.real, self.imag - other.imag)\n        if type(other) in (int, float):\n            return complex(self.real - other, self.imag)\n        return NotImplemented\n    \n    def __rsub__(self, other):\n        if type(other) is complex:\n            return complex(other.real - self.real, other.imag - self.imag)\n        if type(other) in (int, float):\n            return complex(other - self.real, -self.imag)\n        return NotImplemented\n    \n    def __mul__(self, other):\n        if type(other) is complex:\n            return complex(self.real * other.real - self.imag * other.imag,\n                           self.real * other.imag + self.imag * other.real)\n        if type(other) in (int, float):\n            return complex(self.real * other, self.imag * other)\n        return NotImplemented\n    \n    def __rmul__(self, other):\n        return self.__mul__(other)\n    \n    def __truediv__(self, other):\n        if type(other) is complex:\n            denominator = other.real ** 2 + other.imag ** 2\n            real_part = (self.real * other.real + self.imag * other.imag) / denominator\n            imag_part = (self.imag * other.real - self.real * other.imag) / denominator\n            return complex(real_part, imag_part)\n        if type(other) in (int, float):\n            return complex(self.real / other, self.imag / other)\n        return NotImplemented\n    \n    def __pow__(self, other: int | float):\n        if type(other) in (int, float):\n            return complex(self.__abs__() ** other * math.cos(other * phase(self)),\n                           self.__abs__() ** other * math.sin(other * phase(self)))\n        return NotImplemented\n    \n    def __abs__(self) -> float:\n        return math.sqrt(self.real ** 2 + self.imag ** 2)\n\n    def __neg__(self):\n        return complex(-self.real, -self.imag)\n    \n    def __hash__(self):\n        return hash((self.real, self.imag))\n\n\n# Conversions to and from polar coordinates\n\ndef phase(z: complex):\n    return math.atan2(z.imag, z.real)\n\ndef polar(z: complex):\n    return z.__abs__(), phase(z)\n\ndef rect(r: float, phi: float):\n    return r * math.cos(phi) + r * math.sin(phi) * 1j\n\n# Power and logarithmic functions\n\ndef exp(z: complex):\n    return math.exp(z.real) * rect(1, z.imag)\n\ndef log(z: complex, base=2.718281828459045):\n    return math.log(z.__abs__(), base) + phase(z) * 1j\n\ndef log10(z: complex):\n    return log(z, 10)\n\ndef sqrt(z: complex):\n    return z ** 0.5\n\n# Trigonometric functions\n\ndef acos(z: complex):\n    return -1j * log(z + sqrt(z * z - 1))\n\ndef asin(z: complex):\n    return -1j * log(1j * z + sqrt(1 - z * z))\n\ndef atan(z: complex):\n    return 1j / 2 * log((1 - 1j * z) / (1 + 1j * z))\n\ndef cos(z: complex):\n    return (exp(1j * z) + exp(-1j * z)) / 2\n\ndef sin(z: complex):\n    return (exp(1j * z) - exp(-1j * z)) / (2 * 1j)\n\ndef tan(z: complex):\n    return sin(z) / cos(z)\n\n# Hyperbolic functions\n\ndef acosh(z: complex):\n    return log(z + sqrt(z * z - 1))\n\ndef asinh(z: complex):\n    return log(z + sqrt(z * z + 1))\n\ndef atanh(z: complex):\n    return 1 / 2 * log((1 + z) / (1 - z))\n\ndef cosh(z: complex):\n    return (exp(z) + exp(-z)) / 2\n\ndef sinh(z: complex):\n    return (exp(z) - exp(-z)) / 2\n\ndef tanh(z: complex):\n    return sinh(z) / cosh(z)\n\n# Classification functions\n\ndef isfinite(z: complex):\n    return math.isfinite(z.real) and math.isfinite(z.imag)\n\ndef isinf(z: complex):\n    return math.isinf(z.real) or math.isinf(z.imag)\n\ndef isnan(z: complex):\n    return math.isnan(z.real) or math.isnan(z.imag)\n\ndef isclose(a: complex, b: complex):\n    return math.isclose(a.real, b.real) and math.isclose(a.imag, b.imag)\n\n# Constants\n\npi = math.pi\ne = math.e\ntau = 2 * pi\ninf = math.inf\ninfj = complex(0, inf)\nnan = math.nan\nnanj = complex(0, nan)\n";
 const char kPythonLibs_collections[] = "from typing import TypeVar, Iterable\n\ndef Counter[T](iterable: Iterable[T]):\n    a: dict[T, int] = {}\n    for x in iterable:\n        if x in a:\n            a[x] += 1\n        else:\n            a[x] = 1\n    return a\n\n\nclass defaultdict(dict):\n    def __init__(self, default_factory, *args):\n        super().__init__(*args)\n        self.default_factory = default_factory\n\n    def __missing__(self, key):\n        self[key] = self.default_factory()\n        return self[key]\n\n    def __repr__(self) -> str:\n        return f\"defaultdict({self.default_factory}, {super().__repr__()})\"\n\n    def copy(self):\n        return defaultdict(self.default_factory, self)\n\n\nclass deque[T]:\n    _head: int\n    _tail: int\n    _maxlen: int | None\n    _capacity: int\n    _data: list[T]\n\n    def __init__(self, iterable: Iterable[T] = None, maxlen: int | None = None):\n        if maxlen is not None:\n            assert maxlen > 0\n\n        self._head = 0\n        self._tail = 0\n        self._maxlen = maxlen\n        self._capacity = 8 if maxlen is None else maxlen + 1\n        self._data = [None] * self._capacity # type: ignore\n\n        if iterable is not None:\n            self.extend(iterable)\n\n    @property\n    def maxlen(self) -> int | None:\n        return self._maxlen\n\n    def __resize_2x(self):\n        backup = list(self)\n        self._capacity *= 2\n        self._head = 0\n        self._tail = len(backup)\n        self._data.clear()\n        self._data.extend(backup)\n        self._data.extend([None] * (self._capacity - len(backup)))\n\n    def append(self, x: T):\n        if (self._tail + 1) % self._capacity == self._head:\n            if self._maxlen is None:\n                self.__resize_2x()\n            else:\n                self.popleft()\n        self._data[self._tail] = x\n        self._tail = (self._tail + 1) % self._capacity\n\n    def appendleft(self, x: T):\n        if (self._tail + 1) % self._capacity == self._head:\n            if self._maxlen is None:\n                self.__resize_2x()\n            else:\n                self.pop()\n        self._head = (self._head - 1) % self._capacity\n        self._data[self._head] = x\n\n    def copy(self):\n        return deque(self, maxlen=self.maxlen)\n    \n    def count(self, x: T) -> int:\n        n = 0\n        for item in self:\n            if item == x:\n                n += 1\n        return n\n    \n    def extend(self, iterable: Iterable[T]):\n        for x in iterable:\n            self.append(x)\n\n    def extendleft(self, iterable: Iterable[T]):\n        for x in iterable:\n            self.appendleft(x)\n    \n    def pop(self) -> T:\n        if self._head == self._tail:\n            raise IndexError(\"pop from an empty deque\")\n        self._tail = (self._tail - 1) % self._capacity\n        x = self._data[self._tail]\n        self._data[self._tail] = None\n        return x\n    \n    def popleft(self) -> T:\n        if self._head == self._tail:\n            raise IndexError(\"pop from an empty deque\")\n        x = self._data[self._head]\n        self._data[self._head] = None\n        self._head = (self._head + 1) % self._capacity\n        return x\n    \n    def clear(self):\n        i = self._head\n        while i != self._tail:\n            self._data[i] = None # type: ignore\n            i = (i + 1) % self._capacity\n        self._head = 0\n        self._tail = 0\n\n    def rotate(self, n: int = 1):\n        if len(self) == 0:\n            return\n        if n > 0:\n            n = n % len(self)\n            for _ in range(n):\n                self.appendleft(self.pop())\n        elif n < 0:\n            n = -n % len(self)\n            for _ in range(n):\n                self.append(self.popleft())\n\n    def __len__(self) -> int:\n        return (self._tail - self._head) % self._capacity\n\n    def __contains__(self, x: object) -> bool:\n        for item in self:\n            if item == x:\n                return True\n        return False\n    \n    def __iter__(self):\n        i = self._head\n        while i != self._tail:\n            yield self._data[i]\n            i = (i + 1) % self._capacity\n\n    def __eq__(self, other: object) -> bool:\n        if not isinstance(other, deque):\n            return NotImplemented\n        if len(self) != len(other):\n            return False\n        for x, y in zip(self, other):\n            if x != y:\n                return False\n        return True\n    \n    def __ne__(self, other: object) -> bool:\n        if not isinstance(other, deque):\n            return NotImplemented\n        return not self == other\n    \n    def __repr__(self) -> str:\n        if self.maxlen is None:\n            return f\"deque({list(self)!r})\"\n        return f\"deque({list(self)!r}, maxlen={self.maxlen})\"\n\n";
 const char kPythonLibs_dataclasses[] = "def _get_annotations(cls: type):\n    inherits = []\n    while cls is not object:\n        inherits.append(cls)\n        cls = cls.__base__\n    inherits.reverse()\n    res = {}\n    for cls in inherits:\n        res.update(cls.__annotations__)\n    return res.keys()\n\ndef _wrapped__init__(self, *args, **kwargs):\n    cls = type(self)\n    cls_d = cls.__dict__\n    fields = _get_annotations(cls)\n    i = 0   # index into args\n    for field in fields:\n        if field in kwargs:\n            setattr(self, field, kwargs.pop(field))\n        else:\n            if i < len(args):\n                setattr(self, field, args[i])\n                i += 1\n            elif field in cls_d:    # has default value\n                setattr(self, field, cls_d[field])\n            else:\n                raise TypeError(f\"{cls.__name__} missing required argument {field!r}\")\n    if len(args) > i:\n        raise TypeError(f\"{cls.__name__} takes {len(fields)} positional arguments but {len(args)} were given\")\n    if len(kwargs) > 0:\n        raise TypeError(f\"{cls.__name__} got an unexpected keyword argument {next(iter(kwargs))!r}\")\n\ndef _wrapped__repr__(self):\n    fields = _get_annotations(type(self))\n    obj_d = self.__dict__\n    args: list = [f\"{field}={obj_d[field]!r}\" for field in fields]\n    return f\"{type(self).__name__}({', '.join(args)})\"\n\ndef _wrapped__eq__(self, other):\n    if type(self) is not type(other):\n        return False\n    fields = _get_annotations(type(self))\n    for field in fields:\n        if getattr(self, field) != getattr(other, field):\n            return False\n    return True\n\ndef _wrapped__ne__(self, other):\n    return not self.__eq__(other)\n\ndef dataclass(cls: type):\n    assert type(cls) is type\n    cls_d = cls.__dict__\n    if '__init__' not in cls_d:\n        cls.__init__ = _wrapped__init__\n    if '__repr__' not in cls_d:\n        cls.__repr__ = _wrapped__repr__\n    if '__eq__' not in cls_d:\n        cls.__eq__ = _wrapped__eq__\n    if '__ne__' not in cls_d:\n        cls.__ne__ = _wrapped__ne__\n    fields = _get_annotations(cls)\n    has_default = False\n    for field in fields:\n        if field in cls_d:\n            has_default = True\n        else:\n            if has_default:\n                raise TypeError(f\"non-default argument {field!r} follows default argument\")\n    return cls\n\ndef asdict(obj) -> dict:\n    fields = _get_annotations(type(obj))\n    obj_d = obj.__dict__\n    return {field: obj_d[field] for field in fields}";
 const char kPythonLibs_datetime[] = "from time import localtime\nimport operator\n\nclass timedelta:\n    def __init__(self, days=0, seconds=0):\n        self.days = days\n        self.seconds = seconds\n\n    def __repr__(self):\n        return f\"datetime.timedelta(days={self.days}, seconds={self.seconds})\"\n\n    def __eq__(self, other) -> bool:\n        if not isinstance(other, timedelta):\n            return NotImplemented\n        return (self.days, self.seconds) == (other.days, other.seconds)\n\n    def __ne__(self, other) -> bool:\n        if not isinstance(other, timedelta):\n            return NotImplemented\n        return (self.days, self.seconds) != (other.days, other.seconds)\n\n\nclass date:\n    def __init__(self, year: int, month: int, day: int):\n        self.year = year\n        self.month = month\n        self.day = day\n\n    @staticmethod\n    def today():\n        t = localtime()\n        return date(t.tm_year, t.tm_mon, t.tm_mday)\n    \n    def __cmp(self, other, op):\n        if not isinstance(other, date):\n            return NotImplemented\n        if self.year != other.year:\n            return op(self.year, other.year)\n        if self.month != other.month:\n            return op(self.month, other.month)\n        return op(self.day, other.day)\n\n    def __eq__(self, other) -> bool:\n        return self.__cmp(other, operator.eq)\n    \n    def __ne__(self, other) -> bool:\n        return self.__cmp(other, operator.ne)\n\n    def __lt__(self, other: 'date') -> bool:\n        return self.__cmp(other, operator.lt)\n\n    def __le__(self, other: 'date') -> bool:\n        return self.__cmp(other, operator.le)\n\n    def __gt__(self, other: 'date') -> bool:\n        return self.__cmp(other, operator.gt)\n\n    def __ge__(self, other: 'date') -> bool:\n        return self.__cmp(other, operator.ge)\n\n    def __str__(self):\n        return f\"{self.year}-{self.month:02}-{self.day:02}\"\n\n    def __repr__(self):\n        return f\"datetime.date({self.year}, {self.month}, {self.day})\"\n\n\nclass datetime(date):\n    def __init__(self, year: int, month: int, day: int, hour: int, minute: int, second: int):\n        super().__init__(year, month, day)\n        # Validate and set hour, minute, and second\n        if not 0 <= hour <= 23:\n            raise ValueError(\"Hour must be between 0 and 23\")\n        self.hour = hour\n        if not 0 <= minute <= 59:\n            raise ValueError(\"Minute must be between 0 and 59\")\n        self.minute = minute\n        if not 0 <= second <= 59:\n            raise ValueError(\"Second must be between 0 and 59\")\n        self.second = second\n\n    def date(self) -> date:\n        return date(self.year, self.month, self.day)\n\n    @staticmethod\n    def now():\n        t = localtime()\n        tm_sec = t.tm_sec\n        if tm_sec == 60:\n            tm_sec = 59\n        return datetime(t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, tm_sec)\n\n    def __str__(self):\n        return f\"{self.year}-{self.month:02}-{self.day:02} {self.hour:02}:{self.minute:02}:{self.second:02}\"\n\n    def __repr__(self):\n        return f\"datetime.datetime({self.year}, {self.month}, {self.day}, {self.hour}, {self.minute}, {self.second})\"\n\n    def __cmp(self, other, op):\n        if not isinstance(other, datetime):\n            return NotImplemented\n        if self.year != other.year:\n            return op(self.year, other.year)\n        if self.month != other.month:\n            return op(self.month, other.month)\n        if self.day != other.day:\n            return op(self.day, other.day)\n        if self.hour != other.hour:\n            return op(self.hour, other.hour)\n        if self.minute != other.minute:\n            return op(self.minute, other.minute)\n        return op(self.second, other.second)\n\n    def __eq__(self, other) -> bool:\n        return self.__cmp(other, operator.eq)\n    \n    def __ne__(self, other) -> bool:\n        return self.__cmp(other, operator.ne)\n    \n    def __lt__(self, other) -> bool:\n        return self.__cmp(other, operator.lt)\n    \n    def __le__(self, other) -> bool:\n        return self.__cmp(other, operator.le)\n    \n    def __gt__(self, other) -> bool:\n        return self.__cmp(other, operator.gt)\n    \n    def __ge__(self, other) -> bool:\n        return self.__cmp(other, operator.ge)\n\n\n";
@@ -14767,7 +14128,8 @@ __NEXT_STEP:
             }
             // without __contains__, iteration finds the item
             if(!py_iter(SECOND())) {
-                if(!py_tpfindmagic(SECOND()->type, __iter__) && py_matchexc(tp_TypeError)) {
+                if(!py_tpfindmagic(SECOND()->type, __iter__) &&
+                   !py_tpfindmagic(SECOND()->type, __getitem__) && py_matchexc(tp_TypeError)) {
                     py_clearexc(NULL);
                     TypeError("argument of type '%t' is not iterable", SECOND()->type);
                 }
@@ -15542,10 +14904,7 @@ static bool k_binaryop_counted(VM* self, py_Name op, py_Name rop) {
                          lhs_t,
                          rhs_t);
     }
-    return TypeError("unsupported operand type(s) for '%s': '%t' and '%t'",
-                     pk_op2str(op),
-                     lhs_t,
-                     rhs_t);
+    return k_unsupported_operands(op, lhs_t, rhs_t);
 }
 
 // kipferl patch: comparing nested containers calls this again and again
@@ -15564,6 +14923,7 @@ typedef struct FormatSpec {
     c11_sv fill;        // one UTF-8 character; empty when not given
     char align;         // '<', '>', '^', '=' or 0
     char sign;          // '+', '-', ' ' or 0
+    bool no_minus_zero;  // 'z': a number that rounds to zero has no '-'
     bool alternate;     // '#'
     bool zero;          // '0' before the width
     int64_t width;      // -1 when not given
@@ -15585,7 +14945,7 @@ static bool pk_parse_format_digits(const char** p, const char* end, int64_t* out
 static bool pk_parse_format_spec(c11_sv spec, FormatSpec* out, py_Type type) {
     const char* p = spec.data;
     const char* end = spec.data + spec.size;
-    *out = (FormatSpec){{NULL, 0}, 0, 0, false, false, -1, 0, -1, 0};
+    *out = (FormatSpec){.width = -1, .precision = -1};
     if(p < end) {
         int n = c11__u8_header((unsigned char)*p, true);
         if(n <= 0) n = 1;
@@ -15598,6 +14958,10 @@ static bool pk_parse_format_spec(c11_sv spec, FormatSpec* out, py_Type type) {
         }
     }
     if(p < end && (*p == '+' || *p == '-' || *p == ' ')) out->sign = *p++;
+    if(p < end && *p == 'z') {
+        out->no_minus_zero = true;
+        p++;
+    }
     if(p < end && *p == '#') {
         out->alternate = true;
         p++;
@@ -15719,6 +15083,9 @@ static bool pk_format_int(c11_sbuf* out, py_i64 value, const FormatSpec* spec, p
         return ValueError("Unknown format code '%c' for object of type '%t'", kind, type);
     }
     if(spec->precision >= 0) return ValueError("Precision not allowed in integer format specifier");
+    if(spec->no_minus_zero) {
+        return ValueError("Negative zero coercion (z) not allowed in integer format specifier");
+    }
     if(spec->grouping == ',' && kind != 'd') {
         return ValueError("Cannot specify ',' with '%c'.", kind);
     }
@@ -15777,7 +15144,7 @@ static bool pk_format_float(c11_sbuf* out, double x, const FormatSpec* spec, py_
     if(spec->grouping && kind == 'n') {
         return ValueError("Cannot specify '%c' with 'n'.", spec->grouping);
     }
-    bool negative = signbit(x);
+    bool negative = signbit(x) && !isnan(x);
     double magnitude = fabs(x);
     bool upper = kind == 'E' || kind == 'F' || kind == 'G';
     int precision = spec->precision >= 0 ? (int)spec->precision : 6;
@@ -15845,6 +15212,10 @@ static bool pk_format_float(c11_sbuf* out, double x, const FormatSpec* spec, py_
             }
         }
     }
+    // only zeros in front of the exponent or the '%'
+    if(spec->no_minus_zero && isfinite(x) && !isdigit((unsigned char)body[strspn(body, "0.")])) {
+        negative = false;
+    }
     if(upper) {
         for(char* c = body; *c; c++)
             *c = (char)toupper((unsigned char)*c);
@@ -15872,6 +15243,9 @@ static bool pk_format_str(c11_sbuf* out, c11_sv text, const FormatSpec* spec, py
         return ValueError("Unknown format code '%c' for object of type '%t'", spec->type, type);
     }
     if(spec->sign) return ValueError("Sign not allowed in string format specifier");
+    if(spec->no_minus_zero) {
+        return ValueError("Negative zero coercion (z) not allowed in string format specifier");
+    }
     if(spec->alternate) return ValueError("Alternate form (#) not allowed in string format specifier");
     if(spec->grouping) return ValueError("Cannot specify '%c' with 's'.", spec->grouping);
     if(spec->align == '=') return ValueError("'=' alignment not allowed in string format specifier");
@@ -19997,44 +19371,15 @@ static bool builtins_divmod(int argc, py_Ref argv) {
 }
 
 static bool builtins_round(int argc, py_Ref argv) {
-    py_i64 ndigits;
-
-    // kipferl patch: round(x, None) is round(x)
+    // kipferl patch: round(x, None) is round(x), and numbers round as in CPython
+    if(argc != 1 && argc != 2) return TypeError("round() takes 1 or 2 arguments");
     if(argc == 2 && py_isnone(py_arg(1))) argc = 1;
-    if(argc == 1) {
-        ndigits = -1;
-    } else if(argc == 2) {
-        PY_CHECK_ARG_TYPE(1, tp_int);
-        ndigits = py_toint(py_arg(1));
-        if(ndigits < 0) return ValueError("ndigits should be non-negative");
-    } else {
-        return TypeError("round() takes 1 or 2 arguments");
-    }
-
-    if(argv->type == tp_bool) return k_unary(__round__, "round()", argv);
-    if(argv->type == tp_int) {
-        py_assign(py_retval(), py_arg(0));
-        return true;
-    } else if(argv->type == tp_float) {
-        py_f64 x = py_tofloat(py_arg(0));
-        py_f64 offset = x >= 0 ? 0.5 : -0.5;
-        if(ndigits == -1) {
-            py_i64 value;
-            if(!pk_float_to_i64(x + offset, &value)) return false;
-            py_newint(py_retval(), value);
-            return true;
-        }
-        // py_f64 factor = dmath_exp10(ndigits);
-        // kipferl patch: round(x, n) keeps x when no digit at that scale fits an int64
-        py_f64 factor = 1.0;
-        for(int i = 0; i < ndigits && i < 400; i++) factor *= 10.0;
-        py_f64 scaled = x * factor + offset;
-        if(!(scaled > -9223372036854775808.0 && scaled < 9223372036854775808.0)) {
-            py_newfloat(py_retval(), x);
-            return true;
-        }
-        py_newfloat(py_retval(), (py_i64)scaled / factor);
-        return true;
+    py_i64 number;
+    if(argv->type == tp_float || k_is_int(argv, &number)) {
+        py_i64 digits = 0;
+        if(argc == 2 && !k_check_index(py_arg(1), &digits)) return false;
+        if(argv->type != tp_float) return k_round_int(number, digits);
+        return argc == 1 ? k_round_to_int(argv->_f64) : k_round_float(argv->_f64, digits);
     }
 
     if(!py_tpfindmagic(argv->type, __round__)) {
@@ -20492,6 +19837,7 @@ py_GlobalRef pk_builtins__register() {
     py_bindfunc(builtins, "abs", builtins_abs);
     py_bindfunc(builtins, "divmod", builtins_divmod);
     py_bindfunc(builtins, "round", builtins_round);
+    py_bind(builtins, "sum(iterable, start=0)", builtins_sum);
 
     py_bind(builtins, "print(*args, sep=' ', end='\\n', flush=False, file=None)", builtins_print);
 
@@ -21916,6 +21262,9 @@ void pk__add_module_lz4() {}
 #define ONE_ARG_INT_FUNC(name, func)                                                               \
     static bool math_##name(int argc, py_Ref argv) {                                               \
         PY_CHECK_ARGC(1);                                                                          \
+        /* kipferl patch: ints and objects with their own method need no float */                  \
+        int done = k_round_without_float(argv, "__" #name "__");                                   \
+        if(done != 0) return done == 1;                                                            \
         double x;                                                                                  \
         if(!py_castfloat(py_arg(0), &x)) return false;                                             \
         /* kipferl patch: integral math results never use an undefined float conversion */       \
@@ -31001,31 +30350,6 @@ static bool list__add__(int argc, py_Ref argv) {
     return true;
 }
 
-static bool list__mul__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_Ref _0 = py_arg(0);
-    py_Ref _1 = py_arg(1);
-    py_i64 n;
-    int found = k_to_index(_1, &n);
-    if(found < 0) return false;
-    if(found == 1) {
-        List* list_0 = py_touserdata(_0);
-        // kipferl patch: the length of a list is an int
-        if(n <= 0 || list_0->length == 0) n = 0;
-        else if(!k_check_list_size(n, list_0->length)) return false;
-        py_newlist(py_retval());
-        List* list = py_touserdata(py_retval());
-        for(int i = 0; i < n; i++) {
-            c11_vector__extend(list, list_0->data, list_0->length);
-        }
-    } else {
-        py_newnotimplemented(py_retval());
-    }
-    return true;
-}
-
-static bool list__rmul__(int argc, py_Ref argv) { return list__mul__(argc, argv); }
-
 static bool list_append(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     py_list_append(py_arg(0), py_arg(1));
@@ -31078,18 +30402,6 @@ static bool list_extend(int argc, py_Ref argv) {
     return true;
 }
 
-static bool list_count(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    int count = 0;
-    for(int i = 0; i < py_list_len(py_arg(0)); i++) {
-        int res = py_equal(py_list_getitem(py_arg(0), i), py_arg(1));
-        if(res == -1) return false;
-        if(res) count++;
-    }
-    py_newint(py_retval(), count);
-    return true;
-}
-
 static bool list_clear(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_list_clear(py_arg(0));
@@ -31104,26 +30416,6 @@ static bool list_copy(int argc, py_Ref argv) {
     List* list = py_touserdata(py_retval());
     c11_vector__extend(list, self->data, self->length);
     return true;
-}
-
-static bool list_index(int argc, py_Ref argv) {
-    if(argc > 3) return TypeError("index() takes at most 3 arguments");
-    int start = 0;
-    if(argc == 3) {
-        PY_CHECK_ARG_TYPE(2, tp_int);
-        start = py_toint(py_arg(2));
-        if(start < 0) start += py_list_len(py_arg(0));
-        if(start < 0) start = 0;
-    }
-    for(int i = start; i < py_list_len(py_arg(0)); i++) {
-        int res = py_equal(py_list_getitem(py_arg(0), i), py_arg(1));
-        if(res == -1) return false;
-        if(res) {
-            py_newint(py_retval(), i);
-            return true;
-        }
-    }
-    return ValueError("list.index(x): x not in list");
 }
 
 static bool list_reverse(int argc, py_Ref argv) {
@@ -31210,18 +30502,18 @@ py_Type pk_list__register() {
     py_bindmagic(type, __setitem__, list__setitem__);
     py_bindmagic(type, __delitem__, list__delitem__);
     py_bindmagic(type, __add__, list__add__);
-    py_bindmagic(type, __mul__, list__mul__);
-    py_bindmagic(type, __rmul__, list__rmul__);
+    py_bindmagic(type, __mul__, k_sequence__mul__);
+    py_bindmagic(type, __rmul__, k_sequence__mul__);
     py_bindmagic(type, __repr__, list__repr__);
     py_bindmagic(type, __iter__, list__iter__);
     py_bindmagic(type, __contains__, list__contains__);
 
     py_bindmethod(type, "append", list_append);
     py_bindmethod(type, "extend", list_extend);
-    py_bindmethod(type, "count", list_count);
+    py_bindmethod(type, "count", k_list_count);
     py_bindmethod(type, "clear", list_clear);
     py_bindmethod(type, "copy", list_copy);
-    py_bindmethod(type, "index", list_index);
+    py_bindmethod(type, "index", k_list_index);
     py_bindmethod(type, "reverse", list_reverse);
     py_bindmethod(type, "remove", list_remove);
     py_bindmethod(type, "pop", list_pop);
@@ -31390,7 +30682,8 @@ bool py_isidentical(py_Ref lhs, py_Ref rhs) {
     if(lhs->type != rhs->type) return false;
     switch(lhs->type) {
         case tp_int: return lhs->_i64 == rhs->_i64;
-        case tp_float: return lhs->_f64 == rhs->_f64;
+        // kipferl patch: a list with a NaN contains it, although NaN != NaN
+        case tp_float: return memcmp(&lhs->_f64, &rhs->_f64, sizeof(double)) == 0;
         case tp_bool: return lhs->_bool == rhs->_bool;
         case tp_str: {
             if(lhs->is_ptr && rhs->is_ptr) {
@@ -31486,6 +30779,10 @@ bool py_hash(py_Ref val, int64_t* out) {
 
 bool py_iter(py_Ref val) {
     py_Ref tmp = py_tpfindmagic(val->type, __iter__);
+    if(!tmp && val->type != tp_type && py_tpfindmagic(val->type, __getitem__)) {
+        // kipferl patch: an object with only __getitem__ gives its items up to an IndexError
+        return py_call(py_getdict(pk_current_vm->builtins, py_name("__sequence_items")), 1, val);
+    }
     if(!tmp || py_isnone(tmp)) return TypeError("'%t' object is not iterable", val->type);
     if(!py_call(tmp, 1, val)) return false;
     // kipferl patch: an __iter__ written in Python can return anything
@@ -31638,6 +30935,12 @@ bool py_getattr(py_Ref self, py_Name name) {
     }
 
     if(k_object_attribute(self, ti, name)) return true;  // kipferl patch
+
+    if(self->type == tp_module) {
+        // kipferl patch: a module can define a function for the names that it lacks
+        py_Ref function = py_getdict(self, __getattr__);
+        if(function) return py_call(function, 1, py_name2ref(name));
+    }
 
     py_Ref fallback = pk_tpfindmagic(ti, __getattr__);
     if(fallback) {
@@ -31869,6 +31172,10 @@ py_Type pk_tuple__register() {
     py_bindmagic(type, __iter__, tuple__iter__);
     py_bindmagic(type, __contains__, tuple__contains__);
     py_bindmagic(type, __hash__, tuple__hash__);
+    // kipferl patch
+    py_bindmagic(type, __add__, k_tuple__add__);
+    py_bindmagic(type, __mul__, k_sequence__mul__);
+    py_bindmagic(type, __rmul__, k_sequence__mul__);
     return type;
 }
 
@@ -32195,12 +31502,11 @@ double py_tofloat(py_Ref self) {
     return self->_f64;
 }
 
+// kipferl patch: a bool and an object with __float__ or __index__ are real numbers as well
 bool py_castfloat(py_Ref self, double* out) {
-    switch(self->type) {
-        case tp_int: *out = (double)self->_i64; return true;
-        case tp_float: *out = self->_f64; return true;
-        default: return TypeError("expected 'int' or 'float', got '%t'", self->type);
-    }
+    int found = k_to_float(self, out);
+    if(found == 0) TypeError("must be real number, not %t", self->type);
+    return found == 1;
 }
 
 bool py_castfloat32(py_Ref self, float* out) {
