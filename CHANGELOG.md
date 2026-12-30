@@ -20,8 +20,7 @@ edits. The entries marked "Breaking" name them.
   folders that the program adds to `sys.path`.
 - **Breaking: `pickle` and `copy` ask an object what to keep.** They ignored
   `__getstate__`, `__setstate__` and `__reduce_ex__`, so a password that a class
-  leaves out was still in the pickle. If you stored such pickles, create them
-  again.
+  leaves out was still in the pickle.
 - `{}.get()` without a key and `getattr()` with one argument raise `TypeError`.
   They read memory behind their arguments, which could crash the program.
 - `tarfile` has the extraction filters of CPython 3.12. Pass `filter="data"`
@@ -99,6 +98,10 @@ edits. The entries marked "Breaking" name them.
   end of the program discards the rest. Add `commit()`, use `with connection:`,
   or pass `isolation_level=None` for the old behaviour. Errors are
   `sqlite3.Error` classes instead of `RuntimeError`.
+- **Breaking: `pickle` uses CPython's format.** Kipferl and CPython can read each
+  other's files. Files that Kipferl 0.9 or older wrote cannot be read any more.
+  Load them with the old version and save the data in another format, such as
+  JSON, before you update.
 - **Breaking: exceptions have CPython's hierarchy.** `PermissionError` is an
   `OSError` and `KeyError` is a `LookupError`, so an `except` clause may catch
   more than before. `struct.error`, `gzip.BadGzipFile` and `zipfile.BadZipFile`
