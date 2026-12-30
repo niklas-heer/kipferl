@@ -1,6 +1,5 @@
 # behaviour: re.Match.groupdict.returns-named-groups
 # behaviour: re.Match.group.accepts-a-name
-# profiles: full
 import re
 
 found = re.search(r"(?P<key>\w+)=(?P<value>\d+)?", "size= 12")
