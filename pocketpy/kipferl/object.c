@@ -150,6 +150,7 @@ static bool k_no_init_subclass(int argc, py_Ref argv);
 static bool int__new__(int argc, py_Ref argv);
 static bool str__new__(int argc, py_Ref argv);
 static bool complex__new__(int argc, py_Ref argv);
+static bool builtins_exit(int argc, py_Ref argv);
 static bool builtins_round(int argc, py_Ref argv);
 static bool builtins_compile(int argc, py_Ref argv);
 static bool builtins__import__(int argc, py_Ref argv);
@@ -175,6 +176,7 @@ static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int 
         {int__new__, "int", 1, 0, 2, {"", "base"}},
         {complex__new__, "complex", 1, 0, 2, {"real", "imag"}},
         {builtins_round, "round", 0, 1, 2, {"number", "ndigits"}},
+        {builtins_exit, "exit", 0, 0, 1, {"code"}},
         {builtins_compile, "compile", 0, 3, 6,
          {"source", "filename", "mode", "flags", "dont_inherit", "optimize"}},
         {builtins__import__, "__import__", 0, 1, 5,

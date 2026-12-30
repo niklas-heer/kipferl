@@ -379,6 +379,7 @@ static void k_gen_closure(KUnit* u, KScope* inner, FuncDecl* decl, int index) {
 }
 
 static bool k_docstring(KUnit* u, const KList* body, KNode** out) {
+    if(k_optimize > 1) return false;
     (void)u;
     if(body->n == 0 || body->v[0]->kind != KS_EXPR || body->v[0]->a->kind != KE_STR) return false;
     *out = body->v[0]->a;
@@ -427,9 +428,6 @@ static void k_gen_function(KUnit* outer, KNode* n, const char* name, KParams* pa
     for(int i = 0; i < params->n; i++) {
         KParam* p = &params->v[i];
         py_Name param = k_private(u, p->name);
-        if(i == params->kwonly && params->star.name) {
-            FuncDecl__add_starred_arg(decl, k_private(u, params->star.name));
-        }
         if(i < plain) {
             FuncDecl__add_arg(decl, param);
         } else {
@@ -447,9 +445,8 @@ static void k_gen_function(KUnit* outer, KNode* n, const char* name, KParams* pa
             c11__at(FuncDeclKwArg, &decl->kwargs, decl->kwargs.length - 1)->evaluated = dynamic;
         }
     }
-    if(params->kwonly == params->n && params->star.name) {
-        FuncDecl__add_starred_arg(decl, k_private(u, params->star.name));
-    }
+    // `*args` comes after the keyword-only ones, as in CPython; `locals()` shows this order
+    if(params->star.name) FuncDecl__add_starred_arg(decl, k_private(u, params->star.name));
     if(params->kwonly >= 0) decl->kwonly = c11__max(0, params->kwonly - plain);
     if(params->dstar.name) FuncDecl__add_starred_kwarg(decl, k_private(u, params->dstar.name));
     decl->n_evaluated = evaluated;
@@ -862,7 +859,10 @@ static void k_gen(KUnit* u, KNode* n) {
             break;
         }
         case KE_FSTRING: k_gen_fstring(u, n); break;
-        case KE_NAME: k_gen_name(u, n->name, KA_LOAD); break;
+        case KE_NAME:
+            if(k_is_debug(n->name)) k_emit(u, k_optimize > 0 ? OP_LOAD_FALSE : OP_LOAD_TRUE, 0);
+            else k_gen_name(u, n->name, KA_LOAD);
+            break;
         case KE_ALIAS: k_emit(u, OP_IMPORT_PATH, k_add_string(u, n->str, n->len)); break;
         case KE_ATTR:
             if(k_is_first_local(u, n->a)) {
@@ -1781,6 +1781,7 @@ static void k_gen_statement(KUnit* u, KNode* n) {
             k_emit(u, OP_RAISE, n->b != NULL);
             break;
         case KS_ASSERT: {
+            if(k_optimize > 0) break;
             KLabel* end = k_label(u);
             k_gen_condition(u, n->a, true, end);
             if(n->b) k_gen(u, n->b);

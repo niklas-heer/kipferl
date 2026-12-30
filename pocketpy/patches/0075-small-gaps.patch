@@ -1,0 +1,109 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 08cf75b..39c53d6 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -16558,6 +16558,7 @@ void VM__ctor(VM* self) {
+     }
+ 
+     py_newnotimplemented(py_emplacedict(self->builtins, py_name("NotImplemented")));
++    py_newbool(py_emplacedict(self->builtins, py_name("__debug__")), true);  // kipferl patch
+ 
+     // kipferl patch: keep stdc's predefined types but leave raw memory access unimportable
+     // kipferl patch: reserve stdc type slots without constructing unused types at startup
+@@ -19533,6 +19534,22 @@ static bool builtins_id(int argc, py_Ref argv) {
+         py_newint(py_retval(), (intptr_t)argv->_obj);
+         return true;
+     }
++    // kipferl patch: a value without an object has a number that depends on its type and content.
++    // It is odd, so no object has it.
++    uint64_t bits[2] = {0, 0};
++    switch(argv->type) {
++        case tp_NoneType:
++        case tp_NotImplementedType:
++        case tp_ellipsis: break;
++        case tp_bool: bits[0] = argv->_bool; break;
++        case tp_nativefunc: bits[0] = (uintptr_t)argv->_cfunc; break;
++        case tp_int:
++        case tp_float: bits[0] = (uint64_t)argv->_i64; break;
++        default: memcpy(bits, argv->_chars, sizeof(argv->_chars));
++    }
++    uint64_t hash = (bits[0] ^ (uint64_t)argv->type << 48) * 0x9E3779B97F4A7C15u;
++    hash = (hash ^ hash >> 29 ^ bits[1]) * 0xBF58476D1CE4E5B9u;
++    py_newint(py_retval(), (py_i64)((hash ^ hash >> 32) >> 2 | 1));
+     return true;
+ }
+ 
+@@ -19650,7 +19667,7 @@ static bool builtins_eval(int argc, py_Ref argv) {
+ }
+ 
+ static bool builtins_compile(int argc, py_Ref argv) {
+-    // kipferl patch: flags must be 0; dont_inherit and optimize change nothing here
++    // kipferl patch: flags must be 0; dont_inherit changes nothing here
+     if(argc < 3 || argc > 6) return TypeError("compile() takes 3 to 6 arguments (%d given)", argc);
+     for(int i = 0; i < 3; i++) {
+         if(!py_checktype(py_arg(i), tp_str)) return false;
+@@ -19658,6 +19675,9 @@ static bool builtins_compile(int argc, py_Ref argv) {
+     py_i64 flags = 0;
+     if(argc > 3 && !py_isnil(py_arg(3)) && !k_check_index(py_arg(3), &flags)) return false;
+     if(flags) return ValueError("compile() flags are not supported");
++    py_i64 optimize = 0;
++    if(argc > 5 && !py_isnil(py_arg(5)) && !k_check_index(py_arg(5), &optimize)) return false;
++    if(optimize < -1 || optimize > 2) return ValueError("compile(): invalid optimize value");
+     const char* source = py_tostr(py_arg(0));
+     const char* filename = py_tostr(py_arg(1));
+     const char* mode = py_tostr(py_arg(2));
+@@ -19672,7 +19692,10 @@ static bool builtins_compile(int argc, py_Ref argv) {
+     } else {
+         return ValueError("compile() mode must be 'exec', 'eval', or 'single'");
+     }
+-    return py_compile(source, filename, compile_mode, true);
++    k_optimize = (int)optimize;
++    bool ok = py_compile(source, filename, compile_mode, true);
++    k_optimize = 0;
++    return ok;
+ }
+ 
+ // Re-read each fromlist item: imported code may resize the original list.
+@@ -19876,13 +19899,13 @@ static bool super__new__(int argc, py_Ref argv) {
+             if(py_isnil(self_arg)) return RuntimeError("super(): arg[0] deleted");
+         }
+         if(class_arg == 0 || self_arg == NULL) return RuntimeError("super(): no arguments");
+-    } else if(argc == 3) {
+-        // super(type[T], obj)
++    } else if(argc == 2 || argc == 3) {
++        // super(type[T], obj), kipferl patch: or super(type[T])
+         if(!py_istype(py_arg(1), tp_type)) {
+             return TypeError("super() argument 1 must be a type, not %t", py_arg(1)->type);
+         }
+         class_arg = py_totype(py_arg(1));
+-        self_arg = py_arg(2);
++        self_arg = argc == 3 ? py_arg(2) : py_NIL();
+     } else {
+         return TypeError("super() expected at most 2 arguments, got %d", argc - 1);
+     }
+@@ -19893,6 +19916,7 @@ py_Type pk_super__register() {
+     py_Type type = pk_newtype("super", tp_object, NULL, NULL, false, true);
+     py_bindmagic(type, __new__, super__new__);
+     py_bindmagic(type, __repr__, super__repr__);  // kipferl patch
++    py_bindmethod(type, "__get__", super__get__);  // kipferl patch
+     pk_typeinfo(type)->getattribute = super__getattribute;
+     return type;
+ }
+@@ -28462,7 +28486,8 @@ static bool pk_import_from(py_Ref module, py_Name name) {
+         c11_string* path = c11_string__new3("%s.%s", mi->path->data, py_name2str(name));
+         int res = py_import(path->data);
+         c11_string__delete(path);
+-        if(res == -1) return false;
++        // kipferl patch: a module that is no package has no modules in it
++        if(res == -1 && (mi->is_package || !py_matchexc(pk_vm_module_not_found_type()))) return false;
+         if(res == 1) return true;
+         if(res == -1) py_clearexc(NULL);
+         // kipferl patch: CPython's error, with its `name` and `path`
+@@ -30433,6 +30458,7 @@ bool py_getattr(py_Ref self, py_Name name) {
+                 py_newboundmethod(py_retval(), &ti->self, py_getslot(cls_var, 0));
+                 return true;
+             }
++            case tp_super: return k_bind_super(cls_var, self);  // kipferl patch
+             default: {
+             __STATIC_NEW:
+                 py_assign(py_retval(), cls_var);

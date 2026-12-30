@@ -103,6 +103,17 @@ static py_Name k_mangle(KC* c, const KScope* s, py_Name name) {
 
 static void k_visit(KSymtable* t, KScope* s, KNode* n);
 
+// The `optimize` of compile(): 1 leaves out `assert`, 2 also docstrings
+static int k_optimize;
+
+// `__debug__` is a constant, True without `optimize`: nothing can bind it
+static bool k_is_debug(py_Name name) { return name == py_name("__debug__"); }
+
+#define k_check_binding(c, name, ...)                                                              \
+    do {                                                                                           \
+        if(k_is_debug(name)) k_error(c, __VA_ARGS__, "cannot assign to __debug__");                \
+    } while(0)
+
 static void k_visit_list(KSymtable* t, KScope* s, const KList* list) {
     for(int i = 0; i < list->n; i++)
         k_visit(t, s, list->v[i]);
@@ -125,7 +136,14 @@ static void k_bind(KSymtable* t, KScope* s, py_Name name, int line) {
 
 static void k_visit_target(KSymtable* t, KScope* s, KNode* n) {
     switch(n->kind) {
-        case KE_NAME: k_bind(t, s, n->name, n->line); break;
+        case KE_NAME:
+            k_check_binding(t->c, n->name, K_AT(n));
+            k_bind(t, s, n->name, n->line);
+            break;
+        case KE_ATTR:
+            k_check_binding(t->c, n->name, K_AT(n));
+            k_visit(t, s, n);
+            break;
         case KE_STARRED: k_visit_target(t, s, n->a); break;
         case KE_TUPLE:
         case KE_LIST:
@@ -133,6 +151,18 @@ static void k_visit_target(KSymtable* t, KScope* s, KNode* n) {
                 k_visit_target(t, s, n->l.v[i]);
             break;
         default: k_visit(t, s, n); break;
+    }
+}
+
+static void k_visit_deleted(KSymtable* t, KScope* s, KNode* n) {
+    if(n->kind == KE_TUPLE || n->kind == KE_LIST) {
+        for(int i = 0; i < n->l.n; i++)
+            k_visit_deleted(t, s, n->l.v[i]);
+    } else if(n->kind == KE_NAME) {
+        if(k_is_debug(n->name)) k_error(t->c, K_AT(n), "cannot delete __debug__");
+        k_bind(t, s, n->name, n->line);
+    } else {
+        k_visit(t, s, n);
     }
 }
 
@@ -151,6 +181,7 @@ static void k_visit_params(KSymtable* t, KScope* outer, KScope* inner, KParams* 
         py_Name name = i < p->n ? p->v[i].name : i == p->n ? p->star.name : p->dstar.name;
         if(name == NULL) continue;
         const KParam* param = i < p->n ? &p->v[i] : i == p->n ? &p->star : &p->dstar;
+        k_check_binding(t->c, name, K_AT(param));
         name = k_mangle(t->c, inner, name);
         if(k_find_sym(inner, name)) {
             k_error(t->c, K_AT(param), "duplicate argument '%s' in function definition", py_name2str(name));
@@ -189,6 +220,7 @@ static void k_visit_comprehension(KSymtable* t, KScope* s, KNode* n) {
 // `name := value`: a comprehension binds the name in the scope around it
 static void k_visit_named(KSymtable* t, KScope* s, KNode* n) {
     k_visit(t, s, n->b);
+    k_check_binding(t->c, n->a->name, K_AT(n->a));
     py_Name name = k_mangle(t->c, s, n->a->name);
     KScope* host = s;
     while(host->kind == KSC_COMP) {
@@ -265,8 +297,10 @@ static void k_visit_pattern(KSymtable* t, KScope* s, KNode* n) {
             k_visit(t, s, n->a);
             for(int i = 0; i < n->l.n; i++)
                 k_visit_pattern(t, s, n->l.v[i]);
-            for(int i = 0; i < n->m.n; i++)
+            for(int i = 0; i < n->m.n; i++) {
+                k_check_binding(t->c, n->m.v[i]->name, K_AT(n->m.v[i]));
                 k_visit_pattern(t, s, n->m.v[i]->a);
+            }
             return;
         case KP_MAPPING:
             for(int i = 0; i < n->l.n; i++) {
@@ -280,7 +314,9 @@ static void k_visit_pattern(KSymtable* t, KScope* s, KNode* n) {
                 k_visit_pattern(t, s, n->l.v[i]);
             return;
     }
-    if(n->name) k_bind(t, s, n->name, n->line);
+    if(n->name == NULL) return;
+    k_check_binding(t->c, n->name, K_AT(n));
+    k_bind(t, s, n->name, n->line);
 }
 
 static void k_visit_function(KSymtable* t, KScope* s, KNode* n, KParams* params) {
@@ -315,6 +351,7 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
         case KS_BREAK:
         case KS_CONTINUE: break;
         case KE_NAME: {
+            if(k_is_debug(n->name)) break;
             k_use(t, s, k_mangle(c, s, n->name), n->line);
             // super() finds its class through the cell of `__class__`
             if(s->kind != KSC_CLASS && s->kind != KSC_MODULE && s->private_class &&
@@ -345,11 +382,12 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
         case KS_AUGASSIGN:
             k_visit(t, s, n->b);
             k_visit(t, s, n->a);
-            k_visit_target(t, s, n->a);
+            if(n->a->kind != KE_ATTR) k_visit_target(t, s, n->a);
             break;
         case KS_ANNASSIGN: {
             bool function = s->kind == KSC_FUNCTION;
             if(n->a->kind == KE_NAME) {
+                k_check_binding(c, n->a->name, K_AT(n->a));
                 py_Name name = k_mangle(c, s, n->a->name);
                 KSym* sym = k_find_sym(s, name);
                 if(sym && (sym->flags & (KSF_GLOBAL | KSF_NONLOCAL)) && n->flag &&
@@ -359,7 +397,7 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
                 }
                 if(n->flag || n->c) k_add_sym(c, s, name, KSF_BOUND | KSF_ANNOTATED, n->line);
             } else {
-                k_visit(t, s, n->a);
+                k_visit_target(t, s, n->a);
             }
             if(!function) k_visit_annotation(t, s, n->b);
             k_visit(t, s, n->c);
@@ -367,7 +405,7 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
         }
         case KS_DEL:
             for(int i = 0; i < n->l.n; i++)
-                k_visit_target(t, s, n->l.v[i]);
+                k_visit_deleted(t, s, n->l.v[i]);
             break;
         case KS_FOR:
             k_visit(t, s, n->b);
@@ -383,7 +421,10 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
             break;
         case KS_HANDLER:
             k_visit(t, s, n->a);
-            if(n->name) k_bind(t, s, n->name, n->line);
+            if(n->name) {
+                k_check_binding(c, n->name, K_AT(n));
+                k_bind(t, s, n->name, n->line);
+            }
             k_visit_list(t, s, &n->l);
             break;
         case KE_WITHITEM:
@@ -393,12 +434,10 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
         case KS_IMPORT:
             for(int i = 0; i < n->l.n; i++) {
                 KNode* alias = n->l.v[i];
-                if(alias->a) {
-                    k_bind(t, s, alias->a->name, n->line);
-                } else {
-                    int size = (int)strcspn(alias->str, ".");
-                    k_bind(t, s, py_namev((c11_sv){alias->str, size}), n->line);
-                }
+                int size = (int)strcspn(alias->str, ".");
+                py_Name name = alias->a ? alias->a->name : py_namev((c11_sv){alias->str, size});
+                k_check_binding(c, name, K_AT(n));
+                k_bind(t, s, name, n->line);
             }
             break;
         case KS_FROM:
@@ -407,20 +446,28 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
             }
             for(int i = 0; i < n->l.n; i++) {
                 KNode* alias = n->l.v[i];
-                k_bind(t, s, alias->a ? alias->a->name : py_name(alias->str), n->line);
+                py_Name name = alias->a ? alias->a->name : py_name(alias->str);
+                k_check_binding(c, name, K_AT(n));
+                k_bind(t, s, name, n->line);
             }
             break;
         case KS_GLOBAL:
         case KS_NONLOCAL: k_visit_declaration(t, s, n); break;
         case KE_DEFVALUE: k_visit(t, s, n->a); break;
+        case KE_KEYWORD:
+            if(n->name) k_check_binding(c, n->name, K_AT(n));
+            k_visit(t, s, n->a);
+            break;
         case KS_DEF:
             // a definition that is a value (KE_DEFVALUE) still reserves its name; that is harmless
             k_visit_list(t, s, &n->m);
+            k_check_binding(c, n->name, K_AT(n));
             if(!n->flag) k_bind(t, s, n->name, n->line);
             k_visit_function(t, s, n, n->args);
             break;
         case KS_CLASS: {
             k_visit_list(t, s, &n->m);
+            k_check_binding(c, n->name, K_AT(n));
             if(!n->flag) k_bind(t, s, n->name, n->line);
             k_visit(t, s, n->a);
             KScope* inner = k_new_scope(t, s, KSC_CLASS);

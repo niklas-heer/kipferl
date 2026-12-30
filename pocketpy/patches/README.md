@@ -1107,3 +1107,18 @@ Different from CPython: `Tools.__dict__["length"]` is the `staticmethod` object.
 
 Different from CPython: the `args` of errors about scopes, such as a duplicate parameter, also hold the position. A few
 messages for uncommon mistakes differ, and with them their position.
+
+## 0075: super with one argument, id and `__debug__`
+
+`0075-small-gaps.patch` closes small gaps:
+
+- `super(Class)` makes an object without an instance. As a class attribute it binds to the instance that reads it.
+- `id()` of a number, a boolean, `None` or a built-in function is a number. It depends on the type and the content, and it is
+  odd, so that no other object has it. It was None.
+- `exit()` and `quit()` take `code` by name.
+- `locals()` lists `*args` after the keyword-only parameters.
+- `__debug__` is the constant True. Nothing can bind or delete it. With `compile(optimize=1)` it is False and `assert` is
+  left out, and `optimize=2` also leaves out docstrings.
+- `from math import nothing` is an `ImportError` that names the module and its file. It was a `ModuleNotFoundError`.
+
+Different from CPython: some errors about `__debug__` end at a different column.
