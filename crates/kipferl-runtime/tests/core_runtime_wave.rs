@@ -42,6 +42,30 @@ fn passes_all_core_runtime_compatibility_fixtures() {
     assert!(output.status.success(), "{}", diagnostic(&output));
 }
 
+/// The expected output is that of `CPython` 3.12.14. A loop whose variable is a
+/// new global changes the names that it reads, which is an error there too.
+#[test]
+fn iterates_over_the_names_of_globals() {
+    let output = run(concat!(
+        "name = None\n",
+        "first, second = 1, 2\n",
+        "for name in globals():\n",
+        "    if name in ('first', 'second'):\n",
+        "        print(name)\n",
+        "print('first' in list(globals().keys()), len(globals()) == len(list(globals())))\n",
+        "try:\n",
+        "    for new in globals():\n",
+        "        pass\n",
+        "except RuntimeError as error:\n",
+        "    print(error)\n",
+    ));
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert_eq!(
+        text(&output.stdout),
+        "first\nsecond\nTrue True\ndictionary changed size during iteration\n"
+    );
+}
+
 #[test]
 fn matches_cpython_for_deterministic_math_time_and_sys_operations() {
     let source = concat!(

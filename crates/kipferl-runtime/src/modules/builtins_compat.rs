@@ -1,12 +1,13 @@
 //! Everyday builtins and methods that the embedded interpreter lacks or
 //! implements partially, written in Python against the existing primitives.
-use std::ffi::c_int;
+use std::ffi::{c_int, c_void};
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::py_api::{Py, bind, callback, type_error, type_object};
 use crate::native::{
     Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value, execute_module,
-    return_value, type_error,
+    predefined_type, return_value, type_error as raise_type_error,
 };
 
 const SOURCE: &str = r#"
@@ -357,12 +358,43 @@ def _kipferl_bytearray_iter(self):
 
 bytearray.__iter__ = _kipferl_bytearray_iter
 bytearray.__contains__ = lambda self, item: (bytes(item) if type(item) is bytearray else item) in bytes(self)
+
+
+# globals(), vars() and __dict__ give a view of an object's names, not a dict.
+def _kipferl_names_iter(self):
+    size = len(self)
+    for name in self.keys():
+        yield name
+        if len(self) != size:
+            raise RuntimeError("dictionary changed size during iteration")
+
+
+def _kipferl_names_reversed(self):
+    names = self.keys()
+    names.reverse()
+    return iter(names)
+
+
+_kipferl_names = type(globals())
+_kipferl_names.__iter__ = _kipferl_names_iter
+_kipferl_names.__reversed__ = _kipferl_names_reversed
+_kipferl_names.keys = lambda self: [name for name, value in self.items()]
+_kipferl_names.values = lambda self: [value for name, value in self.items()]
+del _kipferl_names
 "#;
 
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
     name: c"_kipferl_powmod",
     callback: powmod,
 }];
+
+unsafe extern "C" {
+    fn py_applydict(
+        object: ffi::py_Ref,
+        visit: unsafe extern "C" fn(ffi::py_Name, ffi::py_Ref, *mut c_void) -> bool,
+        context: *mut c_void,
+    ) -> bool;
+}
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"builtins",
@@ -375,6 +407,8 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize(module: Value) {
+    let names = predefined_type(ffi::py_PredefinedType_tp_namedict);
+    bind(type_object(names), c"__len__(self)", names_len);
     assert!(
         execute_module(module, SOURCE),
         "embedded builtins compatibility layer failed"
@@ -412,16 +446,39 @@ unsafe extern "C" fn powmod(argc: c_int, stack: ffi::py_StackRef) -> bool {
     }
     let integer = |index| arguments.get(index).and_then(Value::integer);
     let (Some(base), Some(exponent), Some(modulus)) = (integer(0), integer(1), integer(2)) else {
-        return type_error(c"pow() arguments must be integers");
+        return raise_type_error(c"pow() arguments must be integers");
     };
     let Ok(exponent) = u64::try_from(exponent) else {
-        return type_error(c"pow() exponent must not be negative");
+        return raise_type_error(c"pow() exponent must not be negative");
     };
     let Some(result) = modular_power(base, exponent, modulus) else {
-        return type_error(c"pow() modulus must not be zero");
+        return raise_type_error(c"pow() modulus must not be zero");
     };
     let mut roots = RootFrame::new();
     return_value(roots.integer(result))
+}
+
+// The number of names in the dictionary behind `globals()` or `__dict__`.
+callback!(names_len, |arguments| {
+    let names = arguments.get(0)?;
+    if names.type_id() != predefined_type(ffi::py_PredefinedType_tp_namedict) {
+        return Err(type_error("a view of an object's names is required"));
+    }
+    let mut count = 0_i64;
+    // SAFETY: slot 0 of this type holds an object with a dictionary. The
+    // visitor only writes to `count`, which outlives the call.
+    unsafe {
+        let object = ffi::py_getslot(names.raw(), 0);
+        py_applydict(object, count_name, (&raw mut count).cast());
+    }
+    Ok(Py::Int(count))
+});
+
+unsafe extern "C" fn count_name(_: ffi::py_Name, _: ffi::py_Ref, context: *mut c_void) -> bool {
+    // SAFETY: `names_len` passes a pointer to its own counter.
+    let count = unsafe { &mut *context.cast::<i64>() };
+    *count = count.saturating_add(1);
+    true
 }
 
 #[cfg(test)]
