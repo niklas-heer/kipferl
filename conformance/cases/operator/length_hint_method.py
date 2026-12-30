@@ -1,6 +1,4 @@
 # behaviour: operator.length_hint.asks-the-object
-# known-failure: length_hint() never calls __length_hint__ and gives the default instead, without an error
-# known-signature: stdout line 1: expected 'asked', got '0 3 2'
 import operator
 
 

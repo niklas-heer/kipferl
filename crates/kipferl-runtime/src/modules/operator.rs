@@ -135,13 +135,29 @@ class methodcaller:
 
 
 def length_hint(obj, default=0):
-    if isinstance(obj, str):
-        return len(obj.encode())
-    if isinstance(obj, list) or isinstance(obj, tuple):
-        return len(obj)
     if not isinstance(default, int):
-        return 0
-    return default
+        raise TypeError("'%s' object cannot be interpreted as an integer" % type(default).__name__)
+    default = int(default)
+    cls = type(obj)
+    if hasattr(cls, "__len__"):
+        try:
+            return len(obj)
+        except TypeError:
+            pass
+    ask = getattr(cls, "__length_hint__", None)
+    if ask is None:
+        return default
+    try:
+        hint = ask(obj)
+    except TypeError:
+        return default
+    if hint is NotImplemented:
+        return default
+    if not isinstance(hint, int):
+        raise TypeError("__length_hint__ must be an integer, not %s" % type(hint).__name__)
+    if hint < 0:
+        raise ValueError("__length_hint__() should return >= 0")
+    return int(hint)
 
 
 def call(function, *args, **kwargs):
