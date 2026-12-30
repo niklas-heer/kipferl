@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 45,
+  "patchset_version": 46,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -205,7 +205,8 @@
         "kipferl patch: a comprehension jumps back with this",
         "kipferl patch: The number of new objects says little about memory. 20000 strings of 100 KB are 2 GB.",
         "kipferl patch: a collection because of the size says nothing about the number of objects",
-        "kipferl patch: the next check starts a collection"
+        "kipferl patch: the next check starts a collection",
+        "kipferl patch: callers read the result as text"
       ]
     }
   ],
@@ -409,6 +410,10 @@
     {
       "id": "0050-class-annotations",
       "file": "pocketpy/patches/0050-class-annotations.patch"
+    },
+    {
+      "id": "0051-ascii-builtin",
+      "file": "pocketpy/patches/0051-ascii-builtin.patch"
     }
   ]
 }

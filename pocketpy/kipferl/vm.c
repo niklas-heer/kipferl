@@ -572,32 +572,6 @@ static bool k_set_add(VM* self, py_Ref set, py_Ref value) {
 
 /************ f-strings ************/
 
-// repr() with every character beyond ASCII escaped
-static bool k_ascii(py_Ref value) {
-    if(!py_repr(value)) return false;
-    c11_sv text = py_tosv(py_retval());
-    c11_sbuf buf;
-    c11_sbuf__ctor(&buf);
-    for(int i = 0; i < text.size;) {
-        unsigned char c = (unsigned char)text.data[i];
-        if(c < 0x80) {
-            c11_sbuf__write_char(&buf, (char)c);
-            i++;
-            continue;
-        }
-        int size = c11__u8_header(c, true);
-        if(size <= 0) size = 1;
-        int code = c11__u8_value(size, text.data + i);
-        char escape[16];
-        snprintf(escape, sizeof(escape),
-                 code < 0x100 ? "\\x%02x" : code < 0x10000 ? "\\u%04x" : "\\U%08x", code);
-        c11_sbuf__write_cstr(&buf, escape);
-        i += size;
-    }
-    c11_sbuf__py_submit(&buf, py_retval());
-    return true;
-}
-
 // [value] or [value, specification] -> [text]
 static bool k_format_value(VM* self, int arg) {
     bool has_spec = arg & 4;

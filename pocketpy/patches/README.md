@@ -813,3 +813,10 @@ objects only, and to run only when a function was called.
 `0050-class-annotations.patch` lets a program set `__annotations__` of a class and keeps the
 dictionary that reading it creates. `TypedDict` uses this to give a class the
 keys of all its bases.
+
+### `ascii()` and results that are not text
+
+`0051-ascii-builtin.patch` adds `ascii()`. `"%a" % value`, `"{!a}".format(value)` and
+`f"{value!a}"` share its code. `py_str` and `py_repr` now refuse a
+`__str__` or `__repr__` result that is not text. Before, callers read the
+memory of a list or a number as text.

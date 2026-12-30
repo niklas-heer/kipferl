@@ -1,0 +1,60 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index b3da9b7..3fe3b0c 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -8543,7 +8543,11 @@ static bool str__mod__(int argc, py_Ref argv) {
+             case 's':
+             case 'r':
+             case 'a':
+-                if(!(type == 's' ? py_str(value) : py_repr(value))) PERCENT_FAIL((void)0);
++                if(!(type == 's'   ? py_str(value)
++                     : type == 'r' ? py_repr(value)
++                                   : k_ascii(value))) {
++                    PERCENT_FAIL((void)0);
++                }
+                 *value = *py_retval();
+                 type = 's';
+                 zero = false;
+@@ -8904,7 +8908,11 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
+             }
+             goto __OUT;
+         }
+-        if(!(p[1] == 's' ? py_str(value) : py_repr(value))) goto __OUT;
++        if(!(p[1] == 's'   ? py_str(value)
++             : p[1] == 'r' ? py_repr(value)
++                           : k_ascii(value))) {
++            goto __OUT;
++        }
+         *value = *py_retval();
+         p += 2;
+     }
+@@ -20493,6 +20501,7 @@ py_GlobalRef pk_builtins__register() {
+     py_bindfunc(builtins, "quit", builtins_exit);
+     py_bindfunc(builtins, "input", builtins_input);
+     py_bindfunc(builtins, "repr", builtins_repr);
++    py_bindfunc(builtins, "ascii", builtins_ascii);
+     py_bindfunc(builtins, "format", builtins_format);
+     py_bindfunc(builtins, "len", builtins_len);
+     py_bindfunc(builtins, "hex", builtins_hex);
+@@ -31682,7 +31691,10 @@ bool py_str(py_Ref val) {
+     }
+     py_Ref tmp = py_tpfindmagic(val->type, __str__);
+     if(!tmp) return py_repr(val);
+-    return py_call(tmp, 1, val);
++    if(!py_call(tmp, 1, val)) return false;
++    // kipferl patch: callers read the result as text
++    if(py_isstr(py_retval())) return true;
++    return TypeError("__str__ returned non-string (type %t)", py_retval()->type);
+ }
+ 
+ bool py_repr(py_Ref val) {
+@@ -31692,7 +31704,8 @@ bool py_repr(py_Ref val) {
+     if(!k_enter_call(vm, k_getting_repr)) return false;
+     bool ok = k_call_counted(method, 1, val);
+     k_leave_call(vm);
+-    return ok;
++    if(!ok || py_isstr(py_retval())) return ok;
++    return TypeError("__repr__ returned non-string (type %t)", py_retval()->type);
+ }
+ 
+ // kipferl patch: a missing __len__ is a TypeError

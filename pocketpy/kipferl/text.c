@@ -547,3 +547,34 @@ static bool bytes__contains__(int argc, py_Ref argv) {
     py_newbool(py_retval(), size > 0 && memchr(data, (int)number, size) != NULL);
     return true;
 }
+
+// repr() with every character beyond ASCII escaped
+static bool k_ascii(py_Ref value) {
+    if(!py_repr(value)) return false;
+    c11_sv text = py_tosv(py_retval());
+    c11_sbuf buf;
+    c11_sbuf__ctor(&buf);
+    for(int i = 0; i < text.size;) {
+        unsigned char c = (unsigned char)text.data[i];
+        if(c < 0x80) {
+            c11_sbuf__write_char(&buf, (char)c);
+            i++;
+            continue;
+        }
+        int size = c11__u8_header(c, true);
+        if(size <= 0) size = 1;
+        int code = c11__u8_value(size, text.data + i);
+        char escape[16];
+        snprintf(escape, sizeof(escape),
+                 code < 0x100 ? "\\x%02x" : code < 0x10000 ? "\\u%04x" : "\\U%08x", code);
+        c11_sbuf__write_cstr(&buf, escape);
+        i += size;
+    }
+    c11_sbuf__py_submit(&buf, py_retval());
+    return true;
+}
+
+static bool builtins_ascii(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    return k_ascii(argv);
+}
