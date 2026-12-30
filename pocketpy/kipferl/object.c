@@ -131,7 +131,10 @@ static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right, bool
         }
         return TypeError("can only concatenate %t (not \"%t\") to %t", left, right, left);
     }
-    if(op == __mul__ && (k_can_concatenate(left) || (!is_assignment && k_can_concatenate(right)))) {
+    // `x *= "a"` looks at the right operand only if x has no methods of a sequence
+    bool is_plain = !is_assignment || left == tp_float || left == tp_NoneType ||
+                    left == pk_current_vm->tp_complex;
+    if(op == __mul__ && (k_can_concatenate(left) || (is_plain && k_can_concatenate(right)))) {
         return TypeError("can't multiply sequence by non-int of type '%t'",
                          k_can_concatenate(left) ? right : left);
     }
@@ -146,6 +149,7 @@ static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right, bool
 static bool k_no_init_subclass(int argc, py_Ref argv);
 static bool int__new__(int argc, py_Ref argv);
 static bool str__new__(int argc, py_Ref argv);
+static bool complex__new__(int argc, py_Ref argv);
 static bool builtins_round(int argc, py_Ref argv);
 static bool builtins_compile(int argc, py_Ref argv);
 static bool builtins__import__(int argc, py_Ref argv);
@@ -169,6 +173,7 @@ static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int 
     } natives[] = {
         {str__new__, "str", 1, 0, 3, {"object", "encoding", "errors"}},
         {int__new__, "int", 1, 0, 2, {"", "base"}},
+        {complex__new__, "complex", 1, 0, 2, {"real", "imag"}},
         {builtins_round, "round", 0, 1, 2, {"number", "ndigits"}},
         {builtins_compile, "compile", 0, 3, 6,
          {"source", "filename", "mode", "flags", "dont_inherit", "optimize"}},

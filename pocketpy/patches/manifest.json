@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 66,
+  "patchset_version": 67,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -255,7 +255,11 @@
         "kipferl patch: the object that owns the frames, nil while they are in `stacktrace`",
         "kipferl patch: with a cause, a context and a traceback",
         "kipferl patch: builds for tests stop when a C function reads behind its arguments",
-        "kipferl patch: count before reading an argument"
+        "kipferl patch: count before reading an argument",
+        "kipferl patch: see kipferl/complex.c",
+        "kipferl patch: a literal such as 2j does not depend on the name `complex`",
+        "kipferl patch: a complex number holds two floats, and all bits of them are valid",
+        "kipferl patch: a complex number is not on the heap"
       ]
     }
   ],
@@ -543,6 +547,10 @@
     {
       "id": "0071-argument-count",
       "file": "pocketpy/patches/0071-argument-count.patch"
+    },
+    {
+      "id": "0072-complex-class",
+      "file": "pocketpy/patches/0072-complex-class.patch"
     }
   ]
 }

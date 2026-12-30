@@ -17,6 +17,8 @@ def pow(base, exp, mod=None):
         return base ** exp
     if not (isinstance(base, (int, bool)) and isinstance(exp, (int, bool))
             and isinstance(mod, (int, bool))):
+        if any(isinstance(value, complex) for value in (base, exp, mod)):
+            raise ValueError("complex modulo")
         raise TypeError("pow() 3rd argument not allowed unless all arguments are integers")
     base, exp, mod = int(base), int(exp), int(mod)
     if mod == 0:

@@ -139,22 +139,7 @@ K_NUMBER_OPERATOR(
         py_newfloat(&pair[1], rest);
     })
 
-// A negative number with a fractional exponent. The class complex knows how.
-static bool k_complex_power(double base, double exponent) {
-    int found = py_import("cmath");
-    if(found < 0) return false;
-    if(found == 0) return ImportError("No module named 'cmath'");
-    py_Ref complex = py_getdict(py_retval(), py_name("complex"));
-    c11__rtassert(complex != NULL);
-    py_TValue number;
-    py_newfloat(&number, base);
-    if(!py_call(complex, 1, &number)) return false;
-    py_push(py_retval());
-    py_newfloat(&number, exponent);
-    bool ok = py_binaryop(py_peek(-1), &number, __pow__, __rpow__);
-    py_pop();
-    return ok;
-}
+static bool k_negative_float_power(double base, double exponent);
 
 static bool k_float_power(double base, double exponent) {
     if(base == 0.0 && exponent < 0.0 && isfinite(exponent)) {
@@ -162,7 +147,7 @@ static bool k_float_power(double base, double exponent) {
     }
     bool finite = isfinite(base) && isfinite(exponent);
     if(finite && base < 0.0 && exponent != floor(exponent)) {
-        return k_complex_power(base, exponent);
+        return k_negative_float_power(base, exponent);  // a complex number
     }
     double result = dmath_pow(base, exponent);
     if(finite && isinf(result)) {

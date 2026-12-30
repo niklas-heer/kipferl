@@ -1068,3 +1068,14 @@ unused `array2d.get()` did the same. They count their arguments first now, with 
   arguments that no function can use, and the process ends with "a C function read behind its arguments". Release builds do
   not have this check.
 - `crates/kipferl-runtime/tests/missing_arguments.rs` calls every native function with fewer arguments than it needs.
+
+## 0072: complex is a class
+
+`0072-complex-class.patch` replaces the class `complex` of `python/builtins.py` with one in C, in `pocketpy/kipferl/complex.c`.
+
+- A complex number holds both floats in the value itself, so it needs no memory of its own.
+- `isinstance(value, complex)` and subclass tests see a real class. Operators, `complex()` from text, `repr()`, `hash()`
+  and the error texts follow `Objects/complexobject.c`.
+- `(-8) ** 0.5` and literals such as `2j` no longer look up the name `complex`.
+- `cmath.isclose` takes its options by name.
+- Modules in Rust use `pk_newcomplex` and `pk_castcomplex`.
