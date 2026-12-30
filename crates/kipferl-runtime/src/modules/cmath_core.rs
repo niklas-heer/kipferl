@@ -6,9 +6,10 @@
 // Distributed under the Python Software Foundation License Version 2
 // (see `crates/kipferl-runtime/src/modules/python/LICENSE-PSF.txt`).
 
-// Keep separate multiply/add steps matching CPython's C expressions rather than
-// calling software `fma()` on targets without hardware FMA.
-#![allow(clippy::suboptimal_flops)]
+#![allow(
+    clippy::suboptimal_flops,
+    reason = "Separate multiply and add steps round like the C expressions of CPython; fma() would give other last digits"
+)]
 
 use std::f64::consts::{E, LN_2, LN_10, PI, TAU};
 
@@ -519,7 +520,10 @@ pub fn asin(z: Complex) -> Complex {
     Complex::new(s.imag, -s.real)
 }
 
-#[allow(clippy::float_cmp)]
+#[allow(
+    clippy::float_cmp,
+    reason = "CPython tests for the exact pole at 1 as well"
+)]
 pub fn atanh(z: Complex) -> Result<Complex, MathError> {
     if !z.real.is_finite() || !z.imag.is_finite() {
         return Ok(special_lookup(&ATANH_SPECIAL, z));
@@ -782,7 +786,10 @@ pub const fn isnan(z: Complex) -> bool {
     z.real.is_nan() || z.imag.is_nan()
 }
 
-#[allow(clippy::float_cmp)]
+#[allow(
+    clippy::float_cmp,
+    reason = "Equal values are close by definition, also infinite ones, as in CPython"
+)]
 pub fn isclose(a: Complex, b: Complex, rel_tol: f64, abs_tol: f64) -> Result<bool, MathError> {
     if rel_tol < 0.0 || abs_tol < 0.0 {
         return Err(MathError::NegativeTolerance);
