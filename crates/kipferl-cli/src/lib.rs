@@ -381,9 +381,6 @@ fn run_project_command(
                     ]);
                 }
             } else if command == ProjectCommand::Run {
-                if args.first().is_some_and(|v| v == "--") {
-                    args.remove(0);
-                }
                 args.insert(0, entry);
             } else {
                 args.insert(script_args.unwrap_or(args.len()), entry);
@@ -392,6 +389,7 @@ fn run_project_command(
             args.remove(0);
         }
     }
+    // The first `--` ends the arguments of Kipferl. Another one belongs to the program.
     if command == ProjectCommand::Run && args.get(1).is_some_and(|v| v == "--") {
         args.remove(1);
     }

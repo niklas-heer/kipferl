@@ -105,6 +105,41 @@ fn cli_starter_looks_around_and_explicit_script_overrides_project_entry() {
 }
 
 #[test]
+fn only_the_first_double_dash_belongs_to_kipferl() {
+    let temporary = Directory::new();
+    fs::write(temporary.0.join("kipferl.json"), r#"{"entry": "app.py"}"#).unwrap();
+    // A file with the name of a module is no package.
+    fs::write(temporary.0.join("json"), "").unwrap();
+    fs::write(
+        temporary.0.join("app.py"),
+        "import json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    for (arguments, expected) in [
+        (
+            &["run", "--", "--", "--verbose"][..],
+            r#"["--", "--verbose"]"#,
+        ),
+        (
+            &["run", "app.py", "--", "--", "--verbose"],
+            r#"["--", "--verbose"]"#,
+        ),
+        (&["run", "--", "--verbose"], r#"["--verbose"]"#),
+        (&["run", "app.py", "--", "--verbose"], r#"["--verbose"]"#),
+        (
+            &["run", "app.py", "--verbose", "--", "x"],
+            r#"["--verbose", "--", "x"]"#,
+        ),
+    ] {
+        assert_eq!(
+            success(run(&temporary.0, arguments)).trim(),
+            expected,
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
 fn names_that_a_test_cannot_import_give_a_main_file() {
     for (name, folder) in [
         ("my.app", "my.app"),

@@ -190,6 +190,9 @@ edits. The entries marked "Breaking" name them.
   no `__exit__`. `"%.3d" % 5` gives `005`, and `"ß".capitalize()` gives `Ss`.
 - `sys.argv[0]` is the name of the script as you typed it, also with
   `kipferl run` and `kipferl dev`.
+- `kipferl run -- -- FILE` passes the second `--` on to your program. Only the
+  first one belongs to Kipferl.
+- A file named `json` without an ending no longer breaks `import json`.
 - `kipferl dev` starts a script exactly like `kipferl run`. `sys.path[0]` is the
   folder of the script.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.

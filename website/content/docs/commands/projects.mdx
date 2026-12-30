@@ -54,7 +54,8 @@ kipferl build
 
 An explicit script overrides the configured entry; `-o` overrides the build
 output. Pass application arguments after `--`, for example
-`kipferl run -- --help` or `kipferl dev -- --help`. Configuration errors include
+`kipferl run -- --help` or `kipferl dev -- --help`. Only the first `--` belongs to
+Kipferl; your program gets every other one. Configuration errors include
 an explanation so you can fix the file before running the application. Unknown
 keys, absolute paths, parent-directory escapes, non-regular files, and
 configurations larger than 64 KiB are rejected.

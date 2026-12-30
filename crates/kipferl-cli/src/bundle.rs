@@ -462,7 +462,13 @@ impl Resolver {
                                 .to_owned(),
                         )));
                     }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    // Without a folder of this name there is no package: it can
+                    // be missing, or a file.
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                        ) => {}
                     Err(error) => return Err(error),
                 }
             }
