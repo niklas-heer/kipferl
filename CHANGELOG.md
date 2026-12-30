@@ -18,6 +18,8 @@ edits. The entries marked "Breaking" name them.
   An app that tried to import a module that was not packed ran a file of that
   name from the current folder. Apps now use their packed modules, and the
   folders that the program adds to `sys.path`.
+- `{}.get()` without a key and `getattr()` with one argument raise `TypeError`.
+  They read memory behind their arguments, which could crash the program.
 - `tarfile` has the extraction filters of CPython 3.12. Pass `filter="data"`
   for every archive that you did not make yourself. As in CPython 3.12,
   extraction without a filter trusts the archive, which can then write outside
