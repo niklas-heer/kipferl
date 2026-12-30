@@ -279,6 +279,7 @@ SAFE_CALLS = {
 }
 NEVER_RANDOM = {
     "dataclasses.dataclass",  # dataclass(object) changes object for the rest of the program, see the case builtins/attribute_of_a_builtin_class
+    "operator.is_", "operator.is_not",  # CPython may use one object for two equal constants, and the language does not promise it
     "abc.get_cache_token",  # any number that changes with a registration
     "logging.Logger.findCaller", "logging.RootLogger.findCaller",  # they give the place in the source of the library
     "builtins.__import__", "builtins.hash", "builtins.id", "builtins.open", "builtins.print", "enum.global_enum", "io.FileIO", "io.open", "io.open_code", "logging.basicConfig",
@@ -295,7 +296,6 @@ KNOWN_CALLS = {
     "io.BytesIO.getbuffer": "Kipferl has no memoryview and gives bytes",
     "itertools.count": "count(True) starts with 1 in Kipferl, CPython gives the start value back as it is",
     "json.JSONEncoder.iterencode": "CPython sometimes gives a tuple, Kipferl always an iterator",
-    "pickle.dumps": "Kipferl writes a format of its own",
     "re.Match.expand": "a bytes template for a str match gives str in Kipferl. CPython gives bytes, or an error if the template names a group",
     "shutil.get_archive_formats": "bztar and xztar are missing",
     "shutil.get_unpack_formats": "bztar and xztar are missing",
