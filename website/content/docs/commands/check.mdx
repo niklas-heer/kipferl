@@ -48,10 +48,16 @@ counts it.
 
 | Result | Meaning |
 | --- | --- |
-| `unsupported` | Fails in Kipferl when the program gets there |
+| `unsupported` | Fails in Kipferl when the program gets there, or never runs |
 | `different` | Works, with a known difference from Python |
 | `unknown` | Cannot be decided by reading the source |
 | `invalid` | Not valid Python 3.12 |
+
+The check also names code that Kipferl accepts but ignores. A `__del__` method
+never runs, so clean up with a `with` statement, `contextlib.closing` or
+`atexit` instead. `kipferl build` and `kipferl release` warn about each
+`__del__` in your own files too. `__slots__` has no effect: an attribute with a
+mistyped name works.
 
 The check compares your program with the results of Kipferl's own tests against
 CPython, the standard Python. It can miss a problem, so test the finished app
