@@ -5,11 +5,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import claims, edit, fuzz, inventory, runner
+from .support import HarnessTest  # First, because it makes `harness` importable.
+
+from harness import claims, edit, fuzz, inventory, runner  # isort: skip
 from harness.case import CaseError, parse
 from harness.execute import Program, python_program
-
-from .support import HarnessTest
 
 STATUS = {
     "python": "3.12.14",

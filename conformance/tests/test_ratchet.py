@@ -117,6 +117,33 @@ class Ratchet(HarnessTest):
         self.commit("weak")
         self.assertIn("so the edit weakened it", self.ratchet())
 
+    def test_fix_a_known_failure_by_weakening_its_case(self):
+        behaviour = "subprocess.CompletedProcess.stdout.holds-bytes"
+        known = "# known-failure: run() returns a dict\n# known-signature: AttributeError: x\n"
+        self.write_case("area/out", STDOUT.replace("\nimport", f"\n{known}import", 1))
+        self.status["behaviours"][behaviour] = {"case": "area/out", "results": {"full": "fail"}}
+        self.status["cases"]["area/out"] = {"sha256": self.fingerprint("area/out"), "behaviours": [behaviour], "known_failures": {"all": {"reason": "r", "fails_as": "f"}}}
+        self.commit("known")
+        for name in ("area/out", "area/renamed"):
+            with self.subTest(name):
+                (self.root / "conformance/cases/area/out.py").unlink(missing_ok=True)
+                self.write_case(name, STDOUT.replace(".stdout)", ' and b"x")'))
+                self.status["behaviours"][behaviour] = {"case": name, "results": {"full": "pass"}}
+                self.status["cases"].pop("area/out", None)
+                self.status["cases"][name] = {"sha256": self.fingerprint(name), "behaviours": [behaviour]}
+                self.git("reset", "-q", "--soft", "main" if name == "area/out" else "main~1")
+                self.commit("weak")
+                self.assertIn("so the edit weakened it", self.ratchet())
+
+    def test_change_the_harness_together_with_the_runtime(self):
+        with (self.root / "conformance/harness/lint.py").open("a") as file:
+            file.write("\n\ndef check(case):\n    return []\n")
+        (self.root / "crates/lib.rs").write_text("// two\n")
+        self.commit("both")
+        output = self.ratchet()
+        self.assertIn("changes the conformance harness together with the runtime", output)
+        self.assertIn("Send the harness change on its own", output)
+
     def test_lose_a_script_or_fuzz_worse(self):
         self.status["corpus"]["hello"]["passes"] = False
         self.status["fuzz"]["builtins.str.upper"]["different"] = 2

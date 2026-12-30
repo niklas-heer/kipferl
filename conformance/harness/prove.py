@@ -57,7 +57,7 @@ def _prove_topic(case: Case, python: str, topic: str, plain: Observation, traceb
 
 
 def prove(case: Case, python: str, cache: Cache) -> dict:
-    """Return {"problems": [...], "path": [...], "evidence": {symbol: {...}}}."""
+    """Return {"problems": [...], "path": [...], "marked": stdout, "evidence": {symbol: {...}}}."""
     stored = cache.get(case, "proof")
     if stored is not None:
         return stored
@@ -65,7 +65,7 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
     slow = False
 
     marked, points = trace.instrument(case.source)
-    observation, _ = run(case, python_program(python), source=marked, hash_seed="0")
+    observation, marked_work = run(case, python_program(python), source=marked, hash_seed="0")
     slow |= observation.status == "timeout"
     taken = trace.path(observation.stdout)
     problems += trace.unreached(points, taken)
@@ -105,7 +105,7 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
                 continue
             if symbol_of(behaviour) == symbol and first in record.get("all_parameters", []) and first not in record["parameters"]:
                 problems.append(f"{behaviour} names the parameter {first}, but the case never passes it")
-    result = {"problems": problems, "path": taken, "evidence": evidence}
+    result = {"problems": problems, "path": taken, "marked": _comparable(case, observation, marked_work).stdout, "evidence": evidence}
     if not slow:
         cache.put(case, "proof", result)
     return result

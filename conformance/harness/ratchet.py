@@ -17,6 +17,7 @@ RETIRED = ROOT / "conformance" / "retired.toml"
 LOCK = ROOT / "conformance" / "corpus.lock.json"
 RUNTIME_PATHS = ("crates/", "pocketpy/", "Cargo.lock", "Cargo.toml")
 CASES_PATH = "conformance/cases/"
+JUDGE_PATHS = ("conformance/harness/", "conformance/run.py")
 
 
 def git(*arguments: str, check: bool = True) -> bytes:
@@ -98,6 +99,20 @@ def check_corpus(base: str, waivers: dict[str, str]) -> list[str]:
     return problems
 
 
+def check_judge(base: str) -> list[str]:
+    """The program that judges the runtime may not change together with the runtime. A reviewer must see such a change alone."""
+    if not base:
+        return []
+    both = lambda paths: any(path.startswith(JUDGE_PATHS) for path in paths) and any(path.startswith(RUNTIME_PATHS) for path in paths)
+    problems = []
+    for commit in git("log", "--no-merges", "--format=%H", f"{base}..HEAD", "--", *JUDGE_PATHS).decode().split():
+        if both(git("show", "--format=", "--name-only", commit).decode().split()):
+            problems.append(f"{commit[:10]} changes the conformance harness together with the runtime. Split it")
+    if base != last_release() and both(git("diff", "--name-only", f"{base}...HEAD").decode().split()):
+        problems.append("this branch changes the conformance harness and the runtime. Send the harness change on its own")
+    return problems
+
+
 def check(base: str, current: dict, runtime: runner.Runtime, baseline: runner.Baseline, jobs: int) -> list[str]:
     """Return everything that is worse than at the base."""
     waivers = retired()
@@ -105,6 +120,7 @@ def check(base: str, current: dict, runtime: runner.Runtime, baseline: runner.Ba
     stored = show(base, "conformance/status.json") if base else None
     if stored is None:
         return problems
+    problems += check_judge(base)
     old = json.loads(stored)
     listed = set(git("ls-tree", "-r", "--name-only", base, CASES_PATH).decode().split())
 
@@ -145,11 +161,11 @@ def check(base: str, current: dict, runtime: runner.Runtime, baseline: runner.Ba
                     problems.append(f"{name} fails in a new way since {base}, but its reason is the old one. Say what is missing now")
         elif f"{CASES_PATH}{name}.py" in listed:
             changed.append((name, entry))
-    problems += _replay(base, changed, runtime, baseline, jobs, waivers)
+    problems += _replay(base, changed, current, runtime, baseline, jobs, waivers)
     return problems
 
 
-def _replay(base: str, changed: list, runtime: runner.Runtime, baseline: runner.Baseline, jobs: int, waivers: dict[str, str]) -> list[str]:
+def _replay(base: str, changed: list, current: dict, runtime: runner.Runtime, baseline: runner.Baseline, jobs: int, waivers: dict[str, str]) -> list[str]:
     """Run the old text of every case that was edited or removed. It may break a newer lint rule, so only the comparison counts."""
     problems, cases = [], []
     with tempfile.TemporaryDirectory() as folder:
@@ -161,8 +177,10 @@ def _replay(base: str, changed: list, runtime: runner.Runtime, baseline: runner.
             except CaseError as error:
                 problems.append(f"{name} was edited, and its old text cannot be read any more: {error}")
                 continue
-            if not case.known:
-                cases.append(case)
+            if case.known and not any("pass" in current["behaviours"].get(behaviour, {"results": {}})["results"].values() for behaviour in entry["behaviours"]):
+                continue  # still a known failure
+            case.known = {}  # it counts as fixed now, so its old text must pass
+            cases.append(case)
         for result in runner.run_all(cases, runtime, baseline, jobs, lint_cases=False):
             if result.outcome != "pass":
                 problems.append(f"{result.name} was edited, and its text from {base} fails now, so the edit weakened it: {result.signature}")

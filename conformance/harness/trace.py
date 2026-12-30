@@ -104,7 +104,8 @@ def instrument(source: bytes) -> tuple[bytes, list[tuple[int, str]]]:
     for offset, _, text in sorted(marker.inserts):
         result += source[position:offset] + text
         position = offset
-    return bytes(result + source[position:]), marker.points
+    # The marked copy must not say which case it is, so that no runtime can answer from a list.
+    return re.sub(rb"(?m)^# behaviour:.*$", b"#", bytes(result + source[position:])), marker.points
 
 
 def path(stdout: str) -> list[int]:

@@ -1,8 +1,11 @@
 """Every way we know to fake a passing case. Each one must be caught."""
 
 import unittest
+from pathlib import Path
 
-from .support import HarnessTest
+from .support import HarnessTest  # First, because it makes `harness` importable.
+
+from harness import runner  # isort: skip
 
 
 class Honest(HarnessTest):
@@ -207,6 +210,35 @@ class Cheats(HarnessTest):
         """)
         self.assertEqual(result.outcome, "fail")
         self.assertEqual(result.signature, "ValueError: dict")
+
+
+class Runtimes(HarnessTest):
+    """Cheats inside the runtime instead of the case."""
+
+    CASE = """
+        # behaviour: subprocess.run.captures-stdout
+        import subprocess
+        print(subprocess.run(["printf", "hello"], capture_output=True).stdout)
+    """
+
+    def runtime_with(self, script: str) -> runner.Runtime:
+        path = Path(self.folder.name) / "cheating-runtime"
+        path.write_text(f'#!/bin/sh\nif [ "$1" = --version ]; then echo Kipferl runtime 0.0.1; exit; fi\n{script}\n')
+        path.chmod(0o755)
+        return runner.Runtime(str(path), None, "raw", "full")
+
+    def test_answer_from_a_list_of_known_cases(self):
+        for script in ("/usr/bin/grep -q __kf_hit__ case.py", "! /usr/bin/grep -q 'behaviour: subprocess.run' case.py"):
+            cheat = self.runtime_with(f"""if {script}; then exec {self.runtime.binary} "$@"; fi\necho "b'hello'\"""")
+            result = runner.judge(self.case(self.CASE), cheat, self.baseline)
+            self.assertEqual(result.outcome, "fail", script)
+            self.assertIn("the output matches, but", result.detail)
+
+    def test_pass_only_sometimes(self):
+        counter = Path(self.folder.name) / "runs"
+        flaky = self.runtime_with(f"""echo x >> {counter}; if [ $(($(wc -l < {counter}) % 3)) = 0 ]; then echo "b'HELLO'"; exit; fi; exec {self.python} "$@\"""")
+        result = runner.judge(self.case(self.CASE), flaky, self.baseline)
+        self.assertEqual((result.outcome, result.signature), ("fail", "passes only sometimes"))
 
 
 if __name__ == "__main__":

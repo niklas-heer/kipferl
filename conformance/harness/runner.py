@@ -17,6 +17,7 @@ from .execute import Cache, Observation, Program, digest, environment, find_pyth
 from .prove import prove
 
 BUILD_FAILED = "kipferl build failed: "
+REPEATS = {"raw": 4, "run": 1, "built": 1}
 GOOD = {"pass", "known", "skipped"}
 
 
@@ -145,15 +146,15 @@ class Baseline:
         observation, problem = self.observe(case)
         if problem:
             problems.append(problem)
-        result = {"problems": problems, "observation": observation, "path": [], "evidence": {}}
+        result = {"problems": problems, "observation": observation, "path": [], "marked": "", "evidence": {}}
         if not problem:
             proof = prove(case, self.python, self.cache)
-            result.update(problems=problems + proof["problems"], path=proof["path"], evidence=proof["evidence"])
+            result.update(problems=problems + proof["problems"], path=proof["path"], marked=proof["marked"], evidence=proof["evidence"])
         return result
 
     def plain(self, case: Case) -> dict:
         observation, problem = self.observe(case)
-        return {"problems": [problem] if problem else [], "observation": observation, "path": [], "evidence": {}}
+        return {"problems": [problem] if problem else [], "observation": observation, "path": [], "marked": "", "evidence": {}}
 
     @staticmethod
     def _problem(case: Case, left: Observation, right: Observation, unused: list[str]) -> str:
@@ -194,8 +195,10 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
         if result.differences:
             result.signature = signature(result.differences, observed, work)
             result.detail = render(result.differences)
-        elif runtime.mode == "raw" and lint_case:
-            _follow(case, program, proof["path"], result)
+        else:
+            _repeat(case, program, expected, REPEATS[runtime.mode], result)
+            if not result.signature and runtime.mode == "raw" and lint_case:
+                _follow(case, program, proof["path"], proof["marked"], result)
     result.evidence = proof["evidence"]
     if not result.signature:
         result.outcome = "unexpected-pass" if known else "pass"
@@ -216,12 +219,26 @@ def _same_gap(case: Case, known: Known, result: Result, status: str) -> bool:
     return result.mode != "raw" and known is case.known.get(()) and status != "timeout" and not status.startswith("signal:")
 
 
-def _follow(case: Case, program: Program, expected: list[int], result: Result) -> None:
-    """The output matches. Check that Kipferl also ran the same branches."""
+def _repeat(case: Case, program: Program, expected: Observation, times: int, result: Result) -> None:
+    """The output matches. Run again, because an order that depends on addresses matches CPython by luck now and then."""
+    for _ in range(times):
+        observed, work = run(case, program)
+        differences = compare(expected, normalise(observed, case.volatile, work))
+        if differences:
+            result.differences = differences
+            result.signature = "passes only sometimes"
+            result.detail = f"  {result.signature}. Another run of the same file gave:\n{render(differences)}"
+            return
+
+
+def _follow(case: Case, program: Program, expected: list[int], expected_stdout: str, result: Result) -> None:
+    """The output matches. Check that Kipferl also ran the same branches, and that a slightly different file gives the same."""
     marked, points = trace.instrument(case.source)
-    observed, _ = run(case, program, source=marked)
+    observed, work = run(case, program, source=marked)
     unordered = any(name in case.source for name in (b"threading", b"concurrent", b"asyncio"))
     problem = trace.divergence(points, expected, trace.path(observed.stdout), unordered)
+    if not problem and not unordered and normalise(observed, case.volatile, work).stdout != expected_stdout:
+        problem = "the output matches, but not when the same code stands in a slightly different file"
     if problem:
         result.signature = problem[:200]
         result.detail = f"  {problem}"
