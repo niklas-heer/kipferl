@@ -3,8 +3,10 @@
 # behaviour: warnings.simplefilter.changes-the-action
 # behaviour: warnings.catch_warnings.records-messages
 # volatile: cwd
-# known-failure: warnings show the file name as it was typed instead of the full path
-# known-signature: stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful'
+# known-failure[raw]: warnings show the file name as it was typed instead of the full path
+# known-signature[raw]: stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful'
+# known-failure[built]: kipferl build refuses to import warnings, although kipferl run knows it
+# known-signature[built]: kipferl build failed: Error: Build failed: case.py:7: unsupported import 'warnings'. Add a local warnings/__init__.py or warnings.py, use 'kipferl add <distribution>' for a compatible PyPI package, or
 import sys
 import warnings
 

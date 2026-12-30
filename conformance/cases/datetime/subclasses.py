@@ -1,4 +1,6 @@
 # behaviour: datetime.date.subclasses-keep-their-type
+# known-failure: str() and timestamp() ask a tzinfo in another order: utcoffset() again where CPython calls dst()
+# known-signature: the output matches, but Kipferl takes another path: step 9 is line 15, function dst in CPython and line 12, function utcoffset in Kipferl
 from datetime import date, datetime, timedelta, tzinfo
 
 

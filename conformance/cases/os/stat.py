@@ -1,5 +1,7 @@
 # behaviour: os.stat.reports-size-mode-and-times
 # file: in.txt "hello"
+# known-failure[built]: kipferl build refuses to import stat, although kipferl run knows it
+# known-signature[built]: kipferl build failed: Error: Build failed: case.py:4: unsupported import 'stat'. Add a local stat/__init__.py or stat.py, use 'kipferl add <distribution>' for a compatible PyPI package, or use a suppo
 import os
 import stat
 

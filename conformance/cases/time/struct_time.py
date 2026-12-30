@@ -1,6 +1,8 @@
 # behaviour: time.gmtime.returns-named-fields
 # behaviour: time.localtime.uses-the-time-zone
 # env: TZ=Europe/Berlin
+# known-failure[core]: the core runtime has only a small part of the time module
+# known-signature[core]: AttributeError: 'module' object has no attribute 'gmtime'
 import time
 
 epoch = time.gmtime(0)
