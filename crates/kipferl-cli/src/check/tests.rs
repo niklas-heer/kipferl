@@ -392,6 +392,21 @@ fn statements_that_need_a_coroutine_are_marked() {
     assert_eq!(marks, [true, false]);
 }
 
+/// `build.rs` leaves out what the check does not read. A field that the check
+/// starts to read must be added there.
+#[test]
+fn the_embedded_data_says_the_same_as_the_whole_status_file() {
+    let whole = include_bytes!("../../../../conformance/status.json");
+    let embedded = super::embedded().expect("embedded data");
+    let whole = Support::parse(whole, Some(&embedded)).expect("conformance/status.json");
+    // Not `assert_eq!`, which would print megabytes.
+    let is_same = format!("{whole:?}") == format!("{embedded:?}");
+    assert!(
+        is_same,
+        "build.rs leaves out something that the check reads"
+    );
+}
+
 #[test]
 fn a_status_file_without_kinds_takes_them_from_the_embedded_data() {
     let bare = br#"{"schema": 1, "python": "3.12", "symbols": {

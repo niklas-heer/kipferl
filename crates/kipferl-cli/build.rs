@@ -7,7 +7,7 @@
     clippy::panic_in_result_fn
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -86,8 +86,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The files that the conformance suite generates, as one document. A checkout
-/// without them gives a CLI whose `check` command says that it has no data.
+/// What `kipferl check` reads of the files that the conformance suite generates,
+/// as one document. The rest of `status.json` is evidence for people and would
+/// make the CLI larger. A checkout without the files gives a CLI whose `check`
+/// command says that it has no data.
 fn conformance_status(directory: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let status = directory.join("status.json");
     let surface = directory.join("surface/cpython-3.12-linux.json");
@@ -106,11 +108,50 @@ fn conformance_status(directory: &Path) -> Result<Vec<u8>, Box<dyn std::error::E
         .ok_or("conformance/status.json has no symbols")?;
     for (name, symbol) in symbols {
         let kind = surface.get(name).and_then(|entry| entry.get("kind"));
-        if let (Some(symbol), Some(kind)) = (symbol.as_object_mut(), kind) {
-            symbol.insert("kind".to_owned(), kind.clone());
+        if let Some(symbol) = symbol.as_object_mut() {
+            symbol.retain(|field, _| {
+                ["kind", "status", "reasons", "failing"].contains(&field.as_str())
+            });
+            if let Some(kind) = kind {
+                symbol.insert("kind".to_owned(), kind.clone());
+            }
         }
     }
+    keep_known_failures(&mut status)?;
     Ok(serde_json::to_vec(&status)?)
+}
+
+/// Drop the cases that pass, the behaviours they prove, and every section that
+/// `Document` in `check/support.rs` does not name.
+fn keep_known_failures(status: &mut Value) -> Result<(), Box<dyn std::error::Error>> {
+    let status = status
+        .as_object_mut()
+        .ok_or("conformance/status.json is not an object")?;
+    status.retain(|section, _| {
+        ["schema", "python", "symbols", "behaviours", "cases"].contains(&section.as_str())
+    });
+    let mut failing = BTreeSet::new();
+    if let Some(cases) = status.get_mut("cases").and_then(Value::as_object_mut) {
+        cases.retain(|_, case| case.get("known_failures").is_some());
+        for (name, case) in cases {
+            failing.insert(name.clone());
+            if let Some(case) = case.as_object_mut() {
+                case.retain(|field, _| ["behaviours", "known_failures"].contains(&field.as_str()));
+            }
+        }
+    }
+    if let Some(behaviours) = status.get_mut("behaviours").and_then(Value::as_object_mut) {
+        behaviours.retain(|_, behaviour| {
+            behaviour
+                .get("case")
+                .and_then(Value::as_str)
+                .is_some_and(|case| failing.contains(case))
+        });
+        for behaviour in behaviours.values_mut().filter_map(Value::as_object_mut) {
+            behaviour.retain(|field, _| field == "case");
+        }
+    }
+    Ok(())
 }
 
 /// The modules of `CPython`, to tell them from the ones that only Kipferl has.
