@@ -153,26 +153,3 @@ pub fn c_integer(value: Obj) -> PyResult<c_int> {
         )
     })
 }
-
-static UNIQUE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub(super) fn unique_path(prefix: &str) -> std::path::PathBuf {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let counter = UNIQUE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::path::PathBuf::from(format!("{prefix}{}-{stamp}-{counter}", std::process::id()))
-}
-
-pub(super) fn temporary_directory() -> std::path::PathBuf {
-    std::env::var_os("TMPDIR")
-        .filter(|value| !value.is_empty())
-        .map_or_else(
-            || std::path::PathBuf::from("/tmp"),
-            std::path::PathBuf::from,
-        )
-}
-
-pub(super) fn path_string(path: &Path) -> Option<String> {
-    path.to_str().map(ToOwned::to_owned)
-}

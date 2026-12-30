@@ -3,10 +3,8 @@
 //! `tempfile` hands out a `Guard` for each of them. The guard deletes its path
 //! when the program asks for it, when the guard is garbage collected, or when
 //! the process exits, whichever happens first.
-use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -83,7 +81,7 @@ pub fn remove_all() {
 
 callback!(guard, |arguments| {
     let path = path_argument(arguments.get(0)?)?;
-    let path = Path::new(OsStr::from_bytes(&path.bytes));
+    let path = path.path();
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let guard_type = module(c"_temporary")
         .and_then(|module| module.dict_attribute(c"Guard"))
@@ -108,12 +106,18 @@ callback!(detach, |arguments| {
     Ok(Py::Bool(forget(&guard.0)))
 });
 
+callback!(remove_path, |arguments| {
+    let path = path_argument(arguments.get(0)?)?;
+    Ok(Py::Bool(remove(path.path()).is_ok()))
+});
+
 /// Create the `_temporary` module that `tempfile` builds on.
 pub fn register() {
     let module = new_module(c"_temporary");
     let value_type = new_type(module, c"Guard", object_type(), Some(drop_state::<Guard>));
     method(value_type, c"detach", detach);
     bind(module, c"guard(path)", guard);
+    bind(module, c"remove(path)", remove_path);
 }
 
 #[cfg(test)]

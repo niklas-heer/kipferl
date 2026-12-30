@@ -1,7 +1,5 @@
 # behaviour: shutil.which.finds-a-program-on-path
 # file: tools/run.sh "#!/bin/sh\n"
-# known-failure: shutil.which() does not exist
-# known-signature: AttributeError: 'module' object has no attribute 'which'
 import os
 import shutil
 
