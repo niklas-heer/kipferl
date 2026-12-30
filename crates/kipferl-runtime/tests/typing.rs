@@ -56,7 +56,7 @@ fn preserves_typing_argument_and_alias_errors() {
         ),
         (
             "import typing; typing.List()",
-            "TypeError: object.__new__(List) is not safe, use List.__new__() instead",
+            "TypeError: Type List cannot be instantiated; use list() instead",
         ),
     ] {
         let output = run(source);

@@ -389,7 +389,7 @@ for depth in [10, 11, 18]:
         exec(nested(depth), scope)
         print(depth, scope['f']())
     except SyntaxError as error:
-        print(depth, 'too deeply nested try/finally' in str(error))
+        print(depth, 'code is too large to compile' in str(error))
 scope = {}
 try:
     exec('def g(x):\n    if x:\n' + '        x = x + 1\n' * 20000 + '    return x\n', scope)
@@ -400,7 +400,7 @@ exec('total = 0\n' + 'total = total + 1\n' * 40000, scope)
 print(scope['total'])
 ");
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"10 10\n11 True\n18 True\nTrue\n40000\n");
+    assert_eq!(output.stdout, b"10 10\n11 11\n18 True\nTrue\n40000\n");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 

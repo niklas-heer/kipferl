@@ -7,11 +7,15 @@ fn main() {
 
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed={}", header.display());
+    // pocketpy.c includes Kipferl's own compiler from this directory.
+    println!("cargo:rerun-if-changed={}", vendor.join("../kipferl").display());
 
     cc::Build::new()
         .file(source)
         .include(vendor)
         .define("NDEBUG", None)
+        // Local variables per function; generated code and large modules pass 256.
+        .define("PK_MAX_CO_VARNAMES", "4096")
         .flag_if_supported("-std=c11")
         .flag_if_supported("-fno-strict-aliasing")
         // Python ints are 64-bit in PocketPy; hashing and slicing rely on

@@ -1,0 +1,757 @@
+// What the bytecode of Kipferl's compiler needs from the virtual machine: closures, class
+// definitions, calls with unpacked arguments, f-string fields and pattern matching.
+// vendor/pocketpy.c includes this file before its interpreter loop.
+//
+// The garbage collector only runs at a call. Values that live across a call into Python code are
+// therefore kept on the value stack or in an object that is.
+
+/************ cells and functions ************/
+
+static py_Ref k_cell_value(py_Ref cell) {
+    assert(cell->type == tp_cell);
+    return PyObject__slots(cell->_obj);
+}
+
+static void k_new_cell(py_OutRef out, const py_TValue* value) {
+    py_TValue cell;
+    py_newobject(&cell, tp_cell, 1, 0);
+    *k_cell_value(&cell) = *value;
+    *out = cell;
+}
+
+// The function that a frame runs, or NULL for the code of a module and of exec()
+static Function* k_frame_function(py_Frame* frame) {
+    if(frame->is_locals_special && !frame->is_class) return NULL;
+    return py_touserdata(frame->p0);
+}
+
+// Find a captured variable by name.
+static py_Ref k_find_cell(Function* fn, py_Name name) {
+    if(fn == NULL || fn->cells == NULL) return NULL;
+    for(int i = 0; i < fn->decl->freenames.length; i++) {
+        if(c11__getitem(py_Name, &fn->decl->freenames, i) == name) return &fn->cells[i];
+    }
+    return NULL;
+}
+
+static py_TValue* k_function_extra(Function* fn) {
+    if(fn->extra == NULL) {
+        fn->extra = PK_MALLOC(sizeof(py_TValue) * KFN__COUNT);
+        for(int i = 0; i < KFN__COUNT; i++)
+            py_newnil(&fn->extra[i]);
+    }
+    return fn->extra;
+}
+
+// [evaluated defaults..., annotations, cells...] -> [function]
+static void k_load_function(VM* self, py_Frame* frame, FuncDecl* decl) {
+    py_TValue function;
+    Function* fn = py_newobject(&function, tp_function, -1, sizeof(Function));
+    Function__ctor(fn, decl, frame->module, frame->globals);
+    py_StackRef sp = self->stack.sp;
+    int cells = decl->freenames.length;
+    if(cells) {
+        fn->cells = PK_MALLOC(sizeof(py_TValue) * (size_t)cells);
+        if(decl->class_cell) k_new_cell(&fn->cells[--cells], py_NIL());
+        sp -= cells;
+        if(cells) memcpy(fn->cells, sp, sizeof(py_TValue) * (size_t)cells);
+    }
+    if(decl->has_annotations) k_function_extra(fn)[KFN_ANNOTATIONS] = *--sp;
+    if(decl->n_evaluated) {
+        sp -= decl->n_evaluated;
+        const py_TValue* value = sp;
+        py_Ref all = py_newtuple(&fn->defaults, decl->kwargs.length);
+        for(int i = 0; i < decl->kwargs.length; i++) {
+            const FuncDeclKwArg* kw = c11__at(FuncDeclKwArg, &decl->kwargs, i);
+            all[i] = kw->evaluated ? *value++ : kw->value;
+        }
+    }
+    *sp++ = function;
+    self->stack.sp = sp;
+}
+
+static py_TValue* k_default(Function* fn, int i) {
+    if(!py_isnil(&fn->defaults)) return py_tuple_data((py_Ref)&fn->defaults) + i;
+    return &c11__at(FuncDeclKwArg, &fn->decl->kwargs, i)->value;
+}
+
+static bool k_free_variable_error(Function* fn, int index) {
+    py_Name name = c11__getitem(py_Name, &fn->decl->freenames, index);
+    return py_exception(tp_NameError,
+                        "cannot access free variable '%n' where it is not associated with a value in "
+                        "enclosing scope",
+                        name);
+}
+
+static void k_reverse(py_TValue* values, int count) {
+    for(int i = 0; i < count / 2; i++) {
+        py_TValue tmp = values[i];
+        values[i] = values[count - 1 - i];
+        values[count - 1 - i] = tmp;
+    }
+}
+
+/************ class definitions ************/
+
+typedef struct KClassBody {
+    py_Ref cls;
+    py_Name failed;
+} KClassBody;
+
+static bool k_name_is(py_Name name, const char* text) { return strcmp(py_name2str(name), text) == 0; }
+
+// The functions of a class body remember their class.
+static void k_adopt(py_Ref value, PyObject* cls) {
+    switch(value->type) {
+        case tp_function: {
+            Function* fn = py_touserdata(value);
+            if(fn->clazz == NULL && fn->cfunc == NULL) fn->clazz = cls;
+            break;
+        }
+        case tp_staticmethod:
+        case tp_classmethod: k_adopt(py_getslot(value, 0), cls); break;
+        case tp_property:
+            k_adopt(py_getslot(value, 0), cls);
+            k_adopt(py_getslot(value, 1), cls);
+            break;
+        default: break;
+    }
+}
+
+static bool k_class_entry(py_Ref key, py_Ref value, void* ctx) {
+    KClassBody* body = ctx;
+    if(!py_isstr(key)) return true;
+    py_Name name = py_namev(py_tosv(key));
+    py_TypeInfo* ti = py_touserdata(body->cls);
+    if(k_name_is(name, "__annotations__")) {
+        ti->annotations = *value;
+        return true;
+    }
+    if(k_name_is(name, "__module__") || k_name_is(name, "__qualname__")) return true;
+    k_adopt(value, body->cls->_obj);
+    if(value->type == tp_function &&
+       (k_name_is(name, "__init_subclass__") || k_name_is(name, "__class_getitem__"))) {
+        py_TValue wrapped;
+        py_newobject(&wrapped, tp_classmethod, 1, 0);
+        py_setslot(&wrapped, 0, value);
+        py_setdict(body->cls, name, &wrapped);
+        return true;
+    }
+    py_setdict(body->cls, name, value);
+    return true;
+}
+
+static bool k_set_name_entry(py_Ref key, py_Ref value, void* ctx) {
+    KClassBody* body = ctx;
+    if(!py_isstr(key)) return true;
+    py_Ref hook = py_tpfindname(value->type, py_name("__set_name__"));
+    if(hook == NULL) return true;
+    py_push(hook);
+    py_push(value);
+    py_push(body->cls);
+    py_push(key);
+    return py_vectorcall(2, 0);
+}
+
+// Call super(cls, cls).__init_subclass__(**keywords).
+static bool k_init_subclass(VM* self, py_Ref cls, py_Ref keywords) {
+    py_TypeInfo* ti = py_touserdata(cls);
+    py_Ref hook = pk_tpfindname(ti->base_ti, py_name("__init_subclass__"));
+    int count = py_isnone(keywords) ? 0 : py_dict_len(keywords);
+    if(hook == NULL) {
+        if(count == 0) return true;
+        return TypeError("%t.__init_subclass__() takes no keyword arguments", ti->index);
+    }
+    if(hook->type == tp_classmethod) hook = py_getslot(hook, 0);
+    py_push(hook);
+    py_push(cls);
+    if(count) {
+        py_TValue* end = self->stack.sp;
+        if(!py_dict_apply(keywords, unpack_dict_to_buffer, &end)) return false;
+        self->stack.sp = end;
+    }
+    return py_vectorcall(0, (uint16_t)count);
+}
+
+static bool k_remove_metaclass(py_Ref keywords) {
+    if(py_isnone(keywords)) return true;
+    int found = py_dict_getitem_by_str(keywords, "metaclass");
+    if(found <= 0) return found == 0;
+    return py_dict_delitem_by_str(keywords, "metaclass") >= 0;
+}
+
+// [body, bases, keywords or None] -> [class]
+static bool k_build_class(VM* self, py_Frame* frame) {
+    py_StackRef p = self->stack.sp - 3;
+    Function* body = py_touserdata(p);
+    py_Name name = py_name(body->decl->code.name->data);
+
+    py_Type base = tp_object;
+    for(int i = 0; i < py_tuple_len(&p[1]); i++) {
+        py_Ref item = py_tuple_getitem(&p[1], i);
+        if(!py_checktype(item, tp_type)) return false;
+        if(i == 0) base = py_totype(item);
+    }
+    py_TypeInfo* base_ti = pk_typeinfo(base);
+    if(base_ti->is_final) return TypeError("type '%t' is not an acceptable base type", base);
+    if(!k_remove_metaclass(&p[2])) return false;
+
+    // run the body with a dict for its names: [body, bases, keywords, namespace, body]
+    py_newdict(self->stack.sp++);
+    py_push(&p[0]);
+    py_Frame* inner =
+        Frame__new(&body->decl->code, &p[4], body->module, &body->globals, &p[3], true);
+    inner->is_class = true;
+    py_ModuleInfo* mi = py_touserdata(frame->module);
+    py_TValue text;
+    py_newstrv(&text, c11_string__sv(mi->path));
+    if(!py_dict_setitem_by_str(&p[3], "__module__", &text)) return false;
+    py_newstr(&text, body->decl->qualname);
+    if(!py_dict_setitem_by_str(&p[3], "__qualname__", &text)) return false;
+    VM__push_frame(self, inner);
+    if(VM__run_top_frame(self) == RES_ERROR) return false;
+
+    // [body, bases, keywords, namespace, class]
+    py_Type type = pk_newtypewithmode(name,
+                                      base,
+                                      frame->module,
+                                      NULL,
+                                      base_ti->is_python,
+                                      false,
+                                      frame->co->src->mode);
+    py_push(py_tpobject(type));
+    pk_typeinfo(type)->qualname = py_name(body->decl->qualname);
+    KClassBody ctx = {.cls = &p[4]};
+    if(!py_dict_apply(&p[3], k_class_entry, &ctx)) return false;
+    py_TypeInfo* ti = pk_typeinfo(type);
+    if(ti->base != tp_object && ti->base_ti->on_end_subclass) ti->base_ti->on_end_subclass(ti);
+    if(py_getdict(&ti->self, __eq__) && !py_getdict(&ti->self, __ne__)) {
+        // like CPython, != defaults to the negation of __eq__
+        py_TValue ne;
+        py_newnativefunc(&ne, pk_default__ne__);
+        py_setdict(&ti->self, __ne__, &ne);
+    }
+    if(body->decl->class_cell) {
+        *k_cell_value(&body->cells[body->decl->freenames.length - 1]) = p[4];
+    }
+    if(!py_dict_apply(&p[3], k_set_name_entry, &ctx)) return false;
+    if(!k_init_subclass(self, &p[4], &p[2])) return false;
+    p[0] = p[4];
+    self->stack.sp = p + 1;
+    return true;
+}
+
+// `name: annotation` in a class body or a module; [annotation] -> []
+static bool k_store_annotation(VM* self, py_Frame* frame, py_Name name) {
+    py_Name key = py_name("__annotations__");
+    py_TValue annotations;
+    bool in_dict = frame->is_locals_special && frame->locals->type == tp_dict;
+    int found = in_dict ? py_dict_getitem(frame->locals, py_name2ref(key))
+                        : Frame__getglobal(frame, key);
+    if(found == -1) return false;
+    if(found == 1) {
+        annotations = self->last_retval;
+    } else {
+        py_newdict(&annotations);
+        bool ok = in_dict ? py_dict_setitem(frame->locals, py_name2ref(key), &annotations)
+                          : Frame__setglobal(frame, key, &annotations);
+        if(!ok) return false;
+    }
+    if(annotations.type != tp_dict) return TypeError("__annotations__ must be a dict");
+    if(!py_dict_setitem(&annotations, py_name2ref(name), self->stack.sp - 1)) return false;
+    self->stack.sp--;
+    return true;
+}
+
+/************ calls with unpacked arguments ************/
+
+#define K_STACK_ARGUMENTS 256  // longer argument lists stay in their list object
+
+static bool k_append_keyword(py_Ref key, py_Ref value, void* ctx) {
+    if(!py_isstr(key)) return TypeError("keywords must be strings");
+    py_TValue name;
+    py_newint(&name, (py_i64)(uintptr_t)py_namev(py_tosv(key)));
+    py_list_append(ctx, &name);
+    py_list_append(ctx, value);
+    return true;
+}
+
+// Call with an argument list of any length: native code reads the arguments from the list.
+// [callable, NULL or self, list, dict] -> [], the result is the return value
+static bool k_call_long(VM* self, py_StackRef p) {
+    py_Ref list = &p[2];
+    int keywords = py_dict_len(&p[3]);
+    if(!py_isnil(&p[1])) {
+        // the receiver of a method call
+        py_list_insert(list, 0, &p[1]);
+        py_newnil(&p[1]);
+    }
+    while(true) {
+        switch(p->type) {
+            case tp_boundmethod: {
+                py_TValue bound = *p;
+                py_list_insert(list, 0, py_getslot(&bound, 0));
+                *p = *py_getslot(&bound, 1);
+                continue;
+            }
+            case tp_nativefunc: {
+                if(keywords) return TypeError("nativefunc does not accept keyword arguments");
+                int count = py_list_len(list);
+                if(!pk__check_receiver(p->extra, count, py_list_data(list))) return false;
+                if(!py_callcfunc(p->_cfunc, count, py_list_data(list))) return false;
+                self->stack.sp = p;
+                return true;
+            }
+            case tp_function: {
+                Function* fn = py_touserdata(p);
+                const CodeObject* co = &fn->decl->code;
+                int count = py_list_len(list);
+                if(!py_dict_apply(&p[3], k_append_keyword, list)) return false;
+                py_Ref argv = py_list_data(list);
+                if(!prepare_py_call(self->vectorcall_buffer, argv, argv + count, keywords, fn)) {
+                    return false;
+                }
+                // [function, locals...]
+                memcpy(&p[1], self->vectorcall_buffer, (size_t)co->nlocals * sizeof(py_TValue));
+                self->stack.sp = &p[1] + co->nlocals;
+                if(fn->cfunc) {
+                    if(!pk__check_receiver(fn->receiver, co->nlocals, &p[1])) return false;
+                    if(!py_callcfunc(fn->cfunc, co->nlocals, &p[1])) return false;
+                    self->stack.sp = p;
+                    return true;
+                }
+                py_Frame* frame = Frame__new(co, p, fn->module, &fn->globals, &p[1], false);
+                if(fn->decl->type == FuncType_GENERATOR) {
+                    pk_newgenerator(py_retval(), frame, p, self->stack.sp);
+                    self->stack.sp = p;
+                    return true;
+                }
+                VM__push_frame(self, frame);
+                return VM__run_top_frame(self) != RES_ERROR;
+            }
+            case tp_type: {
+                // __new__(cls, ...), then __init__(self, ...)
+                py_Type type = py_totype(p);
+                py_Ref magic = py_tpfindmagic(type, __new__);
+                bool plain = magic->type == tp_nativefunc && magic->_cfunc == pk__object_new;
+                py_list_insert(list, 0, p);
+                for(int step = 0; step < 2; step++) {
+                    if(step == 1) {
+                        magic = py_tpfindmagic(type, __init__);
+                        if(magic == NULL || !py_isinstance(py_retval(), type)) break;
+                        plain = false;
+                        py_push(py_retval());
+                        py_list_setitem(list, 0, py_retval());
+                    }
+                    py_StackRef call = self->stack.sp;
+                    py_push(magic);
+                    py_pushnil();
+                    // a function appends the keywords to its list, so it gets a copy
+                    if(!py_tpcall(tp_list, 1, list)) return false;
+                    py_push(py_retval());
+                    py_push(&p[3]);
+                    if(!k_call_long(self, call)) return false;
+                    if(step == 1) self->last_retval = *(call - 1);
+                }
+                if(plain && py_list_len(list) + keywords > 1) {
+                    return TypeError("%t() takes no arguments", type);
+                }
+                self->stack.sp = p;
+                return true;
+            }
+            default: {
+                py_Ref magic = py_tpfindmagic(p->type, __call__);
+                if(magic == NULL) return TypeError("'%t' object is not callable", p->type);
+                py_list_insert(list, 0, p);
+                *p = *magic;
+                continue;
+            }
+        }
+    }
+}
+
+// [callable, NULL or self, list, dict]
+static FrameResult k_call_ex(VM* self) {
+    py_StackRef sp = self->stack.sp;
+    int count = py_list_len(&sp[-2]);
+    int keywords = py_dict_len(&sp[-1]);
+    if(count + keywords * 2 > K_STACK_ARGUMENTS) {
+        return k_call_long(self, sp - 4) ? RES_RETURN : RES_ERROR;
+    }
+    py_TValue list = sp[-2];
+    py_TValue dict = sp[-1];
+    sp -= 2;
+    memcpy(sp, py_list_data(&list), (size_t)count * sizeof(py_TValue));
+    sp += count;
+    if(!py_dict_apply(&dict, unpack_dict_to_buffer, &sp)) return RES_ERROR;
+    self->stack.sp = sp;
+    return VM__vectorcall(self, (uint16_t)count, (uint16_t)keywords, true);
+}
+
+// The text that names a callable in an error message: "f()"
+static void k_callable_name(py_Ref callable, char* out, size_t size) {
+    if(callable->type == tp_boundmethod) callable = py_getslot(callable, 1);
+    if(callable->type == tp_function) {
+        Function* fn = py_touserdata(callable);
+        const char* module = "";
+        if(fn->module && fn->module->type == tp_module) {
+            module = ((py_ModuleInfo*)py_touserdata(fn->module))->path->data;
+        }
+        if(strcmp(module, "builtins") == 0) module = "";
+        snprintf(out, size, "%s%s%s()", module, module[0] ? "." : "",
+                 fn->decl->qualname ? fn->decl->qualname : fn->decl->code.name->data);
+    } else if(callable->type == tp_type) {
+        snprintf(out, size, "%s()", py_tpname(py_totype(callable)));
+    } else {
+        snprintf(out, size, "%s object", py_tpname(callable->type));
+    }
+}
+
+typedef struct KKeywords {
+    VM* self;
+    py_StackRef call;  // [callable, NULL, list, dict, ...]
+} KKeywords;
+
+static bool k_merge_keyword(py_Ref key, py_Ref value, void* ctx) {
+    KKeywords* k = ctx;
+    char name[256];
+    if(!py_isstr(key)) {
+        k_callable_name(k->call, name, sizeof(name));
+        return TypeError("%s keywords must be strings", name);
+    }
+    int found = py_dict_getitem(&k->call[3], key);
+    if(found == -1) return false;
+    if(found == 1) {
+        k_callable_name(k->call, name, sizeof(name));
+        return TypeError("%s got multiple values for keyword argument '%v'", name, py_tosv(key));
+    }
+    return py_dict_setitem(&k->call[3], key, value);
+}
+
+// One keyword: [callable, NULL, list, dict, key, value]; a mapping: [..., dict, mapping]
+static bool k_dict_merge(VM* self, bool single) {
+    py_StackRef sp = self->stack.sp;
+    if(single) {
+        KKeywords ctx = {self, sp - 6};
+        if(!k_merge_keyword(&sp[-2], &sp[-1], &ctx)) return false;
+        self->stack.sp = sp - 2;
+        return true;
+    }
+    KKeywords ctx = {self, sp - 5};
+    if(sp[-1].type != tp_dict) {
+        // any mapping will do: copy it to a dict first
+        if(py_tpfindname(sp[-1].type, py_name("keys")) == NULL) {
+            char name[256];
+            k_callable_name(ctx.call, name, sizeof(name));
+            return TypeError("%s argument after ** must be a mapping, not %t", name, sp[-1].type);
+        }
+        py_StackRef copy = self->stack.sp++;
+        py_newdict(copy);
+        if(!pk_dict_update_from(copy, &sp[-1])) return false;
+        sp[-1] = *copy;
+        self->stack.sp--;
+    }
+    if(!py_dict_apply(&sp[-1], k_merge_keyword, &ctx)) return false;
+    self->stack.sp = sp - 1;
+    return true;
+}
+
+// [list, iterable] -> [list]; `call`: these are arguments: [callable, NULL, list, iterable]
+static bool k_list_extend(VM* self, bool call) {
+    py_StackRef sp = self->stack.sp;
+    py_TValue* items;
+    int count = pk_arrayview(&sp[-1], &items);
+    if(count >= 0 && sp[-1]._obj != sp[-2]._obj) {
+        for(int i = 0; i < count; i++)
+            py_list_append(&sp[-2], &items[i]);
+        self->stack.sp--;
+        return true;
+    }
+    if(!py_iter(&sp[-1])) {
+        bool iterable = py_tpfindmagic(sp[-1].type, __iter__) != NULL;
+        if(iterable || !py_matchexc(tp_TypeError)) return false;
+        py_clearexc(NULL);
+        if(!call) return TypeError("Value after * must be an iterable, not %t", sp[-1].type);
+        char name[256];
+        k_callable_name(&sp[-4], name, sizeof(name));
+        return TypeError("%s argument after * must be an iterable, not %t", name, sp[-1].type);
+    }
+    sp[-1] = *py_retval();
+    while(true) {
+        int res = py_next(&sp[-1]);
+        if(res == -1) return false;
+        if(res == 0) break;
+        py_list_append(&sp[-2], py_retval());
+    }
+    self->stack.sp--;
+    return true;
+}
+
+// Add the values begin[0..count] to the set below them.
+static bool k_set_add(VM* self, py_Ref set, py_Ref value) {
+    (void)self;
+    py_Ref add = py_tpfindname(set->type, py_name("add"));
+    py_push(add);
+    py_push(set);
+    py_push(value);
+    return py_vectorcall(1, 0);
+}
+
+/************ f-strings ************/
+
+// repr() with every character beyond ASCII escaped
+static bool k_ascii(py_Ref value) {
+    if(!py_repr(value)) return false;
+    c11_sv text = py_tosv(py_retval());
+    c11_sbuf buf;
+    c11_sbuf__ctor(&buf);
+    for(int i = 0; i < text.size;) {
+        unsigned char c = (unsigned char)text.data[i];
+        if(c < 0x80) {
+            c11_sbuf__write_char(&buf, (char)c);
+            i++;
+            continue;
+        }
+        int size = c11__u8_header(c, true);
+        if(size <= 0) size = 1;
+        int code = c11__u8_value(size, text.data + i);
+        char escape[16];
+        snprintf(escape, sizeof(escape),
+                 code < 0x100 ? "\\x%02x" : code < 0x10000 ? "\\u%04x" : "\\U%08x", code);
+        c11_sbuf__write_cstr(&buf, escape);
+        i += size;
+    }
+    c11_sbuf__py_submit(&buf, py_retval());
+    return true;
+}
+
+// [value] or [value, specification] -> [text]
+static bool k_format_value(VM* self, int arg) {
+    bool has_spec = arg & 4;
+    py_Ref value = self->stack.sp - 1 - has_spec;
+    switch(arg & 3) {
+        case 1:
+            if(!py_str(value)) return false;
+            break;
+        case 2:
+            if(!py_repr(value)) return false;
+            break;
+        case 3:
+            if(!k_ascii(value)) return false;
+            break;
+        default: break;
+    }
+    if(arg & 3) *value = self->last_retval;
+    if(value->type != tp_str || has_spec) {
+        c11_sv spec = has_spec ? py_tosv(self->stack.sp - 1) : (c11_sv){"", 0};
+        if(!pk_format_object(self, value, spec)) return false;
+        *value = self->last_retval;
+    }
+    self->stack.sp -= has_spec;
+    return true;
+}
+
+/************ pattern matching ************/
+
+static bool k_is_named(py_Type type, const char* const* names) {
+    for(py_TypeInfo* ti = pk_typeinfo(type); ti; ti = ti->base_ti) {
+        for(int i = 0; names[i]; i++) {
+            if(k_name_is(ti->name, names[i])) return true;
+        }
+    }
+    return false;
+}
+
+static bool k_is_sequence(py_Type type) {
+    if(type == tp_list || type == tp_tuple || type == tp_range) return true;
+    if(type == tp_str || type == tp_bytes || type == tp_dict) return false;
+    static const char* const names[] = {"list",     "tuple",           "range", "deque",
+                                        "Sequence", "MutableSequence", "array", NULL};
+    return k_is_named(type, names);
+}
+
+static bool k_is_mapping(py_Type type) {
+    if(type == tp_dict) return true;
+    if(type == tp_list || type == tp_tuple || type == tp_str) return false;
+    static const char* const names[] = {"dict", "Mapping", "MutableMapping", "namedict", NULL};
+    return k_is_named(type, names);
+}
+
+// The number of items of `value`, or -1 with an exception
+static int k_length(py_Ref value) {
+    py_TValue* items;
+    int length = pk_arrayview(value, &items);
+    if(length >= 0) return length;
+    if(!py_len(value)) return -1;
+    return (int)py_toint(py_retval());
+}
+
+// [value] -> [value, matches]
+static bool k_match_sequence(VM* self, int arg) {
+    py_Ref value = self->stack.sp - 1;
+    bool ok = k_is_sequence(value->type);
+    if(ok) {
+        int length = k_length(value);
+        if(length < 0) return false;
+        ok = arg & 1 ? length >= arg >> 1 : length == arg >> 1;
+    }
+    py_newbool(self->stack.sp++, ok);
+    return true;
+}
+
+// [value] -> [value, items]
+static bool k_match_star(VM* self, int before, int after) {
+    py_Ref value = self->stack.sp - 1;
+    int length = k_length(value);
+    if(length < 0) return false;
+    py_StackRef list = self->stack.sp++;
+    py_newlist(list);
+    for(int i = before; i < length - after; i++) {
+        py_TValue* items;
+        if(pk_arrayview(value, &items) >= 0) {
+            py_list_append(list, &items[i]);
+            continue;
+        }
+        py_TValue index;
+        py_newint(&index, i);
+        if(!py_getitem(value, &index)) return false;
+        py_list_append(list, py_retval());
+    }
+    return true;
+}
+
+// Look up `key`: 1 found, 0 missing, -1 error
+static int k_mapping_get(py_Ref mapping, py_Ref key) {
+    if(mapping->type == tp_dict) return py_dict_getitem(mapping, key);
+    py_Ref contains = py_tpfindmagic(mapping->type, __contains__);
+    if(contains) {
+        py_TValue args[2] = {*mapping, *key};
+        if(!py_call(contains, 2, args)) return -1;
+        int found = py_bool(py_retval());
+        if(found <= 0) return found;
+    }
+    return py_getitem(mapping, key) ? 1 : -1;
+}
+
+// [value, key] -> [value, item, found]
+static bool k_match_key(VM* self) {
+    py_StackRef sp = self->stack.sp;
+    int found = k_mapping_get(&sp[-2], &sp[-1]);
+    if(found == -1) return false;
+    if(found) sp[-1] = self->last_retval;
+    else py_newnone(&sp[-1]);
+    py_newbool(self->stack.sp++, found);
+    return true;
+}
+
+// [value, keys...] -> [dict of the other items]
+static bool k_match_rest(VM* self, int count) {
+    py_StackRef keys = self->stack.sp - count;
+    py_StackRef rest = self->stack.sp++;
+    py_newdict(rest);
+    if(!pk_dict_update_from(rest, &keys[-1])) return false;
+    for(int i = 0; i < count; i++) {
+        if(py_dict_delitem(rest, &keys[i]) == -1) return false;
+    }
+    keys[-1] = *rest;
+    self->stack.sp = keys;
+    return true;
+}
+
+static bool k_match_attribute(VM* self, py_Ref value, py_Name name, py_Ref out, bool* found) {
+    *found = py_getattr(value, name);
+    if(*found) {
+        *out = self->last_retval;
+        return true;
+    }
+    if(!py_matchexc(tp_AttributeError)) return false;
+    py_clearexc(NULL);
+    return true;
+}
+
+// [value, class, keyword names...] -> [attributes, matches]
+static bool k_match_class(VM* self, int positional, int keywords) {
+    py_StackRef names = self->stack.sp - keywords;
+    py_Ref value = &names[-2];
+    py_Ref cls = &names[-1];
+    if(cls->type != tp_type) return TypeError("called match pattern must be a class");
+    py_Type type = py_totype(cls);
+    bool ok = py_isinstance(value, type);
+    py_StackRef attributes = self->stack.sp++;
+    py_newnone(attributes);
+    if(ok) {
+        py_newtuple(attributes, positional + keywords);
+        for(int i = 0; i < positional + keywords; i++)
+            py_newnone(py_tuple_getitem(attributes, i));
+        int first = 0;
+        py_Ref args = positional ? py_tpfindname(type, py_name("__match_args__")) : NULL;
+        if(positional && args == NULL) {
+            static const char* const plain[] = {"bool", "bytearray", "bytes", "dict",  "float",
+                                                "frozenset", "int", "list", "set", "str",
+                                                "tuple", NULL};
+            int accepted = k_is_named(type, plain);
+            if(positional > accepted) {
+                return TypeError("%t() accepts %d positional sub-pattern%s (%d given)", type, accepted,
+                                 accepted == 1 ? "" : "s", positional);
+            }
+            *py_tuple_getitem(attributes, 0) = *value;
+            first = 1;
+        } else if(positional) {
+            py_push(args);
+            args = self->stack.sp - 1;
+            if(args->type != tp_tuple) {
+                return TypeError("%t.__match_args__ must be a tuple (got %t)", type, args->type);
+            }
+            if(positional > py_tuple_len(args)) {
+                int accepted = py_tuple_len(args);
+                return TypeError("%t() accepts %d positional sub-pattern%s (%d given)", type, accepted,
+                                 accepted == 1 ? "" : "s", positional);
+            }
+        }
+        for(int i = first; ok && i < positional + keywords; i++) {
+            py_Ref text = i < positional ? py_tuple_getitem(args, i) : &names[i - positional];
+            if(!py_isstr(text)) {
+                return TypeError("__match_args__ elements must be strings (got %t)", text->type);
+            }
+            py_Name name = py_namev(py_tosv(text));
+            for(int j = i < positional ? 0 : i; j < i; j++) {
+                if(py_namev(py_tosv(py_tuple_getitem(args, j))) == name) {
+                    return TypeError("%t() got multiple sub-patterns for attribute '%n'", type, name);
+                }
+            }
+            for(int j = 0; i >= positional && args && j < positional; j++) {
+                if(py_namev(py_tosv(py_tuple_getitem(args, j))) == name) {
+                    return TypeError("%t() got multiple sub-patterns for attribute '%n'", type, name);
+                }
+            }
+            py_TValue found;
+            if(!k_match_attribute(self, value, name, &found, &ok)) return false;
+            if(ok) *py_tuple_getitem(attributes, i) = found;
+        }
+    }
+    names[-2] = *attributes;
+    self->stack.sp = names - 1;
+    py_newbool(self->stack.sp++, ok);
+    return true;
+}
+
+/************ syntax errors ************/
+
+static void k_syntax_error_attributes(py_Ref exception, const Error* error) {
+    if(!exception->is_ptr || exception->_obj->slots != -1) return;
+    py_TValue value;
+    py_newstr(&value, error->msg);
+    py_setdict(exception, py_name("msg"), &value);
+    py_newstrv(&value, c11_string__sv(error->src->filename));
+    py_setdict(exception, py_name("filename"), &value);
+    py_newint(&value, error->lineno);
+    py_setdict(exception, py_name("lineno"), &value);
+    py_newnone(&value);
+    py_setdict(exception, py_name("offset"), &value);
+    const char* start;
+    const char* end;
+    if(SourceData__get_line(error->src, error->lineno, &start, &end)) {
+        py_newstrv(&value, (c11_sv){start, (int)(end - start)});
+    }
+    py_setdict(exception, py_name("text"), &value);
+}

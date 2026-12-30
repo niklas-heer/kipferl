@@ -82,6 +82,13 @@ const TYPE_ALIASES: &[&CStr] = &[
     c"BinaryIO",
 ];
 
+const ALIAS_BODY: &str = r#"    def __new__(cls, *args, **kwargs):
+        name = cls.__name__
+        if cls is globals().get(name):
+            raise TypeError(f"Type {name} cannot be instantiated; use {name.lower()}() instead")
+        return object.__new__(cls)
+"#;
+
 const SENTINELS: &[&CStr] = &[
     c"Any",
     c"Optional",
@@ -96,8 +103,6 @@ const SENTINELS: &[&CStr] = &[
     c"LiteralString",
     c"TypeAlias",
     c"Concatenate",
-    c"ParamSpec",
-    c"TypeVarTuple",
     c"Unpack",
     c"Required",
     c"NotRequired",
@@ -123,6 +128,63 @@ class _SpecialForm:
 
     def __repr__(self):
         return "typing." + self._name
+
+
+class ParamSpec:
+    def __init__(self, name, *, bound=None):
+        self.__name__ = name
+
+    @property
+    def args(self):
+        return self
+
+    @property
+    def kwargs(self):
+        return self
+
+    def __repr__(self):
+        return "~" + self.__name__
+
+
+class TypeVarTuple:
+    def __init__(self, name):
+        self.__name__ = name
+
+    def __iter__(self):
+        yield self
+
+    def __repr__(self):
+        return self.__name__
+
+
+class TypeAliasType:
+    def __init__(self, name, value, *, type_params=()):
+        self.__name__ = name
+        self._evaluate = lambda: value
+        self.__type_params__ = type_params
+
+    @property
+    def __value__(self):
+        return self._evaluate()
+
+    def __getitem__(self, parameters):
+        return self
+
+    def __or__(self, other):
+        return self
+
+    def __ror__(self, other):
+        return self
+
+    def __repr__(self):
+        return self.__name__
+
+
+# the compiler calls this for `type Name[T] = value`, whose value is evaluated on demand
+def _type_alias(name, evaluate, type_params):
+    alias = TypeAliasType(name, None, type_params=type_params)
+    alias._evaluate = evaluate
+    return alias
 
 
 class TypedDict(dict):
@@ -239,11 +301,19 @@ fn initialize(module: Value) {
     bind_type_method(typevar, c"__repr__", typevar_repr);
     module.set_attribute(c"TypeVar", type_object(typevar));
 
+    // Python classes, so that programs can derive from them
+    let mut source = String::new();
     for &name in TYPE_ALIASES {
-        let alias = create_type(module, name);
-        module.set_attribute(name, type_object(alias));
+        source.push_str("class ");
+        source.push_str(&name.to_string_lossy());
+        source.push_str(":\n");
+        source.push_str(match name.to_bytes() {
+            // generic classes derive from these, so they keep the plain constructor
+            b"Generic" | b"Protocol" => "    pass\n",
+            _ => ALIAS_BODY,
+        });
     }
-    let mut source = String::from(SOURCE);
+    source.push_str(SOURCE);
     for &name in SENTINELS {
         let name = name.to_string_lossy();
         source.push_str(&name);

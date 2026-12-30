@@ -576,3 +576,25 @@ export `py_compile_to_bytecode`, `py_free_bytecode`, and `py_execo_with_source`,
 and add a process-wide `py_set_precompiled_exec` hook consulted by `py_exec`
 before compiling `EXEC_MODE` sources (including `kPythonLibs_builtins` inside
 `VM__ctor`).
+
+## Kipferl compiler
+
+`0034-kipferl-compiler.patch` removes PocketPy's lexer and single-pass compiler and includes
+Kipferl's own from `pocketpy/kipferl/` (see `pocketpy/kipferl/README.md`). The
+new compiler parses the whole program, resolves every name, and then writes
+bytecode. This adds `nonlocal`, default values that are expressions, evaluated
+annotations and `from __future__ import annotations`, f-strings with `{x=}`,
+nested format fields and implicit joining, every `match` pattern, `type`
+statements, scoped comprehensions, and `match`, `case` and `type` as names.
+
+The patch also changes the VM for the new instructions: closures share cells,
+functions keep their defaults and annotations per function object, class bodies
+run in their own frame, calls accept several `*` and `**` arguments, and
+generators support `send`, `throw`, `close` and `yield from`. `exec` and `eval`
+inside a function see a snapshot of its local variables, like CPython.
+
+The bytecode format is now version 1.4. Older bytecode is rejected.
+Functions may have up to 4096 local variables (`PK_MAX_CO_VARNAMES`).
+
+A build with `-DK_GC_STRESS=1` collects garbage after every allocation and
+overwrites freed objects, so AddressSanitizer runs find values without a root.
