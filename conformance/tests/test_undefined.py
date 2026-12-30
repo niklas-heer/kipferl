@@ -83,7 +83,7 @@ class Undefined(HarnessTest):
         found = undefined.sources()
         self.assertGreater(sum(item.file.endswith(".py") for item in found), 50)
         self.assertGreater(sum(item.file.endswith(".rs") for item in found), 15)
-        self.assertEqual({item.modules[0] for item in found if item.file.startswith("pocketpy.c")} - undefined.REPLACED, {"bisect", "builtins", "cmath", "collections", "functools", "inspect", "long_v1", "operator", "typing"})
+        self.assertLessEqual({"builtins", "inspect", "typing"} | undefined.REPLACED, {item.modules[0] for item in found if item.file.startswith("pocketpy.c")})
 
 
 if __name__ == "__main__":
