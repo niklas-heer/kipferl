@@ -1,0 +1,15 @@
+[[run]]
+name = "tree"
+argv = ["--rootdir", ".", "--boilerplate-dir", "headers", "src/good.py", "src/year.go", "src/generated.go", "src/bad.py"]
+
+[[run]]
+name = "verbose-failures"
+argv = ["-v", "--rootdir", ".", "--boilerplate-dir", "headers", "src/bad.py", "src/short.go", "src/missing.py", "vendor/skip.py"]
+
+[[run]]
+name = "walk-one-file"
+argv = ["--rootdir", "single", "--boilerplate-dir", "headers"]
+
+[[run]]
+name = "help-unknown"
+argv = ["--nope"]

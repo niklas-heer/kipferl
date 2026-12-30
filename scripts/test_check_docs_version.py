@@ -48,6 +48,10 @@ class DocsVersionCheckTests(unittest.TestCase):
         )
         self.assertEqual(findings, ["compatibility/packages/README.md: links unreleased v0.8.0, VERSION is 0.7.3"])
 
+    def test_link_to_the_release_of_an_example_app_passes(self):
+        files = {"website/content/docs/commands/release.mdx": "https://github.com/ada/hello/releases/download/v1.0.0/install.sh\n"}
+        self.assertEqual(self.check_fixture("0.7.3", files=files), [])
+
     def test_release_candidate_version_is_skipped(self):
         self.assertEqual(self.check_fixture("0.8.0-rc.1"), [])
 

@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
-use crate::{project_config, run_command};
+use crate::{arguments, project_config, run_command};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -61,11 +61,9 @@ fn parse(arguments: &[String], stdout: &mut dyn Write) -> io::Result<Option<Opti
             "--report" | "-r" => options.report = true,
             "--verbose" | "-v" => options.verbose = true,
             "--module" | "-m" => {
-                let module = arguments
-                    .next()
-                    .filter(|v| !v.starts_with('-'))
-                    .ok_or_else(|| invalid("--module requires a module name"))?;
-                options.module = Some(module.clone());
+                let module = arguments::value(argument, "a module name", &mut arguments)
+                    .map_err(|message| invalid(&message))?;
+                options.module = Some(module);
             }
             "-h" | "--help" => {
                 write!(stdout, "{}", help())?;
@@ -292,7 +290,7 @@ fn exit_code(status: ExitStatus) -> io::Result<u8> {
 
 pub fn help() -> String {
     format!(
-        "\n  {CYAN}{BOLD}Kipferl test{RESET} - Project tests and CPython Compatibility Testing\n\n{BOLD}USAGE{RESET}\n    kipferl test [options] [file]\n\n{BOLD}OPTIONS{RESET}\n    {CYAN}--compat{RESET}        Run full CPython compatibility test suite\n    {CYAN}--report{RESET}, -r    Generate compat_report.md\n    {CYAN}--verbose{RESET}, -v   Show failure details\n    {CYAN}--module{RESET}, -m    Test only specified module\n    {CYAN}-h{RESET}, --help      Show this help\n\n{BOLD}EXAMPLES{RESET}\n    {DIM}${RESET} kipferl test --compat              {DIM}# Full compatibility suite{RESET}\n    {DIM}${RESET} kipferl test --compat --report     {DIM}# Generate markdown report{RESET}\n    {DIM}${RESET} kipferl test --compat -m functools {DIM}# Test single module{RESET}\n    {DIM}${RESET} kipferl test mytest.py             {DIM}# Run with pocketpy-kipferl{RESET}\n\n{BOLD}ABOUT{RESET}\n    Without --compat, discovers tests/test_*.py recursively or the paths\n    configured in kipferl.json. Tests use top-level assertions; each file\n    runs in an isolated interpreter. Any failed file fails the command.\n\n    --compat tests Kipferl's compatibility with CPython standard library.\n    Runs each test file with both CPython and pocketpy-kipferl,\n    comparing results to calculate compatibility percentages.\n\n"
+        "\n  {CYAN}{BOLD}Kipferl test{RESET} - Run the tests of a project\n\n{BOLD}USAGE{RESET}\n    kipferl test [options] [file]\n\n{BOLD}OPTIONS{RESET}\n    {CYAN}--compat{RESET}        Run Kipferl's own regression check\n    {CYAN}--report{RESET}, -r    Write the result of the check to a file\n    {CYAN}--verbose{RESET}, -v   Show the details of a failure\n    {CYAN}--module{RESET}, -m    Check only this module\n    {CYAN}-h{RESET}, --help      Show this help\n\n{BOLD}EXAMPLES{RESET}\n    {DIM}${RESET} kipferl test --compat              {DIM}# Regression check{RESET}\n    {DIM}${RESET} kipferl test --compat --report     {DIM}# Save the result as Markdown{RESET}\n    {DIM}${RESET} kipferl test --compat -m functools {DIM}# Check one module{RESET}\n    {DIM}${RESET} kipferl test mytest.py             {DIM}# Run with pocketpy-kipferl{RESET}\n\n{BOLD}ABOUT{RESET}\n    Without --compat, discovers tests/test_*.py recursively or the paths\n    configured in kipferl.json. Tests use top-level assertions; each file\n    runs in an isolated interpreter. Any failed file fails the command.\n\n    --compat is for the development of Kipferl. It runs older tests of the\n    standard modules with CPython and with Kipferl and fails when a test\n    fails, crashes or is left out. It does not measure compatibility: use\n    'kipferl check' to find what your program cannot use.\n\n"
     )
 }
 

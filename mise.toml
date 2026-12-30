@@ -51,7 +51,7 @@ run = [
 [tasks.build]
 description = "Build the release CLI, runtime, and loader"
 depends = ["refresh-runtime-assets"]
-run = "cargo build --locked --release --workspace"
+run = "cargo build --locked --release --config .cargo/release.toml --workspace"
 
 [tasks.refresh-runtime-assets]
 description = "Build, verify, and refresh the full/core runtime and loader embedded for this host"
@@ -63,10 +63,10 @@ run = "cargo build --locked --workspace"
 
 [tasks.build-runtime]
 description = "Build only the release runtime"
-run = "cargo build --locked --release -p kipferl-runtime"
+run = "cargo build --locked --release --config .cargo/release.toml -p kipferl-runtime"
 
 [tasks.compat]
-description = "Run the full CPython compatibility report"
+description = "Run the adapted CPython tests and write their report"
 depends = ["build"]
 run = "python3 tests/compat_runner.py --runtime target/release/pocketpy-kipferl --report"
 
@@ -128,7 +128,7 @@ description = "Reaudit the pinned top 1,000 PyPI projects and embed fresh result
 depends = ["refresh-runtime-assets"]
 run = [
   "python3 scripts/release_popularity_audit.py --embedded-runtime --output target/release-popularity-audit --canonical-output compatibility/packages/popularity-audit.json --cache target/package-audit/wheels",
-  "cargo build --locked --release -p kipferl-cli",
+  "cargo build --locked --release --config .cargo/release.toml -p kipferl-cli",
 ]
 
 [tasks.sanitize-suites]
@@ -251,6 +251,10 @@ tools = { "github:tareqimbasher/cargo-seek" = "0.2.0" }
 raw = true
 run = "cargo-seek"
 
+[tasks.build-like-release]
+description = "Build static Linux files with the C compiler of the releases, in a container (podman or docker)"
+run = "bash scripts/build-like-release.sh"
+
 [tasks.lint-audit]
 description = "Enforce all review lints and inventory justified exceptions"
 run = "python3 scripts/lint_audit.py --deny-findings"
@@ -258,3 +262,28 @@ run = "python3 scripts/lint_audit.py --deny-findings"
 [tasks.bench]
 description = "Measure loader format and cache performance with Criterion"
 run = "cargo bench --locked -p kipferl-loader --bench loader"
+
+[tasks.conformance]
+description = "Compare a debug runtime with CPython case by case; pass filters such as subprocess/"
+depends = ["build-runtime-debug"]
+usage = 'arg "[filters]" var=#true help="Part of an area, case name or behaviour"'
+run = 'python conformance/run.py ${usage_filters?}'
+
+[tasks.build-runtime-debug]
+description = "Build only the debug runtime"
+run = "cargo build --locked -p kipferl-runtime"
+
+[tasks.corpus]
+description = "Count the corpus scripts that run in Kipferl exactly as in CPython"
+depends = ["build-runtime-debug"]
+usage = 'arg "[scripts]" var=#true help="Only these scripts"'
+run = 'python conformance/run.py corpus ${usage_scripts?}'
+
+[tasks.conformance-builds]
+description = "Build the debug full and core runtimes and a CLI that contains them into target/gate"
+run = "bash conformance/build.sh"
+
+[tasks.conformance-gate]
+description = "Run every conformance check of a pull request against origin/main"
+depends = ["conformance-builds"]
+run = "python conformance/run.py gate --base origin/main --runtime target/gate/full --core-runtime target/gate/core --kipferl target/gate/kipferl"

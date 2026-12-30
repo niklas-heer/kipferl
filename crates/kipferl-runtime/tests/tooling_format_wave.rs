@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::{Command, Output};
+use support::cpython;
 
 #[test]
 fn passes_all_tooling_format_wave_compatibility_fixtures() {
@@ -55,9 +58,24 @@ fn passes_all_tooling_format_wave_compatibility_fixtures() {
             "{module} summary missing:\n{}",
             diagnostic(&output)
         );
-        assert_eq!(text(&output.stderr), "", "{module}");
+        let messages = if module == "argparse" {
+            ARGPARSE_MESSAGES
+        } else {
+            ""
+        };
+        assert_eq!(text(&output.stderr), messages, "{module}");
     }
 }
+
+/// What the argparse fixture makes `CPython` 3.12 write to standard error.
+const ARGPARSE_MESSAGES: &str = concat!(
+    "usage: -c [-h] [--color {red,green,blue}]\n",
+    "-c: error: argument --color: invalid choice: 'yellow' (choose from red, green, blue)\n",
+    "usage: -c [-h] --name NAME\n",
+    "-c: error: the following arguments are required: --name\n",
+    "usage: -c [-h] [--verbose | --quiet]\n",
+    "-c: error: argument --quiet: not allowed with argument --verbose\n",
+);
 
 #[test]
 fn matches_cpython_for_deterministic_tooling_and_format_operations() {
@@ -85,7 +103,7 @@ fn matches_cpython_for_deterministic_tooling_and_format_operations() {
     );
     let rust = run(source);
     assert!(rust.status.success(), "{}", diagnostic(&rust));
-    let cpython = Command::new("python3")
+    let cpython = Command::new(cpython())
         .args(["-c", source])
         .output()
         .expect("run CPython differential oracle");
@@ -147,7 +165,7 @@ fn rejects_invalid_arguments_formats_and_assertions() {
         "must_fail(SystemExit, lambda: parser.parse_args([]))\n",
         "must_fail(SystemExit, lambda: parser.parse_args(['--mode', 'c']))\n",
         "must_fail(SystemExit, lambda: parser.parse_args(['--mode', 'a', 'extra']))\n",
-        "must_fail(ValueError, lambda: configparser.ConfigParser().read_string('missing header = true'))\n",
+        "must_fail(configparser.MissingSectionHeaderError, lambda: configparser.ConfigParser().read_string('missing header = true'))\n",
         "must_fail(Exception, lambda: tomllib.loads('value=nope'))\n",
         "must_fail(Exception, lambda: fromstring('<root><child></root>'))\n",
         "case = unittest.TestCase()\n",
@@ -155,7 +173,17 @@ fn rejects_invalid_arguments_formats_and_assertions() {
         "case.assertRaises(ValueError, lambda: int('not-an-int'))\n",
     ));
     assert!(output.status.success(), "{}", diagnostic(&output));
-    assert_eq!(text(&output.stderr), "");
+    assert_eq!(
+        text(&output.stderr),
+        concat!(
+            "usage: -c [-h] --mode {a,b}\n",
+            "-c: error: the following arguments are required: --mode\n",
+            "usage: -c [-h] --mode {a,b}\n",
+            "-c: error: argument --mode: invalid choice: 'c' (choose from a, b)\n",
+            "usage: -c [-h] --mode {a,b}\n",
+            "-c: error: unrecognized arguments: extra\n",
+        )
+    );
 }
 #[expect(
     clippy::expect_used,

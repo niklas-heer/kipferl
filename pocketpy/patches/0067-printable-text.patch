@@ -1,0 +1,66 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index cdd914e..e2ae282 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -10706,6 +10706,43 @@ void c11_sbuf__write_cstrn(c11_sbuf* self, const char* str, int n) {
+     c11_vector__extend(&self->data, str, n);
+ }
+ 
++// kipferl patch: whether repr() shows a character as it is
++#include "../kipferl/printable.h"
++
++bool pk_is_printable(uint32_t code) {
++    // Text uses few ranges, so remember some of them
++    static struct {
++        uint32_t first;
++        uint32_t end;
++        bool shown;
++    } known[64];
++
++    int place = (code >> 5 ^ code >> 11) % 64;
++    if(code >= known[place].first && code < known[place].end) return known[place].shown;
++    const unsigned char* data = k_printable_ranges;
++    const unsigned char* stop = data + sizeof(k_printable_ranges);
++    uint32_t first = 0;
++    uint32_t end = 0;
++    bool shown = true;
++    while(code >= end && data < stop) {
++        first = end;
++        for(int shift = 0;; shift += 7) {
++            end += (uint32_t)(*data & 127) << shift;
++            if(*data++ < 128) break;
++        }
++        shown = !shown;
++    }
++    if(code >= end) {
++        first = end;
++        end = 0x110000;
++        shown = !shown;
++    }
++    known[place].first = first;
++    known[place].end = end;
++    known[place].shown = shown;
++    return shown;
++}
++
+ void c11_sbuf__write_quoted(c11_sbuf* self, c11_sv sv, char quote) {
+     assert(quote == '"' || quote == '\'');
+     c11_sbuf__write_char(self, quote);
+@@ -10735,8 +10772,15 @@ void c11_sbuf__write_quoted(c11_sbuf* self, c11_sv sv, char quote) {
+                         c11_sbuf__write_char(self, c);
+                     }
+                 } else {
+-                    for(int j = 0; j < u8bytes; j++) {
+-                        c11_sbuf__write_char(self, sv.data[i + j]);
++                    // kipferl patch: escape what cannot be printed, as CPython does
++                    uint32_t code = (uint32_t)c11__u8_value(u8bytes, sv.data + i);
++                    if(pk_is_printable(code)) {
++                        c11_sbuf__write_cstrn(self, sv.data + i, u8bytes);
++                    } else {
++                        char text[12];
++                        const char* format =
++                            code < 0x100 ? "\\x%02x" : code < 0x10000 ? "\\u%04x" : "\\U%08x";
++                        c11_sbuf__write_cstrn(self, text, snprintf(text, sizeof(text), format, code));
+                     }
+                     i += u8bytes - 1;
+                 }

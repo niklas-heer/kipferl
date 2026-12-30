@@ -1,0 +1,16 @@
+[[run]]
+name = "week-in-berlin"
+argv = ["team.ics", "--from", "2024-03-25", "--days", "8", "--tz", "Europe/Berlin"]
+
+[[run]]
+name = "two-days-utc"
+argv = ["team.ics", "--from", "2024-04-01", "--days", "2"]
+
+[[run]]
+name = "unknown-zone"
+argv = ["team.ics", "--tz", "Mars/Base"]
+
+[[run]]
+name = "bad-event"
+argv = ["bad.ics", "--from", "2024-04-01"]
+files = { "bad.ics" = "BEGIN:VEVENT\nDTSTART:2024-04-01\nEND:VEVENT\n" }

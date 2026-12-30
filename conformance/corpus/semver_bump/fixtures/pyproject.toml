@@ -1,0 +1,7 @@
+[project]
+name = "demo"
+version = "1.4.2"
+dependencies = []
+
+[tool.other]
+version = "9.9.9"

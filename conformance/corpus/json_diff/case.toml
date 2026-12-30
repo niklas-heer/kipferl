@@ -1,0 +1,21 @@
+[[run]]
+name = "changes"
+argv = ["old.json", "new.json"]
+
+[[run]]
+name = "color-from-stdin"
+argv = ["--color", "always", "old.json", "-"]
+stdin = "{\"name\": \"demo\", \"tags\": []}"
+
+[[run]]
+name = "equal"
+argv = ["old.json", "old.json"]
+
+[[run]]
+name = "invalid-json"
+argv = ["old.json", "broken.json"]
+files = { "broken.json" = "{\n  \"a\": tru\n}\n" }
+
+[[run]]
+name = "missing-file"
+argv = ["-q", "old.json", "nope.json"]

@@ -1,6 +1,9 @@
 //! Everyday Python constructs, checked against the reference interpreter's output.
+mod support;
+
 use std::io;
 use std::process::{Command, Output};
+use support::cpython;
 
 fn check(condition: bool, message: impl std::fmt::Display) -> io::Result<()> {
     if condition {
@@ -16,7 +19,7 @@ fn run(program: &str, source: &str) -> io::Result<Output> {
 
 fn matches_cpython(source: &str) -> io::Result<()> {
     let actual = run(env!("CARGO_BIN_EXE_pocketpy-kipferl"), source)?;
-    let expected = run("python3", source)?;
+    let expected = run(cpython(), source)?;
     check(
         expected.status.success(),
         format!(
@@ -53,7 +56,7 @@ fn raises_like_cpython(source: &str) -> io::Result<()> {
             .to_owned()
     };
     let actual = run(env!("CARGO_BIN_EXE_pocketpy-kipferl"), source)?;
-    let expected = run("python3", source)?;
+    let expected = run(cpython(), source)?;
     check(
         !expected.status.success() && !actual.status.success(),
         format!("{source:?} did not fail in both interpreters"),
@@ -448,7 +451,7 @@ class Suppress:
     def __enter__(self):
         return self
     def __exit__(self, exc_type, exc, tb):
-        print("exit", exc_type, exc, tb is None or tb is not None)
+        print("exit", exc_type, exc, tb and tb.tb_lineno, tb and tb.tb_frame.f_code.co_name)
         return exc_type is ValueError
 
 with Suppress():
@@ -477,7 +480,7 @@ fn malformed_try_statements_remain_syntax_errors() -> io::Result<()> {
         "try:\n    pass\nfinally:\n    pass\nexcept:\n    pass\n",
         "try:\n    pass\nelse:\n    pass\nfinally:\n    pass\n",
     ] {
-        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), "python3"] {
+        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = run(program, source)?;
             check(
                 !output.status.success()
@@ -558,7 +561,7 @@ fn malformed_generator_expressions_remain_syntax_errors() -> io::Result<()> {
         "(x for x)",
         "[x for x in]",
     ] {
-        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), "python3"] {
+        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = run(program, source)?;
             check(
                 !output.status.success()
@@ -931,7 +934,7 @@ print(star_then(1, 2, flag=True))
         "def f(a=1, b): pass",
         "def f(*a, *b): pass",
     ] {
-        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), "python3"] {
+        for program in [env!("CARGO_BIN_EXE_pocketpy-kipferl"), cpython()] {
             let output = run(program, source)?;
             check(
                 !output.status.success()
@@ -1619,4 +1622,85 @@ fn percent_format_rejects_positional_after_mapping_key() -> io::Result<()> {
     raises_like_cpython("'%(a)s %s' % {'a': 1}")?;
     raises_like_cpython("'%(a)s %*d' % {'a': 1}")?;
     matches_cpython("print('%s %(a)s' % {'a': 1}, '%(a)s %%' % {'a': 1})")
+}
+
+/// `~True` is -2. The conformance suite cannot cover it, because `CPython` 3.12 also prints a
+/// deprecation warning.
+#[test]
+fn inverting_a_bool_gives_an_int() -> io::Result<()> {
+    matches_cpython("print(~True, ~False, ~(1 > 2), not True)")
+}
+
+/// Every call needs space on the value stack, and native calls need space on the C stack. A
+/// conformance case cannot cover it, because `CPython` stops after another number of calls.
+#[test]
+fn endless_recursion_raises_an_error() -> io::Result<()> {
+    matches_cpython(
+        r"
+import sys
+
+def endless(n, a=1, b=2, c=3, d=4, e=5, f=6, g=7, h=8, i=9, j=10, k=11, m=12):
+    p = q = r = s = t = u = v = w = x = y = z = n
+    return endless(n + 1) + p + q + r + s + t + u + v + w + x + y + z
+
+try:
+    endless(0)
+except RecursionError as error:
+    print(type(error).__name__)
+
+class Loop:
+    def __repr__(self):
+        return repr(self)
+
+sys.setrecursionlimit(1000000)
+try:
+    repr(Loop())
+except RecursionError as error:
+    print(type(error).__name__)
+",
+    )
+}
+
+/// A list that changes while it is printed must not leave dangling references.
+#[test]
+fn printing_a_container_that_changes_is_safe() -> io::Result<()> {
+    matches_cpython(
+        r#"
+import gc
+
+class Emptying:
+    def __init__(self, target):
+        self.target = target
+
+    def __repr__(self):
+        self.target.clear()
+        gc.collect()
+        return "emptied"
+
+values = []
+values.extend([Emptying(values), "never printed"])
+print(values, values)
+table = {}
+table["key"] = "first"
+table["other"] = Emptying(table)
+try:
+    print(table)
+except RuntimeError as error:
+    print(type(error).__name__)
+print(table)
+"#,
+    )
+}
+
+/// A collection that frees nothing used to compute its next threshold with a division by zero.
+#[test]
+fn a_collection_without_garbage_keeps_a_valid_threshold() -> io::Result<()> {
+    matches_cpython(
+        r"
+kept = []
+for number in range(300000):
+    kept.append([number])
+print(len(kept), kept[-1])
+",
+    )
 }

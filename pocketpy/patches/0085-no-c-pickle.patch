@@ -1,0 +1,1286 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index e21312f..850cd18 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -5484,7 +5484,6 @@ void pk__add_module_easing();
+ void pk__add_module_traceback();
+ void pk__add_module_enum();
+ void pk__add_module_inspect();
+-void pk__add_module_pickle();
+ void pk__add_module_base64();
+ void pk__add_module_importlib();
+ void pk__add_module_unicodedata();
+@@ -21602,892 +21601,6 @@ void pk__add_module_sys() {
+     py_bindfunc(mod, "exc_info", sys_exc_info);
+ }
+ 
+-// src/modules\pickle.c
+-#include <stdint.h>
+-
+-typedef enum {
+-    // clang-format off
+-    PKL_MEMO_GET,
+-    PKL_MEMO_SET,
+-    PKL_NIL, PKL_NONE, PKL_ELLIPSIS,
+-    PKL_INT_0, PKL_INT_1, PKL_INT_2, PKL_INT_3, PKL_INT_4, PKL_INT_5, PKL_INT_6, PKL_INT_7,
+-    PKL_INT_8, PKL_INT_9, PKL_INT_10, PKL_INT_11, PKL_INT_12, PKL_INT_13, PKL_INT_14, PKL_INT_15,
+-    PKL_INT8, PKL_INT16, PKL_INT32, PKL_INT64,
+-    PKL_FLOAT32, PKL_FLOAT64,
+-    PKL_TRUE, PKL_FALSE,
+-    PKL_STRING, PKL_BYTES,
+-    PKL_BUILD_LIST,
+-    PKL_BUILD_TUPLE,
+-    PKL_BUILD_DICT,
+-    PKL_VEC2, PKL_VEC3,
+-    PKL_VEC2I, PKL_VEC3I,
+-    PKL_TYPE,
+-    PKL_ARRAY2D,
+-    PKL_IMPORT_PATH,
+-    PKL_GETATTR,
+-    PKL_TVALUE,
+-    PKL_CALL,
+-    PKL_OBJECT,
+-    PKL_EOF,
+-    // clang-format on
+-} PickleOp;
+-
+-typedef struct {
+-    bool* used_types;
+-    int used_types_length;
+-    c11_smallmap_p2i memo;
+-    c11_vector /*T=char*/ codes;
+-} PickleObject;
+-
+-static void PickleObject__ctor(PickleObject* self) {
+-    self->used_types_length = pk_current_vm->types.length;
+-    self->used_types = PK_MALLOC(self->used_types_length);
+-    memset(self->used_types, 0, self->used_types_length);
+-    c11_smallmap_p2i__ctor(&self->memo);
+-    c11_vector__ctor(&self->codes, sizeof(char));
+-}
+-
+-static void PickleObject__dtor(PickleObject* self) {
+-    PK_FREE(self->used_types);
+-    c11_smallmap_p2i__dtor(&self->memo);
+-    c11_vector__dtor(&self->codes);
+-}
+-
+-static bool PickleObject__py_submit(PickleObject* self, py_OutRef out);
+-
+-static void PickleObject__write_bytes(PickleObject* buf, const void* data, int size) {
+-    c11_vector__extend(&buf->codes, data, size);
+-}
+-
+-static void k_write_type_path(c11_sbuf* buf, py_TypeInfo* ti);  // kipferl patch
+-
+-static void pkl__emit_op(PickleObject* buf, PickleOp op) {
+-    c11_vector__push(char, &buf->codes, op);
+-}
+-
+-static void pkl__emit_int(PickleObject* buf, py_i64 val) {
+-    if(val >= 0 && val <= 15) {
+-        pkl__emit_op(buf, PKL_INT_0 + val);
+-        return;
+-    }
+-    if(INT8_MIN <= val && val <= INT8_MAX) {
+-        pkl__emit_op(buf, PKL_INT8);
+-        PickleObject__write_bytes(buf, &val, 1);
+-    } else if(INT16_MIN <= val && val <= INT16_MAX) {
+-        pkl__emit_op(buf, PKL_INT16);
+-        PickleObject__write_bytes(buf, &val, 2);
+-    } else if(INT32_MIN <= val && val <= INT32_MAX) {
+-        pkl__emit_op(buf, PKL_INT32);
+-        PickleObject__write_bytes(buf, &val, 4);
+-    } else {
+-        pkl__emit_op(buf, PKL_INT64);
+-        PickleObject__write_bytes(buf, &val, 8);
+-    }
+-}
+-
+-static void pkl__emit_cstr(PickleObject* buf, const char* s) {
+-    PickleObject__write_bytes(buf, s, strlen(s) + 1);
+-}
+-
+-// kipferl patch: pickle.loads reads script-supplied bytes, so every read is bounded
+-static bool pkl__read_cstr(const unsigned char** p, const unsigned char* end, const char** out) {
+-    const unsigned char* nul = memchr(*p, '\0', end - *p);
+-    if(nul == NULL) return false;
+-    *out = (const char*)*p;
+-    *p = nul + 1;
+-    return true;
+-}
+-
+-#define UNALIGNED_READ(p_val, p_buf)                                                               \
+-    do {                                                                                           \
+-        memcpy((p_val), (p_buf), sizeof(*(p_val)));                                                \
+-        (p_buf) += sizeof(*(p_val));                                                               \
+-    } while(0)
+-
+-#define PKL_READ_FIXED(T, out)                                                                     \
+-    do {                                                                                           \
+-        T val;                                                                                     \
+-        if((size_t)(end - *p) < sizeof(T)) return false;                                           \
+-        UNALIGNED_READ(&val, *p);                                                                  \
+-        *(out) = val;                                                                              \
+-        return true;                                                                               \
+-    } while(0)
+-
+-static bool pkl__read_int(const unsigned char** p, const unsigned char* end, py_i64* out) {
+-    if(*p >= end) return false;
+-    PickleOp op = (PickleOp) * *p;
+-    (*p)++;
+-    if(op >= PKL_INT_0 && op <= PKL_INT_15) {
+-        *out = op - PKL_INT_0;
+-        return true;
+-    }
+-    switch(op) {
+-        case PKL_INT8: PKL_READ_FIXED(int8_t, out);
+-        case PKL_INT16: PKL_READ_FIXED(int16_t, out);
+-        case PKL_INT32: PKL_READ_FIXED(int32_t, out);
+-        case PKL_INT64: PKL_READ_FIXED(int64_t, out);
+-        default: return false;
+-    }
+-}
+-
+-#undef PKL_READ_FIXED
+-
+-static void k_need_module(const char* name);  // kipferl patch
+-
+-static bool pickle_loads(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    PY_CHECK_ARG_TYPE(0, tp_bytes);
+-    int size;
+-    const unsigned char* data = py_tobytes(argv, &size);
+-    return py_pickle_loads(data, size);
+-}
+-
+-static bool pickle_dumps(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    return py_pickle_dumps(argv);
+-}
+-
+-void pk__add_module_pickle() {
+-    py_Ref mod = py_newmodule("pickle");
+-
+-    py_bindfunc(mod, "loads", pickle_loads);
+-    py_bindfunc(mod, "dumps", pickle_dumps);
+-}
+-
+-static bool pkl__write_object(PickleObject* buf, py_TValue* obj);
+-
+-static bool pkl__write_array(PickleObject* buf, PickleOp op, py_TValue* arr, int length) {
+-    for(int i = 0; i < length; i++) {
+-        bool ok = pkl__write_object(buf, arr + i);
+-        if(!ok) return false;
+-    }
+-    pkl__emit_op(buf, op);
+-    pkl__emit_int(buf, length);
+-    return true;
+-}
+-
+-static bool pkl__write_dict_kv(py_Ref k, py_Ref v, void* ctx) {
+-    PickleObject* buf = (PickleObject*)ctx;
+-    if(!pkl__write_object(buf, k)) return false;
+-    if(!pkl__write_object(buf, v)) return false;
+-    return true;
+-}
+-
+-static bool pkl__try_memo(PickleObject* buf, PyObject* memo_key) {
+-    int index = c11_smallmap_p2i__get(&buf->memo, memo_key, -1);
+-    if(index != -1) {
+-        pkl__emit_op(buf, PKL_MEMO_GET);
+-        pkl__emit_int(buf, index);
+-        return true;
+-    }
+-    return false;
+-}
+-
+-static void pkl__store_memo(PickleObject* buf, PyObject* memo_key) {
+-    int index = buf->memo.length;
+-    c11_smallmap_p2i__set(&buf->memo, memo_key, index);
+-    pkl__emit_op(buf, PKL_MEMO_SET);
+-    pkl__emit_int(buf, index);
+-}
+-
+-// kipferl patch: the levels that CPython counts for a value of this type
+-static bool pkl__write_value(PickleObject* buf, py_TValue* obj);
+-
+-static bool pkl__write_object(PickleObject* buf, py_TValue* obj) {
+-    if(!obj->is_ptr) return pkl__write_value(buf, obj);
+-    int calls = obj->type == tp_list || obj->type == tp_dict ? 2 : 1;
+-    if(!py_enterrecursion(calls, 0, " while pickling an object")) return false;
+-    bool ok = pkl__write_value(buf, obj);
+-    py_leaverecursion(calls, 0);
+-    return ok;
+-}
+-
+-#include "../kipferl/pickle.c"
+-
+-static bool pkl__write_value(PickleObject* buf, py_TValue* obj) {
+-    switch(obj->type) {
+-        case tp_nil: {
+-            return ValueError("'nil' object is not picklable");
+-        }
+-        case tp_NoneType: {
+-            pkl__emit_op(buf, PKL_NONE);
+-            return true;
+-        }
+-        case tp_ellipsis: {
+-            pkl__emit_op(buf, PKL_ELLIPSIS);
+-            return true;
+-        }
+-        case tp_int: {
+-            py_i64 val = obj->_i64;
+-            pkl__emit_int(buf, val);
+-            return true;
+-        }
+-        case tp_float: {
+-            py_f64 val = obj->_f64;
+-            float val32 = (float)val;
+-            if(val == val32) {
+-                pkl__emit_op(buf, PKL_FLOAT32);
+-                PickleObject__write_bytes(buf, &val32, 4);
+-            } else {
+-                pkl__emit_op(buf, PKL_FLOAT64);
+-                PickleObject__write_bytes(buf, &val, 8);
+-            }
+-            return true;
+-        }
+-        case tp_bool: {
+-            bool val = obj->_bool;
+-            pkl__emit_op(buf, val ? PKL_TRUE : PKL_FALSE);
+-            return true;
+-        }
+-        case tp_str: {
+-            if(obj->is_ptr && pkl__try_memo(buf, obj->_obj)) return true;
+-            pkl__emit_op(buf, PKL_STRING);
+-            c11_sv sv = py_tosv(obj);
+-            pkl__emit_int(buf, sv.size);
+-            PickleObject__write_bytes(buf, sv.data, sv.size);
+-            if(obj->is_ptr) pkl__store_memo(buf, obj->_obj);
+-            return true;
+-        }
+-        case tp_bytes: {
+-            if(pkl__try_memo(buf, obj->_obj)) return true;
+-            pkl__emit_op(buf, PKL_BYTES);
+-            int size;
+-            unsigned char* data = py_tobytes(obj, &size);
+-            pkl__emit_int(buf, size);
+-            PickleObject__write_bytes(buf, data, size);
+-            pkl__store_memo(buf, obj->_obj);
+-            return true;
+-        }
+-        case tp_list: {
+-            if(pkl__try_memo(buf, obj->_obj)) return true;
+-            bool ok = pkl__write_array(buf, PKL_BUILD_LIST, py_list_data(obj), py_list_len(obj));
+-            if(!ok) return false;
+-            pkl__store_memo(buf, obj->_obj);
+-            return true;
+-        }
+-        case tp_tuple: {
+-            if(pkl__try_memo(buf, obj->_obj)) return true;
+-            bool ok = pkl__write_array(buf, PKL_BUILD_TUPLE, py_tuple_data(obj), py_tuple_len(obj));
+-            if(!ok) return false;
+-            pkl__store_memo(buf, obj->_obj);
+-            return true;
+-        }
+-        case tp_dict: {
+-            if(pkl__try_memo(buf, obj->_obj)) return true;
+-            bool ok = py_dict_apply(obj, pkl__write_dict_kv, (void*)buf);
+-            if(!ok) return false;
+-            pkl__emit_op(buf, PKL_BUILD_DICT);
+-            pkl__emit_int(buf, py_dict_len(obj));
+-            pkl__store_memo(buf, obj->_obj);
+-            return true;
+-        }
+-        case tp_vec2: {
+-            c11_vec2 val = py_tovec2(obj);
+-            pkl__emit_op(buf, PKL_VEC2);
+-            PickleObject__write_bytes(buf, &val, sizeof(c11_vec2));
+-            return true;
+-        }
+-        case tp_vec3: {
+-            c11_vec3 val = py_tovec3(obj);
+-            pkl__emit_op(buf, PKL_VEC3);
+-            PickleObject__write_bytes(buf, &val, sizeof(c11_vec3));
+-            return true;
+-        }
+-        case tp_vec2i: {
+-            c11_vec2i val = py_tovec2i(obj);
+-            pkl__emit_op(buf, PKL_VEC2I);
+-            pkl__emit_int(buf, val.x);
+-            pkl__emit_int(buf, val.y);
+-            return true;
+-        }
+-        case tp_vec3i: {
+-            c11_vec3i val = py_tovec3i(obj);
+-            pkl__emit_op(buf, PKL_VEC3I);
+-            pkl__emit_int(buf, val.x);
+-            pkl__emit_int(buf, val.y);
+-            pkl__emit_int(buf, val.z);
+-            return true;
+-        }
+-        case tp_type: {
+-            pkl__emit_op(buf, PKL_TYPE);
+-            if(!k_check_picklable_type(py_touserdata(obj))) return false;  // kipferl patch
+-            py_Type type = py_totype(obj);
+-            buf->used_types[type] = true;
+-            pkl__emit_int(buf, type);
+-            return true;
+-        }
+-        // kipferl patch: see kipferl/pickle.c
+-        case tp_function:
+-        case tp_nativefunc: return k_write_function(buf, obj);
+-        case tp_boundmethod: return k_write_bound_method(buf, obj);
+-        case tp_namedict: return k_write_names(buf, obj);
+-        case tp_module: return TypeError("cannot pickle 'module' object");
+-        case tp_array2d: {
+-            if(pkl__try_memo(buf, obj->_obj)) return true;
+-            c11_array2d* arr = py_touserdata(obj);
+-            for(int i = 0; i < arr->header.numel; i++) {
+-                if(arr->data[i].is_ptr)
+-                    return TypeError(
+-                        "'array2d' object is not picklable because it contains heap-allocated objects");
+-                buf->used_types[arr->data[i].type] = true;
+-            }
+-            pkl__emit_op(buf, PKL_ARRAY2D);
+-            pkl__emit_int(buf, arr->header.n_cols);
+-            pkl__emit_int(buf, arr->header.n_rows);
+-            PickleObject__write_bytes(buf, arr->data, arr->header.numel * sizeof(py_TValue));
+-            pkl__store_memo(buf, obj->_obj);
+-            return true;
+-        }
+-        default: {
+-            if(!obj->is_ptr) {
+-                pkl__emit_op(buf, PKL_TVALUE);
+-                PickleObject__write_bytes(buf, obj, sizeof(py_TValue));
+-                buf->used_types[obj->type] = true;
+-                return true;
+-            }
+-            // try memo for `is_ptr=true` objects
+-            if(pkl__try_memo(buf, obj->_obj)) return true;
+-
+-            py_TypeInfo* ti = pk_typeinfo(obj->type);
+-            py_Ref f_reduce = py_tpfindmagic(obj->type, __reduce__);
+-            if(f_reduce != NULL) {
+-                if(!py_call(f_reduce, 1, obj)) return false;
+-                // expected: (callable, args)
+-                py_Ref reduced = py_retval();
+-                if(!py_istuple(reduced)) return TypeError("__reduce__ must return a tuple");
+-                if(py_tuple_len(reduced) != 2) {
+-                    return TypeError("__reduce__ must return a tuple of length 2");
+-                }
+-                if(!pkl__write_object(buf, py_tuple_getitem(reduced, 0))) return false;
+-                pkl__emit_op(buf, PKL_NIL);
+-                py_Ref args_tuple = py_tuple_getitem(reduced, 1);
+-                if(!py_istuple(args_tuple)) return TypeError("__reduce__ args must be a tuple");
+-                int args_length = py_tuple_len(args_tuple);
+-                for(int i = 0; i < args_length; i++) {
+-                    if(!pkl__write_object(buf, py_tuple_getitem(args_tuple, i))) return false;
+-                }
+-                pkl__emit_op(buf, PKL_CALL);
+-                pkl__emit_int(buf, args_length);
+-                // store memo
+-                pkl__store_memo(buf, obj->_obj);
+-                return true;
+-            }
+-            if(ti->is_python) {
+-                if(!k_check_picklable_type(ti)) return false;  // kipferl patch
+-                NameDict* dict = PyObject__dict(obj->_obj);
+-                for(int i = dict->used - 1; i >= 0; i--) {
+-                    NameDict_KV* kv = &dict->items[i];
+-                    if(kv->key == NULL) continue;
+-                    if(!pkl__write_object(buf, &kv->value)) return false;
+-                }
+-                pkl__emit_op(buf, PKL_OBJECT);
+-                pkl__emit_int(buf, obj->type);
+-                buf->used_types[obj->type] = true;
+-                pkl__emit_int(buf, dict->length);
+-                for(int i = 0; i < dict->used; i++) {
+-                    NameDict_KV* kv = &dict->items[i];
+-                    if(kv->key == NULL) continue;
+-                    c11_sv field = py_name2sv(kv->key);
+-                    // include '\0'
+-                    PickleObject__write_bytes(buf, field.data, field.size + 1);
+-                }
+-
+-                // store memo
+-                pkl__store_memo(buf, obj->_obj);
+-                return true;
+-            }
+-            return TypeError("cannot pickle '%t' object", obj->type);  // kipferl patch
+-        }
+-    }
+-    c11__unreachable();
+-}
+-
+-bool py_pickle_dumps(py_Ref val) {
+-    PickleObject buf;
+-    PickleObject__ctor(&buf);
+-    bool ok = pkl__write_object(&buf, val);
+-    if(!ok) {
+-        PickleObject__dtor(&buf);
+-        return false;
+-    }
+-    pkl__emit_op(&buf, PKL_EOF);
+-    return PickleObject__py_submit(&buf, py_retval());
+-}
+-
+-static bool pkl__header_read_sv(const unsigned char** p,
+-                                const unsigned char* end,
+-                                char sep,
+-                                c11_sv* out) {
+-    const unsigned char* p_end = memchr(*p, sep, end - *p);
+-    if(p_end == NULL) return false;
+-    out->data = (const char*)*p;
+-    out->size = p_end - *p;
+-    *p = p_end + 1;
+-    return true;
+-}
+-
+-static bool pkl__header_read_int(const unsigned char** p,
+-                                 const unsigned char* end,
+-                                 char sep,
+-                                 py_i64* out) {
+-    c11_sv text;
+-    if(!pkl__header_read_sv(p, end, sep, &text)) return false;
+-    return c11__parse_uint(text, out, 10) == IntParsing_SUCCESS;
+-}
+-
+-static bool py_pickle_loads_body(const unsigned char* p,
+-                                 const unsigned char* end,
+-                                 int memo_length,
+-                                 c11_smallmap_d2d* type_mapping);
+-
+-bool py_pickle_loads(const unsigned char* data, int size) {
+-    const unsigned char* p = data;
+-    const unsigned char* end = data + size;
+-
+-    // PK
+-    if(size < 2 || p[0] != 'P' || p[1] != 'K')
+-        return ValueError("invalid pickle data");
+-    p += 2;
+-
+-    c11_smallmap_d2d type_mapping;
+-    c11_smallmap_d2d__ctor(&type_mapping);
+-
+-    // kipferl patch: a malformed header raises instead of reading past the data
+-    bool ok = false;
+-    while(true) {
+-        if(p >= end) goto __INVALID;
+-        if(*p == '\n') {
+-            p++;
+-            break;
+-        }
+-        py_i64 type;
+-        c11_sv path;
+-        if(!pkl__header_read_int(&p, end, '(', &type) || type <= 0 || type > UINT16_MAX) {
+-            goto __INVALID;
+-        }
+-        if(!pkl__header_read_sv(&p, end, ')', &path)) goto __INVALID;
+-        py_Type new_type = pkl__header_find_type(path);
+-        if(new_type == 0) {
+-            ImportError("cannot find type '%v'", path);
+-            goto __END;
+-        }
+-        if(type != new_type) c11_smallmap_d2d__set(&type_mapping, (py_Type)type, new_type);
+-    }
+-
+-    py_i64 memo_length;
+-    if(!pkl__header_read_int(&p, end, '\n', &memo_length)) goto __INVALID;
+-    // each memo entry is set by an operation, and the memo is one tuple
+-    if(memo_length < 0 || memo_length > size ||
+-       memo_length > PK_OBJ_MAX_UDSIZE(0) / (int64_t)sizeof(py_TValue)) {
+-        goto __INVALID;
+-    }
+-    ok = py_pickle_loads_body(p, end, (int)memo_length, &type_mapping);
+-    goto __END;
+-
+-__INVALID:
+-    ValueError("invalid pickle data");
+-__END:
+-    c11_smallmap_d2d__dtor(&type_mapping);
+-    return ok;
+-}
+-
+-static py_Type pkl__fix_type(py_Type type, c11_smallmap_d2d* type_mapping) {
+-    int new_type = c11_smallmap_d2d__get(type_mapping, type, -1);
+-    if(new_type != -1) return (py_Type)new_type;
+-    return type;
+-}
+-
+-// kipferl patch: types in the pickle are indices; only existing types are accepted
+-static bool pkl__read_type(const unsigned char** p,
+-                           const unsigned char* end,
+-                           c11_smallmap_d2d* type_mapping,
+-                           py_Type* out) {
+-    py_i64 index;
+-    if(!pkl__read_int(p, end, &index) || index <= 0 || index > UINT16_MAX) return false;
+-    py_Type type = pkl__fix_type((py_Type)index, type_mapping);
+-    if(type == tp_nil || type >= pk_current_vm->types.length) return false;
+-    // kipferl patch: reject reserved or unloaded type slots (such as disabled stdc types)
+-    if(c11__at(TypePointer, &pk_current_vm->types, type)->ti == NULL) return false;
+-    *out = type;
+-    return true;
+-}
+-
+-// kipferl patch: a raw value from the pickle becomes a value only for plain data types;
+-// a pointer, a native function or a type with userdata would forge an object
+-static bool pkl__read_raw_value(const unsigned char* src,
+-                                c11_smallmap_d2d* type_mapping,
+-                                py_TValue* out) {
+-    unsigned char is_ptr;
+-    memcpy(&is_ptr, src + offsetof(py_TValue, is_ptr), 1);
+-    if(is_ptr != 0) return false;
+-    py_TValue val;
+-    memcpy(&val, src, sizeof(py_TValue));
+-    if(val.type == tp_nil) return false;
+-    val.type = pkl__fix_type(val.type, type_mapping);
+-    if(val.type == tp_nil || val.type >= pk_current_vm->types.length) return false;
+-    if(c11__at(TypePointer, &pk_current_vm->types, val.type)->ti == NULL) return false;
+-    switch(val.type) {
+-        case tp_int:
+-        case tp_float:
+-        case tp_NoneType:
+-        case tp_NotImplementedType:
+-        case tp_ellipsis:
+-        case tp_vec2:
+-        case tp_vec3:
+-        case tp_vec2i:
+-        case tp_vec3i:
+-        case tp_vec4i:
+-        case tp_color32: break;
+-        case tp_bool: {
+-            unsigned char b;
+-            memcpy(&b, src + offsetof(py_TValue, _bool), 1);
+-            val._bool = b != 0;
+-            break;
+-        }
+-        case tp_str: {
+-            // a short string is stored inline: an int size, then up to 15 bytes and a NUL
+-            c11_string* inline_str = (c11_string*)(&val.extra);
+-            int capacity = (int)(sizeof(py_TValue) - offsetof(py_TValue, extra) - sizeof(int));
+-            if(inline_str->size < 0 || inline_str->size >= capacity) return false;
+-            if(inline_str->data[inline_str->size] != '\0') return false;
+-            break;
+-        }
+-        // kipferl patch: a complex number holds two floats, and all bits of them are valid
+-        default:
+-            if(val.type != pk_current_vm->tp_complex) return false;
+-            break;
+-    }
+-    *out = val;
+-    return true;
+-}
+-
+-static bool pkl__has_nil(py_StackRef begin, int n) {
+-    for(int i = 0; i < n; i++) {
+-        if(py_isnil(begin + i)) return true;
+-    }
+-    return false;
+-}
+-
+-static bool py_pickle_loads_body(const unsigned char* p,
+-                                 const unsigned char* end,
+-                                 int memo_length,
+-                                 c11_smallmap_d2d* type_mapping) {
+-    py_StackRef p0 = py_peek(0);
+-    py_Ref p_memo = py_newtuple(py_pushtmp(), memo_length);
+-    // kipferl patch: check every operand: the stack depth, nil values, sizes and memo indices
+-    // `depth` counts the values above the memo; nil is only valid as the self slot of a call
+-#define DEPTH() ((int)(py_peek(0) - p0) - 1)
+-#define INVALID() return ValueError("invalid pickle data")
+-#define READ_INT(out)                                                                              \
+-    if(!pkl__read_int(&p, end, &(out))) INVALID()
+-#define NEED(n)                                                                                    \
+-    if((size_t)(end - p) < (size_t)(n)) INVALID()
+-    while(true) {
+-        if(p >= end) INVALID();
+-        if(pk_current_vm->stack.sp >= pk_current_vm->stack.end) INVALID();
+-        PickleOp op = (PickleOp)*p;
+-        p++;
+-        switch(op) {
+-            case PKL_MEMO_GET: {
+-                py_i64 index;
+-                READ_INT(index);
+-                if(index < 0 || index >= memo_length) INVALID();
+-                py_Ref val = &p_memo[index];
+-                if(py_isnil(val)) INVALID();
+-                py_push(val);
+-                break;
+-            }
+-            case PKL_MEMO_SET: {
+-                py_i64 index;
+-                READ_INT(index);
+-                if(index < 0 || index >= memo_length) INVALID();
+-                if(DEPTH() < 1 || py_isnil(py_peek(-1))) INVALID();
+-                p_memo[index] = *py_peek(-1);
+-                break;
+-            }
+-            case PKL_NIL: {
+-                py_pushnil();
+-                break;
+-            }
+-            case PKL_NONE: {
+-                py_pushnone();
+-                break;
+-            }
+-            case PKL_ELLIPSIS: {
+-                py_newellipsis(py_pushtmp());
+-                break;
+-            }
+-                // clang-format off
+-            case PKL_INT_0: case PKL_INT_1: case PKL_INT_2: case PKL_INT_3:
+-            case PKL_INT_4: case PKL_INT_5: case PKL_INT_6: case PKL_INT_7:
+-            case PKL_INT_8: case PKL_INT_9: case PKL_INT_10: case PKL_INT_11:
+-            case PKL_INT_12: case PKL_INT_13: case PKL_INT_14: case PKL_INT_15:
+-            case PKL_INT8: case PKL_INT16: case PKL_INT32: case PKL_INT64: {
+-                // clang-format on
+-                py_i64 val;
+-                p--;
+-                READ_INT(val);
+-                py_newint(py_pushtmp(), val);
+-                break;
+-            }
+-            case PKL_FLOAT32: {
+-                float val;
+-                NEED(sizeof(val));
+-                UNALIGNED_READ(&val, p);
+-                py_newfloat(py_pushtmp(), val);
+-                break;
+-            }
+-            case PKL_FLOAT64: {
+-                double val;
+-                NEED(sizeof(val));
+-                UNALIGNED_READ(&val, p);
+-                py_newfloat(py_pushtmp(), val);
+-                break;
+-            }
+-            case PKL_TRUE: {
+-                py_newbool(py_pushtmp(), true);
+-                break;
+-            }
+-            case PKL_FALSE: {
+-                py_newbool(py_pushtmp(), false);
+-                break;
+-            }
+-            case PKL_STRING: {
+-                py_i64 size;
+-                READ_INT(size);
+-                if(size < 0) INVALID();
+-                NEED(size);
+-                char* dst = py_newstrn(py_pushtmp(), (int)size);
+-                memcpy(dst, p, size);
+-                p += size;
+-                break;
+-            }
+-            case PKL_BYTES: {
+-                py_i64 size;
+-                READ_INT(size);
+-                if(size < 0) INVALID();
+-                NEED(size);
+-                unsigned char* dst = py_newbytes(py_pushtmp(), (int)size);
+-                memcpy(dst, p, size);
+-                p += size;
+-                break;
+-            }
+-            case PKL_BUILD_LIST: {
+-                py_i64 length;
+-                READ_INT(length);
+-                if(length < 0 || length > DEPTH()) INVALID();
+-                if(pkl__has_nil(py_peek(-(int)length), (int)length)) INVALID();
+-                py_Ref val = py_retval();
+-                py_newlistn(val, (int)length);
+-                for(int i = (int)length - 1; i >= 0; i--) {
+-                    py_StackRef item = py_peek(-1);
+-                    py_list_setitem(val, i, item);
+-                    py_pop();
+-                }
+-                py_push(val);
+-                break;
+-            }
+-            case PKL_BUILD_TUPLE: {
+-                py_i64 length;
+-                READ_INT(length);
+-                if(length < 0 || length > DEPTH()) INVALID();
+-                if(pkl__has_nil(py_peek(-(int)length), (int)length)) INVALID();
+-                py_Ref val = py_retval();
+-                py_Ref p = py_newtuple(val, (int)length);
+-                for(int i = (int)length - 1; i >= 0; i--) {
+-                    p[i] = *py_peek(-1);
+-                    py_pop();
+-                }
+-                py_push(val);
+-                break;
+-            }
+-            case PKL_BUILD_DICT: {
+-                py_i64 length;
+-                READ_INT(length);
+-                if(length < 0 || length > DEPTH() / 2) INVALID();
+-                if(pkl__has_nil(py_peek(-2 * (int)length), 2 * (int)length)) INVALID();
+-                py_Ref val = py_pushtmp();
+-                py_newdict(val);
+-                py_StackRef begin = py_peek(-1) - 2 * length;
+-                py_StackRef stop = py_peek(-1);
+-                for(py_StackRef i = begin; i < stop; i += 2) {
+-                    py_StackRef k = i;
+-                    py_StackRef v = i + 1;
+-                    bool ok = py_dict_setitem(val, k, v);
+-                    if(!ok) return false;
+-                }
+-                py_assign(py_retval(), val);
+-                py_shrink(2 * length + 1);
+-                py_push(py_retval());
+-                break;
+-            }
+-            case PKL_VEC2: {
+-                k_need_module("vmath");  // kipferl patch: it owns the type
+-                c11_vec2 val;
+-                NEED(sizeof(val));
+-                UNALIGNED_READ(&val, p);
+-                py_newvec2(py_pushtmp(), val);
+-                break;
+-            }
+-            case PKL_VEC3: {
+-                k_need_module("vmath");  // kipferl patch: it owns the type
+-                c11_vec3 val;
+-                NEED(sizeof(val));
+-                UNALIGNED_READ(&val, p);
+-                py_newvec3(py_pushtmp(), val);
+-                break;
+-            }
+-            case PKL_VEC2I: {
+-                k_need_module("vmath");  // kipferl patch: it owns the type
+-                py_i64 x, y;
+-                READ_INT(x);
+-                READ_INT(y);
+-                c11_vec2i val;
+-                val.x = (int)x;
+-                val.y = (int)y;
+-                py_newvec2i(py_pushtmp(), val);
+-                break;
+-            }
+-            case PKL_VEC3I: {
+-                k_need_module("vmath");  // kipferl patch: it owns the type
+-                py_i64 x, y, z;
+-                READ_INT(x);
+-                READ_INT(y);
+-                READ_INT(z);
+-                c11_vec3i val;
+-                val.x = (int)x;
+-                val.y = (int)y;
+-                val.z = (int)z;
+-                py_newvec3i(py_pushtmp(), val);
+-                break;
+-            }
+-            case PKL_TYPE: {
+-                py_Type type;
+-                if(!pkl__read_type(&p, end, type_mapping, &type)) INVALID();
+-                py_push(py_tpobject(type));
+-                break;
+-            }
+-            case PKL_ARRAY2D: {
+-                k_need_module("array2d");  // kipferl patch: it owns the type
+-                py_i64 n_cols, n_rows;
+-                READ_INT(n_cols);
+-                READ_INT(n_rows);
+-                if(!c11_array2d__check_size(n_cols, n_rows)) return false;
+-                // the cells must be present before the array is allocated
+-                NEED((size_t)(n_cols * n_rows) * sizeof(py_TValue));
+-                c11_array2d* arr = c11_newarray2d(py_pushtmp(), (int)n_cols, (int)n_rows);
+-                if(arr == NULL) return false;
+-                for(int i = 0; i < arr->header.numel; i++) {
+-                    if(!pkl__read_raw_value(p, type_mapping, &arr->data[i])) INVALID();
+-                    p += sizeof(py_TValue);
+-                }
+-                break;
+-            }
+-            case PKL_IMPORT_PATH: {
+-                const char* path;
+-                if(!pkl__read_cstr(&p, end, &path)) INVALID();
+-                int res = py_import(path);
+-                if(res == -1) return false;
+-                if(res == 0) return pk_module_not_found(path);
+-                py_push(py_retval());
+-                break;
+-            }
+-            case PKL_GETATTR: {
+-                const char* name;
+-                if(!pkl__read_cstr(&p, end, &name)) INVALID();
+-                if(DEPTH() < 1 || py_isnil(py_peek(-1))) INVALID();
+-                py_Ref obj = py_peek(-1);
+-                if(!py_getattr(obj, py_name(name))) return false;
+-                py_pop();
+-                py_push(py_retval());
+-                break;
+-            }
+-            case PKL_TVALUE: {
+-                NEED(sizeof(py_TValue));
+-                py_TValue val;
+-                if(!pkl__read_raw_value(p, type_mapping, &val)) INVALID();
+-                py_push(&val);
+-                p += sizeof(py_TValue);
+-                break;
+-            }
+-            case PKL_CALL: {
+-                py_i64 argc;
+-                READ_INT(argc);
+-                if(argc < 0 || argc > DEPTH() - 2) INVALID();
+-                // [callable, self or nil, args...]
+-                if(py_isnil(py_peek(-(int)argc - 2))) INVALID();
+-                if(pkl__has_nil(py_peek(-(int)argc), (int)argc)) INVALID();
+-                if(!py_vectorcall((uint16_t)argc, 0)) return false;
+-                py_push(py_retval());
+-                break;
+-            }
+-            case PKL_OBJECT: {
+-                py_Type type;
+-                if(!pkl__read_type(&p, end, type_mapping, &type)) INVALID();
+-                // only instances of Python classes are plain attribute dictionaries
+-                if(!pk_typeinfo(type)->is_python) INVALID();
+-                py_i64 dict_length;
+-                READ_INT(dict_length);
+-                if(dict_length < 0 || dict_length > DEPTH()) INVALID();
+-                if(pkl__has_nil(py_peek(-(int)dict_length), (int)dict_length)) INVALID();
+-                py_newobject(py_retval(), type, -1, 0);
+-                NameDict* dict = PyObject__dict(py_retval()->_obj);
+-                for(int i = 0; i < dict_length; i++) {
+-                    py_StackRef value = py_peek(-1);
+-                    const char* field;
+-                    if(!pkl__read_cstr(&p, end, &field)) INVALID();
+-                    NameDict__set(dict, py_name(field), value);
+-                    py_pop();
+-                }
+-                py_push(py_retval());
+-                break;
+-            }
+-            case PKL_EOF: {
+-                // [memo, obj]
+-                if(py_peek(0) - p0 != 2 || py_isnil(py_peek(-1))) INVALID();
+-                py_assign(py_retval(), py_peek(-1));
+-                py_shrink(2);
+-                return true;
+-            }
+-            default: INVALID();
+-        }
+-    }
+-#undef DEPTH
+-#undef INVALID
+-#undef READ_INT
+-#undef NEED
+-}
+-
+-static bool PickleObject__py_submit(PickleObject* self, py_OutRef out) {
+-    c11_sbuf cleartext;
+-    c11_sbuf__ctor(&cleartext);
+-    c11_sbuf__write_cstr(&cleartext, "PK");
+-    // line 1: type mapping
+-    for(py_Type type = 0; type < self->used_types_length; type++) {
+-        if(self->used_types[type]) {
+-            c11_sbuf__write_int(&cleartext, type);
+-            c11_sbuf__write_char(&cleartext, '(');
+-            k_write_type_path(&cleartext, pk_typeinfo(type));  // kipferl patch
+-            c11_sbuf__write_char(&cleartext, ')');
+-        }
+-    }
+-    c11_sbuf__write_char(&cleartext, '\n');
+-    // line 2: memo length
+-    c11_sbuf__write_int(&cleartext, self->memo.length);
+-    c11_sbuf__write_char(&cleartext, '\n');
+-    // -------------------------------------------------- //
+-    c11_string* header = c11_sbuf__submit(&cleartext);
+-    int total_size = header->size + self->codes.length;
+-    unsigned char* p = py_newbytes(py_retval(), total_size);
+-    memcpy(p, header->data, header->size);
+-    memcpy(p + header->size, self->codes.data, self->codes.length);
+-    c11_string__delete(header);
+-    PickleObject__dtor(self);
+-    return true;
+-}
+-
+-#undef UNALIGNED_READ
+-
+ // src/modules\picoterm.c
+ #include <stdio.h>
+ 
+@@ -22790,360 +21903,6 @@ static bool pkpy_watchdog_end(int argc, py_Ref argv) {
+ }
+ #endif
+ 
+-#if PK_ENABLE_THREADS
+-
+-typedef struct c11_ComputeThread c11_ComputeThread;
+-
+-typedef struct {
+-    c11_ComputeThread* self;
+-    char* eval_src;
+-    unsigned char* args_data;
+-    int args_size;
+-    unsigned char* kwargs_data;
+-    int kwargs_size;
+-} ComputeThreadJobCall;
+-
+-typedef struct {
+-    c11_ComputeThread* self;
+-    char* source;
+-    enum py_CompileMode mode;
+-} ComputeThreadJobExec;
+-
+-static void ComputeThreadJobCall__dtor(void* arg) {
+-    ComputeThreadJobCall* self = arg;
+-    PK_FREE(self->eval_src);
+-    PK_FREE(self->args_data);
+-    PK_FREE(self->kwargs_data);
+-}
+-
+-static void ComputeThreadJobExec__dtor(void* arg) {
+-    ComputeThreadJobExec* self = arg;
+-    PK_FREE(self->source);
+-}
+-
+-typedef struct c11_ComputeThread {
+-    int vm_index;
+-    atomic_bool is_done;
+-    unsigned char* last_retval_data;
+-    int last_retval_size;
+-    char* last_error;
+-
+-    c11_thrd_t thread;
+-    void* job;
+-    void (*job_dtor)(void*);
+-} c11_ComputeThread;
+-
+-static void
+-    c11_ComputeThread__reset_job(c11_ComputeThread* self, void* job, void (*job_dtor)(void*)) {
+-    if(self->job) {
+-        self->job_dtor(self->job);
+-        PK_FREE(self->job);
+-    }
+-    self->job = job;
+-    self->job_dtor = job_dtor;
+-}
+-
+-static bool _pk_compute_thread_flags[16];
+-
+-static void c11_ComputeThread__dtor(c11_ComputeThread* self) {
+-    if(!atomic_load(&self->is_done)) {
+-        c11__abort("ComputeThread(%d) is not done yet!! But the object was deleted.",
+-                   self->vm_index);
+-    }
+-    if(self->last_retval_data) PK_FREE(self->last_retval_data);
+-    if(self->last_error) PK_FREE(self->last_error);
+-    c11_ComputeThread__reset_job(self, NULL, NULL);
+-    _pk_compute_thread_flags[self->vm_index] = false;
+-}
+-
+-static void c11_ComputeThread__on_job_begin(c11_ComputeThread* self) {
+-    if(self->last_retval_data) {
+-        PK_FREE(self->last_retval_data);
+-        self->last_retval_data = NULL;
+-        self->last_retval_size = 0;
+-    }
+-    if(self->last_error) {
+-        PK_FREE(self->last_error);
+-        self->last_error = NULL;
+-    }
+-    py_switchvm(self->vm_index);
+-}
+-
+-static bool ComputeThread__new__(int argc, py_Ref argv) {
+-    c11_ComputeThread* self =
+-        py_newobject(py_retval(), py_totype(argv), 0, sizeof(c11_ComputeThread));
+-    self->vm_index = 0;
+-    atomic_store(&self->is_done, true);
+-    self->last_retval_data = NULL;
+-    self->last_retval_size = 0;
+-    self->last_error = NULL;
+-    self->job = NULL;
+-    self->job_dtor = NULL;
+-    return true;
+-}
+-
+-static bool ComputeThread__init__(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    PY_CHECK_ARG_TYPE(1, tp_int);
+-    c11_ComputeThread* self = py_touserdata(py_arg(0));
+-    int index = py_toint(py_arg(1));
+-    if(index >= 1 && index < 16) {
+-        if(_pk_compute_thread_flags[index]) {
+-            return ValueError("vm_index %d is already in use", index);
+-        }
+-        _pk_compute_thread_flags[index] = true;
+-        self->vm_index = index;
+-    } else {
+-        return ValueError("vm_index %d is out of range", index);
+-    }
+-    py_newnone(py_retval());
+-    return true;
+-}
+-
+-static bool ComputeThread_is_done(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    c11_ComputeThread* self = py_touserdata(argv);
+-    bool value = atomic_load(&self->is_done);
+-    py_newbool(py_retval(), value);
+-    return true;
+-}
+-
+-static bool ComputeThread_wait_for_done(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    c11_ComputeThread* self = py_touserdata(argv);
+-    while(!atomic_load(&self->is_done)) {
+-        c11_thrd__yield();
+-    }
+-    py_newnone(py_retval());
+-    return true;
+-}
+-
+-static bool ComputeThread_last_error(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    c11_ComputeThread* self = py_touserdata(argv);
+-    if(!atomic_load(&self->is_done)) return OSError("thread is not done yet");
+-    if(self->last_error) {
+-        py_newstr(py_retval(), self->last_error);
+-    } else {
+-        py_newnone(py_retval());
+-    }
+-    return true;
+-}
+-
+-static bool ComputeThread_last_retval(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    c11_ComputeThread* self = py_touserdata(argv);
+-    if(!atomic_load(&self->is_done)) return OSError("thread is not done yet");
+-    if(self->last_retval_data == NULL) return ValueError("no retval available");
+-    return py_pickle_loads(self->last_retval_data, self->last_retval_size);
+-}
+-
+-static c11_thrd_retval_t ComputeThreadJob_call(void* arg) {
+-    ComputeThreadJobCall* job = arg;
+-    c11_ComputeThread* self = job->self;
+-    c11_ComputeThread__on_job_begin(self);
+-
+-    py_StackRef p0 = py_peek(0);
+-
+-    if(!py_pusheval(job->eval_src, NULL)) goto __ERROR;
+-    // [callable]
+-    if(!py_pickle_loads(job->args_data, job->args_size)) goto __ERROR;
+-    py_push(py_retval());
+-    // [callable, args]
+-    if(!py_pickle_loads(job->kwargs_data, job->kwargs_size)) goto __ERROR;
+-    py_push(py_retval());
+-    // [callable, args, kwargs]
+-    if(!py_smarteval("_0(*_1, **_2)", NULL, py_peek(-3), py_peek(-2), py_peek(-1))) goto __ERROR;
+-
+-    py_shrink(3);
+-    if(!py_pickle_dumps(py_retval())) goto __ERROR;
+-    int retval_size;
+-    unsigned char* retval_data = py_tobytes(py_retval(), &retval_size);
+-    self->last_retval_data = c11_memdup(retval_data, retval_size);
+-    self->last_retval_size = retval_size;
+-    atomic_store(&self->is_done, true);
+-    return (c11_thrd_retval_t)0;
+-
+-__ERROR:
+-    self->last_error = py_formatexc();
+-    atomic_store(&self->is_done, true);
+-    py_clearexc(p0);
+-    py_newnone(py_retval());
+-    return (c11_thrd_retval_t)0;
+-}
+-
+-static c11_thrd_retval_t ComputeThreadJob_exec(void* arg) {
+-    ComputeThreadJobExec* job = arg;
+-    c11_ComputeThread* self = job->self;
+-    c11_ComputeThread__on_job_begin(self);
+-
+-    py_StackRef p0 = py_peek(0);
+-    if(!py_exec(job->source, "<job>", job->mode, NULL)) goto __ERROR;
+-    if(!py_pickle_dumps(py_retval())) goto __ERROR;
+-    int retval_size;
+-    unsigned char* retval_data = py_tobytes(py_retval(), &retval_size);
+-    self->last_retval_data = c11_memdup(retval_data, retval_size);
+-    self->last_retval_size = retval_size;
+-    atomic_store(&self->is_done, true);
+-    return (c11_thrd_retval_t)0;
+-
+-__ERROR:
+-    self->last_error = py_formatexc();
+-    atomic_store(&self->is_done, true);
+-    py_clearexc(p0);
+-    return (c11_thrd_retval_t)0;
+-}
+-
+-static bool ComputeThread_submit_exec(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    c11_ComputeThread* self = py_touserdata(py_arg(0));
+-    if(!atomic_load(&self->is_done)) return OSError("thread is not done yet");
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    const char* source = py_tostr(py_arg(1));
+-    /**************************/
+-    ComputeThreadJobExec* job = PK_MALLOC(sizeof(ComputeThreadJobExec));
+-    job->self = self;
+-    job->source = c11_strdup(source);
+-    job->mode = EXEC_MODE;
+-    c11_ComputeThread__reset_job(self, job, ComputeThreadJobExec__dtor);
+-    /**************************/
+-    atomic_store(&self->is_done, false);
+-    bool ok = c11_thrd__create(&self->thread, ComputeThreadJob_exec, job);
+-    if(!ok) {
+-        atomic_store(&self->is_done, true);
+-        return OSError("thrd_create() failed");
+-    }
+-    py_newnone(py_retval());
+-    return true;
+-}
+-
+-static bool ComputeThread_submit_eval(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    c11_ComputeThread* self = py_touserdata(py_arg(0));
+-    if(!atomic_load(&self->is_done)) return OSError("thread is not done yet");
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    const char* source = py_tostr(py_arg(1));
+-    /**************************/
+-    ComputeThreadJobExec* job = PK_MALLOC(sizeof(ComputeThreadJobExec));
+-    job->self = self;
+-    job->source = c11_strdup(source);
+-    job->mode = EVAL_MODE;
+-    c11_ComputeThread__reset_job(self, job, ComputeThreadJobExec__dtor);
+-    /**************************/
+-    atomic_store(&self->is_done, false);
+-    bool ok = c11_thrd__create(&self->thread, ComputeThreadJob_exec, job);
+-    if(!ok) {
+-        atomic_store(&self->is_done, true);
+-        return OSError("thrd_create() failed");
+-    }
+-    py_newnone(py_retval());
+-    return true;
+-}
+-
+-static bool ComputeThread_submit_call(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(4);
+-    c11_ComputeThread* self = py_touserdata(py_arg(0));
+-    if(!atomic_load(&self->is_done)) return OSError("thread is not done yet");
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    PY_CHECK_ARG_TYPE(2, tp_tuple);
+-    PY_CHECK_ARG_TYPE(3, tp_dict);
+-    // eval_src
+-    const char* eval_src = py_tostr(py_arg(1));
+-    // *args
+-    if(!py_pickle_dumps(py_arg(2))) return false;
+-    int args_size;
+-    unsigned char* args_data = py_tobytes(py_retval(), &args_size);
+-    // *kwargs
+-    if(!py_pickle_dumps(py_arg(3))) return false;
+-    int kwargs_size;
+-    unsigned char* kwargs_data = py_tobytes(py_retval(), &kwargs_size);
+-    /**************************/
+-    ComputeThreadJobCall* job = PK_MALLOC(sizeof(ComputeThreadJobCall));
+-    job->self = self;
+-    job->eval_src = c11_strdup(eval_src);
+-    job->args_data = c11_memdup(args_data, args_size);
+-    job->args_size = args_size;
+-    job->kwargs_data = c11_memdup(kwargs_data, kwargs_size);
+-    job->kwargs_size = kwargs_size;
+-    c11_ComputeThread__reset_job(self, job, ComputeThreadJobCall__dtor);
+-    /**************************/
+-    atomic_store(&self->is_done, false);
+-    bool ok = c11_thrd__create(&self->thread, ComputeThreadJob_call, job);
+-    if(!ok) {
+-        atomic_store(&self->is_done, true);
+-        return OSError("thrd_create() failed");
+-    }
+-    py_newnone(py_retval());
+-    return true;
+-}
+-
+-static bool c11_ComputeThread__exec_blocked(c11_ComputeThread* self,
+-                                            const char* source,
+-                                            enum py_CompileMode mode) {
+-    if(!atomic_load(&self->is_done)) return OSError("thread is not done yet");
+-    atomic_store(&self->is_done, false);
+-    char* err = NULL;
+-    int old_vm_index = py_currentvm();
+-    py_switchvm(self->vm_index);
+-    py_StackRef p0 = py_peek(0);
+-    if(!py_exec(source, "<job_blocked>", mode, NULL)) goto __ERROR;
+-    if(!py_pickle_dumps(py_retval())) goto __ERROR;
+-
+-    int retval_size;
+-    unsigned char* retval_data = py_tobytes(py_retval(), &retval_size);
+-    py_switchvm(old_vm_index);
+-    bool ok = py_pickle_loads(retval_data, retval_size);
+-    atomic_store(&self->is_done, true);
+-    return ok;
+-
+-__ERROR:
+-    err = py_formatexc();
+-    py_clearexc(p0);
+-    py_switchvm(old_vm_index);
+-    atomic_store(&self->is_done, true);
+-    RuntimeError("c11_ComputeThread__exec_blocked() failed:\n%s", err);
+-    PK_FREE(err);
+-    return false;
+-}
+-
+-static bool ComputeThread_exec(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    c11_ComputeThread* self = py_touserdata(py_arg(0));
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    const char* source = py_tostr(py_arg(1));
+-    return c11_ComputeThread__exec_blocked(self, source, EXEC_MODE);
+-}
+-
+-static bool ComputeThread_eval(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    c11_ComputeThread* self = py_touserdata(py_arg(0));
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    const char* source = py_tostr(py_arg(1));
+-    return c11_ComputeThread__exec_blocked(self, source, EVAL_MODE);
+-}
+-
+-static void pk_ComputeThread__register(py_Ref mod) {
+-    py_Type type = py_newtype("ComputeThread", tp_object, mod, (py_Dtor)c11_ComputeThread__dtor);
+-
+-    py_bindmagic(type, __new__, ComputeThread__new__);
+-    py_bindmagic(type, __init__, ComputeThread__init__);
+-    py_bindproperty(type, "is_done", ComputeThread_is_done, NULL);
+-    py_bindmethod(type, "wait_for_done", ComputeThread_wait_for_done);
+-    py_bindmethod(type, "last_error", ComputeThread_last_error);
+-    py_bindmethod(type, "last_retval", ComputeThread_last_retval);
+-
+-    py_bindmethod(type, "submit_exec", ComputeThread_submit_exec);
+-    py_bindmethod(type, "submit_eval", ComputeThread_submit_eval);
+-    py_bind(py_tpobject(type),
+-            "submit_call(self, eval_src, *args, **kwargs)",
+-            ComputeThread_submit_call);
+-
+-    py_bindmethod(type, "exec", ComputeThread_exec);
+-    py_bindmethod(type, "eval", ComputeThread_eval);
+-}
+-
+-#endif  // PK_ENABLE_THREADS
+-
+ static void pkpy_configmacros_add(py_Ref dict, const char* key, int val) {
+     assert(dict->type == tp_dict);
+     py_TValue tmp;
+@@ -23234,10 +21993,6 @@ void pk__add_module_pkpy() {
+     py_bindfunc(mod, "watchdog_end", pkpy_watchdog_end);
+ #endif
+ 
+-#if PK_ENABLE_THREADS
+-    pk_ComputeThread__register(mod);
+-#endif
+-
+     py_bindfunc(mod, "profiler_begin", pkpy_profiler_begin);
+     py_bindfunc(mod, "profiler_end", pkpy_profiler_end);
+     py_bindfunc(mod, "profiler_reset", pkpy_profiler_reset);
+@@ -28378,8 +27133,6 @@ static py_GlobalRef pk_load_c_builtin_module(const char* name) {
+         pk__add_module_enum();
+     } else if(strcmp(name, "inspect") == 0) {
+         pk__add_module_inspect();
+-    } else if(strcmp(name, "pickle") == 0) {
+-        pk__add_module_pickle();
+     } else if(strcmp(name, "base64") == 0) {
+         pk__add_module_base64();
+     } else if(strcmp(name, "importlib") == 0) {

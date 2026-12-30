@@ -1,0 +1,26 @@
+[[run]]
+name = "to-stdout"
+argv = ["letter.txt", "-d", "data.json", "sender=Bob"]
+
+[[run]]
+name = "to-file"
+argv = ["letter.txt", "-d", "data.json", "sender=Eve", "today=2024-01-01", "-o", "out/letter.txt"]
+outputs = ["out/*"]
+
+[[run]]
+name = "unknown-name"
+argv = ["letter.txt", "-d", "data.json"]
+
+[[run]]
+name = "keep-unknown"
+argv = ["--keep-unknown", "small.txt", "a=1"]
+files = { "small.txt" = "$a ${b} $$5 ${a|upper}\n" }
+
+[[run]]
+name = "bad-placeholder"
+argv = ["small.txt", "a=1"]
+files = { "small.txt" = "first line\ncosts $ 5\n" }
+
+[[run]]
+name = "bad-value"
+argv = ["letter.txt", "novalue"]

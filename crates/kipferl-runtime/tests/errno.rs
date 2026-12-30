@@ -23,7 +23,11 @@ fn exposes_platform_constants_reverse_mapping_and_ascii_isupper() {
             "for name, value in expected.items():\n",
             "    assert getattr(errno, name) == value\n",
             "    assert errno.errorcode[value] == name\n",
-            "assert len(errno.errorcode) == 16\n",
+            "names = [name for name in dir(errno) if name.startswith('E')]\n",
+            "assert len(names) > 70\n",
+            "assert {{getattr(errno, name) for name in names}} == set(errno.errorcode)\n",
+            "for value, name in errno.errorcode.items():\n",
+            "    assert getattr(errno, name) == value\n",
             "assert 'ABC'.isupper() is True\n",
             "assert 'A1'.isupper() is True\n",
             "assert 'Ab'.isupper() is False\n",
@@ -52,25 +56,39 @@ fn exposes_platform_constants_reverse_mapping_and_ascii_isupper() {
 }
 
 #[test]
-fn preserves_oserror_compatibility_and_repairs_the_one_argument_crash() {
+fn builds_oserror_from_any_number_of_arguments() {
     let output = run(concat!(
         "import errno\n",
         "assert OSError().args == ()\n",
         "assert OSError(5).args == (5,)\n",
-        "error = OSError(errno.ENOENT, 'ignored legacy message')\n",
-        "assert error.args == (errno.ENOENT,)\n",
-        "assert str(error) == '2'",
+        "assert OSError(5).errno is None and str(OSError(5)) == '5'\n",
+        "error = OSError(errno.ENOENT, 'message')\n",
+        "assert type(error) is FileNotFoundError\n",
+        "assert error.args == (errno.ENOENT, 'message')\n",
+        "assert str(error) == '[Errno 2] message'\n",
+        "error = OSError(1, 2, 3)\n",
+        "assert type(error) is PermissionError and error.args == (1, 2)\n",
+        "assert (error.errno, error.strerror, error.filename) == (1, 2, 3)\n",
+        "error = OSError(errno.EXDEV, 'message', 'from', None, 'to')\n",
+        "assert (error.filename, error.filename2) == ('from', 'to')\n",
+        "assert str(error) == \"[Errno 18] message: 'from' -> 'to'\"\n",
+        "error = OSError(1, 2, 3, 4, 5, 6)\n",
+        "assert error.args == (1, 2, 3, 4, 5, 6) and error.errno is None\n",
+        "class Named(OSError):\n",
+        "    def __init__(self, *, name):\n",
+        "        self.name = name\n",
+        "assert Named(name='kept').name == 'kept'\n",
     ));
     assert!(output.status.success(), "{}", diagnostic(&output));
 
     for (source, expected) in [
         (
-            "import errno; OSError(1, 2, 3)",
-            "TypeError: too many arguments",
+            "import errno; OSError(1, message='x')",
+            "TypeError: OSError() takes no keyword arguments",
         ),
         (
-            "import errno; OSError(1, message='x')",
-            "TypeError: nativefunc does not accept keyword arguments",
+            "FileNotFoundError(message='x')",
+            "TypeError: FileNotFoundError() takes no keyword arguments",
         ),
     ] {
         let output = run(source);
@@ -80,7 +98,7 @@ fn preserves_oserror_compatibility_and_repairs_the_one_argument_crash() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

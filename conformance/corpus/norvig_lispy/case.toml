@@ -1,0 +1,16 @@
+[[run]]
+name = "program"
+argv = []
+stdin_file = "program.scm"
+
+[[run]]
+name = "errors"
+argv = []
+stdin = """
+(+ 1 undefined-name)
+(set! 5 3)
+(lambda (1) x)
+(car (quote ()))
+(let ((a 1) (b 2)) (+ a b))
+(+ 1
+"""

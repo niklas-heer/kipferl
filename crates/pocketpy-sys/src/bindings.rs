@@ -8,7 +8,7 @@ pub struct py_OpaqueName {
 #[doc = " A pointer that represents a python identifier. For fast name resolution."]
 pub type py_Name = *mut py_OpaqueName;
 #[doc = " An integer that represents a python type. `0` is invalid."]
-pub type py_Type = i16;
+pub type py_Type = u16;
 #[doc = " A 64-bit integer type. Corresponds to `int` in python."]
 pub type py_i64 = i64;
 #[doc = " A 64-bit floating-point type. Corresponds to `float` in python."]
@@ -190,6 +190,10 @@ unsafe extern "C" {
     pub fn py_retval() -> py_GlobalRef;
 }
 unsafe extern "C" {
+    #[doc = " kipferl patch: whether the object has a `__dict__`. The functions below need one."]
+    pub fn py_hasdict(self_: py_Ref) -> bool;
+}
+unsafe extern "C" {
     #[doc = " Get an item from the object's `__dict__`.\n Return `NULL` if not found."]
     pub fn py_getdict(self_: py_Ref, name: py_Name) -> py_ItemRef;
 }
@@ -220,6 +224,21 @@ unsafe extern "C" {
 unsafe extern "C" {
     #[doc = " Call a function.\n It prepares the stack and then performs a `vectorcall(argc, 0, false)`.\n The result will be set to `py_retval()`.\n The stack remains unchanged if successful."]
     pub fn py_call(f: py_Ref, argc: ::core::ffi::c_int, argv: py_Ref) -> bool;
+}
+unsafe extern "C" {
+    #[doc = " kipferl patch: count nested calls, and raise `RecursionError` if they are too deep. `py_call` does\n this. A native function that calls itself must do it too. `calls` counts C calls, which have a\n fixed limit. `frames` counts towards `sys.getrecursionlimit()`. `activity` ends the error text,\n for example \" in comparison\". Undo every success with `py_leaverecursion`."]
+    pub fn py_enterrecursion(
+        calls: ::core::ffi::c_int,
+        frames: ::core::ffi::c_int,
+        activity: *const ::core::ffi::c_char,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn py_leaverecursion(calls: ::core::ffi::c_int, frames: ::core::ffi::c_int);
+}
+unsafe extern "C" {
+    #[doc = " kipferl patch: a native object holds `change` bytes more of its own memory, or fewer if it is\n negative. The garbage collector runs earlier when objects hold a lot."]
+    pub fn py_addmemory(change: i64);
 }
 unsafe extern "C" {
     #[doc = " Call a type to create a new instance."]

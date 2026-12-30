@@ -1,0 +1,15 @@
+[jobs.prepare]
+run = "echo one > a.txt; echo prepared"
+
+[jobs.slow]
+run = "sleep 0.1; cat a.txt; echo done"
+needs = ["prepare"]
+
+[jobs.fast]
+run = "echo 'to stderr' >&2; wc -l < a.txt"
+needs = ["prepare"]
+
+[jobs.collect]
+run = "printf 'äö\\n'"
+needs = ["slow", "fast"]
+timeout = 5

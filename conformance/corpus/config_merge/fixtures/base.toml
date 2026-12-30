@@ -1,0 +1,13 @@
+title = "Example"
+released = 2024-02-29
+debug = false
+
+[server]
+host = "localhost"
+port = 8080
+timeout = 2.5
+plugins = ["auth", "log"]
+
+[[users]]
+name = "ada"
+roles = ["admin"]

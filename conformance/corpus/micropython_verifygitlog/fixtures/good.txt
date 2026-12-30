@@ -1,0 +1,7 @@
+py/runtime: Add support for foo to bar.
+
+This explains why the change is needed.
+
+Signed-off-by: Ada Example <ada@example.com>
+
+# Comment lines are removed

@@ -16,6 +16,7 @@ const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
 const RED: &str = "\x1b[31m";
+const RUN_PAYLOAD_CAPABILITY: &[u8] = b"KIPFERL_RUN_PAYLOAD_V3";
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static CACHE_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
@@ -62,8 +63,8 @@ pub fn execute(
         return Ok(1);
     }
 
-    let runtime_path = match prepare_runtime() {
-        Ok(path) => path,
+    let (runtime_path, supports_payload) = match prepare_runtime_with_capabilities() {
+        Ok(result) => result,
         Err(error) => {
             writeln!(
                 stderr,
@@ -76,8 +77,8 @@ pub fn execute(
             return Ok(1);
         }
     };
-    let transformed_path = match prepare_transformed_script(&script_path) {
-        Ok(path) => path,
+    let mut command = match script_command(&runtime_path, supports_payload, &script_path, script) {
+        Ok(command) => command,
         Err(error) => {
             writeln!(
                 stderr,
@@ -87,8 +88,7 @@ pub fn execute(
         }
     };
 
-    let error = Command::new(&runtime_path)
-        .arg(transformed_path)
+    let error = command
         .args(script_arguments)
         .current_dir(current_directory)
         .exec();
@@ -100,6 +100,26 @@ pub fn execute(
     Ok(1)
 }
 
+/// Start the script the same way for `kipferl run` and `kipferl dev`.
+/// `script_name` is what the user typed: the program finds it in `sys.argv[0]`.
+pub fn script_command(
+    runtime_path: &Path,
+    supports_payload: bool,
+    script_path: &Path,
+    script_name: &str,
+) -> io::Result<Command> {
+    let mut command = Command::new(runtime_path);
+    if supports_payload {
+        command
+            .arg("--run-payload")
+            .arg(prepare_development_payload(script_path)?)
+            .arg(script_name);
+    } else {
+        command.arg(prepare_transformed_script(script_path, script_name)?);
+    }
+    Ok(command)
+}
+
 pub fn help() -> String {
     format!(
         "{BOLD}Kipferl run{RESET} - Run a Python script with pocketpy-kipferl\n\n{DIM}USAGE:{RESET}\n    kipferl run <script.py> [args...]\n\n{DIM}ARGUMENTS:{RESET}\n    <script.py>    Python script to run\n    [args...]      Arguments passed to the script\n\n{DIM}DESCRIPTION:{RESET}\n    Runs your Python script using the embedded pocketpy-kipferl\n    interpreter with all native Kipferl modules available.\n\n    The script is automatically transformed to use native modules\n    instead of the kipferl Python package.\n\n{DIM}EXAMPLES:{RESET}\n    kipferl run app.py\n    kipferl run app.py --verbose\n    kipferl run examples/demo.py\n"
@@ -107,6 +127,23 @@ pub fn help() -> String {
 }
 
 pub fn prepare_runtime() -> io::Result<PathBuf> {
+    prepare_runtime_with_capabilities().map(|(path, _)| path)
+}
+
+/// The runtime, and whether it knows `--run-payload` with a script name.
+pub fn prepare_runtime_with_capabilities() -> io::Result<(PathBuf, bool)> {
+    if let Some(directory) = std::env::var_os("KIPFERL_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+        let candidate = PathBuf::from(directory)
+            .join(format!("pocketpy-kipferl-{}", embedded_runtime_target()));
+        if candidate.is_file() {
+            let bytes = fs::read(&candidate)?;
+            if !bytes.is_empty() {
+                let supports_payload = runtime_supports_payload(&bytes);
+                let path = cache_file("pocketpy-kipferl", &bytes, 0o755)?;
+                return Ok((path, supports_payload));
+            }
+        }
+    }
     let runtime = embedded_runtime()?;
     if runtime.is_empty() {
         return Err(io::Error::new(
@@ -115,11 +152,28 @@ pub fn prepare_runtime() -> io::Result<PathBuf> {
         ));
     }
 
-    cache_file("pocketpy-kipferl", runtime, 0o755)
+    let supports_payload = runtime_supports_payload(runtime);
+    let path = cache_file("pocketpy-kipferl", runtime, 0o755)?;
+    Ok((path, supports_payload))
 }
 
-pub fn prepare_transformed_script(script_path: &Path) -> io::Result<PathBuf> {
-    let transformed = crate::bundle::development_source(script_path)?;
+fn runtime_supports_payload(bytes: &[u8]) -> bool {
+    bytes
+        .windows(RUN_PAYLOAD_CAPABILITY.len())
+        .any(|window| window == RUN_PAYLOAD_CAPABILITY)
+}
+
+fn prepare_development_payload(script_path: &Path) -> io::Result<PathBuf> {
+    let payload = crate::bundle::development_payload(script_path)?;
+    let encoded = payload
+        .encode()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let name = format!("payload-{:016x}.kpf", stable_hash(&encoded));
+    cache_file(&name, &encoded, 0o600)
+}
+
+fn prepare_transformed_script(script_path: &Path, script_name: &str) -> io::Result<PathBuf> {
+    let transformed = crate::bundle::development_source(script_path, script_name)?;
     let name = format!("script-{:016x}.py", stable_hash(transformed.as_bytes()));
     cache_file(&name, transformed.as_bytes(), 0o600)
 }
@@ -354,7 +408,7 @@ fn code_without_strings(source: &str) -> io::Result<String> {
     String::from_utf8(code).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn prepare_cached_file(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
+pub fn prepare_cached_file(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     let valid = match fs::symlink_metadata(path) {
         Ok(metadata) => {
             metadata.file_type().is_file()

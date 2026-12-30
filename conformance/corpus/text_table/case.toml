@@ -1,0 +1,30 @@
+[[run]]
+name = "csv-plain"
+argv = ["cities.csv"]
+
+[[run]]
+name = "box-wrapped"
+argv = ["-s", "box", "-w", "14", "cities.csv"]
+
+[[run]]
+name = "jsonl-markdown"
+argv = ["-f", "jsonl", "--style=markdown"]
+stdin = "{\"id\": 1, \"name\": \"tea\"}\n\n{\"id\": 20, \"price\": 2.5, \"name\": null}\n"
+
+[[run]]
+name = "tsv-grid"
+argv = ["-f", "tsv", "-s", "grid"]
+stdin = "a\tb\n1,000\tx\n-2.5\n"
+
+[[run]]
+name = "bad-json"
+argv = ["-f", "jsonl"]
+stdin = "{\"id\": 1}\nnot json\n"
+
+[[run]]
+name = "empty"
+argv = []
+
+[[run]]
+name = "missing-file"
+argv = ["none.csv"]

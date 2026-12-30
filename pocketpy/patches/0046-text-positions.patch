@@ -1,0 +1,806 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index d57d0fc..da44ac5 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -4727,17 +4727,14 @@ c11_sv c11_string__sv(c11_string* self);
+ 
+ int c11_sv__u8_length(c11_sv self);
+ c11_sv c11_sv__u8_getitem(c11_sv self, int i);
+-c11_string* c11_sv__u8_slice(c11_sv self, int start, int stop, int step);
+ 
+ // general string operations
+ c11_sv c11_sv__slice(c11_sv sv, int start);
+ c11_sv c11_sv__slice2(c11_sv sv, int start, int stop);
+-c11_sv c11_sv__strip(c11_sv sv, c11_sv chars, bool left, bool right);
+ int c11_sv__index(c11_sv self, char c);
+ int c11_sv__rindex(c11_sv self, char c);
+ c11_sv c11_sv__filename(c11_sv self);
+ int c11_sv__index2(c11_sv self, c11_sv sub, int start);
+-int c11_sv__count(c11_sv self, c11_sv sub);
+ bool c11_sv__startswith(c11_sv self, c11_sv prefix);
+ bool c11_sv__endswith(c11_sv self, c11_sv suffix);
+ uint64_t c11_sv__hash(c11_sv self);
+@@ -7712,7 +7709,7 @@ static bool float__new__(int argc, py_Ref argv) {
+ 
+             char* p_end;
+             py_f64 float_out = strtod(sv.data, &p_end);
+-            if(p_end != sv.data + sv.size) return ValueError("invalid literal for float(): %q", sv);
++            if(p_end != sv.data + sv.size) return ValueError("could not convert string to float: %q", sv);
+             py_newfloat(py_retval(), float_out);
+             return true;
+         }
+@@ -8259,6 +8256,8 @@ py_Type pk_range_iterator__register() {
+ // src/bindings\py_str.c
+ #include <stdbool.h>
+ 
++#include "../kipferl/text.c"
++
+ c11_string* pk_tostr(py_Ref self) {
+     assert(self->type == tp_str);
+     if(!self->is_ptr) {
+@@ -8275,7 +8274,13 @@ static bool str__new__(int argc, py_Ref argv) {
+         py_newstr(py_retval(), "");
+         return true;
+     }
+-    if(argc > 2) return TypeError("str() takes at most 1 argument");
++    if(argc > 4) return TypeError("str() takes at most 3 arguments (%d given)", argc - 1);
++    if(argc > 2) {
++        // kipferl patch: str(data, encoding, errors)
++        py_Ref decode = py_tpfindname(argv[1].type, py_name("decode"));
++        if(decode) return py_call(decode, argc - 1, py_arg(1));
++        return TypeError("decoding to str: need a bytes-like object, %t found", argv[1].type);
++    }
+     return py_str(py_arg(1));
+ }
+ 
+@@ -8524,10 +8529,12 @@ static bool str__add__(int argc, py_Ref argv) {
+ static bool str__mul__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+     c11_string* self = pk_tostr(&argv[0]);
+-    if(py_arg(1)->type != tp_int) {
++    py_i64 n;
++    int found = k_to_index(py_arg(1), &n);
++    if(found < 0) return false;
++    if(found == 0) {
+         py_newnotimplemented(py_retval());
+     } else {
+-        py_i64 n = py_toint(py_arg(1));
+         // kipferl patch: the repeated length must fit the int that sizes the new string
+         if(n <= 0 || self->size == 0) {
+             py_newstr(py_retval(), "");
+@@ -8547,14 +8554,12 @@ static bool str__rmul__(int argc, py_Ref argv) { return str__mul__(argc, argv);
+ 
+ static bool str__contains__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+-    c11_string* self = pk_tostr(&argv[0]);
+-    if(py_arg(1)->type != tp_str) {
+-        py_newnotimplemented(py_retval());
+-    } else {
+-        c11_string* other = pk_tostr(&argv[1]);
+-        const char* p = strstr(self->data, other->data);
+-        py_newbool(py_retval(), p != NULL);
++    if(argv[1].type != tp_str) {
++        return TypeError("'in <string>' requires string as left operand, not %t", argv[1].type);
+     }
++    c11_sv self = py_tosv(argv);
++    // kipferl patch: text may contain NUL characters, which strstr() takes for the end
++    py_newbool(py_retval(), k_find_bytes(self, py_tosv(&argv[1]), 0, self.size) >= 0);
+     return true;
+ }
+ 
+@@ -8587,26 +8592,7 @@ static bool str__iter__(int argc, py_Ref argv) {
+ 
+ static bool str__getitem__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+-    c11_sv self = c11_string__sv(pk_tostr(&argv[0]));
+-    py_Ref _1 = py_arg(1);
+-    if(_1->type == tp_int) {
+-        int index = py_toint(py_arg(1));
+-        int u8_len = c11_sv__u8_length(self);
+-        if(!pk__normalize_index(&index, u8_len)) return false;
+-        c11_sv res = c11_sv__u8_getitem(self, index);
+-        py_newstrv(py_retval(), res);
+-        return true;
+-    } else if(_1->type == tp_slice) {
+-        int start, stop, step;
+-        bool ok = pk__parse_int_slice(_1, c11_sv__u8_length(self), &start, &stop, &step);
+-        if(!ok) return false;
+-        c11_string* res = c11_sv__u8_slice(self, start, stop, step);
+-        py_newstrv(py_retval(), (c11_sv){res->data, res->size});
+-        c11_string__delete(res);
+-        return true;
+-    } else {
+-        return TypeError("string indices must be integers");
+-    }
++    return k_str_getitem(argv, &argv[1]);  // kipferl patch: positions count characters
+ }
+ 
+ #define DEF_STR_CMP_OP(op, __f, __cond)                                                            \
+@@ -8654,24 +8640,6 @@ static bool str_upper(int argc, py_Ref argv) {
+     return true;
+ }
+ 
+-static bool str_startswith(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    c11_string* self = pk_tostr(&argv[0]);
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    c11_string* other = pk_tostr(&argv[1]);
+-    py_newbool(py_retval(), c11_sv__startswith(c11_string__sv(self), c11_string__sv(other)));
+-    return true;
+-}
+-
+-static bool str_endswith(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    c11_string* self = pk_tostr(&argv[0]);
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    c11_string* other = pk_tostr(&argv[1]);
+-    py_newbool(py_retval(), c11_sv__endswith(c11_string__sv(self), c11_string__sv(other)));
+-    return true;
+-}
+-
+ static bool str_join(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+     c11_sv self = c11_string__sv(pk_tostr(argv));
+@@ -8766,137 +8734,6 @@ static bool str_splitlines(int argc, py_Ref argv) {
+     return true;
+ }
+ 
+-static bool str_count(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    c11_string* self = pk_tostr(&argv[0]);
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    c11_string* sub = pk_tostr(&argv[1]);
+-    int res = c11_sv__count(c11_string__sv(self), c11_string__sv(sub));
+-    py_newint(py_retval(), res);
+-    return true;
+-}
+-
+-static bool str__strip_impl(bool left, bool right, int argc, py_Ref argv) {
+-    c11_sv self = c11_string__sv(pk_tostr(&argv[0]));
+-    c11_sv chars;
+-    if(argc == 1) {
+-        chars = (c11_sv){" \t\n\r", 4};
+-    } else if(argc == 2) {
+-        if(!py_checkstr(&argv[1])) return false;
+-        chars = c11_string__sv(pk_tostr(&argv[1]));
+-    } else {
+-        return TypeError("strip() takes at most 2 arguments");
+-    }
+-    c11_sv res = c11_sv__strip(self, chars, left, right);
+-    py_newstrv(py_retval(), res);
+-    return true;
+-}
+-
+-static bool str_strip(int argc, py_Ref argv) { return str__strip_impl(true, true, argc, argv); }
+-
+-static bool str_lstrip(int argc, py_Ref argv) { return str__strip_impl(true, false, argc, argv); }
+-
+-static bool str_rstrip(int argc, py_Ref argv) { return str__strip_impl(false, true, argc, argv); }
+-
+-static bool str_zfill(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    c11_sv self = c11_string__sv(pk_tostr(&argv[0]));
+-    PY_CHECK_ARG_TYPE(1, tp_int);
+-    int width = py_toint(py_arg(1));
+-    int delta = width - c11_sv__u8_length(self);
+-    if(delta <= 0) {
+-        *py_retval() = argv[0];
+-        return true;
+-    }
+-    c11_sbuf buf;
+-    c11_sbuf__ctor(&buf);
+-    // a leading sign is kept in front; the padding goes after it
+-    if(self.size > 0 && (self.data[0] == '+' || self.data[0] == '-')) {
+-        c11_sbuf__write_char(&buf, self.data[0]);
+-        self.data++;
+-        self.size--;
+-    }
+-    for(int i = 0; i < delta; i++) {
+-        c11_sbuf__write_char(&buf, '0');
+-    }
+-    c11_sbuf__write_sv(&buf, self);
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
+-}
+-
+-static bool str__widthjust_impl(bool left, int argc, py_Ref argv) {
+-    if(argc > 1 + 2) return TypeError("expected at most 2 arguments");
+-    char pad;
+-    if(argc == 1 + 1) {
+-        pad = ' ';
+-    } else {
+-        if(!py_checkstr(&argv[2])) return false;
+-        c11_string* padstr = pk_tostr(&argv[2]);
+-        if(padstr->size != 1)
+-            return TypeError("The fill character must be exactly one character long");
+-        pad = padstr->data[0];
+-    }
+-    c11_sv self = c11_string__sv(pk_tostr(&argv[0]));
+-    PY_CHECK_ARG_TYPE(1, tp_int);
+-    int width = py_toint(py_arg(1));
+-    if(width <= self.size) {
+-        *py_retval() = argv[0];
+-        return true;
+-    }
+-    c11_sbuf buf;
+-    c11_sbuf__ctor(&buf);
+-    if(left) {
+-        c11_sbuf__write_sv(&buf, self);
+-        for(int i = 0; i < width - self.size; i++) {
+-            c11_sbuf__write_char(&buf, pad);
+-        }
+-    } else {
+-        for(int i = 0; i < width - self.size; i++) {
+-            c11_sbuf__write_char(&buf, pad);
+-        }
+-        c11_sbuf__write_sv(&buf, self);
+-    }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
+-}
+-
+-static bool str_ljust(int argc, py_Ref argv) { return str__widthjust_impl(true, argc, argv); }
+-
+-static bool str_rjust(int argc, py_Ref argv) { return str__widthjust_impl(false, argc, argv); }
+-
+-static bool str_find(int argc, py_Ref argv) {
+-    if(argc > 3) return TypeError("find() takes at most 3 arguments");
+-    c11_string* self = pk_tostr(&argv[0]);
+-    int start = 0;
+-    if(argc == 3) {
+-        PY_CHECK_ARG_TYPE(2, tp_int);
+-        start = py_toint(py_arg(2));
+-        if(start < 0) start += c11_sv__u8_length(c11_string__sv(self));
+-        if(start < 0) start = 0;
+-    }
+-    PY_CHECK_ARG_TYPE(1, tp_str);
+-    c11_string* sub = pk_tostr(&argv[1]);
+-    int res = c11_sv__index2(c11_string__sv(self), c11_string__sv(sub), start);
+-    py_newint(py_retval(), res);
+-    return true;
+-}
+-
+-static bool str_index(int argc, py_Ref argv) {
+-    bool ok = str_find(argc, argv);
+-    if(!ok) return false;
+-    if(py_toint(py_retval()) == -1) return ValueError("substring not found");
+-    return true;
+-}
+-
+-static bool str_encode(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    int size;
+-    const char* data = py_tostrn(argv, &size);
+-    unsigned char* p = py_newbytes(py_retval(), size);
+-    memcpy(p, data, size);
+-    return true;
+-}
+-
+ // kipferl patch: str.format fields may be named, use attributes and indexes, convert with
+ // !r, !s or !a, and nest replacement fields in their format specification
+ typedef struct StrFormatState {
+@@ -9116,6 +8953,7 @@ static bool str_format_map(int argc, py_Ref argv) {
+ void pk_str__bind_signatures() {
+     py_bind(py_tpobject(tp_str), "format(self, *args, **kwargs)", str_format);
+     py_bindmethod(tp_str, "format_map", str_format_map);
++    py_bind(py_tpobject(tp_bytes), "__new__(cls, source=b'', encoding=None, errors=None)", bytes__new__);
+ }
+ 
+ py_Type pk_str__register() {
+@@ -9159,7 +8997,9 @@ py_Type pk_str__register() {
+     py_bindmethod(tp_str, "rjust", str_rjust);
+     py_bindmethod(tp_str, "find", str_find);
+     py_bindmethod(tp_str, "index", str_index);
+-    py_bindmethod(tp_str, "encode", str_encode);
++    py_bindmethod(tp_str, "rfind", str_rfind);
++    py_bindmethod(tp_str, "rindex", str_rindex);
++    py_bindmethod(tp_str, "center", str_center);
+     return type;
+ }
+ 
+@@ -9170,7 +9010,7 @@ bool str_iterator__next__(int argc, py_Ref argv) {
+     const char* data = py_tostrn(py_getslot(argv, 0), &size);
+     if(*ud == size) return StopIteration();
+     int start = *ud;
+-    int len = c11__u8_header(data[*ud], false);
++    int len = k_utf8_size(data + start, size - start);
+     *ud += len;
+     py_newstrv(py_retval(), (c11_sv){data + start, len});
+     return true;
+@@ -9184,25 +9024,6 @@ py_Type pk_str_iterator__register() {
+     return type;
+ }
+ 
+-static bool bytes__new__(int argc, py_Ref argv) {
+-    if(argc == 1) {
+-        py_newbytes(py_retval(), 0);
+-        return true;
+-    }
+-    if(argc > 2) return TypeError("bytes() takes at most 1 argument");
+-    py_TValue* p;
+-    int length = pk_arrayview(&argv[1], &p);
+-    if(length == -1) return TypeError("bytes() argument must be a list or tuple");
+-    unsigned char* data = py_newbytes(py_retval(), length);
+-    for(int i = 0; i < length; i++) {
+-        if(!py_checktype(&p[i], tp_int)) return false;
+-        py_i64 v = py_toint(&p[i]);
+-        if(v < 0 || v > 255) return ValueError("bytes must be in range(0, 256)");
+-        data[i] = v;
+-    }
+-    return true;
+-}
+-
+ static bool bytes__repr__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(1);
+     c11_bytes* self = py_touserdata(&argv[0]);
+@@ -9218,12 +9039,7 @@ static bool bytes__getitem__(int argc, py_Ref argv) {
+     int size;
+     unsigned char* data = py_tobytes(&argv[0], &size);
+     py_Ref _1 = py_arg(1);
+-    if(_1->type == tp_int) {
+-        int index = py_toint(_1);
+-        if(!pk__normalize_index(&index, size)) return false;
+-        py_newint(py_retval(), data[index]);
+-        return true;
+-    } else if(_1->type == tp_slice) {
++    if(_1->type == tp_slice) {
+         int start, stop, step;
+         bool ok = pk__parse_int_slice(_1, size, &start, &stop, &step);
+         if(!ok) return false;
+@@ -9238,7 +9054,11 @@ static bool bytes__getitem__(int argc, py_Ref argv) {
+         c11_vector__dtor(&res);
+         return true;
+     } else {
+-        return TypeError("bytes indices must be integers");
++        int index;
++        if(!k_check_subscript(_1, "byte", &index)) return false;
++        if(!pk__normalize_index(&index, size)) return IndexError("index out of range");
++        py_newint(py_retval(), data[index]);
++        return true;
+     }
+ }
+ 
+@@ -9291,28 +9111,6 @@ static bool bytes__add__(int argc, py_Ref argv) {
+     return true;
+ }
+ 
+-static bool bytes_decode(int argc, py_Ref argv) {
+-    // kipferl patch: bytes.decode accepts encoding/errors args for CPython compatibility
+-    if(argc > 3) return TypeError("decode() takes at most 2 arguments (%d given)", argc - 1);
+-    if(argc >= 2 && !py_isnone(argv + 1)) {
+-        PY_CHECK_ARG_TYPE(1, tp_str);
+-        const char* enc = py_tostr(argv + 1);
+-        // PocketPy only supports UTF-8 strings.
+-        if(strcmp(enc, "utf-8") != 0 && strcmp(enc, "utf8") != 0 && strcmp(enc, "UTF-8") != 0 &&
+-           strcmp(enc, "UTF8") != 0) {
+-            return TypeError("unsupported encoding: %s", enc);
+-        }
+-    }
+-    if(argc >= 3 && !py_isnone(argv + 2)) {
+-        PY_CHECK_ARG_TYPE(2, tp_str);
+-        // errors is accepted for compatibility but currently ignored
+-    }
+-    int size;
+-    unsigned char* data = py_tobytes(&argv[0], &size);
+-    py_newstrv(py_retval(), (c11_sv){(const char*)data, size});
+-    return true;
+-}
+-
+ static bool bytes__len__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(1);
+     c11_bytes* self = py_touserdata(&argv[0]);
+@@ -9362,7 +9160,6 @@ py_Type pk_bytes__register() {
+     py_Type type = pk_newtype("bytes", tp_object, NULL, NULL, false, true);
+     // no need to dtor because the memory is controlled by the object
+ 
+-    py_bindmagic(tp_bytes, __new__, bytes__new__);
+     py_bindmagic(tp_bytes, __repr__, bytes__repr__);
+     py_bindmagic(tp_bytes, __getitem__, bytes__getitem__);
+     py_bindmagic(tp_bytes, __eq__, bytes__eq__);
+@@ -9371,9 +9168,8 @@ py_Type pk_bytes__register() {
+     py_bindmagic(tp_bytes, __hash__, bytes__hash__);
+     py_bindmagic(tp_bytes, __len__, bytes__len__);
+     py_bindmagic(tp_bytes, __iter__, bytes__iter__);
++    py_bindmagic(tp_bytes, __contains__, bytes__contains__);
+ 
+-
+-    py_bindmethod(tp_bytes, "decode", bytes_decode);
+     return type;
+ }
+ 
+@@ -11921,21 +11717,10 @@ int c11_sv__u8_length(c11_sv sv) { return c11__byte_index_to_unicode(sv.data, sv
+ 
+ c11_sv c11_sv__u8_getitem(c11_sv sv, int i) {
+     i = c11__unicode_index_to_byte(sv.data, i);
+-    int size = c11__u8_header(sv.data[i], false);
++    int size = k_utf8_size(sv.data + i, sv.size - i);
+     return c11_sv__slice2(sv, i, i + size);
+ }
+ 
+-c11_string* c11_sv__u8_slice(c11_sv sv, int start, int stop, int step) {
+-    c11_sbuf ss;
+-    c11_sbuf__ctor(&ss);
+-    assert(step != 0);
+-    for(int i = start; step > 0 ? i < stop : i > stop; i += step) {
+-        c11_sv unicode = c11_sv__u8_getitem(sv, i);
+-        c11_sbuf__write_sv(&ss, unicode);
+-    }
+-    return c11_sbuf__submit(&ss);
+-}
+-
+ /////////////////////////////////////////
+ c11_sv c11_sv__slice(c11_sv sv, int start) { return c11_sv__slice2(sv, start, sv.size); }
+ 
+@@ -11948,30 +11733,6 @@ c11_sv c11_sv__slice2(c11_sv sv, int start, int stop) {
+     return (c11_sv){sv.data + start, stop - start};
+ }
+ 
+-c11_sv c11_sv__strip(c11_sv sv, c11_sv chars, bool left, bool right) {
+-    int L = 0;
+-    int R = c11_sv__u8_length(sv);
+-    if(left) {
+-        while(L < R) {
+-            c11_sv tmp = c11_sv__u8_getitem(sv, L);
+-            bool found = c11_sv__index2(chars, tmp, 0) != -1;
+-            if(!found) break;
+-            L++;
+-        }
+-    }
+-    if(right) {
+-        while(L < R) {
+-            c11_sv tmp = c11_sv__u8_getitem(sv, R - 1);
+-            bool found = c11_sv__index2(chars, tmp, 0) != -1;
+-            if(!found) break;
+-            R--;
+-        }
+-    }
+-    int start = c11__unicode_index_to_byte(sv.data, L);
+-    int stop = c11__unicode_index_to_byte(sv.data, R);
+-    return c11_sv__slice2(sv, start, stop);
+-}
+-
+ int c11_sv__index(c11_sv self, char c) {
+     for(int i = 0; i < self.size; i++) {
+         if(self.data[i] == c) return i;
+@@ -11995,26 +11756,7 @@ c11_sv c11_sv__filename(c11_sv self) {
+ }
+ 
+ int c11_sv__index2(c11_sv self, c11_sv sub, int start) {
+-    if(sub.size == 0) return start;
+-    int max_end = self.size - sub.size;
+-    for(int i = start; i <= max_end; i++) {
+-        int res = memcmp(self.data + i, sub.data, sub.size);
+-        if(res == 0) return i;
+-    }
+-    return -1;
+-}
+-
+-int c11_sv__count(c11_sv self, c11_sv sub) {
+-    if(sub.size == 0) return self.size + 1;
+-    int cnt = 0;
+-    int start = 0;
+-    while(true) {
+-        int i = c11_sv__index2(self, sub, start);
+-        if(i == -1) break;
+-        cnt++;
+-        start = i + sub.size;
+-    }
+-    return cnt;
++    return k_find_bytes(self, sub, start, self.size);
+ }
+ 
+ bool c11_sv__startswith(c11_sv self, c11_sv prefix) {
+@@ -12066,7 +11808,7 @@ c11_vector /* T=c11_sv */ c11_sv__splitlines(c11_sv self, bool keepends) {
+     for(int j = 0; j < self.size; ) {
+         while(j < self.size) {
+             const char c = data[j];
+-            eol_size = c11__u8_header(c, false);
++            eol_size = c11__max(c11__u8_header(c, true), 1);
+             if(c == '\n' || c == '\r' || c == '\v' || c == '\f' || c == '\x1c' || c == '\x1d' || c == '\x1e')
+                 break;
+             else if(eol_size == 2 && j + 1 < self.size) {
+@@ -12138,19 +11880,14 @@ c11_vector /* T=c11_sv */ c11_sv__split2(c11_sv self, c11_sv sep) {
+ int c11__unicode_index_to_byte(const char* data, int i) {
+     int j = 0;
+     while(i > 0) {
+-        j += c11__u8_header(data[j], false);
++        // kipferl patch: text that is not valid UTF-8 must not end the program
++        j += c11__max(c11__u8_header(data[j], true), 1);
+         i--;
+     }
+     return j;
+ }
+ 
+-int c11__byte_index_to_unicode(const char* data, int n) {
+-    int cnt = 0;
+-    for(int i = 0; i < n; i++) {
+-        if((data[i] & 0xC0) != 0x80) cnt++;
+-    }
+-    return cnt;
+-}
++int c11__byte_index_to_unicode(const char* data, int n) { return k_utf8_count(data, n); }
+ 
+ //////////////
+ bool c11_bytes__eq(c11_bytes* self, c11_bytes* other) {
+@@ -12159,7 +11896,8 @@ bool c11_bytes__eq(c11_bytes* self, c11_bytes* other) {
+ }
+ 
+ int c11_sv__cmp(c11_sv self, c11_sv other) {
+-    int res = strncmp(self.data, other.data, c11__min(self.size, other.size));
++    // kipferl patch: text may contain NUL characters
++    int res = memcmp(self.data, other.data, c11__min(self.size, other.size));
+     if(res != 0) return res;
+     return self.size - other.size;
+ }
+@@ -17532,20 +17270,14 @@ void VM__pop_frame(VM* self) {
+     self->recursion_depth--;
+ }
+ 
+-static void _clip_int(int* value, int min, int max) {
+-    if(*value < min) *value = min;
+-    if(*value > max) *value = max;
+-}
+-
+ bool pk__parse_int_slice(py_Ref slice,
+                          int length,
+                          int* restrict start,
+                          int* restrict stop,
+                          int* restrict step) {
+     if(py_isint(slice)) {
+-        int index = py_toint(slice);
+-        bool ok = pk__normalize_index(&index, length);
+-        if(!ok) return false;
++        int index = k_clamp_index(py_toint(slice));
++        if(!pk__normalize_index(&index, length)) return IndexError("index out of range");
+         *start = index;
+         *stop = index + 1;
+         *step = 1;
+@@ -17554,60 +17286,16 @@ bool pk__parse_int_slice(py_Ref slice,
+ 
+     if(!py_istype(slice, tp_slice)) c11__abort("pk__parse_int_slice(): not a slice object");
+ 
+-    py_Ref s_start = py_getslot(slice, 0);
+-    py_Ref s_stop = py_getslot(slice, 1);
+-    py_Ref s_step = py_getslot(slice, 2);
+-
+-    if(py_isnone(s_step))
+-        *step = 1;
+-    else {
+-        if(!py_checkint(s_step)) return false;
+-        *step = py_toint(s_step);
+-    }
+-    if(*step == 0) return ValueError("slice step cannot be zero");
+-
+-    if(*step > 0) {
+-        if(py_isnone(s_start))
+-            *start = 0;
+-        else {
+-            if(!py_checkint(s_start)) return false;
+-            *start = py_toint(s_start);
+-            if(*start < 0) *start += length;
+-            _clip_int(start, 0, length);
+-        }
+-        if(py_isnone(s_stop))
+-            *stop = length;
+-        else {
+-            if(!py_checkint(s_stop)) return false;
+-            *stop = py_toint(s_stop);
+-            if(*stop < 0) *stop += length;
+-            _clip_int(stop, 0, length);
+-        }
+-    } else {
+-        if(py_isnone(s_start))
+-            *start = length - 1;
+-        else {
+-            if(!py_checkint(s_start)) return false;
+-            *start = py_toint(s_start);
+-            if(*start < 0) *start += length;
+-            _clip_int(start, -1, length - 1);
+-        }
+-        if(py_isnone(s_stop))
+-            *stop = -1;
+-        else {
+-            if(!py_checkint(s_stop)) return false;
+-            *stop = py_toint(s_stop);
+-            if(*stop < 0) *stop += length;
+-            _clip_int(stop, -1, length - 1);
+-        }
+-    }
++    // kipferl patch: bounds of any size, bool and objects with `__index__`
++    if(!k_slice_unpack(slice, start, stop, step)) return false;
++    k_slice_adjust(length, start, stop, step);
+     return true;
+ }
+ 
++// kipferl patch: the caller raises the IndexError, because its text depends on the type
+ bool pk__normalize_index(int* index, int length) {
+     if(*index < 0) *index += length;
+-    if(*index < 0 || *index >= length) return IndexError("%d not in [0, %d)", *index, length);
+-    return true;
++    return *index >= 0 && *index < length;
+ }
+ 
+ // kipferl patch: bind arguments as CPython does. Parameters are numbered in declaration
+@@ -20602,7 +20290,7 @@ static bool builtins__import__(int argc, py_Ref argv) {
+         return ImportError("relative __import__ names are unsupported; use a relative from-import statement");
+     int res = py_import(py_tostr(argv));
+     if(res == -1) return false;
+-    if(res == 0) return ImportError("module '%s' not found", py_tostr(argv));
++    if(res == 0) return pk_module_not_found(py_tostr(argv));  // kipferl patch
+     py_push(py_retval());
+     bool fromlist = argc >= 4 && !py_isnone(py_arg(3));
+     if(fromlist) {
+@@ -31214,32 +30902,35 @@ static bool list__getitem__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+     List* self = py_touserdata(py_arg(0));
+     py_Ref _1 = py_arg(1);
+-    if(_1->type == tp_int) {
+-        int index = py_toint(py_arg(1));
+-        if(!pk__normalize_index(&index, self->length)) return false;
++    if(_1->type != tp_slice) {
++        int index;
++        if(!k_check_subscript(_1, "list", &index)) return false;
++        if(!pk__normalize_index(&index, self->length)) {
++            return IndexError("list index out of range");
++        }
+         *py_retval() = c11__getitem(py_TValue, self, index);
+         return true;
+-    } else if(_1->type == tp_slice) {
++    } else {
+         int start, stop, step;
+-        bool ok = pk__parse_int_slice(_1, self->length, &start, &stop, &step);
+-        if(!ok) return false;
++        if(!k_slice_unpack(_1, &start, &stop, &step)) return false;
++        k_slice_adjust(self->length, &start, &stop, &step);
+         py_newlist(py_retval());
+         List* list = py_touserdata(py_retval());
+         PK_SLICE_LOOP(i, start, stop, step) {
+             c11_vector__push(py_TValue, list, c11__getitem(py_TValue, self, i));
+         }
+         return true;
+-    } else {
+-        return TypeError("list indices must be integers");
+     }
+ }
+ 
+ static bool list__setitem__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(3);
+-    PY_CHECK_ARG_TYPE(1, tp_int);
+     List* self = py_touserdata(py_arg(0));
+-    int index = py_toint(py_arg(1));
+-    if(!pk__normalize_index(&index, self->length)) return false;
++    int index;
++    if(!k_check_subscript(py_arg(1), "list", &index)) return false;
++    if(!pk__normalize_index(&index, self->length)) {
++        return IndexError("list assignment index out of range");
++    }
+     c11__setitem(py_TValue, self, index, *py_arg(2));
+     py_newnone(py_retval());
+     return true;
+@@ -31251,8 +30942,8 @@ static bool list__delitem__(int argc, py_Ref argv) {
+ 
+     if(py_istype(py_arg(1), tp_slice)) {
+         int start, stop, step;
+-        bool ok = pk__parse_int_slice(py_arg(1), self->length, &start, &stop, &step);
+-        if(!ok) return false;
++        if(!k_slice_unpack(py_arg(1), &start, &stop, &step)) return false;
++        k_slice_adjust(self->length, &start, &stop, &step);
+         if(step != 1) return ValueError("slice step must be 1 for deletion");
+         int n = stop - start;
+         if(n > 0) {
+@@ -31266,9 +30957,11 @@ static bool list__delitem__(int argc, py_Ref argv) {
+         return true;
+     }
+ 
+-    PY_CHECK_ARG_TYPE(1, tp_int);
+-    int index = py_toint(py_arg(1));
+-    if(!pk__normalize_index(&index, self->length)) return false;
++    int index;
++    if(!k_check_subscript(py_arg(1), "list", &index)) return false;
++    if(!pk__normalize_index(&index, self->length)) {
++        return IndexError("list assignment index out of range");
++    }
+     c11_vector__erase(py_TValue, self, index);
+     py_newnone(py_retval());
+     return true;
+@@ -31295,11 +30988,16 @@ static bool list__mul__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+     py_Ref _0 = py_arg(0);
+     py_Ref _1 = py_arg(1);
+-    if(py_istype(_1, tp_int)) {
+-        int n = py_toint(_1);
++    py_i64 n;
++    int found = k_to_index(_1, &n);
++    if(found < 0) return false;
++    if(found == 1) {
++        List* list_0 = py_touserdata(_0);
++        // kipferl patch: the length of a list is an int
++        if(n <= 0 || list_0->length == 0) n = 0;
++        else if(n > INT_MAX / list_0->length) return ValueError("repeated list is too long");
+         py_newlist(py_retval());
+         List* list = py_touserdata(py_retval());
+-        List* list_0 = py_touserdata(_0);
+         for(int i = 0; i < n; i++) {
+             c11_vector__extend(list, list_0->data, list_0->length);
+         }
+@@ -31440,14 +31138,15 @@ static bool list_pop(int argc, py_Ref argv) {
+     if(argc == 1) {
+         index = -1;
+     } else if(argc == 2) {
+-        PY_CHECK_ARG_TYPE(1, tp_int);
+-        index = py_toint(py_arg(1));
++        py_i64 number;
++        if(!k_check_index(py_arg(1), &number)) return false;
++        index = k_clamp_index(number);
+     } else {
+         return TypeError("pop() takes at most 2 arguments");
+     }
+     List* self = py_touserdata(py_arg(0));
+     if(self->length == 0) return IndexError("pop from empty list");
+-    if(!pk__normalize_index(&index, self->length)) return false;
++    if(!pk__normalize_index(&index, self->length)) return IndexError("pop index out of range");
+     *py_retval() = c11__getitem(py_TValue, self, index);
+     c11_vector__erase(py_TValue, self, index);
+     return true;
+@@ -31455,9 +31154,10 @@ static bool list_pop(int argc, py_Ref argv) {
+ 
+ static bool list_insert(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(3);
+-    PY_CHECK_ARG_TYPE(1, tp_int);
+     List* self = py_touserdata(py_arg(0));
+-    int index = py_toint(py_arg(1));
++    py_i64 number;
++    if(!k_check_index(py_arg(1), &number)) return false;
++    int index = k_clamp_index(number);
+     if(index < 0) index += self->length;
+     if(index < 0) index = 0;
+     if(index > self->length) index = self->length;
+@@ -31536,12 +31236,15 @@ void py_newsliceint(py_OutRef out, py_i64 start, py_i64 stop, py_i64 step) {
+ }
+ 
+ static bool slice__new__(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1 + 3);
+-    py_Ref slice = py_retval();
+-    py_newslice(slice);
+-    py_setslot(slice, 0, py_arg(1));
+-    py_setslot(slice, 1, py_arg(2));
+-    py_setslot(slice, 2, py_arg(3));
++    // kipferl patch: slice(stop), slice(start, stop) and slice(start, stop, step)
++    if(argc < 2) return TypeError("slice expected at least 1 argument, got 0");
++    if(argc > 4) return TypeError("slice expected at most 3 arguments, got %d", argc - 1);
++    py_newslice(py_retval());
++    for(int i = 0; i < 3; i++) {
++        int from = argc == 2 ? (i == 1 ? 1 : 0) : i + 1;
++        if(from == 0 || from >= argc) py_newnone(py_getslot(py_retval(), i));
++        else py_setslot(py_retval(), i, py_arg(from));
++    }
+     return true;
+ }
+ 
+@@ -32061,12 +31764,13 @@ static bool tuple__getitem__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+     int length = py_tuple_len(argv);
+     py_Ref _1 = py_arg(1);
+-    if(_1->type == tp_int) {
+-        int index = py_toint(py_arg(1));
+-        if(!pk__normalize_index(&index, length)) return false;
++    if(_1->type != tp_slice) {
++        int index;
++        if(!k_check_subscript(_1, "tuple", &index)) return false;
++        if(!pk__normalize_index(&index, length)) return IndexError("tuple index out of range");
+         *py_retval() = *py_getslot(argv, index);
+         return true;
+-    } else if(_1->type == tp_slice) {
++    } else {
+         int start, stop, step;
+         bool ok = pk__parse_int_slice(_1, length, &start, &stop, &step);
+         if(!ok) return false;
+@@ -32080,8 +31784,6 @@ static bool tuple__getitem__(int argc, py_Ref argv) {
+         }
+         py_pop();
+         return true;
+-    } else {
+-        return TypeError("tuple indices must be integers");
+     }
+ }
+ 

@@ -1,0 +1,35 @@
+[[run]]
+name = "start"
+argv = ["--now", "2024-03-01T09:00", "start", "Kitchen", "new", "shelf"]
+env = { TIMETRACK_DB = "time.db" }
+sqlite = ["time.db"]
+
+[[run]]
+name = "stop"
+argv = ["--db", "time.db", "--now", "2024-03-02T10:45:30", "stop"]
+setup = [["python", "seed.py"]]
+sqlite = ["time.db"]
+
+[[run]]
+name = "already-running"
+argv = ["--db", "time.db", "--now", "2024-03-02T10:00", "start", "garden"]
+setup = [["python", "seed.py"]]
+sqlite = ["time.db"]
+
+[[run]]
+name = "report"
+argv = ["--db", "time.db", "--now", "2024-03-02T10:00", "report"]
+setup = [["python", "seed.py"]]
+
+[[run]]
+name = "export"
+argv = ["--db", "time.db", "export"]
+setup = [["python", "seed.py"]]
+
+[[run]]
+name = "nothing-to-stop"
+argv = ["--db", "empty.db", "stop"]
+
+[[run]]
+name = "unknown-command"
+argv = ["pause"]

@@ -1,0 +1,290 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 705a1af..20cbd4c 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -6519,6 +6519,7 @@ typedef struct py_ModuleInfo {
+     py_TValue value;
+     py_GlobalRef self;
+     bool is_package;
++    bool is_packed;  // kipferl patch: part of a built program, see kipferl/import.c
+ } py_ModuleInfo;
+ 
+ static bool pk_import_from(py_Ref module, py_Name name);
+@@ -6546,6 +6547,9 @@ typedef struct VM {
+     c11_vector /*T=PyObject* */ suspended_generators;
+     c11_vector /*T=PyObject* */ dying_generators;
+     bool is_closing_generators;
++    // kipferl patch: where a packed program came from, and the folders with its modules
++    c11_string* program_folder;
++    c11_vector /*T=c11_string* */ packed_folders;
+     // kipferl patch: where the C stack and the value stack count as used up
+     const char* c_stack_limit;
+     py_StackRef value_stack_limit;
+@@ -15175,80 +15179,6 @@ bool pk_format_object(VM* self, py_Ref val, c11_sv spec) {
+ #undef vectorcall_opcall
+ #undef RESET_CO_CACHE
+ 
+-// src/interpreter\dll.c
+-#if PK_IS_DESKTOP_PLATFORM && PK_ENABLE_OS && PK_ENABLE_DLL
+-
+-#ifdef _WIN32
+-
+-#define WIN32_LEAN_AND_MEAN
+-#include <windows.h>
+-#undef WIN32_LEAN_AND_MEAN
+-
+-#else
+-#include <dlfcn.h>
+-#include <stdlib.h>
+-#include <string.h>
+-#endif
+-
+-typedef bool (*py_module_initialize_t)() PY_RAISE PY_RETURN;
+-
+-int load_module_from_dll_desktop_only(const char* path) PY_RAISE PY_RETURN {
+-    const char* f_init_name = "py_module_initialize";
+-#ifdef _WIN32
+-    void* dll = LoadLibraryA(path);
+-    if(dll == NULL) return 0;
+-    py_module_initialize_t f_init = (py_module_initialize_t)GetProcAddress(dll, f_init_name);
+-#else
+-    void* dll = NULL;
+-    // On Linux, dlopen doesn't automatically add .so suffix like Windows does with .dll
+-    // Also, CMake typically generates libXxx.so instead of Xxx.so
+-    // Try: path.so, libpath.so, then the original path
+-    char* path_with_so = NULL;
+-    char* path_with_lib = NULL;
+-    size_t path_len = strlen(path);
+-    
+-    // Try path.so
+-    path_with_so = py_malloc(path_len + 4); // .so + null terminator
+-    if(path_with_so != NULL) {
+-        strcpy(path_with_so, path);
+-        strcat(path_with_so, ".so");
+-        dll = dlopen(path_with_so, RTLD_LAZY);
+-        py_free(path_with_so);
+-    }
+-    
+-    // Try libpath.so if path.so didn't work
+-    if(dll == NULL) {
+-        path_with_lib = py_malloc(path_len + 7); // lib + .so + null terminator
+-        if(path_with_lib != NULL) {
+-            strcpy(path_with_lib, "lib");
+-            strcat(path_with_lib, path);
+-            strcat(path_with_lib, ".so");
+-            dll = dlopen(path_with_lib, RTLD_LAZY);
+-            py_free(path_with_lib);
+-        }
+-    }
+-    
+-    // Fallback to original path
+-    if(dll == NULL) {
+-        dll = dlopen(path, RTLD_LAZY);
+-    }
+-    
+-    if(dll == NULL) return 0;
+-    py_module_initialize_t f_init = (py_module_initialize_t)dlsym(dll, f_init_name);
+-#endif
+-    if(f_init == NULL) return 0;
+-    bool success = f_init();
+-    if(!success) return -1;
+-    return 1;
+-}
+-
+-#else
+-
+-int load_module_from_dll_desktop_only(const char* path) PY_RAISE PY_RETURN {
+-    return 0;
+-}
+-
+-#endif
+ // src/interpreter\frame.c
+ #include <stdbool.h>
+ #include <assert.h>
+@@ -16196,24 +16126,6 @@ py_Type pk_newtypewithmode(py_Name name,
+ #include <stdbool.h>
+ #include <assert.h>
+ 
+-static char* pk_default_importfile(const char* path, int* data_size) {
+-#if PK_ENABLE_OS
+-    FILE* f = fopen(path, "rb");
+-    if(f == NULL) return NULL;
+-    fseek(f, 0, SEEK_END);
+-    long size = ftell(f);
+-    fseek(f, 0, SEEK_SET);
+-    char* buffer = PK_MALLOC(size + 1);
+-    size = fread(buffer, 1, size, f);
+-    buffer[size] = 0;
+-    fclose(f);
+-    if(data_size) *data_size = (int)size;
+-    return buffer;
+-#else
+-    return NULL;
+-#endif
+-}
+-
+ static void pk_default_print(const char* data) { printf("%s", data); }
+ 
+ static void pk_default_flush() { fflush(stdout); }
+@@ -16336,7 +16248,8 @@ void VM__ctor(VM* self) {
+     self->builtins = NULL;
+     self->main = NULL;
+ 
+-    self->callbacks.importfile = pk_default_importfile;
++    // kipferl patch: only the packed modules of a built program come from here
++    self->callbacks.importfile = NULL;
+     self->callbacks.lazyimport = NULL;
+     self->callbacks.print = pk_default_print;
+     self->callbacks.flush = pk_default_flush;
+@@ -16362,6 +16275,8 @@ void VM__ctor(VM* self) {
+ 
+     ManagedHeap__ctor(&self->heap);
+     c11_vector__ctor(&self->suspended_generators, sizeof(PyObject*));
++    self->program_folder = NULL;
++    c11_vector__ctor(&self->packed_folders, sizeof(c11_string*));
+     c11_vector__ctor(&self->dying_generators, sizeof(PyObject*));
+     self->is_closing_generators = false;
+     self->stack.sp = self->stack.begin;
+@@ -16565,6 +16480,8 @@ void VM__ctor(VM* self) {
+     }
+ }
+ 
++static void k_program_free(VM* vm);
++
+ void VM__dtor(VM* self) {
+     if(py_appcallbacks()->on_vm_dtor) {
+         int index = VM__index(self);
+@@ -16577,6 +16494,7 @@ void VM__dtor(VM* self) {
+     // destroy all objects
+     ManagedHeap__dtor(&self->heap);
+     c11_vector__dtor(&self->suspended_generators);
++    k_program_free(self);
+     c11_vector__dtor(&self->dying_generators);
+     // clear frames
+     while(self->top_frame) {
+@@ -28141,6 +28059,7 @@ static py_Ref pk_newmodule(const char* path, bool native_registration, bool is_p
+     mi->value = *py_retval();
+     mi->self = &mi->value;
+     mi->is_package = is_package;
++    mi->is_packed = false;
+ 
+     // Interned keys outlive failed modules; per-attempt self refs never point
+     // into a cache slot that a retry could overwrite.
+@@ -28277,7 +28196,7 @@ py_Type pk_module__register() {
+     return type;
+ }
+ 
+-int load_module_from_dll_desktop_only(const char* path) PY_RAISE PY_RETURN;
++#include "../kipferl/import.c"
+ 
+ // kipferl patch: initialize dotted parents and publish children only after success
+ int py_import(const char* path_cstr) {
+@@ -28336,7 +28255,8 @@ int py_import(const char* path_cstr) {
+         py_assign(py_retval(), cached);
+         return 1;
+     }
+-    if(parent && !((py_ModuleInfo*)py_touserdata(parent))->is_package)
++    if(parent && (!((py_ModuleInfo*)py_touserdata(parent))->is_package ||
++                  !py_getdict(parent, py_name("__path__"))))
+         return py_exception(pk_vm_module_not_found_type(),
+                             "No module named '%s'; '%v' is not a package",
+                             path_cstr,
+@@ -28370,42 +28290,28 @@ int py_import(const char* path_cstr) {
+     }
+     if(py_checkexc()) return -1;
+ 
+-    // Kipferl imports source files only. A package wins over a same-named .py
+-    // module, matching Python's path finder.
+-    c11_string* slashed = c11_sv__replace(path, '.', PK_PLATFORM_SEP);
+-    c11_string* filename = c11_string__new3("%s%c__init__.py", slashed->data, PK_PLATFORM_SEP);
+-    bool is_package = false;
+-    bool need_free = true;
++    // Kipferl imports source files only, see kipferl/import.c.
++    k_Source source = {0};
+     const char* data = load_kPythonLib(path_cstr);
+     if(data) {
+-        need_free = false;
+-        c11_string__delete(filename);
+-        filename = c11_string__new3("%s.py", slashed->data);
+-    } else {
+-        data = vm->callbacks.importfile(filename->data, NULL);
+-        is_package = data != NULL;
+-        if(!data) {
+-            c11_string__delete(filename);
+-            filename = c11_string__new3("%s.py", slashed->data);
+-            data = vm->callbacks.importfile(filename->data, NULL);
+-        }
+-    }
+-    if(!data) {
+-        c11_string__delete(filename);
++        c11_string* slashed = c11_sv__replace(path, '.', '/');
++        source.filename = c11_string__new3("%s.py", slashed->data);
+         c11_string__delete(slashed);
+-        int res = load_module_from_dll_desktop_only(path_cstr);
+-        if(res == 1 && parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), py_retval());
+-        return res;
++    } else {
++        int res = k_find_source(path, parent, &source);
++        if(res != 1) return res;
++        data = source.text;
+     }
+ 
+-    py_Ref module = pk_newmodule(path_cstr, false, is_package);
+-    py_newstr(py_emplacedict(module, py_name("__file__")), filename->data);
+-    if(is_package) {
+-        py_newstr(py_pushtmp(), slashed->data);
++    py_Ref module = pk_newmodule(path_cstr, false, source.folder != NULL);
++    ((py_ModuleInfo*)py_touserdata(module))->is_packed = source.is_packed;
++    py_newstr(py_emplacedict(module, py_name("__file__")), source.filename->data);
++    if(source.folder) {
++        py_newstr(py_pushtmp(), source.folder->data);
+         py_list_append(py_getdict(module, py_name("__path__")), py_peek(-1));
+         py_pop();
+     }
+-    bool ok = py_exec(data, filename->data, EXEC_MODE, module);
++    bool ok = py_exec(data, source.filename->data, EXEC_MODE, module);
+     if(ok) {
+         if(parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), module);
+         py_assign(py_retval(), module);
+@@ -28417,9 +28323,7 @@ int py_import(const char* path_cstr) {
+         py_Ref modules = pk_sys_modules();
+         if(modules) py_dict_delitem_by_str(modules, path_cstr);
+     }
+-    c11_string__delete(filename);
+-    c11_string__delete(slashed);
+-    if(need_free) PK_FREE((void*)data);
++    k_source_free(&source);
+     return ok ? 1 : -1;
+ }
+ 
+@@ -28446,21 +28350,16 @@ bool py_importlib_reload(py_Ref module) {
+     // We should ensure that the module is its original py_GlobalRef
+     module = mi->self;
+     c11_sv path = c11_string__sv(mi->path);
+-    c11_string* slashed_path = c11_sv__replace(path, '.', PK_PLATFORM_SEP);
+-    // A package must reload its initializer, not a same-named .py sibling.
+-    c11_string* filename =
+-        mi->is_package ? c11_string__new3("%s%c__init__.py", slashed_path->data, PK_PLATFORM_SEP)
+-                       : c11_string__new3("%s.py", slashed_path->data);
+-    char* data = vm->callbacks.importfile(filename->data, NULL);
+-    c11_string__delete(slashed_path);
+-    if(data == NULL) {
+-        c11_string__delete(filename);
+-        return ImportError("module '%v' not found", path);
+-    }
++    int last_dot = c11_sv__rindex(path, '.');
++    py_Ref parent = NULL;
++    if(last_dot != -1) parent = py_getmodule(py_name2str(py_namev((c11_sv){path.data, last_dot})));
++    k_Source source;
++    int res = k_find_source(path, parent, &source);
++    if(res == -1) return false;
++    if(res == 0) return ImportError("module '%v' not found", path);
+     // py_cleardict(module); BUG: removing old classes will cause RELOAD_MODE to fail
+-    bool ok = py_exec(data, filename->data, RELOAD_MODE, module);
+-    c11_string__delete(filename);
+-    PK_FREE(data);
++    bool ok = py_exec(source.text, source.filename->data, RELOAD_MODE, module);
++    k_source_free(&source);
+     py_assign(py_retval(), module);
+     return ok;
+ }

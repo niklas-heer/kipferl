@@ -70,7 +70,7 @@ fn all_starters_have_working_help_tests_and_project_defaults() {
         ] {
             assert!(project.join(file).is_file(), "missing {template}/{file}");
         }
-        assert!(success(run(&project, &["run", "--", "--help"])).contains("Usage: My App"));
+        assert!(success(run(&project, &["run", "--", "--help"])).starts_with("usage: my_app.py"));
         assert!(success(run(&project, &["test"])).contains("1 passed, 0 failed"));
         let child = project.join("nested");
         fs::create_dir(&child).unwrap();
@@ -81,18 +81,99 @@ fn all_starters_have_working_help_tests_and_project_defaults() {
 }
 
 #[test]
-fn cli_starter_greets_and_explicit_script_overrides_project_entry() {
+fn cli_starter_looks_around_and_explicit_script_overrides_project_entry() {
     let temporary = Directory::new();
     success(run(&temporary.0, &["new", "greet"]));
     let project = temporary.0.join("greet");
-    assert_eq!(success(run(&project, &["run"])), "Hello, World!\n");
-    assert_eq!(
-        success(run(&project, &["run", "--", "--name", "Ada"])),
-        "Hello, Ada!\n"
+    let tools = success(run(&project, &["run", "--", "tools", "no-such-program"]));
+    assert!(tools.contains("no-such-program"), "{tools}");
+    assert!(tools.contains("not installed"), "{tools}");
+    // Piped output has a table and no progress bar.
+    assert!(!tools.contains('\r'), "{tools}");
+    assert!(success(run(&project, &["run"])).contains("Version"));
+    fs::create_dir(project.join("data")).unwrap();
+    fs::write(project.join("data/large.bin"), vec![0; 3 * 1024 * 1024]).unwrap();
+    fs::write(project.join("data/small.bin"), "1").unwrap();
+    let files = success(run(&project, &["run", "--", "files", "data", "--top", "1"]));
+    assert!(
+        files.contains("3 MB") && files.contains("large.bin") && !files.contains("small.bin"),
+        "{files}"
     );
     fs::write(project.join("other.py"), "print('override')\n").unwrap();
     assert_eq!(success(run(&project, &["run", "other.py"])), "override\n");
     assert!(!run(&project, &["run", "--", "--unknown"]).status.success());
+}
+
+#[test]
+fn only_the_first_double_dash_belongs_to_kipferl() {
+    let temporary = Directory::new();
+    fs::write(temporary.0.join("kipferl.json"), r#"{"entry": "app.py"}"#).unwrap();
+    // A file with the name of a module is no package.
+    fs::write(temporary.0.join("json"), "").unwrap();
+    fs::write(
+        temporary.0.join("app.py"),
+        "import json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    for (arguments, expected) in [
+        (
+            &["run", "--", "--", "--verbose"][..],
+            r#"["--", "--verbose"]"#,
+        ),
+        (
+            &["run", "app.py", "--", "--", "--verbose"],
+            r#"["--", "--verbose"]"#,
+        ),
+        (&["run", "--", "--verbose"], r#"["--verbose"]"#),
+        (&["run", "app.py", "--", "--verbose"], r#"["--verbose"]"#),
+        (
+            &["run", "app.py", "--verbose", "--", "x"],
+            r#"["--verbose", "--", "x"]"#,
+        ),
+    ] {
+        assert_eq!(
+            success(run(&temporary.0, arguments)).trim(),
+            expected,
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn names_that_a_test_cannot_import_give_a_main_file() {
+    for (name, folder) in [
+        ("my.app", "my.app"),
+        ("2048 game", "2048_game"),
+        ("class", "class"),
+        ("tui", "tui"),
+        ("a \"b\"", "a_\"b\""),
+    ] {
+        let temporary = Directory::new();
+        success(run(&temporary.0, &["new", name, "--template", "api"]));
+        let project = temporary.0.join(folder);
+        assert!(project.join("main.py").is_file(), "{name}");
+        assert!(success(run(&project, &["test"])).contains("1 passed, 0 failed"));
+        assert!(success(run(&project, &["run", "--", "--help"])).contains("main.py"));
+    }
+}
+
+#[test]
+fn starters_tell_people_and_agents_to_check() {
+    let temporary = Directory::new();
+    success(run(&temporary.0, &["new", "tool", "--ai", "all"]));
+    let project = temporary.0.join("tool");
+    for file in [
+        "README.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".github/copilot-instructions.md",
+    ] {
+        let text = fs::read_to_string(project.join(file)).unwrap();
+        assert!(text.contains("kipferl check --json"), "{file}");
+        for placeholder in ["__APP_NAME__", "__WHAT__", "__EXAMPLES__", "__OUTPUT__"] {
+            assert!(!text.contains(placeholder), "{file} keeps {placeholder}");
+        }
+    }
 }
 
 #[test]
@@ -181,6 +262,8 @@ fn completions_generate_sourceable_shell_scripts() {
         assert!(output.contains("allow-unverified"));
         assert!(output.contains("offline"));
         assert!(output.contains("catalog"));
+        assert!(output.contains("dry-run"));
+        assert!(output.contains("strict"));
         let script = temporary.0.join(format!("completion.{shell}"));
         fs::write(&script, output).unwrap();
         if let Ok(output) = Command::new(shell).arg("-n").arg(script).output() {
@@ -228,7 +311,7 @@ fn project_dev_runs_the_default_entry_with_arguments() {
     success(run(&temporary.0, &["new", "watchme"]));
     let project = temporary.0.join("watchme");
     let mut child = Command::new(env!("CARGO_BIN_EXE_kipferl"))
-        .args(["dev", "--debounce", "25", "--", "--name", "Dev"])
+        .args(["dev", "--debounce", "25", "--", "tools", "no-such-program"])
         .current_dir(&project)
         .env("KIPFERL_CACHE_DIR", project.join(".cache"))
         .stdout(Stdio::piped())
@@ -239,7 +322,7 @@ fn project_dev_runs_the_default_entry_with_arguments() {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if line.contains("Hello, Dev!") {
+            if line.contains("not installed") {
                 let _ = sender.send(());
                 break;
             }

@@ -1,0 +1,1126 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index c4cd27f..3b82055 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -4740,7 +4740,6 @@ bool c11_sv__endswith(c11_sv self, c11_sv suffix);
+ uint64_t c11_sv__hash(c11_sv self);
+ 
+ c11_string* c11_sv__replace(c11_sv self, char old, char new_);
+-c11_string* c11_sv__replace2(c11_sv self, c11_sv old, c11_sv new_);
+ 
+ c11_vector /* T=c11_sv */ c11_sv__split(c11_sv self, char sep);
+ c11_vector /* T=c11_sv */ c11_sv__split2(c11_sv self, c11_sv sep);
+@@ -5398,6 +5397,7 @@ void METHOD(clear)(NAME* self) { c11_vector__clear(self); }
+ 
+ typedef struct c11_sbuf {
+     c11_vector data;
++    bool is_too_long;  // kipferl patch: the text did not fit and is lost
+ } c11_sbuf;
+ 
+ void c11_sbuf__ctor(c11_sbuf* self);
+@@ -5416,7 +5416,9 @@ void c11_sbuf__write_hex(c11_sbuf* self, unsigned char, bool non_zero);
+ void c11_sbuf__write_ptr(c11_sbuf* self, void*);
+ // Submit the stream and return the final string. The stream becomes invalid after this call
+ c11_string* c11_sbuf__submit(c11_sbuf* self);
+-void c11_sbuf__py_submit(c11_sbuf* self, py_Ref out);
++// kipferl patch: false for a text that is too long
++bool c11_sbuf__py_submit(c11_sbuf* self, py_Ref out);
++void c11_sv__replace2(c11_sv self, c11_sv old, c11_sv new_, c11_sbuf* out);  // kipferl patch
+ 
+ void pk_vsprintf(c11_sbuf* ss, const char* fmt, va_list args);
+ void pk_sprintf(c11_sbuf* ss, const char* fmt, ...);
+@@ -5822,139 +5824,14 @@ void BinTree__apply_mark(BinTree* self, c11_vector* p_stack);
+ 
+ #include <stdint.h>
+ 
+-#define FIXEDHASH_T__HEADER
+-#define K py_Name
+-#define V py_TValue
+-#define NAME CachedNames
+-#if !defined(FIXEDHASH_T__HEADER) && !defined(FIXEDHASH_T__SOURCE)
++// kipferl patch: the str object of each name that needed one, found by the number of the name
++#define K_NAME_PAGE 256
+ 
+-#include "pocketpy/common/chunkedvector.h"
+-#include "pocketpy/config.h"
+-#include <stdint.h>
++typedef struct CachedNames {
++    py_TValue** pages;  // NULL for a page without objects
++    int length;         // number of pages
++} CachedNames;
+ 
+-#define FIXEDHASH_T__HEADER
+-#define FIXEDHASH_T__SOURCE
+-/* Input */
+-#define K int
+-#define V float
+-#define NAME c11_fixedhash_d2f
+-#endif
+-
+-/* Optional Input */
+-#ifndef hash
+-#define hash(a) ((uint64_t)(a))
+-#endif
+-
+-#ifndef equal
+-#define equal(a, b) ((a) == (b))
+-#endif
+-
+-/* Temporary macros */
+-#define CONCAT(A, B) CONCAT_(A, B)
+-#define CONCAT_(A, B) A##B
+-
+-#define KV CONCAT(NAME, _KV)
+-#define METHOD(name) CONCAT(NAME, CONCAT(__, name))
+-
+-#ifdef FIXEDHASH_T__HEADER
+-/* Declaration */
+-typedef struct {
+-    uint64_t hash;
+-    K key;
+-    V val;
+-} KV;
+-
+-typedef struct {
+-    int length;
+-    uint16_t indices[0x10000];
+-    c11_chunkedvector /*T=FixedHashEntry*/ entries;
+-} NAME;
+-
+-void METHOD(ctor)(NAME* self);
+-void METHOD(dtor)(NAME* self);
+-NAME* METHOD(new)();
+-void METHOD(delete)(NAME* self);
+-void METHOD(set)(NAME* self, K key, V* value);
+-V* METHOD(try_get)(NAME* self, K key);
+-bool METHOD(contains)(NAME* self, K key);
+-
+-#endif
+-
+-#ifdef FIXEDHASH_T__SOURCE
+-/* Implementation */
+-
+-void METHOD(ctor)(NAME* self) {
+-    self->length = 0;
+-    memset(self->indices, 0xFF, sizeof(self->indices));
+-    c11_chunkedvector__ctor(&self->entries, sizeof(KV), 0);
+-}
+-
+-void METHOD(dtor)(NAME* self) { c11_chunkedvector__dtor(&self->entries); }
+-
+-NAME* METHOD(new)() {
+-    NAME* self = PK_MALLOC(sizeof(NAME));
+-    METHOD(ctor)(self);
+-    return self;
+-}
+-
+-void METHOD(delete)(NAME* self) {
+-    METHOD(dtor)(self);
+-    PK_FREE(self);
+-}
+-
+-void METHOD(set)(NAME* self, K key, V* value) {
+-    uint64_t hash_value = hash(key);
+-    int index = (uint16_t)(hash_value & 0xFFFF);
+-    while(self->indices[index] != 0xFFFF) {
+-        KV* entry = c11_chunkedvector__at(&self->entries, self->indices[index]);
+-        if(equal(entry->key, key)) {
+-            entry->val = *value;
+-            return;
+-        }
+-        index = ((5 * index) + 1) & 0xFFFF;
+-    }
+-    if(self->length >= 65000) abort();
+-    KV* kv = c11_chunkedvector__emplace(&self->entries);
+-    kv->hash = hash_value;
+-    kv->key = key;
+-    kv->val = *value;
+-    self->indices[index] = self->entries.length - 1;
+-    self->length++;
+-}
+-
+-V* METHOD(try_get)(NAME* self, K key) {
+-    uint64_t hash_value = hash(key);
+-    int index = (uint16_t)(hash_value & 0xFFFF);
+-    while(self->indices[index] != 0xFFFF) {
+-        KV* entry = c11_chunkedvector__at(&self->entries, self->indices[index]);
+-        if(equal(entry->key, key)) return &entry->val;
+-        index = ((5 * index) + 1) & 0xFFFF;
+-    }
+-    return NULL;
+-}
+-
+-bool METHOD(contains)(NAME* self, K key) {
+-    V* value = METHOD(try_get)(self, key);
+-    return value != NULL;
+-}
+-
+-#endif
+-
+-/* Undefine all macros */
+-#undef KV
+-#undef METHOD
+-#undef CONCAT
+-#undef CONCAT_
+-
+-#undef K
+-#undef V
+-#undef NAME
+-#undef less
+-#undef partial_less
+-#undef equal
+-#undef hash
+-
+-#undef FIXEDHASH_T__HEADER
+ // objects/iterator.h
+ 
+ 
+@@ -7109,6 +6986,17 @@ py_Type pk_classmethod__register() {
+ }
+ 
+ /* boundmethod */
++// kipferl patch: types.MethodType(function, instance)
++static bool boundmethod__new__(int argc, py_Ref argv) {
++    if(argc != 3) return TypeError("method expected 2 arguments, got %d", argc - 1);
++    if(!py_callable(&argv[1])) return TypeError("first argument must be callable");
++    if(py_isnone(&argv[2])) return TypeError("instance must not be None");
++    py_newobject(py_retval(), tp_boundmethod, 2, 0);
++    py_setslot(py_retval(), 0, &argv[2]);
++    py_setslot(py_retval(), 1, &argv[1]);
++    return true;
++}
++
+ static bool boundmethod__self__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(1);
+     py_assign(py_retval(), py_getslot(argv, 0));
+@@ -7149,6 +7037,7 @@ static bool boundmethod__ne__(int argc, py_Ref argv) {
+ 
+ py_Type pk_boundmethod__register() {
+     py_Type type = pk_newtype("boundmethod", tp_object, NULL, NULL, false, true);
++    py_bindmagic(type, __new__, boundmethod__new__);
+     py_bindproperty(type, "__self__", boundmethod__self__, NULL);
+     py_bindproperty(type, "__func__", boundmethod__func__, NULL);
+     py_bindmagic(type, __eq__, boundmethod__eq__);
+@@ -7592,8 +7481,7 @@ static bool float__repr__(int argc, py_Ref argv) {
+     c11_sbuf buf;
+     c11_sbuf__ctor(&buf);
+     c11_sbuf__write_f64(&buf, val, -1);
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool int__hash__(int argc, py_Ref argv) {
+@@ -8071,8 +7959,7 @@ static bool object__repr__(int argc, py_Ref argv) {
+     } else {
+         pk_sprintf(&buf, "<%t trivial object>", argv->type);
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool object__dict__(int argc, py_Ref argv) {
+@@ -8098,8 +7985,7 @@ static bool type__repr__(int argc, py_Ref argv) {
+         c11_sbuf__write_char(&buf, '.');
+     }
+     pk_sprintf(&buf, "%n'>", ti->qualname ? ti->qualname : ti->name);
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool type__new__(int argc, py_Ref argv) {
+@@ -8171,7 +8057,7 @@ static bool type__subclasses__(int argc, py_Ref argv) {
+     py_TypeInfo* base_ti = py_touserdata(argv);
+     py_newlist(py_retval());
+ 
+-    for(py_Type i = 1; i < pk_current_vm->types.length; i++) {
++    for(int i = 1; i < pk_current_vm->types.length; i++) {
+         py_TypeInfo* ti = pk_typeinfo(i);
+         // kipferl patch: lazy builtin type slots stay NULL until their module loads
+         if(!ti) continue;
+@@ -8603,8 +8489,7 @@ static bool str__mod__(int argc, py_Ref argv) {
+         c11_sbuf__dtor(&buf);
+         return TypeError("not all arguments converted during string formatting");
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool str__add__(int argc, py_Ref argv) {
+@@ -8614,6 +8499,7 @@ static bool str__add__(int argc, py_Ref argv) {
+         py_newnotimplemented(py_retval());
+     } else {
+         c11_string* other = pk_tostr(&argv[1]);
++        if(!k_check_size((int64_t)self->size + other->size, 1, "string")) return false;
+         char* p = py_newstrn(py_retval(), self->size + other->size);
+         memcpy(p, self->data, self->size);
+         memcpy(p + self->size, other->data, other->size);
+@@ -8633,8 +8519,8 @@ static bool str__mul__(int argc, py_Ref argv) {
+         // kipferl patch: the repeated length must fit the int that sizes the new string
+         if(n <= 0 || self->size == 0) {
+             py_newstr(py_retval(), "");
+-        } else if(n > (PK_OBJ_MAX_UDSIZE(0) - (int64_t)sizeof(c11_string) - 1) / self->size) {
+-            return ValueError("repeated string is too long");
++        } else if(!k_check_size(n, self->size, "repeated string")) {
++            return false;
+         } else {
+             char* p = py_newstrn(py_retval(), self->size * n);
+             for(int i = 0; i < n; i++) {
+@@ -8673,8 +8559,7 @@ static bool str__repr__(int argc, py_Ref argv) {
+     bool has_single = memchr(text.data, '\'', text.size) != NULL;
+     bool has_double = memchr(text.data, '"', text.size) != NULL;
+     c11_sbuf__write_quoted(&buf, text, has_single && !has_double ? '"' : '\'');
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool str__iter__(int argc, py_Ref argv) {
+@@ -8765,8 +8650,7 @@ static bool str_join(int argc, py_Ref argv) {
+     }
+ 
+     py_pop();  // iter
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool str_replace(int argc, py_Ref argv) {
+@@ -8776,11 +8660,9 @@ static bool str_replace(int argc, py_Ref argv) {
+     PY_CHECK_ARG_TYPE(2, tp_str);
+     c11_string* old = pk_tostr(&argv[1]);
+     c11_string* new_ = pk_tostr(&argv[2]);
+-    c11_string* res =
+-        c11_sv__replace2(c11_string__sv(self), c11_string__sv(old), c11_string__sv(new_));
+-    py_newstrv(py_retval(), (c11_sv){res->data, res->size});
+-    c11_string__delete(res);
+-    return true;
++    c11_sbuf buf;
++    c11_sv__replace2(c11_string__sv(self), c11_string__sv(old), c11_string__sv(new_), &buf);
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool str_split(int argc, py_Ref argv) {
+@@ -9027,8 +8909,7 @@ static bool str_format(int argc, py_Ref argv) {
+         c11_sbuf__dtor(&buf);
+         return false;
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool str_format_map(int argc, py_Ref argv) {
+@@ -9044,8 +8925,7 @@ static bool str_format_map(int argc, py_Ref argv) {
+         c11_sbuf__dtor(&buf);
+         return false;
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ // kipferl patch: keyword signatures need the compiler, so bind them once the VM is ready
+@@ -9129,8 +9009,7 @@ static bool bytes__repr__(int argc, py_Ref argv) {
+     c11_sbuf buf;
+     c11_sbuf__ctor(&buf);
+     k_write_bytes(&buf, self->data, self->size);
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool bytes__getitem__(int argc, py_Ref argv) {
+@@ -9203,6 +9082,7 @@ static bool bytes__add__(int argc, py_Ref argv) {
+         py_newnotimplemented(py_retval());
+     } else {
+         c11_bytes* other = py_touserdata(&argv[1]);
++        if(!k_check_size((int64_t)self->size + other->size, 1, "bytes object")) return false;
+         unsigned char* p = py_newbytes(py_retval(), self->size + other->size);
+         memcpy(p, self->data, self->size);
+         memcpy(p + self->size, other->data, other->size);
+@@ -10287,11 +10167,11 @@ typedef struct NameBucket {
+     NameBucket* next;
+     uint64_t hash;
+     int size;     // size of the data excluding the null-terminator
++    int number;   // kipferl patch: names are numbered from 0
+     char data[];  // null-terminated data
+ } NameBucket;
+ 
+ #define PK_NAME_TABLE_SIZE 0x1000
+-#define PK_NAME_TABLE_MASK (PK_NAME_TABLE_SIZE - 1)
+ #define PK_NAME_SLAB_SIZE 16384
+ 
+ typedef struct NameSlab {
+@@ -10302,13 +10182,38 @@ typedef struct NameSlab {
+ } NameSlab;
+ 
+ static struct {
+-    NameBucket* table[PK_NAME_TABLE_SIZE];
++    // kipferl patch: the table doubles when it has as many names as chains
++    NameBucket* first_table[PK_NAME_TABLE_SIZE];
++    NameBucket** table;  // NULL means first_table
++    int size;
++    int length;
+     NameSlab* slabs;
+ #if PK_ENABLE_THREADS
+     atomic_flag lock;
+ #endif
+ } pk_string_table;
+ 
++// kipferl patch
++static void k_grow_name_table(void) {
++    int size = pk_string_table.size * 2;
++    NameBucket** table = PK_MALLOC((size_t)size * sizeof(NameBucket*));
++    if(table == NULL) return;  // longer chains still work
++    memset(table, 0, (size_t)size * sizeof(NameBucket*));
++    for(int i = 0; i < pk_string_table.size; i++) {
++        NameBucket* p = pk_string_table.table[i];
++        while(p) {
++            NameBucket* next = p->next;
++            NameBucket** chain = &table[p->hash & (uint64_t)(size - 1)];
++            p->next = *chain;
++            *chain = p;
++            p = next;
++        }
++    }
++    if(pk_string_table.table != pk_string_table.first_table) PK_FREE(pk_string_table.table);
++    pk_string_table.table = table;
++    pk_string_table.size = size;
++}
++
+ static NameBucket* pk_name_slab_alloc(size_t size) {
+     size_t aligned = (size + 7) & ~(size_t)7;
+     NameSlab* slab = pk_string_table.slabs;
+@@ -10464,9 +10369,10 @@ MAGIC_METHOD(__missing__)
+ }
+ 
+ void pk_names_finalize() {
+-    for(int i = 0; i < PK_NAME_TABLE_SIZE; i++) {
+-        pk_string_table.table[i] = NULL;
+-    }
++    if(pk_string_table.table != pk_string_table.first_table) PK_FREE(pk_string_table.table);
++    memset(pk_string_table.first_table, 0, sizeof(pk_string_table.first_table));
++    pk_string_table.table = NULL;
++    pk_string_table.length = 0;
+     NameSlab* slab = pk_string_table.slabs;
+     while(slab) {
+         NameSlab* next = slab->next;
+@@ -10483,9 +10389,12 @@ py_Name py_namev(c11_sv name) {
+     }
+ #endif
+     uint64_t hash = c11_sv__hash(name);
+-    int index = hash & PK_NAME_TABLE_MASK;
+-    NameBucket* p = pk_string_table.table[index];
+-    NameBucket* prev = NULL;
++    if(pk_string_table.table == NULL) {
++        pk_string_table.table = pk_string_table.first_table;
++        pk_string_table.size = PK_NAME_TABLE_SIZE;
++    }
++    NameBucket** chain = &pk_string_table.table[hash & (uint64_t)(pk_string_table.size - 1)];
++    NameBucket* p = *chain;
+     bool found = false;
+     while(p) {
+         c11_sv p_sv = {p->data, p->size};
+@@ -10493,7 +10402,6 @@ py_Name py_namev(c11_sv name) {
+             found = true;
+             break;
+         }
+-        prev = p;
+         p = p->next;
+     }
+     if(found) {
+@@ -10505,17 +10413,14 @@ py_Name py_namev(c11_sv name) {
+ 
+     // generate new index
+     NameBucket* bucket = pk_name_slab_alloc(sizeof(NameBucket) + name.size + 1);
+-    bucket->next = NULL;
+     bucket->hash = hash;
++    bucket->number = pk_string_table.length++;
+     bucket->size = name.size;
+     memcpy(bucket->data, name.data, name.size);
+     bucket->data[name.size] = '\0';
+-    if(prev == NULL) {
+-        pk_string_table.table[index] = bucket;
+-    } else {
+-        assert(prev->next == NULL);
+-        prev->next = bucket;
+-    }
++    bucket->next = *chain;
++    *chain = bucket;
++    if(pk_string_table.length > pk_string_table.size) k_grow_name_table();
+ #if PK_ENABLE_THREADS
+     atomic_flag_clear(&pk_string_table.lock);
+ #endif
+@@ -11489,11 +11394,25 @@ void c11_sbuf__ctor(c11_sbuf* self) {
+     c11_vector__ctor(&self->data, sizeof(char));
+     c11_vector__reserve(&self->data, sizeof(c11_string) + 64);
+     self->data.length = sizeof(c11_string);
++    self->is_too_long = false;
+ }
+ 
+ void c11_sbuf__dtor(c11_sbuf* self) { c11_vector__dtor(&self->data); }
+ 
+-void c11_sbuf__write_char(c11_sbuf* self, char c) { c11_vector__push(char, &self->data, c); }
++// kipferl patch: the size of a str object is an int
++#define K_TEXT_MAX (INT32_MAX - 4096)
++
++// Room for `count` more bytes. Without it the buffer starts again, and submitting it fails.
++static inline void k_sbuf_check(c11_sbuf* self, int count) {
++    if(count <= K_TEXT_MAX - self->data.length) return;
++    self->is_too_long = true;
++    self->data.length = sizeof(c11_string);
++}
++
++void c11_sbuf__write_char(c11_sbuf* self, char c) {
++    k_sbuf_check(self, 1);
++    c11_vector__push(char, &self->data, c);
++}
+ 
+ void c11_sbuf__write_pad(c11_sbuf* self, int count, char pad) {
+     for(int i = 0; i < count; i++) {
+@@ -11563,6 +11482,8 @@ void c11_sbuf__write_cstr(c11_sbuf* self, const char* str) {
+ }
+ 
+ void c11_sbuf__write_cstrn(c11_sbuf* self, const char* str, int n) {
++    k_sbuf_check(self, n);
++    if(n > K_TEXT_MAX - self->data.length) return;
+     c11_vector__extend(&self->data, str, n);
+ }
+ 
+@@ -11635,6 +11556,7 @@ void c11_sbuf__write_ptr(c11_sbuf* self, void* p) {
+ }
+ 
+ c11_string* c11_sbuf__submit(c11_sbuf* self) {
++    if(self->is_too_long) c11__abort("a text is too long");
+     c11_vector__push(char, &self->data, '\0');
+     int arr_length;
+     c11_string* retval = c11_vector__submit(&self->data, &arr_length);
+@@ -11642,10 +11564,16 @@ c11_string* c11_sbuf__submit(c11_sbuf* self) {
+     return retval;
+ }
+ 
+-void c11_sbuf__py_submit(c11_sbuf* self, py_Ref out) {
++bool c11_sbuf__py_submit(c11_sbuf* self, py_Ref out) {
++    if(self->is_too_long) {
++        c11_sbuf__dtor(self);
++        py_newstr(out, "");
++        return ValueError("string is too long");
++    }
+     c11_string* res = c11_sbuf__submit(self);
+     py_newstrv(out, (c11_sv){res->data, res->size});
+     c11_string__delete(res);
++    return true;
+ }
+ 
+ void pk_vsprintf(c11_sbuf* ss, const char* fmt, va_list args) {
+@@ -11795,21 +11723,19 @@ c11_string* c11_sv__replace(c11_sv self, char old, char new_) {
+     return retval;
+ }
+ 
+-c11_string* c11_sv__replace2(c11_sv self, c11_sv old, c11_sv new_) {
+-    c11_sbuf buf;
+-    c11_sbuf__ctor(&buf);
++void c11_sv__replace2(c11_sv self, c11_sv old, c11_sv new_, c11_sbuf* out) {
++    c11_sbuf__ctor(out);
+     int start = 0;
+     while(true) {
+         int i = c11_sv__index2(self, old, start);
+         if(i == -1) break;
+         c11_sv tmp = c11_sv__slice2(self, start, i);
+-        c11_sbuf__write_sv(&buf, tmp);
+-        c11_sbuf__write_sv(&buf, new_);
++        c11_sbuf__write_sv(out, tmp);
++        c11_sbuf__write_sv(out, new_);
+         start = i + old.size;
+     }
+     c11_sv tmp = c11_sv__slice2(self, start, self.size);
+-    c11_sbuf__write_sv(&buf, tmp);
+-    return c11_sbuf__submit(&buf);
++    c11_sbuf__write_sv(out, tmp);
+ }
+ 
+ int c11_sv__u8_length(c11_sv sv) { return c11__byte_index_to_unicode(sv.data, sv.size); }
+@@ -14776,7 +14702,7 @@ __NEXT_STEP:
+                 c11_sbuf__write_sv(&ss, py_tosv(&self->last_retval));
+             }
+             SP() = begin;
+-            c11_sbuf__py_submit(&ss, SP()++);
++            if(!c11_sbuf__py_submit(&ss, SP()++)) goto __ERROR;
+             DISPATCH();
+         }
+         /*****************************/
+@@ -16006,8 +15932,7 @@ bool pk_format_object(VM* self, py_Ref val, c11_sv spec) {
+         c11_sbuf__dtor(&buf);
+         return false;
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ #undef DISPATCH
+@@ -16921,7 +16846,7 @@ py_ItemRef pk_tpfindname(py_TypeInfo* ti, py_Name name) {
+ PK_INLINE py_TypeInfo* pk_typeinfo(py_Type type) {
+ #ifndef NDEBUG
+     int length = pk_current_vm->types.length;
+-    if(type <= 0 || type >= length) {
++    if(type == 0 || type >= length) {
+         c11__abort("type index %d is out of bounds (0, %d)", type, length);
+     }
+ #endif
+@@ -16975,7 +16900,9 @@ py_Type pk_newtype(const char* name,
+                    bool is_python,
+                    bool is_final) {
+     bool use_reserved = pk_lazy_type_cursor > 0 && pk_lazy_type_cursor < pk_lazy_type_limit;
+-    py_Type index = use_reserved ? pk_lazy_type_cursor++ : pk_current_vm->types.length;
++    int next = pk_current_vm->types.length;
++    if(!use_reserved && next > K_MAX_TYPES) c11__abort("too many native types");
++    py_Type index = use_reserved ? pk_lazy_type_cursor++ : (py_Type)next;
+     py_TypeInfo* self = py_newobject(py_retval(), tp_type, -1, sizeof(py_TypeInfo));
+     py_TypeInfo__common_init(py_name(name),
+                              base,
+@@ -17206,7 +17133,7 @@ void VM__ctor(VM* self) {
+     self->stack.end = self->stack.begin + PK_VM_STACK_SIZE;
+     k_stack_init(self);
+ 
+-    CachedNames__ctor(&self->cached_names);
++    self->cached_names = (CachedNames){0};
+ 
+     /* Init Builtin Types */
+     // 0: unused
+@@ -17419,7 +17346,10 @@ void VM__dtor(VM* self) {
+     }
+     BinTree__dtor(&self->modules);
+     FixedMemoryPool__dtor(&self->pool_frame);
+-    CachedNames__dtor(&self->cached_names);
++    for(int i = 0; i < self->cached_names.length; i++) {
++        PK_FREE(self->cached_names.pages[i]);
++    }
++    PK_FREE(self->cached_names.pages);
+     c11_vector__dtor(&self->types);
+ }
+ 
+@@ -17571,14 +17501,7 @@ static bool prepare_py_call(py_TValue* buffer, py_Ref argv, py_Ref p1, int kwarg
+ 
+     for(int j = 0; j < kwargc; j++) {
+         py_Name key = (py_Name)py_toint(&p1[2 * j]);
+-        // `f(a=1, **{'a': 2})` passes the keyword twice
+-        for(int k = 0; k < j; k++) {
+-            if((py_Name)py_toint(&p1[2 * k]) == key) {
+-                return TypeError("%s() got multiple values for keyword argument '%n'",
+-                                 co->name->data,
+-                                 key);
+-            }
+-        }
++        // kipferl patch: the compiler and k_merge_keyword refuse a keyword that is given twice
+         int index = c11_smallmap_n2d__get(&decl->kw_to_index, key, -1);
+         int ordinal = index >= 0 ? FuncDecl__ordinal(decl, index) : -1;
+         if(ordinal >= decl->posonly) {
+@@ -17654,13 +17577,10 @@ FrameResult VM__vectorcall(VM* self, uint16_t argc, uint16_t kwargc, bool opcall
+     // [callable, <self>, args..., kwargs...]
+     //      ^p0                    ^p1      ^_sp
+ 
+-    // handle boundmethod, do a patch
+-    if(p0->type == tp_boundmethod) {
+-        assert(py_isnil(p0 + 1));  // self must be NULL
+-        py_TValue* slots = PyObject__slots(p0->_obj);
+-        p0[0] = slots[1];  // callable
+-        p0[1] = slots[0];  // self
+-        // [unbound, self, args..., kwargs...]
++    // kipferl patch: a bound method or a callable object turns into the function behind it
++    if(p0->type != tp_function && p0->type != tp_nativefunc) {
++        if(!k_resolve_callable(self, p0, &argc)) return RES_ERROR;
++        p1 = self->stack.sp - kwargc * 2;
+     }
+ 
+     py_StackRef argv = p0 + 1 + (int)py_isnil(p0 + 1);
+@@ -17741,58 +17661,8 @@ FrameResult VM__vectorcall(VM* self, uint16_t argc, uint16_t kwargc, bool opcall
+         return ok ? RES_RETURN : RES_ERROR;
+     }
+ 
+-    if(p0->type == tp_type) {
+-        py_Type p0_type = py_totype(p0);
+-        // [cls, NULL, args..., kwargs...]
+-        py_Ref new_f = py_tpfindmagic(p0_type, __new__);
+-        assert(new_f && py_isnil(p0 + 1));
+-        bool is_default_new = new_f->type == tp_nativefunc && new_f->_cfunc == pk__object_new;
+-
+-        // prepare a copy of args and kwargs
+-        int span = self->stack.sp - argv;
+-        *self->stack.sp++ = *new_f;  // push __new__
+-        *self->stack.sp++ = *p0;     // push cls
+-        memcpy(self->stack.sp, argv, span * sizeof(py_TValue));
+-        self->stack.sp += span;
+-        // [new_f, cls, args..., kwargs...]
+-        if(VM__vectorcall(self, argc, kwargc, false) == RES_ERROR) return RES_ERROR;
+-        // by recursively using vectorcall, args and kwargs are consumed
+-
+-        // try __init__
+-        // NOTE: previously we use `get_unbound_method` but here we just use `tpfindmagic`
+-        // >> [cls, NULL, args..., kwargs...]
+-        // >> py_retval() is the new instance
+-        py_Ref init_f = py_tpfindmagic(p0_type, __init__);
+-        if(init_f) {
+-            if(py_isinstance(py_retval(), p0_type)) {
+-                // do an inplace patch
+-                *p0 = *init_f;              // __init__
+-                p0[1] = self->last_retval;  // self
+-                // [__init__, self, args..., kwargs...]
+-                if(VM__vectorcall(self, argc, kwargc, false) == RES_ERROR) return RES_ERROR;
+-                *py_retval() = p0[1];  // restore the new instance
+-            }
+-        } else {
+-            if(is_default_new) {
+-                if(argc != 0 || kwargc != 0) {
+-                    TypeError("%t() takes no arguments", py_totype(p0));
+-                    return RES_ERROR;
+-                }
+-            }
+-        }
+-        // reset the stack
+-        self->stack.sp = p0;
+-        return RES_RETURN;
+-    }
+-
+-    // handle `__call__` overload
+-    if(pk_loadmethod(p0, __call__)) {
+-        // [__call__, self, args..., kwargs...]
+-        return VM__vectorcall(self, argc, kwargc, opcall);
+-    }
+-
+-    TypeError("'%t' object is not callable", p0->type);
+-    return RES_ERROR;
++    // kipferl patch: see k_call_type
++    return k_call_type(self, p0, argc, kwargc) ? RES_RETURN : RES_ERROR;
+ }
+ 
+ /****************************************/
+@@ -17872,14 +17742,17 @@ void ManagedHeap__mark(ManagedHeap* self) {
+     // mark modules
+     BinTree__apply_mark(&vm->modules, p_stack);
+     // mark cached names
+-    for(int i = 0; i < vm->cached_names.entries.length; i++) {
+-        CachedNames_KV* kv = c11_chunkedvector__at(&vm->cached_names.entries, i);
+-        pk__mark_value(&kv->val);
++    for(int i = 0; i < vm->cached_names.length; i++) {
++        py_TValue* page = vm->cached_names.pages[i];
++        if(page == NULL) continue;
++        for(int j = 0; j < K_NAME_PAGE; j++) {
++            pk__mark_value(&page[j]);
++        }
+     }
+     // mark types
+     int types_length = vm->types.length;
+     // 0-th type is placeholder
+-    for(py_Type i = 1; i < types_length; i++) {
++    for(int i = 1; i < types_length; i++) {
+         py_TypeInfo* ti = c11__getitem(TypePointer, &vm->types, i).ti;
+         if(!ti) continue;
+         pk__mark_value(&ti->self);
+@@ -18098,15 +17971,40 @@ int py_replinput(char* buf, int max_size) {
+     return size;
+ }
+ 
++// kipferl patch: a slot for the str object of a name
++static py_Ref k_add_name_slot(CachedNames* self, int number) {
++    int page = number / K_NAME_PAGE;
++    if(page >= self->length) {
++        int length = c11__max(page + 1, self->length * 2);
++        py_TValue** pages = PK_REALLOC(self->pages, (size_t)length * sizeof(py_TValue*));
++        if(pages == NULL) c11__abort("out of memory for %d names", number);
++        memset(pages + self->length, 0, (size_t)(length - self->length) * sizeof(py_TValue*));
++        self->pages = pages;
++        self->length = length;
++    }
++    if(self->pages[page] == NULL) {
++        size_t size = K_NAME_PAGE * sizeof(py_TValue);
++        self->pages[page] = PK_MALLOC(size);
++        if(self->pages[page] == NULL) c11__abort("out of memory for %d names", number);
++        memset(self->pages[page], 0, size);
++    }
++    return &self->pages[page][number % K_NAME_PAGE];
++}
++
+ py_Ref py_name2ref(py_Name name) {
+     assert(name != NULL);
+     CachedNames* d = &pk_current_vm->cached_names;
+-    py_Ref res = CachedNames__try_get(d, name);
+-    if(res != NULL) return res;
+-    // not found, create a new one
++    unsigned number = (unsigned)((const NameBucket*)name)->number;
++    if((int)(number / K_NAME_PAGE) < d->length) {
++        py_TValue* page = d->pages[number / K_NAME_PAGE];
++        if(page != NULL && !py_isnil(&page[number % K_NAME_PAGE])) {
++            return &page[number % K_NAME_PAGE];
++        }
++    }
+     py_newstrv(py_tmpr0(), py_name2sv(name));
+-    CachedNames__set(d, name, py_tmpr0());
+-    return CachedNames__try_get(d, name);
++    py_Ref slot = k_add_name_slot(d, (int)number);
++    *slot = *py_tmpr0();
++    return slot;
+ }
+ 
+ void PyObject__dtor(PyObject* self) {
+@@ -18288,8 +18186,7 @@ static bool array2d_like_render(int argc, py_Ref argv) {
+         }
+         if(j < self->n_rows - 1) c11_sbuf__write_char(&buf, '\n');
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ void c11_color32_premult(c11_color32* color);
+@@ -18365,8 +18262,7 @@ static bool array2d_like_render_with_color(int argc, py_Ref argv) {
+             c11_sbuf__write_cstr(&buf, "\x1b[0m");
+         }
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool array2d_like_all(int argc, py_Ref argv) {
+@@ -19988,8 +19884,7 @@ static bool builtins_input(int argc, py_Ref argv) {
+         c11_sbuf__write_char(&buf, c);
+         c = py_callbacks()->getchr();
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool builtins_repr(int argc, py_Ref argv) {
+@@ -20032,8 +19927,7 @@ static bool builtins_hex(int argc, py_Ref argv) {
+         if(cpnt != 0) non_zero = false;
+     }
+ 
+-    c11_sbuf__py_submit(&ss, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&ss, py_retval());
+ }
+ 
+ static bool builtins_bin(int argc, py_Ref argv) {
+@@ -20062,8 +19956,7 @@ static bool builtins_bin(int argc, py_Ref argv) {
+         if(!non_zero) c11_sbuf__write_char(&ss, bit ? '1' : '0');
+     }
+ 
+-    c11_sbuf__py_submit(&ss, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&ss, py_retval());
+ }
+ 
+ static bool builtins_iter(int argc, py_Ref argv) {
+@@ -20175,7 +20068,7 @@ static bool builtins_print(int argc, py_Ref argv) {
+     if(!py_isnone(py_arg(4))) {
+         // file.write(text), then file.flush() when asked
+         py_StackRef text = py_pushtmp();
+-        c11_sbuf__py_submit(&buf, text);
++        if(!c11_sbuf__py_submit(&buf, text)) return false;
+         // attribute lookup also finds methods assigned to the instance
+         if(!py_getattr(py_arg(4), py_name("write"))) return false;
+         py_push(py_retval());
+@@ -21534,8 +21427,7 @@ static bool Enum__str__(int argc, py_Ref argv) {
+     c11_sbuf__write_cstr(&buf, py_tpname(argv->type));
+     c11_sbuf__write_char(&buf, '.');
+     c11_sbuf__write_cstr(&buf, py_tostr(py_getslot(argv, 0)));
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool Enum__repr__(int argc, py_Ref argv) {
+@@ -21951,8 +21843,7 @@ bool py_json_dumps(py_Ref val, int indent) {
+         c11_sbuf__dtor(&buf);
+         return false;
+     }
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ bool py_json_loads(const char* source) {
+@@ -27284,8 +27175,7 @@ static bool color32_ansi_fg(int argc, py_Ref argv) {
+     c11_sbuf buf;
+     c11_sbuf__ctor(&buf);
+     pk_sprintf(&buf, "\x1b[38;2;%d;%d;%dm%v\x1b[0m", color.r, color.g, color.b, text);
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool color32_ansi_bg(int argc, py_Ref argv) {
+@@ -27297,8 +27187,7 @@ static bool color32_ansi_bg(int argc, py_Ref argv) {
+     c11_sbuf buf;
+     c11_sbuf__ctor(&buf);
+     pk_sprintf(&buf, "\x1b[48;2;%d;%d;%dm%v\x1b[0m", color.r, color.g, color.b, text);
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ static bool vmath_rgb(int argc, py_Ref argv) {
+@@ -28431,141 +28320,6 @@ char* CodeObject__loads(const void* data, int size, const char* filename, CodeOb
+ #undef CODEOBJECT_VER_MINOR
+ #undef CODEOBJECT_VER_MINOR_MIN
+ 
+-// src/objects\container.c
+-#define FIXEDHASH_T__SOURCE
+-#define K py_Name
+-#define V py_TValue
+-#define NAME CachedNames
+-#if !defined(FIXEDHASH_T__HEADER) && !defined(FIXEDHASH_T__SOURCE)
+-
+-#include "pocketpy/common/chunkedvector.h"
+-#include "pocketpy/config.h"
+-#include <stdint.h>
+-
+-#define FIXEDHASH_T__HEADER
+-#define FIXEDHASH_T__SOURCE
+-/* Input */
+-#define K int
+-#define V float
+-#define NAME c11_fixedhash_d2f
+-#endif
+-
+-/* Optional Input */
+-#ifndef hash
+-#define hash(a) ((uint64_t)(a))
+-#endif
+-
+-#ifndef equal
+-#define equal(a, b) ((a) == (b))
+-#endif
+-
+-/* Temporary macros */
+-#define CONCAT(A, B) CONCAT_(A, B)
+-#define CONCAT_(A, B) A##B
+-
+-#define KV CONCAT(NAME, _KV)
+-#define METHOD(name) CONCAT(NAME, CONCAT(__, name))
+-
+-#ifdef FIXEDHASH_T__HEADER
+-/* Declaration */
+-typedef struct {
+-    uint64_t hash;
+-    K key;
+-    V val;
+-} KV;
+-
+-typedef struct {
+-    int length;
+-    uint16_t indices[0x10000];
+-    c11_chunkedvector /*T=FixedHashEntry*/ entries;
+-} NAME;
+-
+-void METHOD(ctor)(NAME* self);
+-void METHOD(dtor)(NAME* self);
+-NAME* METHOD(new)();
+-void METHOD(delete)(NAME* self);
+-void METHOD(set)(NAME* self, K key, V* value);
+-V* METHOD(try_get)(NAME* self, K key);
+-bool METHOD(contains)(NAME* self, K key);
+-
+-#endif
+-
+-#ifdef FIXEDHASH_T__SOURCE
+-/* Implementation */
+-
+-void METHOD(ctor)(NAME* self) {
+-    self->length = 0;
+-    memset(self->indices, 0xFF, sizeof(self->indices));
+-    c11_chunkedvector__ctor(&self->entries, sizeof(KV), 0);
+-}
+-
+-void METHOD(dtor)(NAME* self) { c11_chunkedvector__dtor(&self->entries); }
+-
+-NAME* METHOD(new)() {
+-    NAME* self = PK_MALLOC(sizeof(NAME));
+-    METHOD(ctor)(self);
+-    return self;
+-}
+-
+-void METHOD(delete)(NAME* self) {
+-    METHOD(dtor)(self);
+-    PK_FREE(self);
+-}
+-
+-void METHOD(set)(NAME* self, K key, V* value) {
+-    uint64_t hash_value = hash(key);
+-    int index = (uint16_t)(hash_value & 0xFFFF);
+-    while(self->indices[index] != 0xFFFF) {
+-        KV* entry = c11_chunkedvector__at(&self->entries, self->indices[index]);
+-        if(equal(entry->key, key)) {
+-            entry->val = *value;
+-            return;
+-        }
+-        index = ((5 * index) + 1) & 0xFFFF;
+-    }
+-    if(self->length >= 65000) abort();
+-    KV* kv = c11_chunkedvector__emplace(&self->entries);
+-    kv->hash = hash_value;
+-    kv->key = key;
+-    kv->val = *value;
+-    self->indices[index] = self->entries.length - 1;
+-    self->length++;
+-}
+-
+-V* METHOD(try_get)(NAME* self, K key) {
+-    uint64_t hash_value = hash(key);
+-    int index = (uint16_t)(hash_value & 0xFFFF);
+-    while(self->indices[index] != 0xFFFF) {
+-        KV* entry = c11_chunkedvector__at(&self->entries, self->indices[index]);
+-        if(equal(entry->key, key)) return &entry->val;
+-        index = ((5 * index) + 1) & 0xFFFF;
+-    }
+-    return NULL;
+-}
+-
+-bool METHOD(contains)(NAME* self, K key) {
+-    V* value = METHOD(try_get)(self, key);
+-    return value != NULL;
+-}
+-
+-#endif
+-
+-/* Undefine all macros */
+-#undef KV
+-#undef METHOD
+-#undef CONCAT
+-#undef CONCAT_
+-
+-#undef K
+-#undef V
+-#undef NAME
+-#undef less
+-#undef partial_less
+-#undef equal
+-#undef hash
+-
+-#undef FIXEDHASH_T__SOURCE
+-
+ // src/objects\namedict.c
+ #include "../kipferl/namedict.c"
+ // src/objects\object.c
+@@ -29603,8 +29357,7 @@ static bool module__repr__(int argc, py_Ref argv) {
+     c11_sbuf buf;
+     c11_sbuf__ctor(&buf);
+     pk_sprintf(&buf, "<module '%s'>", self->path->data);
+-    c11_sbuf__py_submit(&buf, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&buf, py_retval());
+ }
+ 
+ py_Type pk_module__register() {
+@@ -29679,8 +29432,11 @@ int py_import(const char* path_cstr) {
+                             (c11_sv){path.data, last_dot}),
+                -1;
+ 
++    if(!k_check_type_room(K_MODULE_TYPES)) return -1;
+     if(vm->callbacks.lazyimport) {
++        k_module_imports++;
+         py_Ref module = vm->callbacks.lazyimport(path_cstr);
++        k_module_imports--;
+         if(module) {
+             c11__rtassert(py_istype(module, tp_module));
+             if(parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), module);
+@@ -29692,7 +29448,9 @@ int py_import(const char* path_cstr) {
+         if(py_checkexc()) return -1;
+     }
+ 
++    k_module_imports++;
+     py_Ref builtin_mod = pk_load_c_builtin_module(path_cstr);
++    k_module_imports--;
+     if(builtin_mod) {
+         if(parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), builtin_mod);
+         pk_publish_module(path_cstr, builtin_mod);
+@@ -30063,17 +29821,8 @@ static bool Dict__set(Dict* self, py_TValue* key, py_TValue* val) {
+     return true;
+ }
+ 
+-/// Delete an entry from the dict.
+-/// -1: error, 0: not found, 1: found and deleted
+-static int Dict__pop(Dict* self, py_Ref key) {
+-    // Dict__log_index(self, "before pop");
+-    uint64_t hash;
+-    uint32_t idx;
+-    DictEntry* entry;
+-    if(!Dict__probe(self, key, &hash, &idx, &entry)) return -1;
+-    if(!entry) return 0;  // not found
+-
+-    // found the entry, delete and return it
++// kipferl patch: delete the entry whose number is at `idx` of the index; its value is returned
++static void k_dict_remove(Dict* self, uint32_t idx, DictEntry* entry) {
+     py_assign(py_retval(), &entry->val);
+     Dict__set_index(self, idx, self->null_index_value);
+     py_newnil(&entry->key);
+@@ -30116,6 +29865,21 @@ static int Dict__pop(Dict* self, py_Ref key) {
+         Dict__compact_entries(self);  // compact entries
+     }
+     // Dict__log_index(self, "after pop");
++    return;
++}
++
++/// Delete an entry from the dict.
++/// -1: error, 0: not found, 1: found and deleted
++static int Dict__pop(Dict* self, py_Ref key) {
++    // Dict__log_index(self, "before pop");
++    uint64_t hash;
++    uint32_t idx;
++    DictEntry* entry;
++    if(!Dict__probe(self, key, &hash, &idx, &entry)) return -1;
++    if(!entry) return 0;  // not found
++
++    // found the entry, delete and return it
++    k_dict_remove(self, idx, entry);
+     return 1;
+ }
+ 
+@@ -30497,8 +30261,11 @@ static bool dict_popitem(int argc, py_Ref argv) {
+         py_Ref p = py_newtuple(py_pushtmp(), 2);
+         p[0] = entry->key;
+         p[1] = entry->val;
+-        int res = Dict__pop(self, &p[0]);
+-        c11__rtassert(res == 1);
++        // kipferl patch: a key may no longer be equal to itself, so look for the number
++        uint32_t idx = entry->hash % self->capacity;
++        uint32_t mask = self->capacity - 1;
++        while(Dict__get_index(self, idx) != (uint32_t)i) idx = Dict__step(idx);
++        k_dict_remove(self, idx, entry);
+         py_assign(py_retval(), py_peek(-1));
+         py_pop();
+         return true;
+@@ -30799,8 +30566,7 @@ static bool _py_BaseException__str__(int argc, py_Ref argv) {
+         }
+         c11_sbuf__write_sv(&ss, py_tosv(py_retval()));
+     }
+-    c11_sbuf__py_submit(&ss, py_retval());
+-    return true;
++    return c11_sbuf__py_submit(&ss, py_retval());
+ }
+ 
+ static bool BaseException_args(int argc, py_Ref argv) {
+@@ -30992,7 +30758,7 @@ bool py_exception(py_Type type, const char* fmt, ...) {
+     va_end(args);
+ 
+     py_Ref message = py_pushtmp();
+-    c11_sbuf__py_submit(&buf, message);
++    if(!c11_sbuf__py_submit(&buf, message)) return false;
+ 
+     bool ok = py_tpcall(type, 1, message);
+     if(!ok) return false;
+@@ -31246,7 +31012,7 @@ static bool list__mul__(int argc, py_Ref argv) {
+         List* list_0 = py_touserdata(_0);
+         // kipferl patch: the length of a list is an int
+         if(n <= 0 || list_0->length == 0) n = 0;
+-        else if(n > INT_MAX / list_0->length) return ValueError("repeated list is too long");
++        else if(!k_check_list_size(n, list_0->length)) return false;
+         py_newlist(py_retval());
+         List* list = py_touserdata(py_retval());
+         for(int i = 0; i < n; i++) {

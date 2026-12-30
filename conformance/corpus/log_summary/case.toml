@@ -1,0 +1,16 @@
+[[run]]
+name = "report"
+argv = ["access.log"]
+
+[[run]]
+name = "json-from-stdin"
+argv = ["--json", "--top", "2"]
+stdin_file = "access.log"
+
+[[run]]
+name = "missing-file"
+argv = ["nope.log"]
+
+[[run]]
+name = "bad-top"
+argv = ["--top", "few", "access.log"]

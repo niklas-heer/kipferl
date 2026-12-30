@@ -1,0 +1,248 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 9cca56b..78e1b6f 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -7042,10 +7042,12 @@ static bool try_castfloat(py_Ref self, double* out) {
+     switch(self->type) {
+         case tp_int: *out = (double)self->_i64; return true;
+         case tp_float: *out = self->_f64; return true;
++        case tp_bool: *out = (double)self->_bool; return true;
+         default: return false;
+     }
+ }
+ 
++// kipferl patch: True == 1, so both are the same dict key
+ #define DEF_NUM_BINARY_OP(name, op, rint, rfloat)                                                  \
+     static bool int##name(int argc, py_Ref argv) {                                                 \
+         PY_CHECK_ARGC(2);                                                                          \
+@@ -7057,11 +7059,20 @@ static bool try_castfloat(py_Ref self, double* out) {
+             py_i64 lhs = py_toint(&argv[0]);                                                       \
+             py_f64 rhs = py_tofloat(&argv[1]);                                                     \
+             rfloat(py_retval(), lhs op rhs);                                                       \
++        } else if(py_isbool(&argv[1])) {                                                           \
++            rint(py_retval(), py_toint(&argv[0]) op (py_i64)py_tobool(&argv[1]));                  \
+         } else {                                                                                   \
+             py_newnotimplemented(py_retval());                                                     \
+         }                                                                                          \
+         return true;                                                                               \
+     }                                                                                              \
++    static bool bool##name(int argc, py_Ref argv) {                                                \
++        PY_CHECK_ARGC(2);                                                                          \
++        py_TValue number;                                                                          \
++        py_newint(&number, py_tobool(&argv[0]));                                                   \
++        py_TValue args[2] = {number, argv[1]};                                                     \
++        return int##name(2, args);                                                                 \
++    }                                                                                              \
+     static bool float##name(int argc, py_Ref argv) {                                               \
+         PY_CHECK_ARGC(2);                                                                          \
+         py_f64 lhs = py_tofloat(&argv[0]);                                                         \
+@@ -7471,6 +7482,11 @@ static bool float__hash__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(1);
+     py_f64 val = py_tofloat(&argv[0]);
+     py_i64 h_user;
++    // kipferl patch: 1.0 == 1, so both have one hash
++    if(val >= -9223372036854775808.0 && val < 9223372036854775808.0 && val == (double)(py_i64)val) {
++        py_newint(py_retval(), (py_i64)val);
++        return true;
++    }
+     memcpy(&h_user, &val, sizeof(py_f64));
+     py_newint(py_retval(), h_user);
+     return true;
+@@ -7672,30 +7688,6 @@ static bool bool__repr__(int argc, py_Ref argv) {
+     return true;
+ }
+ 
+-static bool bool__eq__(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    bool lhs = py_tobool(&argv[0]);
+-    if(argv[1].type == tp_bool) {
+-        bool rhs = py_tobool(&argv[1]);
+-        py_newbool(py_retval(), lhs == rhs);
+-    } else {
+-        py_newnotimplemented(py_retval());
+-    }
+-    return true;
+-}
+-
+-static bool bool__ne__(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    bool lhs = py_tobool(&argv[0]);
+-    if(argv[1].type == tp_bool) {
+-        bool rhs = py_tobool(&argv[1]);
+-        py_newbool(py_retval(), lhs != rhs);
+-    } else {
+-        py_newnotimplemented(py_retval());
+-    }
+-    return true;
+-}
+-
+ #define DEF_BOOL_BITWISE(name, op)                                                                 \
+     static bool bool##name(int argc, py_Ref argv) {                                                \
+         PY_CHECK_ARGC(2);                                                                          \
+@@ -7715,8 +7707,8 @@ DEF_BOOL_BITWISE(__xor__, !=)
+ 
+ static bool bool__invert__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(1);
+-    bool val = py_tobool(&argv[0]);
+-    py_newbool(py_retval(), !val);
++    // kipferl patch: ~True is -2
++    py_newint(py_retval(), ~(py_i64)py_tobool(&argv[0]));
+     return true;
+ }
+ 
+@@ -7872,6 +7864,10 @@ void pk_number__register() {
+     py_bindmagic(tp_bool, __repr__, bool__repr__);
+     py_bindmagic(tp_bool, __eq__, bool__eq__);
+     py_bindmagic(tp_bool, __ne__, bool__ne__);
++    py_bindmagic(tp_bool, __lt__, bool__lt__);
++    py_bindmagic(tp_bool, __le__, bool__le__);
++    py_bindmagic(tp_bool, __gt__, bool__gt__);
++    py_bindmagic(tp_bool, __ge__, bool__ge__);
+     py_bindmagic(tp_bool, __and__, bool__and__);
+     py_bindmagic(tp_bool, __or__, bool__or__);
+     py_bindmagic(tp_bool, __xor__, bool__xor__);
+@@ -7915,15 +7911,9 @@ static bool object__hash__(int argc, py_Ref argv) {
+ 
+ static bool object__eq__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+-    bool res = py_isidentical(py_arg(0), py_arg(1));
+-    py_newbool(py_retval(), res);
+-    return true;
+-}
+-
+-static bool object__ne__(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    bool res = py_isidentical(py_arg(0), py_arg(1));
+-    py_newbool(py_retval(), !res);
++    // kipferl patch: the other operand can still know better
++    if(py_isidentical(py_arg(0), py_arg(1))) py_newbool(py_retval(), true);
++    else py_newnotimplemented(py_retval());
+     return true;
+ }
+ 
+@@ -8040,7 +8030,7 @@ void pk_object__register() {
+ 
+     py_bindmagic(tp_object, __hash__, object__hash__);
+     py_bindmagic(tp_object, __eq__, object__eq__);
+-    py_bindmagic(tp_object, __ne__, object__ne__);
++    py_bindmagic(tp_object, __ne__, pk_default__ne__);
+     py_bindmagic(tp_object, __repr__, object__repr__);
+ 
+     py_bindmagic(tp_type, __repr__, type__repr__);
+@@ -13087,7 +13077,7 @@ void c11_vector__extend(c11_vector* self, const void* p, int size) {
+ // generated by prebuild.py
+ #include <string.h>
+ const char kPythonLibs_bisect[] = "\"\"\"Bisection algorithms.\"\"\"\n\ndef insort_right(a, x, lo=0, hi=None):\n    \"\"\"Insert item x in list a, and keep it sorted assuming a is sorted.\n\n    If x is already in a, insert it to the right of the rightmost x.\n\n    Optional args lo (default 0) and hi (default len(a)) bound the\n    slice of a to be searched.\n    \"\"\"\n\n    lo = bisect_right(a, x, lo, hi)\n    a.insert(lo, x)\n\ndef bisect_right(a, x, lo=0, hi=None):\n    \"\"\"Return the index where to insert item x in list a, assuming a is sorted.\n\n    The return value i is such that all e in a[:i] have e <= x, and all e in\n    a[i:] have e > x.  So if x already appears in the list, a.insert(x) will\n    insert just after the rightmost x already there.\n\n    Optional args lo (default 0) and hi (default len(a)) bound the\n    slice of a to be searched.\n    \"\"\"\n\n    if lo < 0:\n        raise ValueError('lo must be non-negative')\n    if hi is None:\n        hi = len(a)\n    while lo < hi:\n        mid = (lo+hi)//2\n        if x < a[mid]: hi = mid\n        else: lo = mid+1\n    return lo\n\ndef insort_left(a, x, lo=0, hi=None):\n    \"\"\"Insert item x in list a, and keep it sorted assuming a is sorted.\n\n    If x is already in a, insert it to the left of the leftmost x.\n\n    Optional args lo (default 0) and hi (default len(a)) bound the\n    slice of a to be searched.\n    \"\"\"\n\n    lo = bisect_left(a, x, lo, hi)\n    a.insert(lo, x)\n\n\ndef bisect_left(a, x, lo=0, hi=None):\n    \"\"\"Return the index where to insert item x in list a, assuming a is sorted.\n\n    The return value i is such that all e in a[:i] have e < x, and all e in\n    a[i:] have e >= x.  So if x already appears in the list, a.insert(x) will\n    insert just before the leftmost x already there.\n\n    Optional args lo (default 0) and hi (default len(a)) bound the\n    slice of a to be searched.\n    \"\"\"\n\n    if lo < 0:\n        raise ValueError('lo must be non-negative')\n    if hi is None:\n        hi = len(a)\n    while lo < hi:\n        mid = (lo+hi)//2\n        if a[mid] < x: lo = mid+1\n        else: hi = mid\n    return lo\n\n# Create aliases\nbisect = bisect_right\ninsort = insort_right\n";
+-const char kPythonLibs_builtins[] = "def all(iterable):\n    for i in iterable:\n        if not i:\n            return False\n    return True\n\ndef any(iterable):\n    for i in iterable:\n        if i:\n            return True\n    return False\n\ndef enumerate(iterable, start=0):\n    n = start\n    for elem in iterable:\n        yield n, elem\n        n += 1\n\ndef __minmax_reduce(op, args):\n    if len(args) == 2:  # min(1, 2)\n        return args[0] if op(args[0], args[1]) else args[1]\n    if len(args) == 0:  # min()\n        raise TypeError('expected 1 arguments, got 0')\n    if len(args) == 1:  # min([1, 2, 3, 4]) -> min(1, 2, 3, 4)\n        args = args[0]\n    args = iter(args)\n    try:\n        res = next(args)\n    except StopIteration:\n        raise ValueError('args is an empty sequence')\n    while True:\n        try:\n            i = next(args)\n        except StopIteration:\n            break\n        if op(i, res):\n            res = i\n    return res\n\ndef min(*args, key=None):\n    key = key or (lambda x: x)\n    return __minmax_reduce(lambda x,y: key(x)<key(y), args)\n\ndef max(*args, key=None):\n    key = key or (lambda x: x)\n    return __minmax_reduce(lambda x,y: key(x)>key(y), args)\n\ndef sum(iterable):\n    res = 0\n    for i in iterable:\n        res += i\n    return res\n\ndef map(f, iterable):\n    for i in iterable:\n        yield f(i)\n\ndef filter(f, iterable):\n    for i in iterable:\n        if f(i):\n            yield i\n\nclass zip:\n    def __init__(self, *iterables):\n        self.iterables = [iter(it) for it in iterables]\n\n    def __iter__(self):\n        return self\n\n    def __next__(self):\n        result = []\n        for it in self.iterables:\n            result.append(next(it))\n        return tuple(result)\n\ndef __reversed_items(obj, i):\n    while i > 0:\n        i -= 1\n        yield obj[i]\n\ndef reversed(obj):\n    t = type(obj)\n    if t not in (list, tuple, str, bytes, range):\n        f = getattr(t, '__reversed__', t)\n        if f is not t and f is not None:\n            return f(obj)\n        if f is t and (isinstance(obj, dict) or t.__name__ == 'dict_iterator'):\n            pass\n        elif f is t and hasattr(obj, '__getitem__') and hasattr(obj, '__len__'):\n            return __reversed_items(obj, len(obj))\n        else:\n            raise TypeError(f\"'{t.__name__}' object is not reversible\")\n    a = list(obj)\n    a.reverse()\n    return iter(a)\n\ndef sorted(iterable, key=None, reverse=False):\n    a = list(iterable)\n    a.sort(key=key, reverse=reverse)\n    return a\n\n\ndef help(obj):\n    if hasattr(obj, '__func__'):\n        obj = obj.__func__\n    # print(obj.__signature__)\n    if obj.__doc__:\n        print(obj.__doc__)\n\ndef complex(real, imag=0):\n    import cmath\n    return cmath.complex(real, imag) # type: ignore\n\ndef dir(obj) -> list[str]:\n    tp_module = type(__import__('math'))\n    if isinstance(obj, tp_module):\n        return [k for k, _ in obj.__dict__.items()]\n    names = set()\n    if not isinstance(obj, type):\n        obj_d = obj.__dict__\n        if obj_d is not None:\n            names.update([k for k, _ in obj_d.items()])\n        cls = type(obj)\n    else:\n        cls = obj\n    while cls is not None:\n        names.update([k for k, _ in cls.__dict__.items()])\n        cls = cls.__base__\n    return sorted(list(names))\n\nclass set:\n    def __init__(self, iterable=None):\n        iterable = iterable or []\n        self._a = {}\n        self.update(iterable)\n\n    def add(self, elem):\n        self._a[elem] = None\n        \n    def discard(self, elem):\n        self._a.pop(elem, None)\n\n    def remove(self, elem):\n        del self._a[elem]\n        \n    def clear(self):\n        self._a.clear()\n\n    def update(self, other):\n        for elem in other:\n            self.add(elem)\n\n    def __len__(self):\n        return len(self._a)\n    \n    def copy(self):\n        return set(self._a.keys())\n    \n    def __and__(self, other):\n        return {elem for elem in self if elem in other}\n\n    def __sub__(self, other):\n        return {elem for elem in self if elem not in other}\n    \n    def __or__(self, other):\n        ret = self.copy()\n        ret.update(other)\n        return ret\n\n    def __xor__(self, other): \n        _0 = self - other\n        _1 = other - self\n        return _0 | _1\n\n    def union(self, other):\n        return self | other\n\n    def intersection(self, other):\n        return self & other\n\n    def difference(self, other):\n        return self - other\n\n    def symmetric_difference(self, other):      \n        return self ^ other\n    \n    def __eq__(self, other):\n        if not isinstance(other, set):\n            return NotImplemented\n        return len(self ^ other) == 0\n    \n    def __ne__(self, other):\n        if not isinstance(other, set):\n            return NotImplemented\n        return len(self ^ other) != 0\n\n    def isdisjoint(self, other):\n        return len(self & other) == 0\n    \n    def issubset(self, other):\n        return len(self - other) == 0\n    \n    def issuperset(self, other):\n        return len(other - self) == 0\n\n    def __contains__(self, elem):\n        return elem in self._a\n    \n    def __repr__(self):\n        if len(self) == 0:\n            return 'set()'\n        return '{'+ ', '.join([repr(i) for i in self._a.keys()]) + '}'\n    \n    def __iter__(self):\n        return iter(self._a.keys())";
++const char kPythonLibs_builtins[] = "def all(iterable):\n    for i in iterable:\n        if not i:\n            return False\n    return True\n\ndef any(iterable):\n    for i in iterable:\n        if i:\n            return True\n    return False\n\ndef enumerate(iterable, start=0):\n    n = start\n    for elem in iterable:\n        yield n, elem\n        n += 1\n\ndef __minmax_reduce(op, args):\n    if len(args) == 2:  # min(1, 2)\n        return args[0] if op(args[0], args[1]) else args[1]\n    if len(args) == 0:  # min()\n        raise TypeError('expected 1 arguments, got 0')\n    if len(args) == 1:  # min([1, 2, 3, 4]) -> min(1, 2, 3, 4)\n        args = args[0]\n    args = iter(args)\n    try:\n        res = next(args)\n    except StopIteration:\n        raise ValueError('args is an empty sequence')\n    while True:\n        try:\n            i = next(args)\n        except StopIteration:\n            break\n        if op(i, res):\n            res = i\n    return res\n\ndef min(*args, key=None):\n    key = key or (lambda x: x)\n    return __minmax_reduce(lambda x,y: key(x)<key(y), args)\n\ndef max(*args, key=None):\n    key = key or (lambda x: x)\n    return __minmax_reduce(lambda x,y: key(x)>key(y), args)\n\ndef sum(iterable):\n    res = 0\n    for i in iterable:\n        res += i\n    return res\n\ndef map(f, iterable):\n    for i in iterable:\n        yield f(i)\n\ndef filter(f, iterable):\n    for i in iterable:\n        if f(i):\n            yield i\n\nclass zip:\n    def __init__(self, *iterables):\n        self.iterables = [iter(it) for it in iterables]\n\n    def __iter__(self):\n        return self\n\n    def __next__(self):\n        result = []\n        for it in self.iterables:\n            result.append(next(it))\n        return tuple(result)\n\ndef __reversed_items(obj, i):\n    while i > 0:\n        i -= 1\n        yield obj[i]\n\ndef reversed(obj):\n    t = type(obj)\n    if t not in (list, tuple, str, bytes, range):\n        f = getattr(t, '__reversed__', t)\n        if f is not t and f is not None:\n            return f(obj)\n        if f is t and (isinstance(obj, dict) or t.__name__ == 'dict_iterator'):\n            pass\n        elif f is t and hasattr(obj, '__getitem__') and hasattr(obj, '__len__'):\n            return __reversed_items(obj, len(obj))\n        else:\n            raise TypeError(f\"'{t.__name__}' object is not reversible\")\n    a = list(obj)\n    a.reverse()\n    return iter(a)\n\ndef sorted(iterable, key=None, reverse=False):\n    a = list(iterable)\n    a.sort(key=key, reverse=reverse)\n    return a\n\n\ndef help(obj):\n    if hasattr(obj, '__func__'):\n        obj = obj.__func__\n    # print(obj.__signature__)\n    if obj.__doc__:\n        print(obj.__doc__)\n\ndef complex(real, imag=0):\n    import cmath\n    return cmath.complex(real, imag) # type: ignore\n\ndef dir(obj) -> list[str]:\n    tp_module = type(__import__('math'))\n    if isinstance(obj, tp_module):\n        return [k for k, _ in obj.__dict__.items()]\n    names = set()\n    if not isinstance(obj, type):\n        obj_d = obj.__dict__\n        if obj_d is not None:\n            names.update([k for k, _ in obj_d.items()])\n        cls = type(obj)\n    else:\n        cls = obj\n    while cls is not None:\n        names.update([k for k, _ in cls.__dict__.items()])\n        cls = cls.__base__\n    return sorted(list(names))\n\ndef _set_operand(value):\n    if isinstance(value, set):\n        return value\n    if type(value).__name__ == 'dict_iterator':\n        return set(value)\n    return None\n\nclass set:\n    def __init__(self, iterable=None):\n        iterable = iterable or []\n        self._a = {}\n        self.update(iterable)\n\n    def add(self, elem):\n        self._a[elem] = None\n        \n    def discard(self, elem):\n        self._a.pop(elem, None)\n\n    def remove(self, elem):\n        del self._a[elem]\n        \n    def clear(self):\n        self._a.clear()\n\n    def update(self, other):\n        for elem in other:\n            self.add(elem)\n\n    def __len__(self):\n        return len(self._a)\n    \n    def copy(self):\n        return set(self._a.keys())\n    \n    def __and__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        return {elem for elem in self if elem in other}\n\n    def __sub__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        return {elem for elem in self if elem not in other}\n    \n    def __or__(self, other):\n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        return self.union(other)\n\n    def __xor__(self, other): \n        other = _set_operand(other)\n        if other is None:\n            return NotImplemented\n        _0 = self - other\n        _1 = other - self\n        return _0 | _1\n\n    def union(self, other):\n        ret = self.copy()\n        ret.update(other)\n        return ret\n\n    def intersection(self, other):\n        return self & set(other)\n\n    def difference(self, other):\n        return self - set(other)\n\n    def symmetric_difference(self, other):      \n        return self ^ set(other)\n    \n    def __eq__(self, other):\n        if not isinstance(other, set):\n            return NotImplemented\n        return len(self ^ other) == 0\n    \n    def __ne__(self, other):\n        if not isinstance(other, set):\n            return NotImplemented\n        return len(self ^ other) != 0\n\n    def isdisjoint(self, other):\n        return len(self & set(other)) == 0\n    \n    def issubset(self, other):\n        return len(self - set(other)) == 0\n    \n    def issuperset(self, other):\n        return len(set(other) - self) == 0\n\n    def __contains__(self, elem):\n        return elem in self._a\n    \n    def __repr__(self):\n        if len(self) == 0:\n            return 'set()'\n        return '{'+ ', '.join([repr(i) for i in self._a.keys()]) + '}'\n    \n    def __iter__(self):\n        return iter(self._a.keys())";
+ const char kPythonLibs_cmath[] = "import math\n\nclass complex:\n    def __init__(self, real, imag=0):\n        self._real = float(real)\n        self._imag = float(imag)\n\n    @property\n    def real(self):\n        return self._real\n    \n    @property\n    def imag(self):\n        return self._imag\n\n    def conjugate(self):\n        return complex(self.real, -self.imag)\n    \n    def __repr__(self):\n        s = ['(', str(self.real)]\n        s.append('-' if self.imag < 0 else '+')\n        s.append(str(abs(self.imag)))\n        s.append('j)')\n        return ''.join(s)\n    \n    def __eq__(self, other):\n        if type(other) is complex:\n            return self.real == other.real and self.imag == other.imag\n        if type(other) in (int, float):\n            return self.real == other and self.imag == 0\n        return NotImplemented\n    \n    def __ne__(self, other):\n        res = self == other\n        if res is NotImplemented:\n            return res\n        return not res\n    \n    def __add__(self, other):\n        if type(other) is complex:\n            return complex(self.real + other.real, self.imag + other.imag)\n        if type(other) in (int, float):\n            return complex(self.real + other, self.imag)\n        return NotImplemented\n        \n    def __radd__(self, other):\n        return self.__add__(other)\n    \n    def __sub__(self, other):\n        if type(other) is complex:\n            return complex(self.real - other.real, self.imag - other.imag)\n        if type(other) in (int, float):\n            return complex(self.real - other, self.imag)\n        return NotImplemented\n    \n    def __rsub__(self, other):\n        if type(other) is complex:\n            return complex(other.real - self.real, other.imag - self.imag)\n        if type(other) in (int, float):\n            return complex(other - self.real, -self.imag)\n        return NotImplemented\n    \n    def __mul__(self, other):\n        if type(other) is complex:\n            return complex(self.real * other.real - self.imag * other.imag,\n                           self.real * other.imag + self.imag * other.real)\n        if type(other) in (int, float):\n            return complex(self.real * other, self.imag * other)\n        return NotImplemented\n    \n    def __rmul__(self, other):\n        return self.__mul__(other)\n    \n    def __truediv__(self, other):\n        if type(other) is complex:\n            denominator = other.real ** 2 + other.imag ** 2\n            real_part = (self.real * other.real + self.imag * other.imag) / denominator\n            imag_part = (self.imag * other.real - self.real * other.imag) / denominator\n            return complex(real_part, imag_part)\n        if type(other) in (int, float):\n            return complex(self.real / other, self.imag / other)\n        return NotImplemented\n    \n    def __pow__(self, other: int | float):\n        if type(other) in (int, float):\n            return complex(self.__abs__() ** other * math.cos(other * phase(self)),\n                           self.__abs__() ** other * math.sin(other * phase(self)))\n        return NotImplemented\n    \n    def __abs__(self) -> float:\n        return math.sqrt(self.real ** 2 + self.imag ** 2)\n\n    def __neg__(self):\n        return complex(-self.real, -self.imag)\n    \n    def __hash__(self):\n        return hash((self.real, self.imag))\n\n\n# Conversions to and from polar coordinates\n\ndef phase(z: complex):\n    return math.atan2(z.imag, z.real)\n\ndef polar(z: complex):\n    return z.__abs__(), phase(z)\n\ndef rect(r: float, phi: float):\n    return r * math.cos(phi) + r * math.sin(phi) * 1j\n\n# Power and logarithmic functions\n\ndef exp(z: complex):\n    return math.exp(z.real) * rect(1, z.imag)\n\ndef log(z: complex, base=2.718281828459045):\n    return math.log(z.__abs__(), base) + phase(z) * 1j\n\ndef log10(z: complex):\n    return log(z, 10)\n\ndef sqrt(z: complex):\n    return z ** 0.5\n\n# Trigonometric functions\n\ndef acos(z: complex):\n    return -1j * log(z + sqrt(z * z - 1))\n\ndef asin(z: complex):\n    return -1j * log(1j * z + sqrt(1 - z * z))\n\ndef atan(z: complex):\n    return 1j / 2 * log((1 - 1j * z) / (1 + 1j * z))\n\ndef cos(z: complex):\n    return (exp(1j * z) + exp(-1j * z)) / 2\n\ndef sin(z: complex):\n    return (exp(1j * z) - exp(-1j * z)) / (2 * 1j)\n\ndef tan(z: complex):\n    return sin(z) / cos(z)\n\n# Hyperbolic functions\n\ndef acosh(z: complex):\n    return log(z + sqrt(z * z - 1))\n\ndef asinh(z: complex):\n    return log(z + sqrt(z * z + 1))\n\ndef atanh(z: complex):\n    return 1 / 2 * log((1 + z) / (1 - z))\n\ndef cosh(z: complex):\n    return (exp(z) + exp(-z)) / 2\n\ndef sinh(z: complex):\n    return (exp(z) - exp(-z)) / 2\n\ndef tanh(z: complex):\n    return sinh(z) / cosh(z)\n\n# Classification functions\n\ndef isfinite(z: complex):\n    return math.isfinite(z.real) and math.isfinite(z.imag)\n\ndef isinf(z: complex):\n    return math.isinf(z.real) or math.isinf(z.imag)\n\ndef isnan(z: complex):\n    return math.isnan(z.real) or math.isnan(z.imag)\n\ndef isclose(a: complex, b: complex):\n    return math.isclose(a.real, b.real) and math.isclose(a.imag, b.imag)\n\n# Constants\n\npi = math.pi\ne = math.e\ntau = 2 * pi\ninf = math.inf\ninfj = complex(0, inf)\nnan = math.nan\nnanj = complex(0, nan)\n";
+ const char kPythonLibs_collections[] = "from typing import TypeVar, Iterable\n\ndef Counter[T](iterable: Iterable[T]):\n    a: dict[T, int] = {}\n    for x in iterable:\n        if x in a:\n            a[x] += 1\n        else:\n            a[x] = 1\n    return a\n\n\nclass defaultdict(dict):\n    def __init__(self, default_factory, *args):\n        super().__init__(*args)\n        self.default_factory = default_factory\n\n    def __missing__(self, key):\n        self[key] = self.default_factory()\n        return self[key]\n\n    def __repr__(self) -> str:\n        return f\"defaultdict({self.default_factory}, {super().__repr__()})\"\n\n    def copy(self):\n        return defaultdict(self.default_factory, self)\n\n\nclass deque[T]:\n    _head: int\n    _tail: int\n    _maxlen: int | None\n    _capacity: int\n    _data: list[T]\n\n    def __init__(self, iterable: Iterable[T] = None, maxlen: int | None = None):\n        if maxlen is not None:\n            assert maxlen > 0\n\n        self._head = 0\n        self._tail = 0\n        self._maxlen = maxlen\n        self._capacity = 8 if maxlen is None else maxlen + 1\n        self._data = [None] * self._capacity # type: ignore\n\n        if iterable is not None:\n            self.extend(iterable)\n\n    @property\n    def maxlen(self) -> int | None:\n        return self._maxlen\n\n    def __resize_2x(self):\n        backup = list(self)\n        self._capacity *= 2\n        self._head = 0\n        self._tail = len(backup)\n        self._data.clear()\n        self._data.extend(backup)\n        self._data.extend([None] * (self._capacity - len(backup)))\n\n    def append(self, x: T):\n        if (self._tail + 1) % self._capacity == self._head:\n            if self._maxlen is None:\n                self.__resize_2x()\n            else:\n                self.popleft()\n        self._data[self._tail] = x\n        self._tail = (self._tail + 1) % self._capacity\n\n    def appendleft(self, x: T):\n        if (self._tail + 1) % self._capacity == self._head:\n            if self._maxlen is None:\n                self.__resize_2x()\n            else:\n                self.pop()\n        self._head = (self._head - 1) % self._capacity\n        self._data[self._head] = x\n\n    def copy(self):\n        return deque(self, maxlen=self.maxlen)\n    \n    def count(self, x: T) -> int:\n        n = 0\n        for item in self:\n            if item == x:\n                n += 1\n        return n\n    \n    def extend(self, iterable: Iterable[T]):\n        for x in iterable:\n            self.append(x)\n\n    def extendleft(self, iterable: Iterable[T]):\n        for x in iterable:\n            self.appendleft(x)\n    \n    def pop(self) -> T:\n        if self._head == self._tail:\n            raise IndexError(\"pop from an empty deque\")\n        self._tail = (self._tail - 1) % self._capacity\n        x = self._data[self._tail]\n        self._data[self._tail] = None\n        return x\n    \n    def popleft(self) -> T:\n        if self._head == self._tail:\n            raise IndexError(\"pop from an empty deque\")\n        x = self._data[self._head]\n        self._data[self._head] = None\n        self._head = (self._head + 1) % self._capacity\n        return x\n    \n    def clear(self):\n        i = self._head\n        while i != self._tail:\n            self._data[i] = None # type: ignore\n            i = (i + 1) % self._capacity\n        self._head = 0\n        self._tail = 0\n\n    def rotate(self, n: int = 1):\n        if len(self) == 0:\n            return\n        if n > 0:\n            n = n % len(self)\n            for _ in range(n):\n                self.appendleft(self.pop())\n        elif n < 0:\n            n = -n % len(self)\n            for _ in range(n):\n                self.append(self.popleft())\n\n    def __len__(self) -> int:\n        return (self._tail - self._head) % self._capacity\n\n    def __contains__(self, x: object) -> bool:\n        for item in self:\n            if item == x:\n                return True\n        return False\n    \n    def __iter__(self):\n        i = self._head\n        while i != self._tail:\n            yield self._data[i]\n            i = (i + 1) % self._capacity\n\n    def __eq__(self, other: object) -> bool:\n        if not isinstance(other, deque):\n            return NotImplemented\n        if len(self) != len(other):\n            return False\n        for x, y in zip(self, other):\n            if x != y:\n                return False\n        return True\n    \n    def __ne__(self, other: object) -> bool:\n        if not isinstance(other, deque):\n            return NotImplemented\n        return not self == other\n    \n    def __repr__(self) -> str:\n        if self.maxlen is None:\n            return f\"deque({list(self)!r})\"\n        return f\"deque({list(self)!r}, maxlen={self.maxlen})\"\n\n";
+ const char kPythonLibs_dataclasses[] = "def _get_annotations(cls: type):\n    inherits = []\n    while cls is not object:\n        inherits.append(cls)\n        cls = cls.__base__\n    inherits.reverse()\n    res = {}\n    for cls in inherits:\n        res.update(cls.__annotations__)\n    return res.keys()\n\ndef _wrapped__init__(self, *args, **kwargs):\n    cls = type(self)\n    cls_d = cls.__dict__\n    fields = _get_annotations(cls)\n    i = 0   # index into args\n    for field in fields:\n        if field in kwargs:\n            setattr(self, field, kwargs.pop(field))\n        else:\n            if i < len(args):\n                setattr(self, field, args[i])\n                i += 1\n            elif field in cls_d:    # has default value\n                setattr(self, field, cls_d[field])\n            else:\n                raise TypeError(f\"{cls.__name__} missing required argument {field!r}\")\n    if len(args) > i:\n        raise TypeError(f\"{cls.__name__} takes {len(fields)} positional arguments but {len(args)} were given\")\n    if len(kwargs) > 0:\n        raise TypeError(f\"{cls.__name__} got an unexpected keyword argument {next(iter(kwargs))!r}\")\n\ndef _wrapped__repr__(self):\n    fields = _get_annotations(type(self))\n    obj_d = self.__dict__\n    args: list = [f\"{field}={obj_d[field]!r}\" for field in fields]\n    return f\"{type(self).__name__}({', '.join(args)})\"\n\ndef _wrapped__eq__(self, other):\n    if type(self) is not type(other):\n        return False\n    fields = _get_annotations(type(self))\n    for field in fields:\n        if getattr(self, field) != getattr(other, field):\n            return False\n    return True\n\ndef _wrapped__ne__(self, other):\n    return not self.__eq__(other)\n\ndef dataclass(cls: type):\n    assert type(cls) is type\n    cls_d = cls.__dict__\n    if '__init__' not in cls_d:\n        cls.__init__ = _wrapped__init__\n    if '__repr__' not in cls_d:\n        cls.__repr__ = _wrapped__repr__\n    if '__eq__' not in cls_d:\n        cls.__eq__ = _wrapped__eq__\n    if '__ne__' not in cls_d:\n        cls.__ne__ = _wrapped__ne__\n    fields = _get_annotations(cls)\n    has_default = False\n    for field in fields:\n        if field in cls_d:\n            has_default = True\n        else:\n            if has_default:\n                raise TypeError(f\"non-default argument {field!r} follows default argument\")\n    return cls\n\ndef asdict(obj) -> dict:\n    fields = _get_annotations(type(obj))\n    obj_d = obj.__dict__\n    return {field: obj_d[field] for field in fields}";
+@@ -15651,6 +15641,7 @@ bool pk_stack_binaryop(VM* self, py_Name op, py_Name rop) {
+         if(self->last_retval.type != tp_NotImplementedType) return true;
+     }
+     // try reverse operation
++    if(!rop) rop = k_reflected(op);
+     if(rop) {
+         // [a, b] -> [b, a]
+         py_TValue tmp = *TOP();
+@@ -18552,7 +18543,9 @@ static bool array2d_like__invert__(int argc, py_Ref argv) {
+     for(int j = 0; j < self->n_rows; j++) {
+         for(int i = 0; i < self->n_cols; i++) {
+             py_Ref item = self->f_get(self, i, j);
+-            if(!pk_callmagic(__invert__, 1, item)) return false;
++            // a grid of bools stays one
++            if(py_isbool(item)) py_newbool(py_retval(), !py_tobool(item));
++            else if(!pk_callmagic(__invert__, 1, item)) return false;
+             c11_array2d__set(res, i, j, py_retval());
+         }
+     }
+@@ -20220,7 +20213,7 @@ static bool builtins_isinstance(int argc, py_Ref argv) {
+         for(int i = 0; i < length; i++) {
+             py_Ref item = py_tuple_getitem(py_arg(1), i);
+             if(!py_checktype(item, tp_type)) return false;
+-            if(py_isinstance(py_arg(0), py_totype(item))) {
++            if(k_issubclass(py_arg(0)->type, py_totype(item))) {
+                 py_newbool(py_retval(), true);
+                 return true;
+             }
+@@ -20230,7 +20223,7 @@ static bool builtins_isinstance(int argc, py_Ref argv) {
+     }
+ 
+     if(!py_checktype(py_arg(1), tp_type)) return false;
+-    py_newbool(py_retval(), py_isinstance(py_arg(0), py_totype(py_arg(1))));
++    py_newbool(py_retval(), k_issubclass(py_arg(0)->type, py_totype(py_arg(1))));
+     return true;
+ }
+ 
+@@ -20238,7 +20231,7 @@ static bool builtins_issubclass(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+     if(!py_checktype(py_arg(0), tp_type)) return false;
+     if(!py_checktype(py_arg(1), tp_type)) return false;
+-    py_newbool(py_retval(), py_issubclass(py_totype(py_arg(0)), py_totype(py_arg(1))));
++    py_newbool(py_retval(), k_issubclass(py_totype(py_arg(0)), py_totype(py_arg(1))));
+     return true;
+ }
+ 
+@@ -20600,15 +20593,15 @@ py_GlobalRef pk_builtins__register() {
+     // py_hash uses the __hash__ of the first type that defines __eq__
+     py_bindmagic(tp_NoneType, __hash__, singleton__hash__);
+     py_bindmagic(tp_NoneType, __eq__, object__eq__);
+-    py_bindmagic(tp_NoneType, __ne__, object__ne__);
++    py_bindmagic(tp_NoneType, __ne__, pk_default__ne__);
+     py_bindmagic(tp_ellipsis, __repr__, ellipsis__repr__);
+     py_bindmagic(tp_ellipsis, __hash__, singleton__hash__);
+     py_bindmagic(tp_ellipsis, __eq__, object__eq__);
+-    py_bindmagic(tp_ellipsis, __ne__, object__ne__);
++    py_bindmagic(tp_ellipsis, __ne__, pk_default__ne__);
+     py_bindmagic(tp_NotImplementedType, __repr__, NotImplementedType__repr__);
+     py_bindmagic(tp_NotImplementedType, __hash__, singleton__hash__);
+     py_bindmagic(tp_NotImplementedType, __eq__, object__eq__);
+-    py_bindmagic(tp_NotImplementedType, __ne__, object__ne__);
++    py_bindmagic(tp_NotImplementedType, __ne__, pk_default__ne__);
+     return builtins;
+ }
+ 
+@@ -29772,7 +29765,8 @@ static bool Dict__probe(Dict* self,
+                         uint32_t* p_idx,
+                         DictEntry** p_entry) {
+     if(py_isstr(key)) {
+-        *p_hash = c11_sv__hash(py_tosv(key));
++        // kipferl patch: another object can have the hash of a string and equal it
++        *p_hash = Dict__hash_2nd(c11_sv__hash(py_tosv(key)));
+     } else {
+         py_i64 h_user;
+         if(!py_hash(key, &h_user)) return false;
+@@ -30159,7 +30153,7 @@ static bool dict__repr__(int argc, py_Ref argv) {
+ static bool dict__eq__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
+     Dict* self = py_touserdata(py_arg(0));
+-    if(!py_isdict(py_arg(1))) {
++    if(!py_isinstance(py_arg(1), tp_dict)) {
+         py_newnotimplemented(py_retval());
+         return true;
+     }
+@@ -30307,10 +30301,12 @@ static bool dict_get(int argc, py_Ref argv) {
+ static bool dict_pop(int argc, py_Ref argv) {
+     Dict* self = py_touserdata(argv);
+     if(argc < 2 || argc > 3) return TypeError("pop() takes 1 or 2 arguments (%d given)", argc - 1);
+-    py_Ref default_val = argc == 3 ? py_arg(2) : py_None();
+     int res = Dict__pop(self, py_arg(1));
+     if(res == -1) return false;
+-    if(res == 0) py_assign(py_retval(), default_val);
++    if(res == 1) return true;
++    // kipferl patch: a missing key without a default is an error
++    if(argc == 2) return KeyError(py_arg(1));
++    py_assign(py_retval(), py_arg(2));
+     return true;
+ }
+ 
+@@ -31455,6 +31451,8 @@ bool py_isidentical(py_Ref lhs, py_Ref rhs) {
+             if(lhs->is_ptr && rhs->is_ptr) {
+                 return lhs->_obj == rhs->_obj;
+             } else {
++                // kipferl patch: a long string and a short one are never the same object
++                if(lhs->is_ptr != rhs->is_ptr) return false;
+                 return strcmp(lhs->_chars, rhs->_chars) == 0;
+             }
+         }

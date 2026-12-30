@@ -1,4 +1,9 @@
-"""YAML 1.2 parsing and serialization backed by native Rust."""
+"""YAML 1.2 parsing and serialization backed by native Rust.
+
+PyYAML follows YAML 1.1. Other than there, yes, no, on and off stay text, dates
+stay text, and 1e3 is a number. safe_dump writes text such as "yes" or
+"2024-01-02" without quotes, which PyYAML reads back as another type.
+"""
 
 from typing import Any, Optional
 

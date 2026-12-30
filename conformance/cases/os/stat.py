@@ -1,0 +1,14 @@
+# behaviour: os.stat.reports-size-mode-and-times
+# file: in.txt "hello"
+import os
+import stat
+
+os.chmod("in.txt", 0o640)
+os.utime("in.txt", (1000, 2000))
+status = os.stat("in.txt")
+print(status.st_size, "%o" % status.st_mode, status.st_mtime, status.st_mtime_ns, status.st_atime, status[6])
+print(stat.S_ISREG(status.st_mode), stat.S_ISDIR(status.st_mode), stat.filemode(status.st_mode))
+try:
+    os.stat("missing")
+except FileNotFoundError as error:
+    print(error)

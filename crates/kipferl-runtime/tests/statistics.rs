@@ -10,57 +10,50 @@ fn passes_the_zig_statistics_compatibility_suite() {
 }
 
 #[test]
-fn preserves_tuples_float_results_and_mode_identity() {
+fn preserves_tuples_integer_results_and_mode_identity() {
     let output = run("import statistics\n\
 assert statistics.mean((1, 2, 3)) == 2.0\n\
-assert type(statistics.mean((1, 2, 3))) is float\n\
+assert type(statistics.mean((1, 2, 3))) is int\n\
 assert statistics.median((3, 1, 2)) == 2.0\n\
+assert statistics.median([i for i in range(1001)]) == 500\n\
 assert statistics.mode([1, 2, 1, 2]) == 1\n\
 assert statistics.mode(['a', 'b', 'a']) == 'a'\n\
-marker = []\n\
+marker = (1, 2)\n\
 assert statistics.mode([marker, marker]) is marker");
 
     assert!(output.status.success(), "{}", diagnostic(&output));
 }
 
 #[test]
-fn preserves_statistics_errors_and_legacy_bounds() {
+fn reports_statistics_errors_like_cpython() {
     for (source, expected) in [
         (
-            "import statistics; statistics.mean()",
-            "TypeError: too few arguments",
+            "import statistics as s; s.mean()",
+            "TypeError: mean() missing 1 required positional argument: 'data'",
         ),
         (
-            "import statistics; statistics.mean([])",
-            "TypeError: mean requires at least one data point",
+            "import statistics as s; s.mean([])",
+            "StatisticsError: mean requires at least one data point",
         ),
         (
-            "import statistics; statistics.mean([1, 'x'])",
-            "TypeError: expected 'int' or 'float', got 'str'",
+            "import statistics as s; s.mean([1, 'x'])",
+            "TypeError: can't convert type 'str' to numerator/denominator",
         ),
         (
-            "import statistics; statistics.mean([True, False])",
-            "TypeError: expected 'int' or 'float', got 'bool'",
+            "import statistics as s; s.median([1, 'x'])",
+            "TypeError: '<' not supported between instances of 'str' and 'int'",
         ),
         (
-            "import statistics; statistics.median([1, 'x'])",
-            "TypeError: data must be numeric",
+            "import statistics as s; s.median_low([])",
+            "StatisticsError: no median for empty data",
         ),
         (
-            "import statistics; statistics.median_low([])",
-            "TypeError: median_low requires numeric data",
+            "import statistics as s; s.variance([1])",
+            "StatisticsError: variance requires at least two data points",
         ),
         (
-            "import statistics; statistics.variance([1])",
-            "TypeError: variance requires at least two data points",
-        ),
-        (
-            "import statistics; statistics.median([0] * 257)",
-            "ValueError: data too large",
-        ),
-        (
-            "import statistics; statistics.mode([i for i in range(257)])",
-            "ValueError: too many unique values",
+            "import statistics as s; s.mode([])",
+            "StatisticsError: no mode for empty data",
         ),
     ] {
         let output = run(source);
@@ -70,7 +63,7 @@ fn preserves_statistics_errors_and_legacy_bounds() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

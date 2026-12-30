@@ -7,6 +7,31 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{Map, Value};
 
 const MAX_CONFIG_SIZE: u64 = 64 * 1024;
+const SETTINGS: [&str; 11] = [
+    "entry",
+    "output",
+    "assets",
+    "tests",
+    "dependencies",
+    "name",
+    "version",
+    "description",
+    "homepage",
+    "license",
+    "repository",
+];
+
+/// What `kipferl release` publishes about the application. The release command
+/// checks each value, so other commands keep working while one is unfinished.
+#[derive(Debug, Default, Clone)]
+pub struct ReleaseSettings {
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    pub homepage: Option<String>,
+    pub license: Option<String>,
+    pub repository: Option<String>,
+}
 
 #[derive(Debug)]
 pub struct ProjectConfig {
@@ -15,6 +40,7 @@ pub struct ProjectConfig {
     pub output: PathBuf,
     pub assets: Vec<PathBuf>,
     pub tests: Vec<PathBuf>,
+    pub release: ReleaseSettings,
 }
 
 pub fn discover(start: &Path) -> io::Result<Option<ProjectConfig>> {
@@ -63,9 +89,10 @@ pub fn discover(start: &Path) -> io::Result<Option<ProjectConfig>> {
                 .as_object()
                 .ok_or_else(|| invalid("expected a JSON object"))?;
             for key in object.keys() {
-                if !["entry", "output", "assets", "tests", "dependencies"].contains(&key.as_str()) {
+                if !SETTINGS.contains(&key.as_str()) {
                     return Err(invalid(&format!(
-                        "unknown setting '{key}'; use entry, output, assets, tests, or dependencies"
+                        "unknown setting '{key}'; use {}",
+                        SETTINGS.join(", ")
                     )));
                 }
             }
@@ -96,6 +123,14 @@ pub fn discover(start: &Path) -> io::Result<Option<ProjectConfig>> {
                 )?,
                 assets: path_list(object, "assets", &[])?,
                 tests: path_list(object, "tests", &["tests"])?,
+                release: ReleaseSettings {
+                    name: text(object, "name")?,
+                    version: text(object, "version")?,
+                    description: text(object, "description")?,
+                    homepage: text(object, "homepage")?,
+                    license: text(object, "license")?,
+                    repository: text(object, "repository")?,
+                },
             })
         })();
         return result
@@ -103,6 +138,18 @@ pub fn discover(start: &Path) -> io::Result<Option<ProjectConfig>> {
             .map_err(|e: io::Error| invalid(&format!("{}: {e}", path.display())));
     }
     Ok(None)
+}
+
+fn text(object: &Map<String, Value>, key: &str) -> io::Result<Option<String>> {
+    object
+        .get(key)
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| invalid(&format!("'{key}' must be a string")))
+        })
+        .transpose()
 }
 
 fn path_value(value: &Value, key: &str) -> io::Result<PathBuf> {

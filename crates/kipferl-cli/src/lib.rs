@@ -10,8 +10,11 @@
     )
 )]
 
+mod arguments;
 mod build_command;
+mod builtin_modules;
 mod bundle;
+mod check;
 pub mod color;
 mod completions;
 mod dependencies;
@@ -22,6 +25,7 @@ mod encoding;
 mod package_compat;
 mod project;
 mod project_config;
+mod release;
 mod run_command;
 mod syntax_check;
 mod test_command;
@@ -98,6 +102,8 @@ pub fn run(
             stdout,
             stderr,
         ),
+        "check" => check::execute(command_arguments, current_directory, stdout, stderr),
+        "release" => release::execute(command_arguments, current_directory, stdout, stderr),
         "completions" => completions::execute(command_arguments, stdout, stderr),
         "test" => test_command::execute(command_arguments, current_directory, stdout, stderr),
         "add" | "sync" | "deps" => dependencies::execute(
@@ -149,22 +155,23 @@ fn run_new(
             }
             "--minimal" => minimal = true,
             "--template" => {
-                let Some(value) = arguments.next() else {
-                    return usage_error(stderr, "--template requires cli, api, or interactive");
-                };
-                let Some(template) = Template::parse(value) else {
+                let value =
+                    match arguments::value(argument, "cli, api, or interactive", &mut arguments) {
+                        Ok(value) => value,
+                        Err(message) => return usage_error(stderr, &message),
+                    };
+                let Some(template) = Template::parse(&value) else {
                     return usage_error(stderr, "invalid --template; use cli, api, or interactive");
                 };
                 options.template = template;
             }
             "--ai" => {
-                let Some(value) = arguments.next() else {
-                    return usage_error(
-                        stderr,
-                        "--ai requires a type (agents, claude, copilot, all)",
-                    );
+                let what = "a type (agents, claude, copilot, all)";
+                let value = match arguments::value(argument, what, &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return usage_error(stderr, &message),
                 };
-                options.ai = match AiInstructions::parse(value) {
+                options.ai = match AiInstructions::parse(&value) {
                     Some(ai) => Some(ai),
                     None => {
                         return usage_error(
@@ -248,13 +255,12 @@ fn run_init(
                 options.ai = Some(AiInstructions::All);
             }
             "--ai" => {
-                let Some(value) = arguments.next() else {
-                    return usage_error(
-                        stderr,
-                        "--ai requires a type (agents, claude, copilot, all)",
-                    );
+                let what = "a type (agents, claude, copilot, all)";
+                let value = match arguments::value(argument, what, &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return usage_error(stderr, &message),
                 };
-                options.ai = match AiInstructions::parse(value) {
+                options.ai = match AiInstructions::parse(&value) {
                     Some(ai) => Some(ai),
                     None => {
                         return usage_error(
@@ -328,8 +334,11 @@ fn run_project_command(
             ProjectCommand::Dev => matches!(value, "-w" | "--watch" | "--debounce"),
             ProjectCommand::Run => false,
         };
-        if takes_value && args.get(index + 1).is_none_or(|v| v.starts_with('-')) {
-            return usage_error(stderr, &format!("{value} requires a value"));
+        if takes_value
+            && let Err(message) =
+                arguments::value(value, "a value", &mut args.iter().skip(index + 1))
+        {
+            return usage_error(stderr, &message);
         }
         if command == ProjectCommand::Run {
             return usage_error(
@@ -372,9 +381,6 @@ fn run_project_command(
                     ]);
                 }
             } else if command == ProjectCommand::Run {
-                if args.first().is_some_and(|v| v == "--") {
-                    args.remove(0);
-                }
                 args.insert(0, entry);
             } else {
                 args.insert(script_args.unwrap_or(args.len()), entry);
@@ -383,14 +389,39 @@ fn run_project_command(
             args.remove(0);
         }
     }
+    // The first `--` ends the arguments of Kipferl. Another one belongs to the program.
     if command == ProjectCommand::Run && args.get(1).is_some_and(|v| v == "--") {
         args.remove(1);
     }
     match command {
         ProjectCommand::Run => run_command::execute(&args, current_directory, stdout, stderr),
         ProjectCommand::Dev => dev_command::execute(&args, current_directory, stdout, stderr),
-        ProjectCommand::Build => build_command::execute(&args, current_directory, stdout, stderr),
+        ProjectCommand::Build => {
+            let status = build_command::execute(&args, current_directory, stdout, stderr)?;
+            if status == 0
+                && !informational
+                && let Some(script) = build_script(&args)
+            {
+                check::note_after_build(script, current_directory, stderr)?;
+            }
+            Ok(status)
+        }
     }
+}
+
+/// The script among the arguments of `kipferl build`.
+fn build_script(arguments: &[String]) -> Option<&str> {
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "-o" | "--output" | "-m" | "--mode" | "-t" | "--target" | "--asset" => {
+                arguments.next();
+            }
+            option if option.starts_with('-') => {}
+            script => return Some(script),
+        }
+    }
+    None
 }
 
 fn usage_error(stderr: &mut dyn Write, message: &str) -> io::Result<u8> {
@@ -436,13 +467,13 @@ fn print_logo(output: &mut dyn Write) -> io::Result<()> {
 
 fn main_help() -> String {
     format!(
-        "{BOLD}USAGE{RESET}\n    kipferl {CYAN}<command>{RESET} [options]\n\n{BOLD}COMMANDS{RESET}\n    {CYAN}new{RESET} {DIM}<name>{RESET}        Create a new project\n    {CYAN}run{RESET} {DIM}[file]{RESET}        Run a script with pocketpy\n    {CYAN}dev{RESET} {DIM}[file]{RESET}        Run and restart when files change\n    {CYAN}build{RESET} {DIM}[file]{RESET}      Build a standalone binary\n    {CYAN}init{RESET}              Initialize kipferl in current directory\n    {CYAN}test{RESET}              Run project tests (or --compat)\n    {CYAN}add{RESET} <requirement> Add a compatible PyPI dependency\n    {CYAN}sync{RESET} --locked     Restore locked dependencies\n    {CYAN}deps{RESET}              Check installed packages or view the catalog\n    {CYAN}completions{RESET} <shell> Generate bash, zsh, or fish completions\n\n{BOLD}OPTIONS{RESET}\n    {CYAN}-h{RESET}, {CYAN}--help{RESET}        Show this help\n    {CYAN}-v{RESET}, {CYAN}--version{RESET}     Show version\n\n    With kipferl.json, run/dev/build use the configured entry and output.\n    Pass project arguments with: kipferl run -- [arguments]\n\n{BOLD}EXAMPLES{RESET}\n    {DIM}${RESET} kipferl new myapp                  {DIM}# Create new project{RESET}\n    {DIM}${RESET} kipferl dev app.py                 {DIM}# Develop with live restart{RESET}\n    {DIM}${RESET} kipferl build app.py -o app        {DIM}# Build universal binary{RESET}\n    {DIM}${RESET} kipferl init --stubs --ai claude   {DIM}# Add IDE support{RESET}\n\n{DIM}    Docs: https://kipferl.dev{RESET}\n"
+        "{BOLD}USAGE{RESET}\n    kipferl {CYAN}<command>{RESET} [options]\n\n{BOLD}COMMANDS{RESET}\n    {CYAN}new{RESET} {DIM}<name>{RESET}        Create a new project\n    {CYAN}run{RESET} {DIM}[file]{RESET}        Run a script with pocketpy\n    {CYAN}dev{RESET} {DIM}[file]{RESET}        Run and restart when files change\n    {CYAN}check{RESET} {DIM}[file]{RESET}      Find what Kipferl does not support\n    {CYAN}build{RESET} {DIM}[file]{RESET}      Build a standalone binary\n    {CYAN}release{RESET} {DIM}[file]{RESET}    Make archives, an installer and a formula\n    {CYAN}init{RESET}              Initialize kipferl in current directory\n    {CYAN}test{RESET}              Run project tests (or --compat)\n    {CYAN}add{RESET} <requirement> Add a compatible PyPI dependency\n    {CYAN}sync{RESET} --locked     Restore locked dependencies\n    {CYAN}deps{RESET}              Check installed packages or view the catalog\n    {CYAN}completions{RESET} <shell> Generate bash, zsh, or fish completions\n\n{BOLD}OPTIONS{RESET}\n    {CYAN}-h{RESET}, {CYAN}--help{RESET}        Show this help\n    {CYAN}-v{RESET}, {CYAN}--version{RESET}     Show version\n\n    With kipferl.json, run/dev/build/release use the configured entry and output.\n    Pass project arguments with: kipferl run -- [arguments]\n\n{BOLD}EXAMPLES{RESET}\n    {DIM}${RESET} kipferl new myapp                  {DIM}# Create new project{RESET}\n    {DIM}${RESET} kipferl dev app.py                 {DIM}# Develop with live restart{RESET}\n    {DIM}${RESET} kipferl build app.py -o app        {DIM}# Build universal binary{RESET}\n    {DIM}${RESET} kipferl init --stubs --ai claude   {DIM}# Add IDE support{RESET}\n\n{DIM}    Docs: https://kipferl.dev{RESET}\n"
     )
 }
 
 fn new_help() -> String {
     format!(
-        "{BOLD}kipferl new{RESET} - Create a new kipferl project\n\n{DIM}USAGE:{RESET}\n    kipferl new <name> [options]\n\n{DIM}ARGUMENTS:{RESET}\n    <name>           Project name (creates <name>/ directory)\n\n{DIM}OPTIONS:{RESET}\n    --stubs          Add type stubs for IDE autocomplete (default for new)\n    --template <type> Starter: cli (default), api, interactive\n    --ai <type>      Add AI assistant instructions\n                     Types: agents, claude, copilot, all\n    --all            Add stubs and AI instructions (agents + claude)\n    --minimal        Just create the .py file (no directory)\n    -h, --help       Show this help\n\n{DIM}EXAMPLES:{RESET}\n    kipferl new myapp\n    kipferl new myapp --all\n    kipferl new myapp --stubs --ai claude\n    kipferl new myapp --minimal\n\n{DIM}FILES CREATED:{RESET}\n    myapp/\n      myapp.py                       Main application file\n      kipferl.json                   Project defaults\n      README.md                      Run, test, and ship instructions\n      tests/test_app.py              Runnable application test\n      .kipferl/stubs/                 Type stubs (included)\n      pyrightconfig.json             Pyright config (included)\n      AGENTS.md                      AI instructions (with --ai)\n"
+        "{BOLD}kipferl new{RESET} - Create a new kipferl project\n\n{DIM}USAGE:{RESET}\n    kipferl new <name> [options]\n\n{DIM}ARGUMENTS:{RESET}\n    <name>           Project name (creates <name>/ directory)\n\n{DIM}OPTIONS:{RESET}\n    --stubs          Add type stubs for IDE autocomplete (default for new)\n    --template <type> Starter: cli (default): subcommands, a table and a progress bar\n                              api: JSON over HTTPS\n                              interactive: questions and a saved file\n    --ai <type>      Add AI assistant instructions\n                     Types: agents, claude, copilot, all\n    --all            Add stubs and AI instructions (agents + claude)\n    --minimal        Just create the .py file (no directory)\n    -h, --help       Show this help\n\n{DIM}EXAMPLES:{RESET}\n    kipferl new myapp\n    kipferl new myapp --template api\n    kipferl new myapp --ai all\n    kipferl new myapp --minimal\n\n{DIM}FILES CREATED:{RESET}\n    myapp/\n      myapp.py                       Main application file\n      kipferl.json                   Project defaults\n      README.md                      Run, test, and ship instructions\n      tests/test_app.py              Runnable application test\n      .kipferl/stubs/                 Type stubs (included)\n      pyrightconfig.json             Pyright config (included)\n      AGENTS.md                      AI instructions (with --ai)\n"
     )
 }
 

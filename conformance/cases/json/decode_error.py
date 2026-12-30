@@ -1,0 +1,8 @@
+# behaviour: json.JSONDecodeError.is-its-own-class
+import json
+
+for text in ("", "[1,]", '{"a" 1}', "nope", "[1] 2"):
+    try:
+        json.loads(text)
+    except json.JSONDecodeError as error:
+        print(type(error).__name__, type(error).__mro__[1].__name__, error.args, error.msg, error.pos, error.lineno, error.colno)

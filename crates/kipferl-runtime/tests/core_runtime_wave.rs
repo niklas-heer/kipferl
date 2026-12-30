@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::{Command, Output};
+use support::cpython;
 
 #[test]
 fn passes_all_core_runtime_compatibility_fixtures() {
@@ -16,7 +19,7 @@ fn passes_all_core_runtime_compatibility_fixtures() {
         (
             "sys",
             include_str!("../../../tests/cpython/test_sys.py"),
-            "Results: 58 passed, 0 failed, 0 skipped",
+            "Results: 52 passed, 0 failed, 0 skipped",
         ),
     ] {
         let output = run(source);
@@ -32,6 +35,35 @@ fn passes_all_core_runtime_compatibility_fixtures() {
         );
         assert_eq!(text(&output.stderr), "", "{module}");
     }
+
+    // Kipferl has no `sys.getsizeof`, because its objects have other sizes
+    // than CPython's.
+    let output = run("import sys\nassert not hasattr(sys, 'getsizeof')");
+    assert!(output.status.success(), "{}", diagnostic(&output));
+}
+
+/// The expected output is that of `CPython` 3.12.14. A loop whose variable is a
+/// new global changes the names that it reads, which is an error there too.
+#[test]
+fn iterates_over_the_names_of_globals() {
+    let output = run(concat!(
+        "name = None\n",
+        "first, second = 1, 2\n",
+        "for name in globals():\n",
+        "    if name in ('first', 'second'):\n",
+        "        print(name)\n",
+        "print('first' in list(globals().keys()), len(globals()) == len(list(globals())))\n",
+        "try:\n",
+        "    for new in globals():\n",
+        "        pass\n",
+        "except RuntimeError as error:\n",
+        "    print(error)\n",
+    ));
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert_eq!(
+        text(&output.stdout),
+        "first\nsecond\nTrue True\ndictionary changed size during iteration\n"
+    );
 }
 
 #[test]
@@ -49,7 +81,7 @@ fn matches_cpython_for_deterministic_math_time_and_sys_operations() {
     );
     let rust = run(source);
     assert!(rust.status.success(), "{}", diagnostic(&rust));
-    let cpython = Command::new("python3")
+    let cpython = Command::new(cpython())
         .args(["-c", source])
         .output()
         .expect("run CPython differential oracle");

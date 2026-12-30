@@ -4,6 +4,7 @@ import contextlib
 import io
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -73,7 +74,7 @@ class CompatibilityGateTests(unittest.TestCase):
             stdout, stderr, code, _ = runner.run_test_file(sys.executable, str(script))
             self.assertEqual(runner.parse_test_output(stdout, stderr, code)[1], 1)
 
-    def test_report_does_not_label_a_crashed_module_fully_compatible(self):
+    def test_report_names_a_crashed_module(self):
         result = runner.ModuleResult(
             name="io", category="stdlib", cpython_passed=4,
             kipferl_passed=4, kipferl_failed=1, failures=["Process exited with status 1"],
@@ -83,23 +84,39 @@ class CompatibilityGateTests(unittest.TestCase):
             runner.generate_report([result], report)
             content = report.read_text()
         self.assertIn("1 failing", content)
-        self.assertNotIn("✅ Full", content)
         self.assertIn("Process exited with status 1", content)
 
-    def test_report_and_terminal_exclude_external_groups_from_stdlib_coverage(self):
-        with mock.patch.object(runner, "STDLIB_MODULES", ["json", "toml"]), \
-             mock.patch.object(runner, "CPYTHON_STDLIB_ALL", {"json": "JSON", "csv": "CSV"}), \
-             tempfile.TemporaryDirectory() as directory, \
-             contextlib.redirect_stdout(io.StringIO()) as terminal:
-            report = Path(directory) / "report.md"
-            runner.print_summary([])
-            runner.generate_report([], report)
-            content = report.read_text()
-        self.assertIn("2 compatibility groups", terminal.getvalue())
-        self.assertIn("Modules targeted: 1/2 (50.0%)", terminal.getvalue())
-        self.assertIn("Not yet started: 1 modules", terminal.getvalue())
-        self.assertIn("**Modules targeted**: 1/2 (50.0%)", content)
-        self.assertIn("**Not yet started**: 1 modules", content)
+    def test_output_makes_no_compatibility_claim(self):
+        results = [
+            runner.ModuleResult(name="io", category="stdlib", cpython_passed=4, kipferl_passed=4),
+            runner.ModuleResult(name="os", category="stdlib", cpython_passed=4,
+                                kipferl_passed=2, kipferl_failed=1, kipferl_skipped=1),
+        ]
+        for chosen in ([], results[:1], results):
+            with self.subTest(files=len(chosen)), \
+                 tempfile.TemporaryDirectory() as directory, \
+                 contextlib.redirect_stdout(io.StringIO()) as terminal:
+                report = Path(directory) / "report.md"
+                runner.print_header()
+                runner.print_summary(chosen)
+                runner.generate_report(chosen, report)
+                output = re.sub(r"\x1b\[[0-9;]*m", "", terminal.getvalue())
+                output = output.replace(directory, "") + report.read_text()
+                self.assertNotRegex(output, r"\d\s*(?:%|percent)")
+                self.assertNotRegex(output, r"\d\s*/\s*\d")
+                self.assertNotRegex(
+                    output,
+                    r"(?i)targeted|parity|coverage|full(?:y)? compatib|compatibility groups|✅",
+                )
+                self.assertIn("do not measure compatibility", output)
+                self.assertIn("conformance/STATUS.md", output)
+
+    def test_tests_that_silently_do_not_run_are_a_regression(self):
+        result = runner.ModuleResult(name="io", category="stdlib", cpython_passed=4, kipferl_passed=3)
+        self.assertEqual(result.not_run, 1)
+        self.assertEqual(result.problems, 1)
+        result.kipferl_skipped = 1
+        self.assertEqual(result.problems, 0)
 
     def test_relative_runtime_remains_valid_after_fixture_directory_change(self):
         result = subprocess.run(

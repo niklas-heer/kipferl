@@ -43,8 +43,6 @@ Review and update the AI instruction templates in `crates/kipferl-cli/templates/
 
 Files to check:
 - `crates/kipferl-cli/templates/AGENTS.md` - Universal (Cursor, Windsurf, Zed)
-- `crates/kipferl-cli/templates/CLAUDE.md` - Claude Code instructions
-- `crates/kipferl-cli/templates/copilot-instructions.md` - GitHub Copilot
 
 ### 4. Update Project Documentation
 

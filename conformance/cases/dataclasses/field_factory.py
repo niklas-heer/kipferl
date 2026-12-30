@@ -1,0 +1,15 @@
+# behaviour: dataclasses.field.default_factory-makes-a-new-value
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Entry:
+    name: str
+    tags: list = field(default_factory=list)
+    hidden: int = field(default=3, repr=False, compare=False)
+
+
+first, second = Entry("a"), Entry("b", ["x"], 4)
+first.tags.append("only here")
+print(first, second, Entry("a"))
+print(first.hidden, second.hidden, Entry("b", ["x"]) == second)

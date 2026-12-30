@@ -208,6 +208,50 @@ fn interactions_end_at_end_of_stdin_without_a_terminal() {
     }
 }
 
+// make, git hooks and CI runners pass open descriptors to their children. What
+// they hold must never answer a question.
+#[test]
+fn an_inherited_descriptor_never_answers_a_question() {
+    use std::os::unix::process::CommandExt;
+
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            "exec 3<&0 0</dev/null; \"$0\" -c \"$1\"; cat <&3",
+            env!("CARGO_BIN_EXE_pocketpy-kipferl"),
+            "import input; print(input.confirm('Deploy?', default=False))",
+        ])
+        .env_remove("KIPFERL_TEST_KEYS")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // SAFETY: setsid is async-signal-safe; without a controlling terminal the
+    // question cannot wait for the person who runs the tests.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
+        .spawn()
+        .expect("start input runtime with an open descriptor 3");
+    let mut other = child.stdin.take().expect("descriptor 3 of the child");
+    other.write_all(b"y\n").expect("write to descriptor 3");
+    drop(other);
+    let output = child.wait_with_output().expect("collect input runtime");
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert!(
+        text(&output.stdout).ends_with("False\ny\n"),
+        "the runtime read descriptor 3: {}",
+        diagnostic(&output)
+    );
+}
+
 /// Run detached from the controlling terminal with `stdin` as the whole input,
 /// killing the runtime if it is still waiting after ten seconds.
 #[expect(
@@ -382,7 +426,7 @@ fn preserves_binding_and_argument_errors() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 
@@ -443,6 +487,7 @@ fn restores_real_terminal_settings_after_interaction() {
 fn ratatui_select_renders_in_a_real_terminal_and_restores_it() {
     let output = run_ratatui_in_pty(
         "import input; print(repr(input.select('Choose:', ['Build', 'Test', 'Deploy'])))",
+        "[Enter] select",
         b"j\r",
     );
     assert!(output.contains('╭') && output.contains('╯'), "{output:?}");
@@ -454,6 +499,7 @@ fn ratatui_select_renders_in_a_real_terminal_and_restores_it() {
 fn ratatui_multiselect_handles_batched_keys_in_a_real_terminal() {
     let output = run_ratatui_in_pty(
         "import input; print(repr(input.multiselect('Features:', ['Logging', 'HTTP', 'Config'])))",
+        "[Space] toggle",
         b" j \r",
     );
     assert!(output.contains("[Space] toggle"), "{output:?}");
@@ -463,7 +509,7 @@ fn ratatui_multiselect_handles_batched_keys_in_a_real_terminal() {
     clippy::expect_used,
     reason = "This test-only helper fails the test immediately when its explicitly described process or fixture setup fails."
 )]
-fn run_ratatui_in_pty(source: &str, keys: &[u8]) -> String {
+fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[u8]) -> String {
     let _pty_guard = PTY_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -496,7 +542,12 @@ fn run_ratatui_in_pty(source: &str, keys: &[u8]) -> String {
             write_descriptor(master.0, b"\x1b[1;1R");
             answered_cursor_query = true;
         }
-        if output.contains(&b'?') && answered_cursor_query && !sent_selection {
+        // Terminal codes such as ESC[?25l come earlier, so wait for the help line
+        // of the drawn list. Keys sent before that can get lost.
+        let drawn = output
+            .windows(ready.len())
+            .any(|window| window == ready.as_bytes());
+        if drawn && answered_cursor_query && !sent_selection {
             write_descriptor(master.0, keys);
             sent_selection = true;
         }
@@ -506,8 +557,23 @@ fn run_ratatui_in_pty(source: &str, keys: &[u8]) -> String {
         }
         thread::sleep(Duration::from_millis(5));
     }
-    assert!(completed, "Ratatui interaction timed out");
-    read_available(master.0, &mut output);
+    if !completed {
+        child.kill().expect("stop Ratatui child");
+    }
+    assert!(
+        completed,
+        "Ratatui interaction timed out, cursor query answered: {answered_cursor_query}, \
+         keys sent: {sent_selection}, output: {:?}",
+        text(&output)
+    );
+    // The kernel hands terminal output over later, so the end can still be on its way.
+    for _ in 0..400 {
+        read_available(master.0, &mut output);
+        if output.windows(6).any(|window| window == b"\x1b[?25h") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
     let child_output = child.wait_with_output().expect("collect Ratatui child");
     assert!(
         child_output.status.success(),

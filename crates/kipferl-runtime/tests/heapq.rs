@@ -36,12 +36,7 @@ fn preserves_custom_comparison_identity_and_mutation() {
 }
 
 #[test]
-fn preserves_heapq_errors_bounds_and_zero_shortcut() {
-    let shortcut = run("import heapq\n\
-assert heapq.nlargest(0, 42) == []\n\
-assert heapq.nsmallest(0, 42) == []");
-    assert!(shortcut.status.success(), "{}", diagnostic(&shortcut));
-
+fn preserves_heapq_errors() {
     for (source, expected) in [
         (
             "import heapq; heapq.heapify()",
@@ -61,19 +56,15 @@ assert heapq.nsmallest(0, 42) == []");
         ),
         (
             "import heapq; heapq.nlargest('1', [])",
-            "TypeError: expected int for n",
+            "TypeError: '<' not supported between instances of 'str' and 'int'",
         ),
         (
-            "import heapq; heapq.nlargest(-1, [])",
-            "ValueError: n must be non-negative",
-        ),
-        (
-            "import heapq; heapq.nsmallest(1, [0] * 257)",
-            "ValueError: data too large",
+            "import heapq; heapq.nsmallest(1, 5)",
+            "TypeError: 'int' object is not iterable",
         ),
         (
             "import heapq; heapq.heapify([1, 'x'])",
-            "TypeError: unsupported operand type(s) for '<': 'str' and 'int'",
+            "TypeError: '<' not supported between instances of 'str' and 'int'",
         ),
     ] {
         let output = run(source);
@@ -83,7 +74,7 @@ assert heapq.nsmallest(0, 42) == []");
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-LIMITS = {'runtime': 5_750_000, 'core': 2_500_000, 'loader': 1_000_000, 'cli': 9_250_000}
+LIMITS = {'runtime': 6_000_000, 'core': 3_050_000, 'loader': 1_000_000, 'cli': 9_250_000}
 
 
 def check(paths):

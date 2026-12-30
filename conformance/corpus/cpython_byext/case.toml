@@ -1,0 +1,9 @@
+[[run]]
+name = "tree"
+argv = ["tree"]
+files = { "tree/a.py" = "print('a')\n", "tree/b.PY" = "x = 1\ny = 2\n", "tree/README" = "Read me first.\n", "tree/sub/data.csv" = "a,b\n1,2\n3,4\n", "tree/sub/blob.bin" = "x\u0000y", "tree/sub/empty.txt" = "", "tree/sub/.hidden" = "h\n", "tree/old.txt~" = "backup\n" }
+
+[[run]]
+name = "missing"
+argv = ["nowhere", "one.txt"]
+files = { "one.txt" = "one two three\n" }

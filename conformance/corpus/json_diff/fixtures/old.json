@@ -1,0 +1,2 @@
+{"name": "demo", "version": 1, "tags": ["a", "b", "c"], "nested": {"on": true, "limit": 1.5, "weird key": null},
+ "long": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod"}

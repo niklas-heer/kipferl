@@ -44,7 +44,7 @@ impl Fixture {
         let mut files = BTreeMap::new();
         let first = fixture.wheel("demo-app", &["demo-leaf>=1"], &[
             ("demopkg/__init__.py", "from .messages import greet\n"),
-            ("demopkg/messages.py", "import os\nfrom dephelper import phrase\ndef greet():\n    with open(os.path.join(os.path.dirname(__file__), 'data.txt'), 'r') as resource:\n        return phrase + resource.read()\n"),
+            ("demopkg/messages.py", "import os\nfrom dephelper import phrase\nWORD = '\\w'\ndef greet():\n    with open(os.path.join(os.path.dirname(__file__), 'data.txt'), 'r') as resource:\n        return phrase + resource.read()\n"),
             ("demopkg/data.txt", "world"),
         ], &mut files)?;
         let second = fixture.wheel(
@@ -186,6 +186,55 @@ fn offline_dependencies_run_test_and_bundle_resources_without_checkout() -> io::
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "hello locked world\n"
+    );
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "I/O setup errors propagate while behavior assertions intentionally fail this integration test"
+)]
+fn an_optional_package_is_packed_when_it_is_installed() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    success(&fixture.cli(&["sync", "--locked", "--offline"])?);
+    fixture.write(
+        "app.py",
+        "try:\n    from demopkg import greet\nexcept ImportError:\n    greet = lambda: 'not installed'\nprint(greet())\n",
+    )?;
+    let build = fixture.cli(&["build", "app.py", "-o", "program"])?;
+    success(&build);
+    assert!(!String::from_utf8_lossy(&build.stdout).contains("Left out"));
+    fs::remove_dir_all(fixture.0.join(".kipferl"))?;
+    fs::remove_file(fixture.0.join("app.py"))?;
+    let output = Command::new(fixture.0.join("program"))
+        .current_dir(&fixture.0)
+        .output()?;
+    success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "hello locked world\n"
+    );
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Fixture I/O errors propagate; behavior assertions intentionally fail this specific test"
+)]
+fn build_shows_syntax_warnings_of_own_files_only() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    success(&fixture.cli(&["sync", "--locked", "--offline"])?);
+    fixture.write(
+        "app.py",
+        "from demopkg.messages import WORD\nprint(WORD, '\\d')\n",
+    )?;
+    let output = fixture.cli(&["build", "app.py", "-o", "app"])?;
+    success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "app.py:2: SyntaxWarning: invalid escape sequence '\\d'\n  print(WORD, '\\d')\n"
     );
     Ok(())
 }

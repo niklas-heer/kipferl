@@ -1,17 +1,18 @@
 use crate::encoding::base64_encode;
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::env;
-use std::fs;
+use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use kipferl_format::Trailer;
+use kipferl_format::{V2Bytecode, V2Payload, V2Trailer, find_runtime_bytecode_fingerprint, macho};
 use sha2::{Digest, Sha256};
 
 use crate::tree_shake::{self, RuntimeProfile};
-use crate::{bundle, embedded_runtime, run_command};
+use crate::{arguments, bundle, embedded_runtime, run_command};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -21,22 +22,6 @@ const GREEN: &str = "\x1b[32m";
 const YELLOW: &str = "\x1b[33m";
 const CYAN: &str = "\x1b[36m";
 const HEADER_LINE: &str = "\x1b[2m─────────────────────────────────────────\x1b[0m";
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-macos-aarch64");
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-macos-x86_64");
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-linux-x86_64");
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-const EMBEDDED_LOADER: &[u8] = include_bytes!("../assets/kipferl-loader-linux-aarch64");
-#[cfg(not(any(
-    all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "macos", target_arch = "x86_64"),
-    all(target_os = "linux", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
-)))]
-const EMBEDDED_LOADER: &[u8] = &[];
 
 // Components lying in a source checkout carry no checksum, so only development
 // builds of the CLI may package them.
@@ -114,19 +99,26 @@ impl Target {
         }
     }
 
-    const fn loader_filename(self) -> &'static str {
-        match self {
-            Self::MacosAarch64 => "kipferl-loader-macos-aarch64",
-            Self::MacosX86_64 => "kipferl-loader-macos-x86_64",
-            Self::LinuxX86_64 => "kipferl-loader-linux-x86_64",
-            Self::LinuxAarch64 => "kipferl-loader-linux-aarch64",
-        }
+    const fn is_macos(self) -> bool {
+        matches!(self, Self::MacosAarch64 | Self::MacosX86_64)
     }
 }
 
 pub fn execute(
     arguments: &[String],
     current_directory: &Path,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<u8> {
+    build(arguments, current_directory, true, stdout, stderr)
+}
+
+/// Build without `reports_source` when the caller has already said what is
+/// wrong with the source, as `kipferl release` does once for all platforms.
+pub fn build(
+    arguments: &[String],
+    current_directory: &Path,
+    reports_source: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<u8> {
@@ -142,23 +134,27 @@ pub fn execute(
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-o" | "--output" => {
-                let Some(value) = arguments.next() else {
-                    return error(stderr, " -o requires an argument");
+                let value = match arguments::value(argument, "a file name", &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return error(stderr, &format!(" {message}")),
                 };
-                output = Some(value.clone());
+                output = Some(value);
             }
             "--asset" => {
-                let Some(value) = arguments.next() else {
-                    return error(
-                        stderr,
-                        " --asset requires a project-relative file or directory",
-                    );
+                let value = match arguments::value(
+                    argument,
+                    "a project-relative file or directory",
+                    &mut arguments,
+                ) {
+                    Ok(value) => value,
+                    Err(message) => return error(stderr, &format!(" {message}")),
                 };
                 assets.push(PathBuf::from(value));
             }
             "-m" | "--mode" => {
-                let Some(value) = arguments.next() else {
-                    return error(stderr, " --mode requires an argument");
+                let value = match arguments::value(argument, "a mode", &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return error(stderr, &format!(" {message}")),
                 };
                 mode = match value.as_str() {
                     "single" => Mode::Single,
@@ -175,10 +171,11 @@ pub fn execute(
                 };
             }
             "-t" | "--target" => {
-                let Some(value) = arguments.next() else {
-                    return error(stderr, " --target requires an argument");
+                let value = match arguments::value(argument, "a target", &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return error(stderr, &format!(" {message}")),
                 };
-                let Some(parsed) = Target::parse(value) else {
+                let Some(parsed) = Target::parse(&value) else {
                     writeln!(stderr, "{RED}Error:{RESET}  Unknown target '{value}'")?;
                     write!(stderr, "\n{}", targets_text())?;
                     return Ok(1);
@@ -217,6 +214,7 @@ pub fn execute(
             target,
             full_runtime,
             assume_yes,
+            reports_source,
         },
         current_directory,
         stdout,
@@ -232,6 +230,7 @@ struct BuildOptions {
     target: Option<Target>,
     full_runtime: bool,
     assume_yes: bool,
+    reports_source: bool,
 }
 
 fn finish_build(
@@ -248,6 +247,7 @@ fn finish_build(
         target,
         full_runtime,
         assume_yes,
+        reports_source,
     } = options;
     let Some(script) = script else {
         writeln!(stderr, "{RED}Error:{RESET}  No input script specified")?;
@@ -301,6 +301,17 @@ fn finish_build(
         "{GREEN}✓{RESET} Bundled {} Python modules and {} assets",
         bundle.module_count, bundle.asset_count
     )?;
+    if reports_source {
+        report_left_out(&bundle.left_out, stdout, stderr)?;
+        report_syntax_warnings(&bundle.syntax_warnings, stderr)?;
+        report_finalizers(&bundle.finalizers, stderr)?;
+    }
+    if let Some(warning) = &bundle.preflight_warning {
+        writeln!(
+            stderr,
+            "{YELLOW}Warning:{RESET} Could not run build-time syntax check ({warning}; check that the cache or temporary directory is writable and executable (not mounted noexec))."
+        )?;
+    }
     if bundle.has_dependencies && (mode != Mode::Universal || build_target != Target::host()?) {
         writeln!(
             stdout,
@@ -330,6 +341,76 @@ fn finish_build(
             Ok(1)
         }
     }
+}
+
+/// How many missing modules a build names.
+const NAMED: usize = 5;
+
+/// Say which imports find no module in the finished program.
+pub fn report_left_out(
+    left_out: &[bundle::LeftOut],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<()> {
+    let (optional, needed): (Vec<_>, Vec<_>) =
+        left_out.iter().partition(|import| import.is_optional);
+    let list = |imports: &[&bundle::LeftOut], separator: &str| {
+        // A module is often imported in many places. The first one is enough.
+        let mut names = BTreeSet::new();
+        let mut list: Vec<_> = imports
+            .iter()
+            .filter(|import| names.insert(&import.name))
+            .map(|import| format!("{} ({})", import.name, import.place))
+            .collect();
+        if list.len() > NAMED {
+            let more = list.split_off(NAMED).len();
+            list.push(format!("and {more} more"));
+        }
+        list.join(separator)
+    };
+    if !optional.is_empty() {
+        writeln!(
+            stdout,
+            "Left out optional modules that are missing here: {}",
+            list(&optional, ", ")
+        )?;
+    }
+    if !needed.is_empty() {
+        writeln!(
+            stderr,
+            "{YELLOW}Warning:{RESET} a module is missing. The app fails if it gets to this import:\n  {}\n  Use 'kipferl add <distribution>' for a PyPI package, or catch ImportError around the import.",
+            list(&needed, "\n  ")
+        )?;
+    }
+    Ok(())
+}
+
+/// Show the warnings of the compiler as Python shows them.
+pub fn report_syntax_warnings(
+    warnings: &[bundle::SyntaxWarning],
+    stderr: &mut dyn Write,
+) -> io::Result<()> {
+    for warning in warnings {
+        writeln!(
+            stderr,
+            "{}: SyntaxWarning: {}\n  {}",
+            warning.place, warning.message, warning.code
+        )?;
+    }
+    Ok(())
+}
+
+/// Name all of them: each one is something that the app leaves behind.
+pub fn report_finalizers(places: &[String], stderr: &mut dyn Write) -> io::Result<()> {
+    if places.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        stderr,
+        "{YELLOW}Warning:{RESET} Kipferl never calls __del__, so this clean-up does not happen in the app:\n  {}\n  {}",
+        places.join("\n  "),
+        crate::check::CLEAN_UP
+    )
 }
 
 fn error(stderr: &mut dyn Write, message: &str) -> io::Result<u8> {
@@ -400,7 +481,6 @@ fn build_universal(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<()> {
-    let python = &bundle.python;
     let forced_analysis;
     let analysis = if force_full_runtime {
         forced_analysis = tree_shake::Analysis::forced_full();
@@ -416,7 +496,6 @@ fn build_universal(
         stdout,
         stderr,
     )?;
-    let loader = loader_for(target, assume_yes, current_directory, stdout, stderr)?;
 
     writeln!(
         stdout,
@@ -425,7 +504,7 @@ fn build_universal(
         if analysis.profile == RuntimeProfile::Core {
             "tree-shaken"
         } else {
-            "complete compatibility"
+            "all built-in modules"
         }
     )?;
     for reason in &analysis.reasons {
@@ -437,53 +516,38 @@ fn build_universal(
         target.name(),
         runtime.len() / 1024
     )?;
-    writeln!(
-        stdout,
-        "{GREEN}✓{RESET} Selected loader {BOLD}{}{RESET}{DIM} ({} KB){RESET}",
-        target.name(),
-        loader.len() / 1024
-    )?;
 
-    let size = |length| {
-        u64::try_from(length).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "component size exceeds the executable format limit",
-            )
-        })
+    let payload = maybe_precompile_v2_payload(
+        &bundle.v2_payload,
+        runtime.as_ref(),
+        analysis.profile,
+        current_directory,
+        stderr,
+    )?;
+    let encoded_payload = payload
+        .encode()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+    let total_size = if target.is_macos() {
+        write_v2_macos_executable(
+            output_path,
+            runtime.as_ref(),
+            &encoded_payload,
+            &bundle.inputs,
+        )?
+    } else {
+        write_v2_elf_executable(
+            output_path,
+            runtime.as_ref(),
+            &encoded_payload,
+            &bundle.inputs,
+        )?
     };
-    let runtime_offset = size(loader.len())?;
-    let runtime_size = size(runtime.len())?;
-    let python_offset = runtime_offset.checked_add(runtime_size).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "combined component size exceeds the executable format limit",
-        )
-    })?;
-    let trailer = Trailer {
-        runtime_offset,
-        runtime_size,
-        python_offset,
-        python_size: size(python.len())?,
-    }
-    .encode();
-    write_executable(
-        output_path,
-        &[loader.as_ref(), runtime.as_ref(), python, &trailer],
-        &bundle.inputs,
-    )?;
 
-    let total_size = [loader.len(), runtime.len(), python.len(), trailer.len()]
-        .into_iter()
-        .try_fold(0_usize, |total, size| {
-            total
-                .checked_add(size)
-                .ok_or_else(|| io::Error::other("executable size exceeds platform limits"))
-        })?;
     let total_kb = total_size / 1024;
     writeln!(
         stdout,
-        "{GREEN}✓{RESET} Wrote universal binary {DIM}({total_kb} KB){RESET}"
+        "{GREEN}✓{RESET} Wrote self-executing v2 binary {DIM}({total_kb} KB){RESET}"
     )?;
     writeln!(stdout, "\n{HEADER_LINE}")?;
     writeln!(stdout, "{GREEN}{BOLD}✓ Built successfully!{RESET}")?;
@@ -496,6 +560,82 @@ fn build_universal(
     write_run_hint(stdout, output_display, true)
 }
 
+fn seal_runtime_for_app(runtime: &[u8]) -> io::Result<Vec<u8>> {
+    let mut sealed = runtime.to_vec();
+    let patched = kipferl_format::seal_v2_app_marker(&mut sealed)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if !patched && find_runtime_bytecode_fingerprint(runtime).is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "runtime binary is missing the Kipferl v2 app-mode marker",
+        ));
+    }
+    Ok(sealed)
+}
+
+fn write_v2_macos_executable(
+    output_path: &Path,
+    runtime: &[u8],
+    encoded_payload: &[u8],
+    inputs: &[PathBuf],
+) -> io::Result<usize> {
+    let sealed_runtime = seal_runtime_for_app(runtime)?;
+    let identifier = output_path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("kipferl-app");
+    let signed = macho::inject_and_sign(&sealed_runtime, encoded_payload, identifier, |chunk| {
+        Sha256::digest(chunk).into()
+    })
+    .map_err(|error| match error {
+        macho::MachoError::InsufficientHeaderPadding { available, needed } => io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "macOS runtime binary lacks a __KIPFERL,__payload section and has only \
+                 {available} bytes of Mach-O header padding (needs {needed}); rebuild \
+                 the macOS runtime with Kipferl 0.10 (-Wl,-headerpad,0x100) before packaging"
+            ),
+        ),
+        other => io::Error::new(io::ErrorKind::InvalidData, other),
+    })?;
+    write_executable(output_path, &[&signed], inputs)?;
+    Ok(signed.len())
+}
+
+fn write_v2_elf_executable(
+    output_path: &Path,
+    runtime: &[u8],
+    encoded_payload: &[u8],
+    inputs: &[PathBuf],
+) -> io::Result<usize> {
+    let sealed_runtime = seal_runtime_for_app(runtime)?;
+    let size = |length| {
+        u64::try_from(length).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "component size exceeds the executable format limit",
+            )
+        })
+    };
+    let trailer = V2Trailer {
+        payload_offset: size(sealed_runtime.len())?,
+        payload_size: size(encoded_payload.len())?,
+    }
+    .encode();
+    write_executable(
+        output_path,
+        &[&sealed_runtime, encoded_payload, &trailer],
+        inputs,
+    )?;
+    [sealed_runtime.len(), encoded_payload.len(), trailer.len()]
+        .into_iter()
+        .try_fold(0_usize, |total, part| {
+            total
+                .checked_add(part)
+                .ok_or_else(|| io::Error::other("executable size exceeds platform limits"))
+        })
+}
+
 fn write_run_hint(stdout: &mut dyn Write, output: &str, leading_blank: bool) -> io::Result<()> {
     if leading_blank {
         writeln!(stdout)?;
@@ -504,6 +644,391 @@ fn write_run_hint(stdout: &mut dyn Write, output: &str, leading_blank: bool) -> 
         writeln!(stdout, "{DIM}  Run with: {RESET}{output}\n")
     } else {
         writeln!(stdout, "{DIM}  Run with: {RESET}./{output}\n")
+    }
+}
+
+#[derive(Debug)]
+enum PrecompileError {
+    NoTargetFingerprint,
+    NoMatchingHostRuntime,
+    Io(io::Error),
+    CompileFailed(String),
+}
+
+struct EmbeddedHostRuntime<'a> {
+    bytes: &'a [u8],
+    cache_dir_name: String,
+    binary_name: &'static str,
+}
+
+struct EphemeralDirGuard {
+    directory: Option<PathBuf>,
+    ephemeral_parent: Option<PathBuf>,
+}
+
+impl Drop for EphemeralDirGuard {
+    fn drop(&mut self) {
+        if let Some(directory) = self.directory.take() {
+            let _ = fs::remove_dir_all(directory);
+        }
+        if let Some(parent) = self.ephemeral_parent.take() {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+}
+
+/// Precompile `payload`'s entry script and bundled modules when a runnable host
+/// runtime binary matches the exact `KPFRLBC1` bytecode fingerprint of
+/// `target_runtime`. Warns and falls back cleanly to source-only execution when
+/// compilation is unavailable.
+fn maybe_precompile_v2_payload(
+    payload: &V2Payload,
+    target_runtime: &[u8],
+    profile: RuntimeProfile,
+    current_directory: &Path,
+    stderr: &mut dyn Write,
+) -> io::Result<V2Payload> {
+    let Some(target_fp) = find_runtime_bytecode_fingerprint(target_runtime) else {
+        return Ok(payload.clone());
+    };
+    let embedded = matching_embedded_host_runtimes(&target_fp);
+    let cache_environment = kipferl_loader::CacheEnvironment::from_process();
+    match precompile_v2_payload_with_embedded(
+        payload,
+        target_runtime,
+        profile,
+        current_directory,
+        SOURCE_TREE_COMPONENTS,
+        &cache_environment,
+        &embedded,
+    ) {
+        Ok(compiled) => Ok(compiled),
+        Err(error) => {
+            warn_precompile_skipped(stderr, &error)?;
+            Ok(payload.clone())
+        }
+    }
+}
+
+fn matching_embedded_host_runtimes(target_fp: &[u8; 32]) -> Vec<EmbeddedHostRuntime<'static>> {
+    let mut runtimes = Vec::new();
+    if let Ok(full) = run_command::embedded_runtime()
+        && !full.is_empty()
+        && find_runtime_bytecode_fingerprint(full) == Some(*target_fp)
+    {
+        runtimes.push(EmbeddedHostRuntime {
+            bytes: full,
+            cache_dir_name: format!("kipferl-run-{:016x}", embedded_runtime::full_key()),
+            binary_name: "pocketpy-kipferl",
+        });
+        return runtimes;
+    }
+    if let Ok(core) = embedded_runtime::core()
+        && !core.is_empty()
+        && find_runtime_bytecode_fingerprint(core) == Some(*target_fp)
+    {
+        runtimes.push(EmbeddedHostRuntime {
+            bytes: core,
+            cache_dir_name: format!("kipferl-build-{:016x}", run_command::stable_hash(core)),
+            binary_name: "pocketpy-kipferl-core",
+        });
+    }
+    runtimes
+}
+
+fn precompile_v2_payload_with_embedded(
+    payload: &V2Payload,
+    target_runtime: &[u8],
+    profile: RuntimeProfile,
+    current_directory: &Path,
+    allow_source_tree: bool,
+    cache_environment: &kipferl_loader::CacheEnvironment,
+    embedded_runtimes: &[EmbeddedHostRuntime<'_>],
+) -> Result<V2Payload, PrecompileError> {
+    let Some(target_fp) = find_runtime_bytecode_fingerprint(target_runtime) else {
+        return Err(PrecompileError::NoTargetFingerprint);
+    };
+    let mut last_error: Option<PrecompileError> = None;
+
+    for (candidate, bytes) in
+        override_host_runtime_candidates(&target_fp, profile, current_directory, allow_source_tree)
+    {
+        match compile_v2_payload_with_binary(&candidate, payload, &target_fp) {
+            Ok(compiled) => return Ok(compiled),
+            Err(error @ PrecompileError::CompileFailed(_)) => return Err(error),
+            Err(PrecompileError::Io(error))
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    && fs::metadata(&candidate)
+                        .is_ok_and(|meta| (meta.permissions().mode() & 0o100) == 0) =>
+            {
+                let staged = EmbeddedHostRuntime {
+                    bytes: &bytes,
+                    cache_dir_name: format!(
+                        "kipferl-build-{:016x}",
+                        run_command::stable_hash(&bytes)
+                    ),
+                    binary_name: "pocketpy-kipferl",
+                };
+                match compile_with_staged_runtime(cache_environment, &staged, payload, &target_fp) {
+                    Ok(compiled) => return Ok(compiled),
+                    Err(error @ PrecompileError::CompileFailed(_)) => return Err(error),
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    let mut matched_embedded = false;
+    for embedded in embedded_runtimes {
+        if find_runtime_bytecode_fingerprint(embedded.bytes) != Some(target_fp) {
+            continue;
+        }
+        matched_embedded = true;
+        match compile_with_staged_runtime(cache_environment, embedded, payload, &target_fp) {
+            Ok(compiled) => return Ok(compiled),
+            Err(error @ PrecompileError::CompileFailed(_)) => return Err(error),
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    // Only consult cached runtimes under HOME when the embedded host runtime
+    // itself did not match `target_fp`, so builds with the CLI's own runtimes
+    // stay bit-for-bit independent of what is in `~/.kipferl/runtimes`.
+    if !matched_embedded {
+        for (candidate, _) in cached_host_runtime_candidates(&target_fp, profile) {
+            match compile_v2_payload_with_binary(&candidate, payload, &target_fp) {
+                Ok(compiled) => return Ok(compiled),
+                Err(error @ PrecompileError::CompileFailed(_)) => return Err(error),
+                Err(error) => last_error = Some(error),
+            }
+        }
+    }
+
+    Err(last_error.unwrap_or(PrecompileError::NoMatchingHostRuntime))
+}
+
+fn override_host_runtime_candidates(
+    target_fp: &[u8; 32],
+    profile: RuntimeProfile,
+    current_directory: &Path,
+    allow_source_tree: bool,
+) -> Vec<(PathBuf, Vec<u8>)> {
+    let Ok(host) = Target::host() else {
+        return Vec::new();
+    };
+    let primary_name = host.runtime_filename(profile);
+    let fallback_profile = match profile {
+        RuntimeProfile::Core => RuntimeProfile::Full,
+        RuntimeProfile::Full => RuntimeProfile::Core,
+    };
+    let fallback_name = host.runtime_filename(fallback_profile);
+
+    let mut candidates = Vec::new();
+    if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+        let dir = PathBuf::from(directory);
+        candidates.push(dir.join(primary_name));
+        candidates.push(dir.join(fallback_name));
+        candidates.push(dir.join("pocketpy-kipferl"));
+    }
+    for name in [primary_name, fallback_name] {
+        if let Some(source_path) = source_tree_component(name, current_directory, allow_source_tree)
+        {
+            candidates.push(source_path);
+        }
+    }
+    filter_matching_fingerprint_paths(candidates, target_fp)
+}
+
+fn cached_host_runtime_candidates(
+    target_fp: &[u8; 32],
+    profile: RuntimeProfile,
+) -> Vec<(PathBuf, Vec<u8>)> {
+    let Ok(host) = Target::host() else {
+        return Vec::new();
+    };
+    let cache_dir = runtime_cache_directory();
+    let expected_uid = kipferl_loader::cache_dir::effective_user();
+    if validate_runtime_cache_directory(&cache_dir, expected_uid).is_err() {
+        return Vec::new();
+    }
+    let primary_name = host.runtime_filename(profile);
+    let fallback_profile = match profile {
+        RuntimeProfile::Core => RuntimeProfile::Full,
+        RuntimeProfile::Full => RuntimeProfile::Core,
+    };
+    let fallback_name = host.runtime_filename(fallback_profile);
+    let candidates = [primary_name, fallback_name]
+        .into_iter()
+        .map(|name| cache_dir.join(name))
+        .filter(|path| is_owned_regular_file(path, expected_uid).unwrap_or(false))
+        .collect();
+    filter_matching_fingerprint_paths(candidates, target_fp)
+}
+
+fn filter_matching_fingerprint_paths(
+    candidates: Vec<PathBuf>,
+    target_fp: &[u8; 32],
+) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut matching = Vec::new();
+    for candidate in candidates {
+        if !candidate.is_file() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&candidate) else {
+            continue;
+        };
+        if find_runtime_bytecode_fingerprint(&bytes) == Some(*target_fp) {
+            matching.push((candidate, bytes));
+        }
+    }
+    matching
+}
+
+fn compile_with_staged_runtime(
+    environment: &kipferl_loader::CacheEnvironment,
+    runtime: &EmbeddedHostRuntime<'_>,
+    payload: &V2Payload,
+    target_fp: &[u8; 32],
+) -> Result<V2Payload, PrecompileError> {
+    let mut non_io_error: Option<PrecompileError> = None;
+    let outcome = environment.with_parent(|parent| {
+        let expected_dir = parent.join(&runtime.cache_dir_name);
+        let directory = environment.private_directory(parent, &runtime.cache_dir_name)?;
+        let ephemeral_parent = parent
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("kipferl-private-"));
+        let _cleanup = EphemeralDirGuard {
+            directory: (directory != expected_dir || ephemeral_parent).then(|| directory.clone()),
+            ephemeral_parent: ephemeral_parent.then(|| parent.to_path_buf()),
+        };
+        let binary_path = directory.join(runtime.binary_name);
+        run_command::prepare_cached_file(&binary_path, runtime.bytes, 0o755)?;
+        match compile_v2_payload_with_binary(&binary_path, payload, target_fp) {
+            Ok(compiled) => Ok(Some(compiled)),
+            // Return I/O failures (such as EACCES on a noexec mount) to
+            // `with_parent` so it can fall back to the next cache location.
+            Err(PrecompileError::Io(error)) => Err(error),
+            Err(other) => {
+                non_io_error = Some(other);
+                Ok(None)
+            }
+        }
+    });
+    match outcome {
+        Ok(Some(compiled)) => Ok(compiled),
+        Ok(None) => Err(non_io_error.unwrap_or(PrecompileError::NoMatchingHostRuntime)),
+        Err(error) => Err(PrecompileError::Io(error)),
+    }
+}
+
+fn compile_v2_payload_with_binary(
+    compiler_bin: &Path,
+    payload: &V2Payload,
+    target_fp: &[u8; 32],
+) -> Result<V2Payload, PrecompileError> {
+    let entry_bc = emit_bytecode_with_runtime(
+        compiler_bin,
+        target_fp,
+        &payload.entry_filename,
+        &payload.entry_source,
+    )?;
+    // Preserve exact positional correspondence with `payload.modules`;
+    // left-out optional modules share `__kipferl_bundle_runtime.py` as their
+    // filename and are identified by module name at runtime.
+    let mut module_bytecodes = Vec::with_capacity(payload.modules.len());
+    for module in &payload.modules {
+        let bc = match emit_bytecode_with_runtime(
+            compiler_bin,
+            target_fp,
+            &module.filename,
+            &module.source,
+        ) {
+            Ok(bytes) => bytes,
+            Err(PrecompileError::Io(error)) => return Err(PrecompileError::Io(error)),
+            Err(_) => Vec::new(),
+        };
+        module_bytecodes.push(bc);
+    }
+    let mut result = payload.clone();
+    result.bytecode = Some(V2Bytecode {
+        runtime_fingerprint: *target_fp,
+        entry: entry_bc,
+        modules: module_bytecodes,
+    });
+    Ok(result)
+}
+
+fn emit_bytecode_with_runtime(
+    runtime_binary: &Path,
+    expected_fp: &[u8; 32],
+    filename: &str,
+    source: &str,
+) -> Result<Vec<u8>, PrecompileError> {
+    let mut child = Command::new(runtime_binary)
+        .args(["--emit-bytecode", filename])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(PrecompileError::Io)?;
+    if let Some(mut stdin) = child.stdin.take()
+        && let Err(error) = stdin.write_all(source.as_bytes())
+        && error.kind() != io::ErrorKind::BrokenPipe
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(PrecompileError::Io(error));
+    }
+    let output = child.wait_with_output().map_err(PrecompileError::Io)?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let message = if detail.is_empty() {
+            format!("compiler exited with {}", output.status)
+        } else {
+            detail
+        };
+        return Err(PrecompileError::CompileFailed(message));
+    }
+    let Some((fp, bytecode)) = output.stdout.split_at_checked(32) else {
+        return Err(PrecompileError::CompileFailed(
+            "compiler returned truncated bytecode".to_owned(),
+        ));
+    };
+    if fp != expected_fp {
+        return Err(PrecompileError::NoMatchingHostRuntime);
+    }
+    if bytecode.is_empty() {
+        return Err(PrecompileError::CompileFailed(
+            "compiler returned empty bytecode".to_owned(),
+        ));
+    }
+    Ok(bytecode.to_vec())
+}
+
+fn warn_precompile_skipped(stderr: &mut dyn Write, error: &PrecompileError) -> io::Result<()> {
+    match error {
+        PrecompileError::NoTargetFingerprint => Ok(()),
+        PrecompileError::NoMatchingHostRuntime => writeln!(
+            stderr,
+            "{YELLOW}Warning:{RESET} Could not precompile bytecode: no host runtime matches the target runtime's bytecode fingerprint; the binary will compile Python source at startup."
+        ),
+        PrecompileError::Io(io_error) => {
+            let hint = if io_error.kind() == io::ErrorKind::PermissionDenied {
+                "; check that the cache or temporary directory is writable and executable (not mounted noexec)"
+            } else {
+                ""
+            };
+            writeln!(
+                stderr,
+                "{YELLOW}Warning:{RESET} Could not precompile bytecode ({io_error}{hint}); the binary will compile Python source at startup."
+            )
+        }
+        PrecompileError::CompileFailed(detail) => writeln!(
+            stderr,
+            "{YELLOW}Warning:{RESET} Could not precompile bytecode ({detail}); the binary will compile Python source at startup."
+        ),
     }
 }
 
@@ -537,26 +1062,6 @@ fn runtime_for(
     )
 }
 
-fn loader_for(
-    target: Target,
-    assume_yes: bool,
-    current_directory: &Path,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> io::Result<Cow<'static, [u8]>> {
-    component_for(
-        target,
-        target.loader_filename(),
-        EMBEDDED_LOADER,
-        "universal loader",
-        "~450KB",
-        assume_yes,
-        current_directory,
-        stdout,
-        stderr,
-    )
-}
-
 #[expect(
     clippy::too_many_arguments,
     reason = "Component selection receives immutable build context and separate output writers; keeping these explicit avoids mutable shared download state"
@@ -572,6 +1077,13 @@ fn component_for(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<Cow<'static, [u8]>> {
+    if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR") {
+        let component = PathBuf::from(directory).join(filename);
+        if component.is_file() {
+            return fs::read(component).map(Cow::Owned);
+        }
+    }
+
     if target == Target::host()? {
         if embedded.is_empty() {
             return Err(io::Error::new(
@@ -582,13 +1094,6 @@ fn component_for(
         return Ok(Cow::Borrowed(embedded));
     }
 
-    if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR") {
-        let component = PathBuf::from(directory).join(filename);
-        if component.is_file() {
-            return fs::read(component).map(Cow::Owned);
-        }
-    }
-
     if let Some(source_path) =
         source_tree_component(filename, current_directory, SOURCE_TREE_COMPONENTS)
     {
@@ -596,9 +1101,14 @@ fn component_for(
     }
 
     let cache_directory = runtime_cache_directory();
+    let expected_uid = kipferl_loader::cache_dir::effective_user();
     let component_path = cache_directory.join(filename);
     let version_path = cache_directory.join(format!("{filename}.version"));
-    if component_path.is_file()
+    if cache_directory.exists() {
+        validate_runtime_cache_directory(&cache_directory, expected_uid)?;
+    }
+    if is_owned_regular_file(&component_path, expected_uid)?
+        && is_owned_regular_file(&version_path, expected_uid)?
         && fs::read_to_string(&version_path).is_ok_and(|cached| cached.trim() == crate::version())
     {
         return fs::read(component_path).map(Cow::Owned);
@@ -641,9 +1151,68 @@ fn runtime_cache_directory() -> PathBuf {
         return PathBuf::from(directory);
     }
     env::var_os("HOME").map_or_else(
-        || env::temp_dir().join("kipferl-runtimes"),
+        || {
+            env::temp_dir().join(format!(
+                "kipferl-runtimes-{}",
+                kipferl_loader::cache_dir::effective_user()
+            ))
+        },
         |home_directory| PathBuf::from(home_directory).join(".kipferl/runtimes"),
     )
+}
+
+fn validate_runtime_cache_directory(directory: &Path, expected_uid: u32) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(directory)?;
+    if !metadata.file_type().is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing runtime cache '{}': path is not a real directory",
+                directory.display()
+            ),
+        ));
+    }
+    if metadata.uid() != expected_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing runtime cache '{}': directory is owned by uid {}, expected {expected_uid}",
+                directory.display(),
+                metadata.uid()
+            ),
+        ));
+    }
+    if (metadata.mode() & 0o022) != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing runtime cache '{}': directory is writable by group or others",
+                directory.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn is_owned_regular_file(path: &Path, expected_uid: u32) -> io::Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !metadata.file_type().is_file()
+        || metadata.uid() != expected_uid
+        || (metadata.mode() & 0o022) != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing untrusted cached runtime file '{}'",
+                path.display()
+            ),
+        ));
+    }
+    Ok(true)
 }
 
 #[expect(
@@ -821,13 +1390,18 @@ fn parse_sha256(output: &[u8]) -> io::Result<[u8; 32]> {
 }
 
 fn ensure_private_directory(directory: &Path) -> io::Result<()> {
-    fs::create_dir_all(directory)?;
-    if !fs::symlink_metadata(directory)?.file_type().is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "runtime cache path is not a directory",
-        ));
+    let expected_uid = kipferl_loader::cache_dir::effective_user();
+    if let Some(parent) = directory.parent() {
+        fs::create_dir_all(parent)?;
     }
+    let mut builder = DirBuilder::new();
+    builder.mode(0o700);
+    match builder.create(directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    validate_runtime_cache_directory(directory, expected_uid)?;
     fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
 }
 
@@ -970,5 +1544,377 @@ mod tests {
         .expect("parse checksum");
         assert_eq!(digest[0..4], [0xea, 0x81, 0x7b, 0x8b]);
         assert!(parse_sha256(b"invalid\n").is_err());
+    }
+
+    #[test]
+    fn real_macos_runtimes_take_a_payload_or_report_missing_room() {
+        use kipferl_format::{V2_MACHO_SECTION, V2_MACHO_SEGMENT, macho};
+        use sha2::{Digest, Sha256};
+
+        // This holds for the tracked runtimes before and after a refresh. What
+        // the CLI says about an old one is tested in `tests/cli.rs`.
+        let sha256 = |chunk: &[u8]| Sha256::digest(chunk).into();
+        for name in [
+            "pocketpy-kipferl-macos-aarch64",
+            "pocketpy-kipferl-core-macos-aarch64",
+            "pocketpy-kipferl-macos-x86_64",
+            "pocketpy-kipferl-core-macos-x86_64",
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(name);
+            let binary = fs::read(path).expect("read macOS runtime");
+            let layout = macho::inspect(&binary).expect("inspect macOS runtime");
+            if name.ends_with("aarch64") {
+                macho::verify_ad_hoc_signature(&binary, sha256)
+                    .expect("real Apple linker signature must verify");
+            }
+            let needed = if layout.has_kipferl_segment { 0 } else { 152 }
+                + if layout.has_code_signature { 0 } else { 16 };
+            let result = macho::inject_and_sign(&binary, b"payload", "app", sha256);
+            if layout.free_header_space < needed {
+                assert_eq!(
+                    result,
+                    Err(macho::MachoError::InsufficientHeaderPadding {
+                        available: layout.free_header_space,
+                        needed,
+                    }),
+                    "{name}"
+                );
+            } else {
+                let app = result.expect(name);
+                macho::verify_ad_hoc_signature(&app, sha256).expect(name);
+                let payload = macho::read_section(&app, V2_MACHO_SEGMENT, V2_MACHO_SECTION);
+                assert_eq!(payload, Ok(Some(&b"payload"[..])), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn bundled_assets_bootstrap_avoids_class_name_mangling() {
+        let dir =
+            std::env::temp_dir().join(format!("kipferl-assets-bundle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("data")).expect("create data dir");
+        fs::write(
+            dir.join("kipferl.json"),
+            "{\"name\": \"demo\", \"entry\": \"app.py\", \"assets\": [\"data/greeting.txt\"]}\n",
+        )
+        .expect("write kipferl.json");
+        fs::write(dir.join("data/greeting.txt"), "hello asset\n").expect("write asset");
+        fs::write(
+            dir.join("app.py"),
+            "import os\nwith open(os.path.join(os.path.dirname(__file__), 'data', 'greeting.txt')) as f:\n    print(f.read().strip())\n",
+        )
+        .expect("write app.py");
+
+        let single_out = dir.join("app.single.py");
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let status = super::execute(
+            &[
+                "app.py".to_owned(),
+                "--mode".to_owned(),
+                "single".to_owned(),
+                "-o".to_owned(),
+                single_out.to_string_lossy().into_owned(),
+            ],
+            &dir,
+            &mut stdout,
+            &mut stderr,
+        )
+        .expect("build single with assets");
+        assert_eq!(status, 0, "stderr: {}", String::from_utf8_lossy(&stderr));
+        let generated = fs::read_to_string(&single_out).expect("read generated bundle");
+        assert!(
+            generated.contains("class _KipferlResources:"),
+            "{generated}"
+        );
+        assert!(
+            !generated.contains("class __KipferlResources"),
+            "double-underscore class name triggers CPython name mangling"
+        );
+        assert!(
+            !generated.contains("__kipferl_os")
+                && !generated.contains("__kipferl_cwd")
+                && !generated.contains("__kipferl_root")
+                && !generated.contains("__kipferl_shutil"),
+            "class methods must not reference double-underscore globals"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runtime_cache_validation_rejects_foreign_symlink_and_writable_directories() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = std::env::temp_dir().join(format!(
+            "kipferl-rt-cache-validation-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let private = dir.join("private");
+        let writable = dir.join("writable");
+        let link = dir.join("link");
+        fs::create_dir_all(&private).expect("create private dir");
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+        fs::create_dir_all(&writable).expect("create writable dir");
+        fs::set_permissions(&writable, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+        symlink(&private, &link).expect("create symlink");
+
+        let me = kipferl_loader::cache_dir::effective_user();
+        assert!(super::validate_runtime_cache_directory(&private, me).is_ok());
+
+        let foreign_err = super::validate_runtime_cache_directory(&private, me.wrapping_add(1))
+            .expect_err("foreign owner must be rejected");
+        assert_eq!(foreign_err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let writable_err = super::validate_runtime_cache_directory(&writable, me)
+            .expect_err("world-writable cache dir must be rejected");
+        assert_eq!(writable_err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let link_err = super::validate_runtime_cache_directory(&link, me)
+            .expect_err("symlink cache dir must be rejected");
+        assert_eq!(link_err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn make_fingerprint_record(fp: [u8; 32]) -> Vec<u8> {
+        let mut record = Vec::with_capacity(kipferl_format::BYTECODE_FINGERPRINT_RECORD_SIZE);
+        record.extend_from_slice(&kipferl_format::BYTECODE_FINGERPRINT_MAGIC);
+        record.extend_from_slice(&fp);
+        let crc = kipferl_format::crc32_ieee(&record);
+        record.extend_from_slice(&crc.to_le_bytes());
+        record
+    }
+
+    fn make_stub_compiler_runtime(fp: [u8; 32]) -> Vec<u8> {
+        // Portable POSIX sh script that emits the 32-byte fingerprint followed
+        // by deterministic synthetic bytecode keyed by filename and stdin, and
+        // embeds a valid KPFRLBC1 fingerprint record in a trailing comment.
+        let mut octals = String::new();
+        for byte in fp {
+            use std::fmt::Write as _;
+            let _ = write!(&mut octals, "\\{byte:03o}");
+        }
+        let mut bytes = format!(
+            "#!/bin/sh\nif [ \"$1\" != \"--emit-bytecode\" ]; then exit 2; fi\nprintf '{octals}'\nprintf 'BC:%s:' \"$2\"\ncat\nexit 0\n# "
+        )
+        .into_bytes();
+        bytes.extend_from_slice(&make_fingerprint_record(fp));
+        bytes.push(b'\n');
+        bytes
+    }
+
+    fn sample_payload_with_shared_filenames() -> super::V2Payload {
+        super::V2Payload {
+            entry_filename: "app.py".to_owned(),
+            entry_source: "print('hello')\n".to_owned(),
+            modules: vec![
+                kipferl_format::V2Module {
+                    name: "nope".to_owned(),
+                    filename: "__kipferl_bundle_runtime.py".to_owned(),
+                    is_package: false,
+                    source: "raise ModuleNotFoundError(\"No module named 'nope'\", name='nope')\n"
+                        .to_owned(),
+                },
+                kipferl_format::V2Module {
+                    name: "nope.inner".to_owned(),
+                    filename: "__kipferl_bundle_runtime.py".to_owned(),
+                    is_package: false,
+                    source: "raise ModuleNotFoundError(\"No module named 'nope.inner'\", name='nope.inner')\n"
+                        .to_owned(),
+                },
+                kipferl_format::V2Module {
+                    name: "helpers".to_owned(),
+                    filename: "pkg/helpers.py".to_owned(),
+                    is_package: false,
+                    source: "VALUE = 42\n".to_owned(),
+                },
+            ],
+            asset_directories: Vec::new(),
+            asset_files: Vec::new(),
+            bytecode: None,
+        }
+    }
+
+    #[test]
+    fn embedded_precompilation_is_deterministic_across_home_and_cache_states() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "kipferl-precompile-embedded-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let empty_home = root.join("empty-home");
+        let readonly_home = root.join("readonly-home");
+        let tmp_dir = root.join("tmp");
+        fs::create_dir_all(&empty_home).expect("create empty home");
+        fs::create_dir_all(&readonly_home).expect("create readonly home");
+        fs::create_dir_all(&tmp_dir).expect("create tmp dir");
+        fs::set_permissions(&readonly_home, fs::Permissions::from_mode(0o500))
+            .expect("chmod readonly home");
+
+        let fp = [0x42_u8; 32];
+        let stub = make_stub_compiler_runtime(fp);
+        let payload = sample_payload_with_shared_filenames();
+        let embedded = [super::EmbeddedHostRuntime {
+            bytes: &stub,
+            cache_dir_name: "kipferl-test-embedded".to_owned(),
+            binary_name: "pocketpy-kipferl",
+        }];
+        let me = kipferl_loader::cache_dir::effective_user();
+
+        let compile_with = |home: Option<std::path::PathBuf>, target: &[u8]| {
+            let env = kipferl_loader::CacheEnvironment {
+                override_parent: None,
+                xdg_cache_home: None,
+                home,
+                temp_directory: tmp_dir.clone(),
+                effective_user: me,
+            };
+            super::precompile_v2_payload_with_embedded(
+                &payload,
+                target,
+                super::RuntimeProfile::Core,
+                &root,
+                false,
+                &env,
+                &embedded,
+            )
+        };
+
+        let compiled_empty = compile_with(Some(empty_home.clone()), &stub)
+            .expect("empty HOME must precompile using embedded host runtime");
+        let bc = compiled_empty.bytecode.as_ref().expect("bytecode present");
+        assert_eq!(bc.runtime_fingerprint, fp);
+        assert_eq!(bc.modules.len(), payload.modules.len());
+        assert_ne!(bc.modules.first(), bc.modules.get(1));
+
+        // Second run with the now-populated cache gives identical encoded bytes.
+        let compiled_warm =
+            compile_with(Some(empty_home), &stub).expect("warm cache must precompile identically");
+        assert_eq!(
+            compiled_empty.encode().expect("encode empty"),
+            compiled_warm.encode().expect("encode warm")
+        );
+
+        // Read-only HOME and missing HOME fall back to temp_directory and give identical bytes.
+        let compiled_ro = compile_with(Some(readonly_home.clone()), &stub)
+            .expect("read-only HOME must fall back to temp_directory");
+        let compiled_none =
+            compile_with(None, &stub).expect("missing HOME must fall back to temp_directory");
+        assert_eq!(
+            compiled_empty.encode().expect("encode empty"),
+            compiled_ro.encode().expect("encode ro")
+        );
+        assert_eq!(
+            compiled_empty.encode().expect("encode empty"),
+            compiled_none.encode().expect("encode none")
+        );
+
+        // Cross-target binary sharing the same KPFRLBC1 fingerprint precompiles identically.
+        let mut cross_target = b"\xcf\xfa\xed\xfeCROSS_TARGET".to_vec();
+        cross_target.extend_from_slice(&make_fingerprint_record(fp));
+        let compiled_cross = compile_with(None, &cross_target)
+            .expect("cross target with matching fingerprint must precompile");
+        assert_eq!(
+            compiled_empty.encode().expect("encode empty"),
+            compiled_cross.encode().expect("encode cross")
+        );
+
+        let _ = fs::set_permissions(&readonly_home, fs::Permissions::from_mode(0o700));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn embedded_precompilation_warns_clearly_on_mismatch_or_unexecutable_cache() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root =
+            std::env::temp_dir().join(format!("kipferl-precompile-errors-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let unwritable = root.join("unwritable");
+        fs::create_dir_all(&unwritable).expect("create unwritable dir");
+        fs::set_permissions(&unwritable, fs::Permissions::from_mode(0o500)).expect("chmod 0o500");
+
+        let fp = [0x55_u8; 32];
+        let other_fp = [0x77_u8; 32];
+        let stub = make_stub_compiler_runtime(fp);
+        let payload = sample_payload_with_shared_filenames();
+        let embedded = [super::EmbeddedHostRuntime {
+            bytes: &stub,
+            cache_dir_name: "kipferl-test-err".to_owned(),
+            binary_name: "pocketpy-kipferl",
+        }];
+        let me = kipferl_loader::cache_dir::effective_user();
+
+        // 1. Cross-target with mismatched fingerprint refuses to use embedded compiler.
+        let mut mismatched_target = b"OTHER_TARGET".to_vec();
+        mismatched_target.extend_from_slice(&make_fingerprint_record(other_fp));
+        let env_mismatch = kipferl_loader::CacheEnvironment {
+            override_parent: None,
+            xdg_cache_home: None,
+            home: None,
+            temp_directory: root.clone(),
+            effective_user: me,
+        };
+        let err = super::precompile_v2_payload_with_embedded(
+            &payload,
+            &mismatched_target,
+            super::RuntimeProfile::Core,
+            &root,
+            false,
+            &env_mismatch,
+            &embedded,
+        )
+        .expect_err("mismatched fingerprint must not compile");
+        let mut stderr = Vec::new();
+        super::warn_precompile_skipped(&mut stderr, &err).expect("write mismatch warning");
+        let warning = String::from_utf8(stderr).expect("utf8 warning");
+        assert!(warning.contains("bytecode fingerprint"), "{warning}");
+
+        // 2. Unwritable cache/temp environment (mode 0500) returns an IO error and warns cleanly.
+        let env_ro = kipferl_loader::CacheEnvironment {
+            override_parent: Some(unwritable.clone()),
+            xdg_cache_home: None,
+            home: None,
+            temp_directory: unwritable.clone(),
+            effective_user: me,
+        };
+        let io_err = super::precompile_v2_payload_with_embedded(
+            &payload,
+            &stub,
+            super::RuntimeProfile::Core,
+            &root,
+            false,
+            &env_ro,
+            &embedded,
+        )
+        .expect_err("unwritable cache must fail precompilation cleanly");
+        let mut stderr = Vec::new();
+        super::warn_precompile_skipped(&mut stderr, &io_err).expect("write io warning");
+        let warning = String::from_utf8(stderr).expect("utf8 warning");
+        assert!(
+            warning.contains("Could not precompile bytecode"),
+            "{warning}"
+        );
+        assert!(warning.contains("noexec"), "{warning}");
+
+        // 3. Direct non-executable binary (same EACCES as a noexec mount) fails with IO PermissionDenied.
+        let nonexec = root.join("nonexec-runtime");
+        fs::write(&nonexec, &stub).expect("write nonexec runtime");
+        fs::set_permissions(&nonexec, fs::Permissions::from_mode(0o600)).expect("chmod 0o600");
+        let noexec_err = super::compile_v2_payload_with_binary(&nonexec, &payload, &fp)
+            .expect_err("non-executable binary must return PermissionDenied");
+        let mut stderr = Vec::new();
+        super::warn_precompile_skipped(&mut stderr, &noexec_err).expect("write noexec warning");
+        let warning = String::from_utf8(stderr).expect("utf8 warning");
+        assert!(warning.contains("noexec"), "{warning}");
+
+        let _ = fs::set_permissions(&unwritable, fs::Permissions::from_mode(0o700));
+        let _ = fs::remove_dir_all(&root);
     }
 }

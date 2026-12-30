@@ -1,0 +1,16 @@
+[[run]]
+name = "convert"
+argv = ["sources.gypi"]
+
+[[run]]
+name = "replace"
+argv = ["--replace=<(root)=//src", "-r", "legacy=", "sources.gypi"]
+
+[[run]]
+name = "not-a-dictionary"
+argv = ["list.gypi"]
+files = { "list.gypi" = "['a', 'b']\n" }
+
+[[run]]
+name = "no-argument"
+argv = []

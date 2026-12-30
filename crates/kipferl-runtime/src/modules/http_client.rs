@@ -23,34 +23,98 @@ use crate::native::{
 const MAX_RESPONSE_SIZE: u64 = 8 * 1024 * 1024;
 
 const COMPATIBILITY_SOURCE: &str = r#"
-class HTTPResponse:
-    def __init__(self, status=0, reason="", headers=None, body=None):
-        self.status = status
-        self.reason = reason
-        self.headers = {} if headers is None else headers
-        self.body = b"" if body is None else body
+import io
 
-    def read(self):
-        return self.body
+
+class HTTPResponse(io.BufferedIOBase):
+    def __init__(self, sock, debuglevel=0, method=None, url=None):
+        raise NotImplementedError("Kipferl does not read a response from a socket: "
+                                  "HTTPConnection.getresponse() gives one")
+
+    def readable(self):
+        return True
+
+    def read(self, amt=None):
+        # Each byte of the body is returned once, and none after close().
+        if self.closed:
+            return b""
+        start = self._position
+        end = len(self._body) if amt is None or amt < 0 else start + amt
+        data = self._body[start:end]
+        self._position += len(data)
+        return data
+
+    def read1(self, n=-1):
+        return self.read(n)
+
+    def readline(self, limit=-1):
+        end = self._body.find(b"\n", self._position) + 1
+        size = (end or len(self._body)) - self._position
+        return self.read(size if limit is None or limit < 0 else min(size, limit))
 
     def getheader(self, name, default=None):
         return self.headers.get(name.lower(), default)
 
 
+def _response(status, reason, headers, body):
+    response = HTTPResponse.__new__(HTTPResponse)
+    response.status = status
+    response.reason = reason
+    response.headers = headers
+    response._body = body
+    response._position = 0
+    return response
+
+
+class HTTPException(Exception):
+    pass
+
+
+class InvalidURL(HTTPException):
+    pass
+
+
 class HTTPConnection:
     _scheme = "http"
+    default_port = 80
 
-    def __init__(self, host, port=80, timeout=None):
+    def __init__(self, host, port=None, timeout=None, source_address=None, blocksize=8192):
         if not isinstance(host, str):
             raise TypeError("host must be str")
+        if source_address is not None:
+            raise NotImplementedError("Kipferl does not support source_address: "
+                                      "the system chooses the local address of a connection")
+        if port is None:
+            port = self.default_port
+            colon = host.rfind(":")
+            if colon > host.rfind("]"):
+                text = host[colon + 1:]
+                host = host[:colon]
+                if text:
+                    try:
+                        port = int(text)
+                    except ValueError:
+                        raise InvalidURL(f"nonnumeric port: '{text}'") from None
+        if host[:1] == "[" and host[-1:] == "]":
+            host = host[1:-1]
         self.host = host
         self.port = port
         self.timeout = timeout
+        self.source_address = source_address
+        # The size of the pieces of a body that is a file. Bodies here are text or bytes.
+        self.blocksize = blocksize
         self._last_response = None
 
-    def request(self, method, url, body=None, headers=None):
+    def request(self, method, url, body=None, headers={}, *, encode_chunked=False):
+        if body and isinstance(headers, dict):
+            names = {str(name).lower(): value for name, value in headers.items()}
+            coding = names.get("transfer-encoding")
+            if coding is not None and (coding != "chunked" or not encode_chunked or "content-length" in names):
+                # CPython sends such a body as it is.
+                raise NotImplementedError("Kipferl divides a chunked body itself: pass the whole body with "
+                                          "encode_chunked=True and 'Transfer-Encoding': 'chunked' only")
         result = _request(self._scheme, self.host, self.port, method, url, body, headers, self.timeout)
-        self._last_response = HTTPResponse(result[0], result[1], result[2], result[3])
+        self._last_response = _response(result[0], result[1], result[2], result[3])
 
     def getresponse(self):
         if self._last_response is None:
@@ -59,12 +123,22 @@ class HTTPConnection:
         self._last_response = None
         return response
 
+    def close(self):
+        # Each request uses a connection of its own, so none is open here.
+        self._last_response = None
+
 
 class HTTPSConnection(HTTPConnection):
     _scheme = "https"
+    default_port = 443
 
-    def __init__(self, host, port=443, timeout=None):
-        HTTPConnection.__init__(self, host, port, timeout)
+    def __init__(self, host, port=None, *, timeout=None, source_address=None, context=None,
+                 blocksize=8192):
+        if context is not None:
+            # Going on without it could trust a certificate that the caller refuses.
+            raise NotImplementedError("Kipferl does not support an SSL context: "
+                                      "it always checks certificates and host names itself")
+        HTTPConnection.__init__(self, host, port, timeout, source_address, blocksize)
 "#;
 
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
@@ -171,13 +245,27 @@ unsafe extern "C" fn request(argc: c_int, stack: ffi::py_StackRef) -> bool {
     }
     let body = match arguments.get(5) {
         Some(value) if value.is_none() => Vec::new(),
-        Some(value) => match value
-            .bytes()
-            .or_else(|| value.string().map(String::into_bytes))
-        {
-            Some(body) => body,
-            None => return type_error(c"body must be str, bytes, or None"),
-        },
+        Some(value) => {
+            if let Some(body) = super::bytearray::buffer(value) {
+                body
+            } else if let Some(text) = value.string() {
+                // HTTP text is Latin-1 unless the caller encodes it.
+                let body: Result<Vec<u8>, _> = text
+                    .chars()
+                    .map(|character| u8::try_from(u32::from(character)))
+                    .collect();
+                match body {
+                    Ok(body) => body,
+                    Err(_) => {
+                        return value_error(
+                            c"Body is not valid Latin-1. Use body.encode('utf-8') if you want to send it encoded in UTF-8.",
+                        );
+                    }
+                }
+            } else {
+                return type_error(c"body must be str, bytes, or None");
+            }
+        }
         _ => return type_error(c"body must be str, bytes, or None"),
     };
 
@@ -257,16 +345,18 @@ unsafe extern "C" fn request(argc: c_int, stack: ffi::py_StackRef) -> bool {
     };
     let status = response.status();
     let reason = status.canonical_reason().unwrap_or("").to_owned();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_ascii_lowercase(),
-                String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            )
-        })
-        .collect();
+    // Python joins the values of a header that comes more than once.
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for (name, value) in response.headers() {
+        let name = name.as_str().to_ascii_lowercase();
+        let value = String::from_utf8_lossy(value.as_bytes());
+        if let Some((_, joined)) = headers.iter_mut().find(|(known, _)| *known == name) {
+            joined.push_str(", ");
+            joined.push_str(&value);
+        } else {
+            headers.push((name, value.into_owned()));
+        }
+    }
     let Ok(body) = response
         .body_mut()
         .with_config()

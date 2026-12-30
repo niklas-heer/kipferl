@@ -1,9 +1,30 @@
-use std::ffi::{CStr, CString, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::mem;
 use std::ptr;
 use std::slice;
+use std::sync::OnceLock;
 
 use kipferl_pocketpy_sys as ffi;
+
+#[repr(C)]
+struct NativePyCallbacks {
+    importfile: Option<unsafe extern "C" fn(*const c_char, *mut c_int) -> *mut c_char>,
+    lazyimport: Option<unsafe extern "C" fn(*const c_char) -> ffi::py_GlobalRef>,
+}
+
+unsafe extern "C" {
+    #[allow(
+        clashing_extern_declarations,
+        reason = "Matches PocketPy's py_Callbacks C struct prefix to install the lazyimport callback"
+    )]
+    fn py_callbacks() -> *mut NativePyCallbacks;
+    fn py_newpackage(path: *const c_char) -> ffi::py_GlobalRef;
+    fn py_alias_module(alias: *const c_char, target: ffi::py_GlobalRef);
+    fn py_load_builtin_module(name: *const c_char) -> ffi::py_GlobalRef;
+    fn py_checkexc() -> bool;
+}
+
+static REGISTERED_MODULES: OnceLock<&'static [NativeModule]> = OnceLock::new();
 
 /// Convert an identifier from the vendored predefined-type enum to its ABI type.
 #[expect(
@@ -52,75 +73,261 @@ pub struct NativeModule {
     pub initializer: Option<fn(Value)>,
 }
 
-pub fn register_modules(modules: &[NativeModule]) {
-    for module in modules {
-        // SAFETY: registration runs while the uniquely owned VM is active.
-        // Module, function, constant, and alias names have static storage;
-        // every callback uses PocketPy's required C ABI, and predefined type
-        // objects remain valid for the lifetime of the VM.
-        unsafe {
-            let object = match module.kind {
-                NativeModuleKind::Create => ffi::py_newmodule(module.name.as_ptr()),
-                NativeModuleKind::Extend => {
-                    let object = ffi::py_getmodule(module.name.as_ptr());
-                    assert!(
-                        !object.is_null(),
-                        "native module extension target is missing"
-                    );
-                    object
+/// Register eager core modules (`builtins`, `sys`) and install a lazy
+/// import finder for every other [`NativeModule`] in `modules`.
+///
+/// The [`NativeModule`] struct layout is unchanged so module definitions do
+/// not need to know whether they load eagerly or on first import.
+pub fn register_modules(modules: &'static [NativeModule]) {
+    let _ = REGISTERED_MODULES.set(modules);
+
+    // Install the lazy finder BEFORE running eager initializers so that an
+    // eager initializer (or `sys` setup) can import lazy modules if needed.
+    // SAFETY: registration runs while the uniquely owned VM is active and
+    // `py_callbacks()` returns the active VM's callback table.
+    unsafe {
+        (*py_callbacks()).lazyimport = Some(lazy_import_module);
+    }
+
+    // Only `builtins` and `sys` stay eager; every other module builds on first
+    // import. Keep `builtins` before `sys` so `sys` setup sees all builtins.
+    for eager_name in [c"builtins", c"sys"] {
+        if let Some(module) = find_module(modules, eager_name) {
+            let object = materialize_module(module, modules);
+            assert!(
+                !object.is_null(),
+                "eager native module failed to initialize"
+            );
+        }
+    }
+
+    // Publish currently loaded modules (`builtins`, `sys`, `__main__`, etc.)
+    // into `sys.modules` without triggering any lazy module.
+    // SAFETY: `sys` is already materialized above, so `py_import("sys")` hits
+    // the cache and synchronizes `sys.modules` with the VM's loaded tree.
+    unsafe {
+        let _ = ffi::py_import(c"sys".as_ptr());
+    }
+}
+
+fn find_module(modules: &'static [NativeModule], name: &CStr) -> Option<&'static NativeModule> {
+    modules.iter().find(|module| module.name == name)
+}
+
+fn is_package_prefix(modules: &'static [NativeModule], name: &str) -> bool {
+    modules.iter().any(|module| {
+        module.name.to_str().ok().is_some_and(|full| {
+            full.starts_with(name) && full.as_bytes().get(name.len()) == Some(&b'.')
+        })
+    })
+}
+
+fn materialize_module(
+    module: &'static NativeModule,
+    all_modules: &'static [NativeModule],
+) -> ffi::py_GlobalRef {
+    // SAFETY: runs while the uniquely owned VM is active. Module, function,
+    // constant, and alias names have static storage; callbacks use PocketPy's
+    // C ABI; predefined types live for the lifetime of the VM.
+    unsafe {
+        let object = match module.kind {
+            NativeModuleKind::Create => {
+                let existing = ffi::py_getmodule(module.name.as_ptr());
+                if existing.is_null() {
+                    if module
+                        .name
+                        .to_str()
+                        .is_ok_and(|name| is_package_prefix(all_modules, name))
+                    {
+                        py_newpackage(module.name.as_ptr())
+                    } else {
+                        ffi::py_newmodule(module.name.as_ptr())
+                    }
+                } else {
+                    existing
                 }
-                NativeModuleKind::ImportAndExtend => {
-                    let result = ffi::py_import(module.name.as_ptr());
-                    assert_eq!(result, 1, "native module import target is missing");
-                    let object = ffi::py_getmodule(module.name.as_ptr());
-                    assert!(
-                        !object.is_null(),
-                        "imported native module target is missing"
-                    );
-                    object
+            }
+            NativeModuleKind::Extend => {
+                let existing = ffi::py_getmodule(module.name.as_ptr());
+                if existing.is_null() {
+                    py_load_builtin_module(module.name.as_ptr())
+                } else {
+                    existing
                 }
+            }
+            NativeModuleKind::ImportAndExtend => py_load_builtin_module(module.name.as_ptr()),
+        };
+        if object.is_null() {
+            return ptr::null_mut();
+        }
+        if let Some(initializer) = module.initializer {
+            initializer(Value { raw: object });
+            if py_checkexc() {
+                return ptr::null_mut();
+            }
+        }
+        for function in module.functions {
+            ffi::py_bindfunc(object, function.name.as_ptr(), Some(function.callback));
+        }
+        for function in module.signatures {
+            ffi::py_bind(object, function.signature.as_ptr(), Some(function.callback));
+        }
+        for constant in module.int_constants {
+            let value = ffi::py_pushtmp();
+            ffi::py_newint(value, constant.value);
+            ffi::py_setdict(object, ffi::py_name(constant.name.as_ptr()), value);
+            ffi::py_pop();
+        }
+        for alias in module.type_aliases {
+            ffi::py_setdict(
+                object,
+                ffi::py_name(alias.name.as_ptr()),
+                ffi::py_tpobject(predefined_type(alias.value_type)),
+            );
+        }
+
+        // `import os` must immediately expose `os.path` and populate
+        // `sys.modules['os.path']`, matching CPython.
+        if module.name == c"os" {
+            ensure_os_path_attached(object, all_modules);
+        }
+        object
+    }
+}
+
+/// Attach `os.path` when `os` is materialized (supporting both legacy `os.path`
+/// and CPython-style `posixpath` module names).
+unsafe fn ensure_os_path_attached(os_object: ffi::py_GlobalRef, modules: &'static [NativeModule]) {
+    // SAFETY: caller guarantees `os_object` is the active VM's `os` module.
+    unsafe {
+        let existing_attr = ffi::py_getdict(os_object, ffi::py_name(c"path".as_ptr()));
+        if !existing_attr.is_null()
+            && ffi::py_istype(
+                existing_attr,
+                predefined_type(ffi::py_PredefinedType_tp_module),
+            )
+        {
+            if ffi::py_getmodule(c"os.path".as_ptr()).is_null() {
+                py_alias_module(c"os.path".as_ptr(), existing_attr);
+            }
+            return;
+        }
+        if let Some(os_path_mod) = find_module(modules, c"os.path") {
+            let path_obj = if ffi::py_getmodule(c"os.path".as_ptr()).is_null() {
+                materialize_module(os_path_mod, modules)
+            } else {
+                ffi::py_getmodule(c"os.path".as_ptr())
             };
-            if let Some(initializer) = module.initializer {
-                initializer(Value { raw: object });
+            if !path_obj.is_null() {
+                ffi::py_setdict(os_object, ffi::py_name(c"path".as_ptr()), path_obj);
             }
-            for function in module.functions {
-                ffi::py_bindfunc(object, function.name.as_ptr(), Some(function.callback));
-            }
-            for function in module.signatures {
-                ffi::py_bind(object, function.signature.as_ptr(), Some(function.callback));
-            }
-            for constant in module.int_constants {
-                let value = ffi::py_pushtmp();
-                ffi::py_newint(value, constant.value);
-                ffi::py_setdict(object, ffi::py_name(constant.name.as_ptr()), value);
-                ffi::py_pop();
-            }
-            for alias in module.type_aliases {
-                ffi::py_setdict(
-                    object,
-                    ffi::py_name(alias.name.as_ptr()),
-                    ffi::py_tpobject(predefined_type(alias.value_type)),
-                );
+            return;
+        }
+        if let Some(posixpath_mod) = find_module(modules, c"posixpath") {
+            let path_obj = if ffi::py_getmodule(c"posixpath".as_ptr()).is_null() {
+                materialize_module(posixpath_mod, modules)
+            } else {
+                ffi::py_getmodule(c"posixpath".as_ptr())
+            };
+            if !path_obj.is_null() {
+                ffi::py_setdict(os_object, ffi::py_name(c"path".as_ptr()), path_obj);
+                py_alias_module(c"os.path".as_ptr(), path_obj);
             }
         }
     }
+}
+
+unsafe extern "C" fn lazy_import_module(name_ptr: *const c_char) -> ffi::py_GlobalRef {
+    if name_ptr.is_null() {
+        return ptr::null_mut();
+    }
+    let Some(&modules) = REGISTERED_MODULES.get() else {
+        return ptr::null_mut();
+    };
+    // SAFETY: PocketPy passes a valid NUL-terminated module name to `lazyimport`.
+    let name_cstr = unsafe { CStr::from_ptr(name_ptr) };
+
+    if let Some(module) = find_module(modules, name_cstr) {
+        return materialize_module(module, modules);
+    }
+
+    if let Ok(name_str) = name_cstr.to_str()
+        && is_package_prefix(modules, name_str)
+    {
+        // SAFETY: creating a real package parent (`is_package = true`) lets
+        // PocketPy resolve dotted stdlib modules such as `http.client`,
+        // `urllib.parse`, and `xml.etree.ElementTree`.
+        return unsafe { py_newpackage(name_ptr) };
+    }
+
+    ptr::null_mut()
+}
+
+/// The name that the source of an embedded module has in tracebacks, such as
+/// `<contextlib>`. The engine leaves out the frames of `<builtins>`, because
+/// those functions are native in `CPython`.
+fn source_name(module: Value) -> CString {
+    // SAFETY: `module` is active and rooted globally. The engine sets
+    // `__name__` of every module to a str, whose bytes are copied at once.
+    let name = unsafe {
+        let name = ffi::py_getdict(module.raw, ffi::py_name(c"__name__".as_ptr()));
+        if name.is_null() {
+            return c"<module>".to_owned();
+        }
+        let mut size = 0;
+        let data = ffi::py_tostrn(name, &raw mut size);
+        std::slice::from_raw_parts(data.cast::<u8>(), usize::try_from(size).unwrap_or(0))
+    };
+    CString::new([b"<", name, b">"].concat()).unwrap_or_default()
 }
 
 pub fn execute_module(module: Value, source: &str) -> bool {
     let Ok(source) = CString::new(source) else {
         return value_error(c"embedded module source contains a NUL byte");
     };
-    // SAFETY: `module` is active and rooted globally, the source CString lives
-    // through the call, and the static filename is NUL-terminated.
+    let file = source_name(module);
+    // SAFETY: `module` is active and rooted globally, and both C strings live
+    // through the call.
     unsafe {
         ffi::py_exec(
             source.as_ptr(),
-            c"<rust-module>".as_ptr(),
+            file.as_ptr(),
             ffi::py_CompileMode_EXEC_MODE,
             module.raw,
         )
     }
 }
+
+/// Execute a build-time precompiled inline Rust-module script directly from
+/// `.rodata` without retaining its raw Python text in the binary.
+#[cfg(kipferl_precompiled_stdlib)]
+pub fn execute_precompiled_module(module: Value, asset_key: &str) -> bool {
+    let file = source_name(module);
+    // SAFETY: `module` is active and rooted globally, and the file name lives
+    // through the call.
+    let result =
+        unsafe { crate::precompiled::exec_precompiled_asset(asset_key, &file, module.raw) };
+    if let Some(ok) = result {
+        return ok;
+    }
+    value_error(c"missing precompiled bytecode for embedded module")
+}
+
+#[cfg(kipferl_precompiled_stdlib)]
+macro_rules! execute_inline_module {
+    ($module:expr, $asset_key:literal, $source:ident) => {
+        $crate::native::execute_precompiled_module($module, $asset_key)
+    };
+}
+
+#[cfg(not(kipferl_precompiled_stdlib))]
+macro_rules! execute_inline_module {
+    ($module:expr, $asset_key:literal, $source:ident) => {
+        $crate::native::execute_module($module, $source)
+    };
+}
+
+pub(crate) use execute_inline_module;
 
 pub fn create_type(module: Value, name: &'static CStr) -> ffi::py_Type {
     create_type_with_destructor(module, name, None)
@@ -169,13 +376,6 @@ pub fn bind_type_method(value_type: ffi::py_Type, name: &'static CStr, callback:
     unsafe { ffi::py_bindmethod(value_type, name.as_ptr(), Some(callback)) };
 }
 
-pub fn type_magic(value_type: ffi::py_Type, name: &'static CStr) -> Option<Value> {
-    // SAFETY: `value_type` identifies a live VM type and `name` has static
-    // storage. PocketPy returns a VM-global function or null when absent.
-    let raw = unsafe { ffi::py_tpfindmagic(value_type, ffi::py_name(name.as_ptr())) };
-    (!raw.is_null()).then_some(Value { raw })
-}
-
 pub struct Arguments {
     count: usize,
     values: ffi::py_StackRef,
@@ -220,9 +420,8 @@ pub struct Value {
     raw: ffi::py_Ref,
 }
 
-#[derive(Clone, Copy)]
-pub struct ValueSnapshot {
-    raw: ffi::py_TValue,
+unsafe extern "C" {
+    fn py_tpname(value_type: ffi::py_Type) -> *const c_char;
 }
 
 impl Value {
@@ -289,14 +488,6 @@ impl Value {
             0 => Ok(false),
             1 => Ok(true),
             _ => Err(()),
-        }
-    }
-
-    pub fn snapshot(self) -> ValueSnapshot {
-        ValueSnapshot {
-            // SAFETY: `self.raw` points to one initialized value. The snapshot
-            // must not cross an allocating call before entering a `RootFrame`.
-            raw: unsafe { *self.raw },
         }
     }
 
@@ -371,17 +562,6 @@ impl Value {
         // SAFETY: both values remain alive for the duration of the identity
         // comparison, which cannot allocate or invoke Python code.
         unsafe { ffi::py_isidentical(self.raw, other.raw) }
-    }
-
-    pub fn cast_integer(self) -> Result<i64, ()> {
-        let mut output = 0;
-        // SAFETY: `self.raw` is initialized and `output` is writable. PocketPy
-        // raises TypeError when the value cannot be interpreted as an integer.
-        if unsafe { ffi::py_castint(self.raw, &raw mut output) } {
-            Ok(output)
-        } else {
-            Err(())
-        }
     }
 
     pub fn list_len(self) -> Option<usize> {
@@ -500,29 +680,42 @@ impl Value {
         unsafe { ffi::py_dict_setitem(self.raw, key.raw, value.raw) }
     }
 
-    pub fn attribute(self, name: &'static CStr) -> Option<Self> {
-        // SAFETY: `self` is initialized and `name` has static storage. The
-        // returned item remains valid until this object's dictionary changes.
+    fn has_dict(self) -> bool {
+        // SAFETY: `self.raw` points to an initialized `py_TValue`.
+        unsafe { ffi::py_hasdict(self.raw) }
+    }
+
+    #[cfg(test)]
+    fn attribute(self, name: &'static CStr) -> Option<Self> {
+        if !self.has_dict() {
+            return None;
+        }
+        // SAFETY: `self` has an attribute dictionary and `name` has static
+        // storage. The returned item remains valid until this object's
+        // dictionary changes.
         let raw = unsafe { ffi::py_getdict(self.raw, ffi::py_name(name.as_ptr())) };
         (!raw.is_null()).then_some(Self { raw })
     }
 
-    pub fn set_attribute(self, name: &'static CStr, value: Self) {
-        // SAFETY: both values are initialized and `name` has static storage.
-        unsafe { ffi::py_setdict(self.raw, ffi::py_name(name.as_ptr()), value.raw) };
-    }
-
-    #[expect(
-        clippy::expect_used,
-        reason = "Native slot callers use only indices 0 and 1, established by each type's fixed slot layout"
-    )]
-    pub fn slot(self, index: usize) -> Self {
-        let index = c_int::try_from(index).expect("native object slot index fits c_int");
-        Self {
-            // SAFETY: callers use this only with native types and slot indices
-            // established when those objects were created.
-            raw: unsafe { ffi::py_getslot(self.raw, index) },
+    pub fn set_attribute(self, name: &'static CStr, value: Self) -> bool {
+        if !self.has_dict() {
+            // SAFETY: the VM is active; `type_name` is a static C string owned
+            // by PocketPy and `name` has static storage.
+            unsafe {
+                let type_name = py_tpname(ffi::py_typeof(self.raw));
+                let _ = ffi::py_exception(
+                    predefined_type(ffi::py_PredefinedType_tp_AttributeError),
+                    c"'%s' object has no attribute '%s'".as_ptr(),
+                    type_name,
+                    name.as_ptr(),
+                );
+            }
+            return false;
         }
+        // SAFETY: `self` has an attribute dictionary, both values are
+        // initialized, and `name` has static storage.
+        unsafe { ffi::py_setdict(self.raw, ffi::py_name(name.as_ptr()), value.raw) };
+        true
     }
 
     #[expect(
@@ -536,17 +729,6 @@ impl Value {
         unsafe { ffi::py_setslot(self.raw, index, value.raw) };
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "Native slot callers use only indices 0 and 1, established by each type's fixed slot layout"
-    )]
-    pub fn set_slot_snapshot(self, index: usize, value: ValueSnapshot) {
-        let index = c_int::try_from(index).expect("native object slot index fits c_int");
-        // SAFETY: the snapshot contains one initialized value and the native
-        // object owns the requested slot.
-        unsafe { ffi::py_setslot(self.raw, index, (&raw const value.raw).cast_mut()) };
-    }
-
     /// # Safety
     ///
     /// The value must be an object created with at least `size_of::<T>()`
@@ -555,112 +737,6 @@ impl Value {
         // SAFETY: upheld by the caller as documented above.
         unsafe { ffi::py_touserdata(self.raw).cast::<T>() }
     }
-}
-
-impl ValueSnapshot {
-    pub const fn value(&self) -> Value {
-        Value {
-            raw: (&raw const self.raw).cast_mut(),
-        }
-    }
-}
-
-pub fn global_list(index: c_int) -> Value {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    // SAFETY: the VM is active and its eight global scratch registers have
-    // stable addresses. Replacing one with a list keeps that list GC-rooted.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is the stable writable register obtained above.
-    unsafe { ffi::py_newlist(raw) };
-    Value { raw }
-}
-
-pub fn global_tuple(index: c_int, length: usize) -> Option<Value> {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    let length = c_int::try_from(length).ok()?;
-    // SAFETY: the VM is active, the register has a stable writable address,
-    // and callers initialize every tuple slot before exposing the value.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is writable and `length` was checked to fit PocketPy.
-    unsafe { ffi::py_newtuple(raw, length) };
-    Some(Value { raw })
-}
-
-pub fn global_string_bytes(index: c_int, value: &[u8]) -> Option<Value> {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    let length = c_int::try_from(value.len()).ok()?;
-    // SAFETY: the register has a stable address and PocketPy reserves exactly
-    // `length` bytes plus a trailing NUL for the new string.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is the stable writable register obtained above.
-    let destination = unsafe { ffi::py_newstrn(raw, length) };
-    if !value.is_empty() {
-        // SAFETY: both regions cover `value.len()` bytes and do not overlap.
-        unsafe { ptr::copy_nonoverlapping(value.as_ptr(), destination.cast(), value.len()) };
-    }
-    Some(Value { raw })
-}
-
-pub fn global_integer(index: c_int, value: i64) -> Value {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    // SAFETY: the VM is active and the selected global register has a stable
-    // writable address.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is the stable writable register obtained above.
-    unsafe { ffi::py_newint(raw, value) };
-    Value { raw }
-}
-
-pub fn global_number(index: c_int, value: f64) -> Value {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    // SAFETY: the VM is active and the selected global register has a stable
-    // writable address.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is the stable writable register obtained above.
-    unsafe { ffi::py_newfloat(raw, value) };
-    Value { raw }
-}
-
-pub fn call_one_bool(function: Value, argument: Value) -> Result<bool, ()> {
-    // Copy both values before PocketPy grows its stack for the call. Their
-    // owning Python objects remain rooted by the active callback arguments or
-    // containers, while these local trivial values give `py_call` stable refs.
-    // SAFETY: `function` points to an initialized, rooted value.
-    let mut function = unsafe { *function.raw };
-    // SAFETY: `argument` points to an initialized, rooted value.
-    let mut argument = unsafe { *argument.raw };
-    // SAFETY: both local values are initialized and form a one-element argv.
-    if !unsafe { ffi::py_call(&raw mut function, 1, &raw mut argument) } {
-        return Err(());
-    }
-    let returned = Value {
-        // SAFETY: a successful call initializes PocketPy's return register.
-        raw: unsafe { ffi::py_retval() },
-    };
-    let Some(value) = returned.boolean() else {
-        type_error(c"predicate must return bool");
-        return Err(());
-    };
-    Ok(value)
-}
-
-pub fn call(function: Value, arguments: &[Value]) -> bool {
-    let Ok(count) = c_int::try_from(arguments.len()) else {
-        return type_error(c"too many native call arguments");
-    };
-    // Copy every trivial value before entering PocketPy. The original values
-    // remain rooted by their callback stack or owning containers, and the
-    // local contiguous array stays at a stable address for the call.
-    // SAFETY: `function` points to an initialized, rooted value.
-    let mut function = unsafe { *function.raw };
-    let mut copied = arguments
-        .iter()
-        // SAFETY: every argument points to an initialized, rooted value.
-        .map(|value| unsafe { *value.raw })
-        .collect::<Vec<_>>();
-    // SAFETY: `function` and all `count` argument values are initialized. An
-    // empty slice is accepted with argc zero; current callers always pass self.
-    unsafe { ffi::py_call(&raw mut function, count, copied.as_mut_ptr()) }
 }
 
 pub fn call_type(value_type: ffi::py_Type, arguments: &[Value]) -> bool {
@@ -732,17 +808,6 @@ impl RootFrame {
         Value { raw }
     }
 
-    pub fn top(&self) -> Option<Value> {
-        if self.count == 0 {
-            return None;
-        }
-        Some(Value {
-            // SAFETY: this frame has a live root and no later frame is active,
-            // so the frame's last root remains at the top of the stack.
-            raw: unsafe { ffi::py_peek(-1) },
-        })
-    }
-
     pub fn copy_returned(&mut self) -> Value {
         // Copy the return register before any other PocketPy call can replace
         // it. The copied value is then installed in a VM-visible root.
@@ -762,15 +827,6 @@ impl RootFrame {
         let root = self.push();
         // SAFETY: `root.raw` points to writable storage for one value.
         unsafe { ptr::write(root.raw, copied) };
-        root
-    }
-
-    pub fn restore(&mut self, snapshot: ValueSnapshot) -> Value {
-        let root = self.push();
-        // SAFETY: `root.raw` points to writable storage for one value. The
-        // caller guarantees no allocation occurred while the snapshot was
-        // temporarily unrooted.
-        unsafe { ptr::write(root.raw, snapshot.raw) };
         root
     }
 
@@ -855,14 +911,6 @@ impl RootFrame {
         root
     }
 
-    pub fn object(&mut self, value_type: ffi::py_Type) -> Value {
-        let root = self.push();
-        // SAFETY: `root` is writable VM stack storage. A slot count of -1 gives
-        // the object a normal attribute dictionary and no userdata is needed.
-        unsafe { ffi::py_newobject(root.raw, value_type, -1, 0) };
-        root
-    }
-
     pub fn object_with_userdata<T: Copy>(
         &mut self,
         value_type: ffi::py_Type,
@@ -944,38 +992,6 @@ pub fn return_string_bytes(value: &[u8]) -> bool {
     true
 }
 
-pub fn return_string_list(values: &[String]) -> bool {
-    // Global scratch registers have stable addresses and remain VM roots while
-    // list appends allocate. This avoids retaining pointers into PocketPy's
-    // movable value stack when a callback returns many strings.
-    // SAFETY: the VM is active and register zero exists for its lifetime.
-    let list = unsafe { ffi::py_getreg(0) };
-    // SAFETY: the VM is active and register one exists for its lifetime.
-    let item = unsafe { ffi::py_getreg(1) };
-    // SAFETY: `list` is a stable, writable global register.
-    unsafe { ffi::py_newlist(list) };
-    for value in values {
-        let Ok(length) = c_int::try_from(value.len()) else {
-            return type_error(c"return string is too large");
-        };
-        // SAFETY: `item` is writable and `length` matches the source buffer.
-        let destination = unsafe { ffi::py_newstrn(item, length) };
-        if !value.is_empty() {
-            // SAFETY: PocketPy reserved exactly `value.len()` writable bytes
-            // and the source and destination do not overlap.
-            unsafe {
-                ptr::copy_nonoverlapping(value.as_ptr(), destination.cast::<u8>(), value.len());
-            };
-        }
-        // SAFETY: both scratch registers contain initialized, globally rooted
-        // values and `list` is a list for the duration of this callback.
-        unsafe { ffi::py_list_append(list, item) };
-    }
-    // SAFETY: both locations contain initialized values and do not overlap.
-    unsafe { ptr::copy_nonoverlapping(list, ffi::py_retval(), 1) };
-    true
-}
-
 pub fn return_bytes(value: &[u8]) -> bool {
     let mut roots = RootFrame::new();
     let Some(value) = roots.bytes(value) else {
@@ -1014,6 +1030,7 @@ pub fn runtime_error(message: &'static CStr) -> bool {
     }
 }
 
+#[cfg(feature = "http")]
 pub fn os_error(message: &'static CStr) -> bool {
     // SAFETY: the VM is active during a callback. The format string and message
     // have static storage and match PocketPy's `%s` vararg contract.
@@ -1038,7 +1055,13 @@ pub fn value_error(message: &'static CStr) -> bool {
     }
 }
 
-#[cfg(feature = "formats")]
+#[cfg_attr(
+    not(feature = "formats"),
+    allow(
+        dead_code,
+        reason = "Used by feature-gated format modules and upcoming core module updates"
+    )
+)]
 pub fn value_error_message(message: &str) -> bool {
     let message = CString::new(message)
         .unwrap_or_else(|_| c"invalid value (error contains a NUL byte)".to_owned());
@@ -1074,5 +1097,97 @@ pub fn index_error(message: &'static CStr) -> bool {
             c"%s".as_ptr(),
             message.as_ptr(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use kipferl_pocketpy_sys as ffi;
+
+    use super::{RootFrame, Value, clear_exception, predefined_type, type_object};
+    use crate::Vm;
+
+    const TEST_NAME: &str =
+        "native::tests::value_attribute_and_set_attribute_guard_values_without_dict";
+    const CHILD_ENV: &str = "KIPFERL_TEST_NATIVE_ATTR_VM";
+
+    #[test]
+    fn value_attribute_and_set_attribute_guard_values_without_dict() {
+        if std::env::var_os(CHILD_ENV).is_some() {
+            check_value_dict_guards();
+            return;
+        }
+        let output = std::env::current_exe()
+            .and_then(|program| {
+                Command::new(program)
+                    .args(["--exact", TEST_NAME])
+                    .env(CHILD_ENV, "1")
+                    .output()
+            })
+            .expect("spawn child test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    fn check_value_dict_guards() {
+        let vm = Vm::initialize();
+        assert!(vm.is_ok(), "child test process starts a fresh VM");
+
+        let mut roots = RootFrame::new();
+        let value = roots.integer(42);
+        let mut non_dict_values = vec![
+            roots.none(),
+            roots.boolean(true),
+            roots.integer(7),
+            roots.list(),
+            roots.dict(),
+        ];
+        if let Some(text) = roots.string("hello") {
+            non_dict_values.push(text);
+        }
+        if let Some(tuple) = roots.tuple(0) {
+            non_dict_values.push(tuple);
+        }
+        assert_eq!(non_dict_values.len(), 7);
+        for target in non_dict_values {
+            assert!(
+                target.attribute(c"_kipferl_missing").is_none(),
+                "non-dict value must report no own attribute"
+            );
+            assert!(
+                !target.set_attribute(c"_kipferl_missing", value),
+                "non-dict value must refuse set_attribute"
+            );
+            // SAFETY: VM is active and `set_attribute` raised AttributeError.
+            let matched = unsafe {
+                ffi::py_matchexc(predefined_type(ffi::py_PredefinedType_tp_AttributeError))
+            };
+            assert!(matched, "non-dict set_attribute must raise AttributeError");
+            clear_exception();
+        }
+
+        // Modules, classes, and dict-backed instances own attribute dictionaries.
+        // SAFETY: the VM is active and `builtins` is always registered.
+        let builtins_raw = unsafe { ffi::py_getmodule(c"builtins".as_ptr()) };
+        assert!(!builtins_raw.is_null());
+        let builtins = Value { raw: builtins_raw };
+        let value_error = type_object(predefined_type(ffi::py_PredefinedType_tp_ValueError));
+        assert!(super::call_type(
+            predefined_type(ffi::py_PredefinedType_tp_ValueError),
+            &[],
+        ));
+        let instance = roots.copy_returned();
+        for target in [builtins, value_error, instance] {
+            assert!(target.set_attribute(c"_kipferl_native_attr_test", value));
+            let fetched = target.attribute(c"_kipferl_native_attr_test");
+            assert_eq!(fetched.and_then(Value::integer), Some(42));
+        }
     }
 }

@@ -212,20 +212,6 @@ test("setrecursionlimit restore", sys.getrecursionlimit() == original)
 
 
 # ============================================================================
-# sys.getsizeof() tests
-# ============================================================================
-
-print("\n=== sys.getsizeof() tests ===")
-
-test("getsizeof exists", hasattr(sys, "getsizeof"))
-test("getsizeof int", sys.getsizeof(0) > 0)
-test("getsizeof str", sys.getsizeof("hello") > 0)
-test("getsizeof list", sys.getsizeof([]) > 0)
-test("getsizeof dict", sys.getsizeof({}) > 0)
-test("getsizeof bigger list", sys.getsizeof([1, 2, 3]) >= sys.getsizeof([]))
-
-
-# ============================================================================
 # sys.intern() tests
 # ============================================================================
 

@@ -10,33 +10,25 @@ fn passes_the_zig_textwrap_compatibility_suite() {
 }
 
 #[test]
-fn preserves_legacy_textwrap_edges() {
+fn follows_cpython_at_the_edges() {
     let output = run("import textwrap\n\
-assert textwrap.wrap('a bb ccc dddd', 1) == ['a', 'ccc']\n\
-assert textwrap.wrap('  a\\tb\\nc\\r\\v d\\f', 3) == ['a b', 'd']\n\
-assert textwrap.wrap('abcdef gh', 3) == ['abcdef']\n\
-assert textwrap.wrap('a bb', 0) == ['a bb']\n\
-assert textwrap.fill('a bb ccc', 0) == 'a\\nbb\\nccc'\n\
-assert textwrap.dedent('  a\\n\\tb\\n    c\\n') == ' a\\nb\\n   c\\n'\n\
-assert textwrap.indent('a\\n\\nb\\n', '>') == '>a\\n>\\n>b\\n>'\n\
-assert textwrap.shorten('a bb ccc', 0) == ''\n\
-assert textwrap.shorten('a bb ccc', 1) == '.'\n\
-assert textwrap.shorten('a bb ccc', 4) == 'a...'\n\
+assert textwrap.wrap('a bb ccc dddd', 1) == ['a', 'b', 'b', 'c', 'c', 'c', 'd', 'd', 'd', 'd']\n\
+assert textwrap.wrap('  a\\tb\\nc\\r\\v d\\f', 3) == ['  a', 'b c', 'd']\n\
+assert textwrap.wrap('abcdef gh', 3) == ['abc', 'def', 'gh']\n\
+assert textwrap.dedent('  a\\n\\tb\\n    c\\n') == '  a\\n\\tb\\n    c\\n'\n\
+assert textwrap.indent('a\\n\\nb\\n', '>') == '>a\\n\\n>b\\n'\n\
+assert textwrap.shorten('a bb ccc', 5) == '[...]'\n\
+assert textwrap.shorten('a bb ccc ddd', 8) == 'a [...]'\n\
 assert textwrap.shorten('  a\\tb\\n c ', 20) == 'a b c'\n\
 many = textwrap.wrap('a ' * 3000, 1)\n\
-assert len(many) == 1024\n\
+assert len(many) == 3000\n\
 assert all([line == 'a' for line in many])");
 
     assert!(output.status.success(), "{}", diagnostic(&output));
 }
 
 #[test]
-fn preserves_textwrap_argument_errors_and_width_fallbacks() {
-    let fallback = run("import textwrap\n\
-assert textwrap.wrap('a bb', 'invalid') == ['a bb']\n\
-assert textwrap.fill('a bb', 'invalid') == 'a bb'");
-    assert!(fallback.status.success(), "{}", diagnostic(&fallback));
-
+fn rejects_wrong_textwrap_arguments_like_cpython() {
     for (source, expected) in [
         (
             "import textwrap; textwrap.wrap()",
@@ -44,20 +36,23 @@ assert textwrap.fill('a bb', 'invalid') == 'a bb'");
         ),
         (
             "import textwrap; textwrap.wrap(1)",
-            "TypeError: text must be a string",
+            "AttributeError: 'int' object has no attribute 'expandtabs'",
+        ),
+        ("import textwrap; textwrap.wrap('a', 'x')", "TypeError:"),
+        (
+            "import textwrap; textwrap.wrap('a bb', 0)",
+            "ValueError: invalid width 0 (must be > 0)",
+        ),
+        (
+            "import textwrap; textwrap.shorten('a bb ccc', 4)",
+            "ValueError: placeholder too large for max width",
         ),
         (
             "import textwrap; textwrap.dedent()",
-            "TypeError: too few arguments",
+            "TypeError: dedent() missing 1 required positional argument: 'text'",
         ),
-        (
-            "import textwrap; textwrap.indent('a', 1)",
-            "TypeError: prefix must be a string",
-        ),
-        (
-            "import textwrap; textwrap.shorten('a', 'x')",
-            "TypeError: width must be an int",
-        ),
+        ("import textwrap; textwrap.indent('a', 1)", "TypeError:"),
+        ("import textwrap; textwrap.shorten('a', 'x')", "TypeError:"),
     ] {
         let output = run(source);
         assert_eq!(output.status.code(), Some(1), "{}", diagnostic(&output));
@@ -66,7 +61,7 @@ assert textwrap.fill('a bb', 'invalid') == 'a bb'");
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

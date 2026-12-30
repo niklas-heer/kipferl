@@ -1,0 +1,15 @@
+[[run]]
+name = "sorts"
+argv = ["requirements.txt"]
+outputs = ["requirements.txt"]
+
+[[run]]
+name = "already-sorted"
+argv = ["ok.txt"]
+files = { "ok.txt" = "attrs==23.1\nflask>=2\n" }
+outputs = ["ok.txt"]
+
+[[run]]
+name = "missing-file"
+argv = ["nope.txt"]
+compare = ["stdout", "stderr_last_line", "exit_code"]

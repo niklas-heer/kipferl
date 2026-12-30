@@ -5,7 +5,7 @@ minimum module surface needed to make kipferl a great choice for shipping CLI
 apps as tiny, fast, standalone binaries.
 
 For implemented behavior, use [the README](README.md), [the current roadmap](PLAN.md),
-and [the compatibility report](tests/compat_report_pocketpy.md). This document
+and [the compatibility status](conformance/STATUS.md). This document
 also contains aspirational APIs and example output; they are not release claims.
 Current source adds configurable projects, portable assets, tests, and completions.
 
@@ -14,9 +14,10 @@ Current source adds configurable projects, portable assets, tests, and completio
 kipferl makes it easy to build great command-line apps with Python syntax and
 ship them as single-file binaries that start instantly and work anywhere.
 
-We will not chase full CPython or pip compatibility. The goal is a focused,
-curated runtime optimized for CLI applications: beautiful output, solid IO,
-predictable packaging, and fast startup.
+An ordinary command-line script should run without changes. Where Kipferl differs
+from CPython, it raises a clear error or the difference is written down. We don't
+aim for all of PyPI: the runtime is made for command-line apps with beautiful
+output, solid IO, predictable packaging and fast startup.
 
 ## What It Should Feel Like
 
@@ -36,7 +37,7 @@ import subprocess
 
 tui.box("Deploying build...", title="Release", border="rounded")
 result = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True)
-commit = result["stdout"].decode().strip()
+commit = result.stdout.decode().strip()
 tui.success(f"Built commit {commit}")
 
 tui.table(
@@ -191,7 +192,8 @@ It is not a drop-in replacement for CPython or pip.
 - Minimal standalone application stays near the current 1.4 MB tree-shaken
   baseline, while the complete runtime remains below the 5.75 MB ceiling
   range and starts in <= 10ms on the measured native baseline.
-- 90%+ parity for essential modules listed above.
+- Ordinary command-line scripts run unchanged. `conformance/STATUS.md` measures
+  this against CPython, and no claim goes beyond it.
 - polished UX for prompts, tables, progress, and error output.
 - at least one production-grade sample CLI app in the repo.
 
@@ -200,8 +202,8 @@ It is not a drop-in replacement for CPython or pip.
 PocketPy is the runtime base for kipferl.
 
 Why:
-- Velocity: the Rust host passes 1,669/1,669 available checks in the curated
-  CPython-compatibility suite (see `tests/compat_report_pocketpy.md`).
+- Velocity: new modules can be written in Rust or Python without changing the
+  engine. `conformance/STATUS.md` shows how far this has come.
 - Extension workflow: PocketPy exposes a narrow embedding API that the Rust
   host wraps behind one audited FFI boundary.
 - Product fit: the final Apple Silicon baseline starts in 7.044ms median and

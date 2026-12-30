@@ -10,10 +10,10 @@ This is the single source of truth for priorities and next steps.
   groups, Cargo-first release path, and tree-shaken build profiles are
   implemented. RC2 is proven and stable `v0.6.0` has been published.
 - Language decision: Rust is the target implementation language. See `RUST_MIGRATION.md` for gates and sequencing.
-- Current source compatibility: 1,725/1,725 available checks on pinned CPython
-  3.12.14 (2026-09-05), with 51 passing groups and one unavailable third-party
-  `toml` baseline. The 52 groups cover 51 of the 160 stdlib inventory modules.
-  Refresh with `mise run compat`; totals vary with the baseline Python version.
+- Compatibility: [conformance/STATUS.md](conformance/STATUS.md) compares
+  Kipferl with CPython 3.12.14 and says what works, what differs and what is
+  missing. The older score from `mise run compat` was misleading and is gone;
+  that command is now only a regression check.
 - PocketPy vendor patches are tracked under `pocketpy/patches/` and verified via `python3 scripts/verify-pocketpy-patches.py --check-upstream`.
 
 ## Current State (from the repo)
@@ -28,7 +28,7 @@ This is the single source of truth for priorities and next steps.
 
 ## Stable v0.6.0 Release
 
-- Phase 5 implementation is complete at 1,669/1,669 available checks.
+- Phase 5 implementation is complete.
 - Phase 6 has cut the canonical CI, release workflow, embedded assets, public
   binary names, local commands, and contributor guidance over to Rust/Cargo.
 - The Rust optimization, safety, native CI, and prerelease gates are complete.
@@ -60,10 +60,12 @@ The detailed inventory, architecture, acceptance gates, PR sequence, and risks a
 - MicroPython has been removed from the project.
 - `tests/compat_runner.py` defaults to PocketPy.
 
-### Phase 2: Module parity + API surface (COMPLETE FOR CURRENT TARGET SET)
+### Phase 2: Module parity + API surface (OPEN)
 - Native modules remain the standard during the Rust port; avoid introducing temporary Python fallbacks that change behavior.
-- Targeted stdlib parity is now at 100% for the current module set (see `tests/compat_report_pocketpy.md`).
-- Maintain parity by re-running `python3 tests/compat_runner.py --report` after runtime changes.
+- An earlier version of this plan called this phase complete. The tests behind that
+  accepted results that differ from CPython.
+- `conformance/STATUS.md` lists the gaps. Run `mise run conformance-gate` after
+  runtime changes.
 
 ### Phase 3: DX + packaging alignment
 - **Complete:** align stubs with the PocketPy import surface and regenerate
@@ -257,8 +259,8 @@ checked-in runtime assets are separate from the current runtime sources.
 ### Phase E: Packaging + release hygiene
 - **Implemented on main (unreleased):** local module/package and resource
   bundling, static-import diagnostics, atomic writes, and complete cache checks.
-- **Complete:** CI runs the full compatibility report as a regression gate and
-  uploads it as an artifact. Tagged releases regenerate and publish that report.
+- **Complete:** CI runs the older module tests as a regression gate. They do not
+  measure compatibility; `conformance/` does.
 - **Complete:** CI checks the PocketPy anchors against pristine upstream,
   replays every declared patch, requires the result to match the vendored
   source byte for byte, and publishes the JSON verification record in tagged

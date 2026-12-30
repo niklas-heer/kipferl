@@ -1,34 +1,43 @@
 //! Everyday builtins and methods that the embedded interpreter lacks or
 //! implements partially, written in Python against the existing primitives.
-use std::ffi::c_int;
+use std::ffi::{c_int, c_void};
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::py_api::{Py, bind, callback, type_error, type_object};
 use crate::native::{
-    Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value, execute_module,
-    return_value, type_error,
+    Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value,
+    execute_inline_module, predefined_type, return_value, type_error as raise_type_error,
 };
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r#"
+Ellipsis = ...
+
+
 def pow(base, exp, mod=None):
     if mod is None:
         return base ** exp
     if not (isinstance(base, (int, bool)) and isinstance(exp, (int, bool))
             and isinstance(mod, (int, bool))):
+        if any(isinstance(value, complex) for value in (base, exp, mod)):
+            raise ValueError("complex modulo")
         raise TypeError("pow() 3rd argument not allowed unless all arguments are integers")
     base, exp, mod = int(base), int(exp), int(mod)
     if mod == 0:
         raise ValueError("pow() 3rd argument cannot be 0")
     if exp < 0:
-        raise ValueError("pow() negative exponent is not supported with a modulus")
+        # the inverse of the base, by Euclid's algorithm
+        rest, next_rest = base % abs(mod), abs(mod)
+        base, factor = 1, 0
+        while next_rest:
+            quotient = rest // next_rest
+            rest, next_rest = next_rest, rest - quotient * next_rest
+            base, factor = factor, base - quotient * factor
+        if rest != 1:
+            raise ValueError("base is not invertible for the given modulus")
+        exp = -exp
     return _kipferl_powmod(base, exp, mod)
-
-
-def sum(iterable, start=0):
-    total = start
-    for item in iterable:
-        total = total + item
-    return total
 
 
 _kipferl_missing = object()
@@ -74,8 +83,24 @@ def max(*args, key=None, **options):
     return _kipferl_extreme("max", lambda a, b: a > b, args, key, default)
 
 
+def _kipferl_enumerate(iterator, number):
+    for value in iterator:
+        yield number, value
+        number += 1
+
+
+def enumerate(iterable, start=0):
+    # The end of a range is always an int, or this is the TypeError of CPython
+    start = range(start).stop
+    return _kipferl_enumerate(iter(iterable), start)
+
+
+# A value that cannot be iterated is an error of the call, so the loop is separate
 def zip(*iterables, strict=False):
-    iterators = [iter(it) for it in iterables]
+    return _kipferl_zip([iter(it) for it in iterables], strict)
+
+
+def _kipferl_zip(iterators, strict):
     if not iterators:
         return
     while True:
@@ -88,7 +113,7 @@ def zip(*iterables, strict=False):
                     if index > 0:
                         raise ValueError("zip() argument %d is shorter than argument%s 1%s"
                                          % (index + 1, "s" if index > 1 else "",
-                                            "-%d" % index if index > 1 else ""))
+                                            "-%d" % index if index > 1 else "")) from None
                     for later in range(1, len(iterators)):
                         try:
                             next(iterators[later])
@@ -96,140 +121,17 @@ def zip(*iterables, strict=False):
                             continue
                         raise ValueError("zip() argument %d is longer than argument%s 1%s"
                                          % (later + 1, "s" if later > 1 else "",
-                                            "-%d" % later if later > 1 else ""))
+                                            "-%d" % later if later > 1 else "")) from None
                 return
         yield tuple(values)
-
-
-_kipferl_round = round
-
-
-def _kipferl_half_even(value):
-    floor = int(value // 1)
-    remainder = value - floor
-    if remainder > 0.5 or (remainder == 0.5 and floor % 2 == 1):
-        floor += 1
-    return floor
-
-
-def round(number, ndigits=None):
-    if isinstance(number, bool) or not isinstance(number, (int, float)):
-        return _kipferl_round(number) if ndigits is None else _kipferl_round(number, ndigits)
-    if isinstance(number, int):
-        if ndigits is None or ndigits >= 0:
-            return number
-        if ndigits <= -19:
-            # 10**19 exceeds 64 bits: only a magnitude above half of it rounds away from zero
-            if ndigits == -19 and (number > 5 * 10**18 or number < -5 * 10**18):
-                raise OverflowError("integer overflow: the result does not fit in a 64-bit int")
-            return 0
-        scale = 10 ** -ndigits
-        quotient, remainder = divmod(number, scale)
-        if remainder * 2 > scale or (remainder * 2 == scale and quotient % 2 == 1):
-            quotient += 1
-        return quotient * scale
-    if number != number or number in (float("inf"), float("-inf")):
-        return _kipferl_round(number) if ndigits is None else number
-    if ndigits is None:
-        return _kipferl_half_even(number)
-    if ndigits > 300:
-        return number
-    if ndigits >= 0:
-        # printf rounds the exact binary value correctly, ties to even
-        return float(format(number, "." + str(ndigits) + "f"))
-    scale = 10.0 ** -ndigits
-    return float(_kipferl_half_even(number / scale)) * scale
-
-
-def _kipferl_str_removeprefix(self, prefix):
-    return self[len(prefix):] if prefix and self.startswith(prefix) else self
-
-
-def _kipferl_str_removesuffix(self, suffix):
-    return self[:-len(suffix)] if suffix and self.endswith(suffix) else self
-
-
-def _kipferl_str_partition(self, sep):
-    if not sep:
-        raise ValueError("empty separator")
-    index = self.find(sep)
-    if index < 0:
-        return (self, "", "")
-    return (self[:index], sep, self[index + len(sep):])
-
-
-def _kipferl_str_rpartition(self, sep):
-    if not sep:
-        raise ValueError("empty separator")
-    parts = self.rsplit(sep, 1)
-    if len(parts) == 1:
-        return ("", "", self)
-    return (parts[0], sep, parts[1])
-
-
-def _kipferl_str_capitalize(self):
-    return self[:1].upper() + self[1:].lower()
-
-
-def _kipferl_str_title(self):
-    out = []
-    previous_cased = False
-    for char in self:
-        if char.isalpha():
-            out.append(char.lower() if previous_cased else char.upper())
-            previous_cased = True
-        else:
-            out.append(char)
-            previous_cased = False
-    return "".join(out)
 
 
 def _kipferl_str_swapcase(self):
     return "".join(c.lower() if c.isupper() else c.upper() for c in self)
 
 
-def _kipferl_str_center(self, width, fillchar=" "):
-    padding = width - len(self)
-    if padding <= 0:
-        return self
-    left = padding // 2 + (padding & width & 1)
-    return fillchar * left + self + fillchar * (padding - left)
-
-
-def _kipferl_str_expandtabs(self, tabsize=8):
-    out = []
-    column = 0
-    for char in self:
-        if char == "\t":
-            if tabsize > 0:
-                spaces = tabsize - column % tabsize
-                out.append(" " * spaces)
-                column += spaces
-        elif char in "\n\r":
-            out.append(char)
-            column = 0
-        else:
-            out.append(char)
-            column += 1
-    return "".join(out)
-
-
-str.removeprefix = _kipferl_str_removeprefix
-str.removesuffix = _kipferl_str_removesuffix
-str.partition = _kipferl_str_partition
-str.rpartition = _kipferl_str_rpartition
-str.capitalize = _kipferl_str_capitalize
-str.title = _kipferl_str_title
 str.swapcase = _kipferl_str_swapcase
-str.casefold = str.lower
-str.center = _kipferl_str_center
-str.expandtabs = _kipferl_str_expandtabs
-
-
-set.__le__ = lambda self, other: self.issubset(other) if isinstance(other, set) else NotImplemented
-set.__lt__ = lambda self, other: (len(self) < len(other) and self.issubset(other)) if isinstance(other, set) else NotImplemented
-set.__ge__ = lambda self, other: self.issuperset(other) if isinstance(other, set) else NotImplemented
-set.__gt__ = lambda self, other: (len(self) > len(other) and self.issuperset(other)) if isinstance(other, set) else NotImplemented
+str.casefold = lambda self: self.lower().replace("ß", "ss").replace("ς", "σ")
 
 
 def _kipferl_set_pop(self):
@@ -275,10 +177,11 @@ def _kipferl_list_iadd(self, other):
 
 
 def _kipferl_list_imul(self, count):
-    if not isinstance(count, (int, bool)):
-        return NotImplemented
-    # the native repetition accepts an int but not a bool
-    product = self * int(count)
+    if not isinstance(count, int):
+        if not hasattr(type(count), '__index__'):
+            return NotImplemented
+        count = range(count).stop
+    product = self * count
     self.clear()
     self.extend(product)
     return self
@@ -291,7 +194,7 @@ def _kipferl_dict_ior(self, other):
 
 def _kipferl_set_inplace(update):
     def method(self, other):
-        if not isinstance(other, set):
+        if not isinstance(other, set) and not isinstance(other, frozenset):
             return NotImplemented
         update(self, other)
         return self
@@ -307,67 +210,51 @@ set.__isub__ = _kipferl_set_inplace(_kipferl_set_difference_update)
 set.__ixor__ = _kipferl_set_inplace(_kipferl_set_symmetric_difference_update)
 
 
-def _kipferl_float_is_integer(self):
-    return self == self and self not in (float("inf"), float("-inf")) and self == self // 1
+def _kipferl_bytearray_iter(self):
+    index = 0
+    while index < len(self):
+        yield self[index]
+        index += 1
 
 
-float.is_integer = _kipferl_float_is_integer
+bytearray.__iter__ = _kipferl_bytearray_iter
 
 
-def _kipferl_int_to_bytes(self, length=1, byteorder="big", signed=False):
-    if byteorder not in ("big", "little"):
-        raise ValueError("byteorder must be either 'little' or 'big'")
-    if self < 0 and not signed:
-        raise OverflowError("can't convert negative int to unsigned")
-    bits = 8 * length
-    if bits < 64:
-        low = -(1 << (bits - 1)) if signed else 0
-        high = (1 << (bits - 1)) if signed else (1 << bits)
-        if self < low or self >= high:
-            raise OverflowError("int too big to convert")
-    out = []
-    value = self
-    for index in range(length):
-        out.append(value & 0xFF)
-        value >>= 8
-    if byteorder == "big":
-        out.reverse()
-    return bytes(out)
+# globals(), vars() and __dict__ give a view of an object's names, not a dict.
+def _kipferl_names_iter(self):
+    size = len(self)
+    for name in self.keys():
+        yield name
+        if len(self) != size:
+            raise RuntimeError("dictionary changed size during iteration")
 
 
-def _kipferl_int_from_bytes(data, byteorder="big", signed=False):
-    if byteorder not in ("big", "little"):
-        raise ValueError("byteorder must be either 'little' or 'big'")
-    data = list(data)
-    if byteorder == "little":
-        data.reverse()
-    value = -1 if signed and data and data[0] & 0x80 else 0
-    for byte in data:
-        value = (value << 8) | byte
-    return value
+def _kipferl_names_reversed(self):
+    names = self.keys()
+    names.reverse()
+    return iter(names)
 
 
-def _kipferl_int_bit_count(self):
-    return bin(self).count("1")
-
-
-int.to_bytes = _kipferl_int_to_bytes
-int.from_bytes = staticmethod(_kipferl_int_from_bytes)
-int.bit_count = _kipferl_int_bit_count
-
-
-def _kipferl_bytes_hex(self, sep=None):
-    digits = [format(byte, "02x") for byte in self]
-    return "".join(digits) if sep is None else sep.join(digits)
-
-
-bytes.hex = _kipferl_bytes_hex
+_kipferl_names = type(globals())
+_kipferl_names.__iter__ = _kipferl_names_iter
+_kipferl_names.__reversed__ = _kipferl_names_reversed
+_kipferl_names.keys = lambda self: [name for name, value in self.items()]
+_kipferl_names.values = lambda self: [value for name, value in self.items()]
+del _kipferl_names
 "#;
 
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
     name: c"_kipferl_powmod",
     callback: powmod,
 }];
+
+unsafe extern "C" {
+    fn py_applydict(
+        object: ffi::py_Ref,
+        visit: unsafe extern "C" fn(ffi::py_Name, ffi::py_Ref, *mut c_void) -> bool,
+        context: *mut c_void,
+    ) -> bool;
+}
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"builtins",
@@ -380,8 +267,10 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize(module: Value) {
+    let names = predefined_type(ffi::py_PredefinedType_tp_namedict);
+    bind(type_object(names), c"__len__(self)", names_len);
     assert!(
-        execute_module(module, SOURCE),
+        execute_inline_module!(module, "inline/builtins_compat.rs#SOURCE", SOURCE),
         "embedded builtins compatibility layer failed"
     );
 }
@@ -417,16 +306,39 @@ unsafe extern "C" fn powmod(argc: c_int, stack: ffi::py_StackRef) -> bool {
     }
     let integer = |index| arguments.get(index).and_then(Value::integer);
     let (Some(base), Some(exponent), Some(modulus)) = (integer(0), integer(1), integer(2)) else {
-        return type_error(c"pow() arguments must be integers");
+        return raise_type_error(c"pow() arguments must be integers");
     };
     let Ok(exponent) = u64::try_from(exponent) else {
-        return type_error(c"pow() exponent must not be negative");
+        return raise_type_error(c"pow() exponent must not be negative");
     };
     let Some(result) = modular_power(base, exponent, modulus) else {
-        return type_error(c"pow() modulus must not be zero");
+        return raise_type_error(c"pow() modulus must not be zero");
     };
     let mut roots = RootFrame::new();
     return_value(roots.integer(result))
+}
+
+// The number of names in the dictionary behind `globals()` or `__dict__`.
+callback!(names_len, |arguments| {
+    let names = arguments.get(0)?;
+    if names.type_id() != predefined_type(ffi::py_PredefinedType_tp_namedict) {
+        return Err(type_error("a view of an object's names is required"));
+    }
+    let mut count = 0_i64;
+    // SAFETY: slot 0 of this type holds an object with a dictionary. The
+    // visitor only writes to `count`, which outlives the call.
+    unsafe {
+        let object = ffi::py_getslot(names.raw(), 0);
+        py_applydict(object, count_name, (&raw mut count).cast());
+    }
+    Ok(Py::Int(count))
+});
+
+unsafe extern "C" fn count_name(_: ffi::py_Name, _: ffi::py_Ref, context: *mut c_void) -> bool {
+    // SAFETY: `names_len` passes a pointer to its own counter.
+    let count = unsafe { &mut *context.cast::<i64>() };
+    *count = count.saturating_add(1);
+    true
 }
 
 #[cfg(test)]

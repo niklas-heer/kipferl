@@ -9,7 +9,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.9.7"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -40,9 +40,29 @@ unimplemented = "deny"
 unchecked_time_subtraction = "deny"
 
 [profile.release]
-opt-level = 2
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
 overflow-checks = true
+
+# Optimize the developer CLI aggressively for size while keeping workspace and
+# dependency crates aligned at opt-level = "s" (avoiding mismatched minsize
+# attributes that bloat .eh_frame and weaken core-to-full delta matching), and
+# keeping the hot C bytecode VM and musl allocator at opt-level = 2.
+[profile.release.package.kipferl-cli]
+opt-level = "z"
+# Cargo does not pass the setting above on to a package with its own profile.
+strip = "symbols"
+
+[profile.release.package.kipferl-pocketpy-sys]
+opt-level = 2
+
+[profile.release.package.libmimalloc-sys]
+opt-level = 2
+
+# `kipferl build` searches the runtime for markers, and the debug runtime has
+# 36 MB. Without optimization that took 4 of the 4.3 seconds of a build in tests.
+[profile.dev.package.kipferl-format]
+opt-level = 2

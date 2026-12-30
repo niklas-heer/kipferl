@@ -53,7 +53,8 @@
 // This is the maximum size of the value stack in py_TValue units
 // The actual size in bytes equals `sizeof(py_TValue) * PK_VM_STACK_SIZE`
 #ifndef PK_VM_STACK_SIZE            // can be overridden by cmake
-    #define PK_VM_STACK_SIZE        16384
+    // kipferl patch: the recursion limit of 1000 calls has to fit, also with many local variables
+    #define PK_VM_STACK_SIZE        262144
 #endif
 
 // This is the maximum number of local variables in a function
@@ -258,7 +259,7 @@ typedef py_OpaqueName* py_Name;
 /// A opaque type that represents a python object. You cannot access its members directly.
 typedef struct py_TValue py_TValue;
 /// An integer that represents a python type. `0` is invalid.
-typedef int16_t py_Type;
+typedef uint16_t py_Type;  // kipferl patch: was int16_t, for more than 32,767 classes
 /// A 64-bit integer type. Corresponds to `int` in python.
 typedef int64_t py_i64;
 /// A 64-bit floating-point type. Corresponds to `float` in python.
@@ -410,6 +411,29 @@ PK_API bool py_compilefile(const char* src_path,
                            const char* dst_path) PY_RAISE;
 /// Run a compiled code object.
 PK_API bool py_execo(const void* data, int size, const char* filename, py_Ref module) PY_RAISE PY_RETURN;
+/// Hook invoked before compiling source in `py_exec(..., EXEC_MODE, ...)`.
+/// Return true when precompiled bytecode handled execution and `*out_ok` holds its result.
+typedef bool (*py_PrecompiledExecFn)(const char* source,
+                                     const char* filename,
+                                     enum py_CompileMode mode,
+                                     py_Ref module,
+                                     bool* out_ok);
+/// Install a process-wide precompiled bytecode hook for `py_exec`.
+PK_API void py_set_precompiled_exec(py_PrecompiledExecFn fn);
+/// Compile a source string into serialized bytecode; free `*out_data` with `py_free_bytecode`.
+PK_API bool py_compile_to_bytecode(const char* source,
+                                   const char* filename,
+                                   enum py_CompileMode mode,
+                                   void** out_data,
+                                   int* out_size) PY_RAISE;
+/// Free a bytecode buffer returned by `py_compile_to_bytecode`.
+PK_API void py_free_bytecode(void* data);
+/// Run a compiled code object, optionally attaching `source` text for traceback lines.
+PK_API bool py_execo_with_source(const void* data,
+                                 int size,
+                                 const char* filename,
+                                 const char* source,
+                                 py_Ref module) PY_RAISE PY_RETURN;
 /// Run a source string.
 /// @param source source string.
 /// @param filename filename (for error messages).
@@ -671,6 +695,8 @@ PK_API py_GlobalRef py_retval();
 #define py_sysr0() py_getreg(12)    // for debugger
 #define py_sysr1() py_getreg(13)    // for pybind11
 
+/// kipferl patch: whether the object has a `__dict__`. The functions below need one.
+PK_API bool py_hasdict(py_Ref self);
 /// Get an item from the object's `__dict__`.
 /// Return `NULL` if not found.
 PK_API py_ItemRef py_getdict(py_Ref self, py_Name name);
@@ -740,6 +766,15 @@ PK_API bool py_vectorcall(uint16_t argc, uint16_t kwargc) PY_RAISE PY_RETURN;
 /// The result will be set to `py_retval()`.
 /// The stack remains unchanged if successful.
 PK_API bool py_call(py_Ref f, int argc, py_Ref argv) PY_RAISE PY_RETURN;
+/// kipferl patch: count nested calls, and raise `RecursionError` if they are too deep. `py_call` does
+/// this. A native function that calls itself must do it too. `calls` counts C calls, which have a
+/// fixed limit. `frames` counts towards `sys.getrecursionlimit()`. `activity` ends the error text,
+/// for example " in comparison". Undo every success with `py_leaverecursion`.
+PK_API bool py_enterrecursion(int calls, int frames, const char* activity) PY_RAISE;
+PK_API void py_leaverecursion(int calls, int frames);
+/// kipferl patch: a native object holds `change` bytes more of its own memory, or fewer if it is
+/// negative. The garbage collector runs earlier when objects hold a lot.
+PK_API void py_addmemory(int64_t change);
 /// Call a type to create a new instance.
 PK_API bool py_tpcall(py_Type type, int argc, py_Ref argv) PY_RAISE PY_RETURN;
 
@@ -1014,12 +1049,6 @@ PK_API c11_color32 py_tocolor32(py_Ref self);
 PK_API bool py_json_dumps(py_Ref val, int indent) PY_RAISE PY_RETURN;
 /// Python equivalent to `json.loads(val)`.
 PK_API bool py_json_loads(const char* source) PY_RAISE PY_RETURN;
-
-/************* pickle module *************/
-/// Python equivalent to `pickle.dumps(val)`.
-PK_API bool py_pickle_dumps(py_Ref val) PY_RAISE PY_RETURN;
-/// Python equivalent to `pickle.loads(val)`.
-PK_API bool py_pickle_loads(const unsigned char* data, int size) PY_RAISE PY_RETURN;
 
 /************* pkpy module *************/
 /// Begin the watchdog with `timeout` in milliseconds.

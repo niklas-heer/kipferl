@@ -44,8 +44,10 @@ fn reads_and_writes_yaml_toml_and_kdl_files() {
                 "import configparser, json, kdl, toml, yaml\n",
                 "from xml.etree.ElementTree import ElementTree, fromstring, parse\n",
                 "data = {'name': 'kipferl', 'count': 3}\n",
-                "json.dump(data, 'settings.json')\n",
-                "assert json.load('settings.json') == data\n",
+                "with open('settings.json', 'w') as stream:\n",
+                "    json.dump(data, stream)\n",
+                "with open('settings.json') as stream:\n",
+                "    assert json.load(stream) == data\n",
                 "yaml.dump(data, 'settings.yaml')\n",
                 "assert yaml.load('settings.yaml') == data\n",
                 "toml.dump(data, 'settings.toml')\n",
@@ -80,6 +82,78 @@ fn reads_and_writes_yaml_toml_and_kdl_files() {
     ] {
         assert!(directory.path.join(name).is_file(), "missing {name}");
     }
+}
+
+/// The conformance suite has no `PyYAML`, so this test records where `yaml`
+/// differs from it on purpose or for now. Compared with `PyYAML` 6.0.5.
+#[test]
+fn keeps_the_known_yaml_differences_from_pyyaml() {
+    let output = run(concat!(
+        "import yaml\n",
+        // YAML 1.2 has fewer words for booleans. PyYAML: True, False.
+        "assert yaml.safe_load('[yes, off]') == ['yes', 'off']\n",
+        // YAML 1.2 has no dates. PyYAML: datetime.date(2024, 1, 2).
+        "assert yaml.safe_load('2024-01-02') == '2024-01-02'\n",
+        // Octal and base 60 numbers and 1e3. PyYAML: 8, 90, '1e3'.
+        "assert yaml.safe_load('[010, 1:30, 1e3]') == ['010', '1:30', 1000.0]\n",
+        // PyYAML would read these back as True and as a date, so it adds quotes.
+        "assert yaml.safe_dump({'a': 'yes', 'b': '2024-01-02'}) == 'a: yes\\nb: 2024-01-02\\n'\n",
+    ));
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert_eq!(text(&output.stderr), "");
+}
+
+/// The expected values come from `PyYAML` 6.0.5.
+#[test]
+fn keeps_the_last_of_several_equal_yaml_keys() {
+    let output = run(concat!(
+        "import yaml\n",
+        "print(yaml.safe_load('a: 1\\nb: 2\\na: 3\\n'))\n",
+        "print(yaml.safe_load('- [1, {b: 1, b: {c: 2, c: 3}}]\\n'))\n",
+        "print(yaml.safe_load('~: 1\\nnull: 2\\n1: a\\n1: b\\n'))\n",
+        "print(yaml.safe_load('x: &b {k: 1, j: 2}\\ny:\\n  <<: *b\\n  k: 5\\n  k: 6\\n'))\n",
+        "try:\n",
+        "    yaml.safe_load('a: !unknown 1')\n",
+        "except ValueError as error:\n",
+        "    print(error)\n",
+    ));
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert_eq!(
+        text(&output.stdout),
+        concat!(
+            "{'a': 3, 'b': 2}\n",
+            "[[1, {'b': {'c': 3}}]]\n",
+            "{None: 2, 1: 'b'}\n",
+            "{'x': {'k': 1, 'j': 2}, 'y': {'k': 6, 'j': 2}}\n",
+            "unsupported YAML value: unknown tag\n",
+        )
+    );
+}
+
+#[test]
+fn writes_keys_that_are_not_text() {
+    let output = run(concat!(
+        "import toml, yaml\n",
+        "print(repr(yaml.safe_dump({2: 'b', 1: {True: [None]}})))\n",
+        "print(repr(yaml.safe_dump({None: 1, 'x': 2, 1.5: {'1': 3}})))\n",
+        "print(yaml.safe_load(yaml.safe_dump({1: 'a', '1': 'b', False: [{None: 1}]})))\n",
+        "for value in ({1: 2}, {'a': [{None: 1}]}):\n",
+        "    try:\n",
+        "        toml.dumps(value)\n",
+        "    except TypeError as error:\n",
+        "        print(error)\n",
+    ));
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert_eq!(
+        text(&output.stdout),
+        concat!(
+            "'1:\\n  true:\\n  - null\\n2: b\\n'\n",
+            "\"null: 1\\nx: 2\\n1.5:\\n  '1': 3\\n\"\n",
+            "{1: 'a', '1': 'b', False: [{None: 1}]}\n",
+            "TOML keys must be str, not int\n",
+            "TOML keys must be str, not NoneType\n",
+        )
+    );
 }
 
 #[test]

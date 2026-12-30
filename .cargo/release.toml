@@ -1,0 +1,15 @@
+# Release-only Cargo configuration shared by CI, release builds, and local
+# release tasks (`cargo build --locked --release --config .cargo/release.toml`).
+#
+# Release binaries use `panic = "abort"` and PocketPy tracks Python tracebacks
+# itself, so release builds omit unwind tables on Linux and macOS. Linux release
+# binaries also discard remaining DWARF unwind sections via
+# `.cargo/no-eh-frame.ld` (wired automatically by `build.rs` for runtime,
+# loader, and CLI binaries). Debug, test, and sanitizer builds stay on
+# `.cargo/config.toml` and keep full unwind tables.
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))']
+rustflags = ["-C", "force-unwind-tables=no"]
+
+[env]
+CFLAGS = "-fno-unwind-tables -fno-asynchronous-unwind-tables"

@@ -1,0 +1,15 @@
+[[run]]
+name = "pack"
+argv = ["corpus", "out.zip"]
+files = { "corpus/b" = "second\n", "corpus/a" = "first\n", "corpus/c.bin" = "\u0001\u0002" }
+archives = ["out.zip"]
+
+[[run]]
+name = "duplicate"
+argv = ["corpus", "out.zip"]
+files = { "corpus/a" = "same\n", "corpus/b" = "same\n" }
+compare = ["stdout", "stderr_last_line", "exit_code"]
+
+[[run]]
+name = "usage"
+argv = ["corpus"]

@@ -19,11 +19,9 @@ const SIGNATURES: &[NativeSignature] = &[
     },
 ];
 
-const SOURCE: &str = r"
-import json as _json
-
+const SOURCE: &str = r#"
 def loads(text):
-    return _json.loads(_loads(text))
+    return _decode(_loads(text))
 
 def load(source):
     if hasattr(source, 'read'):
@@ -33,7 +31,18 @@ def load(source):
     stream.close()
     return loads(text)
 
+def _check_keys(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError(f"TOML keys must be str, not {type(key).__name__}")
+            _check_keys(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _check_keys(item)
+
 def dumps(data):
+    _check_keys(data)
     return _dumps(_json.dumps(data))
 
 def dump(data, stream=None):
@@ -47,7 +56,7 @@ def dump(data, stream=None):
     output.write(text)
     output.close()
     return None
-";
+"#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"toml",
@@ -60,6 +69,10 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize(module: Value) {
+    assert!(
+        execute_module(module, toml_core::DECODER),
+        "embedded decoder"
+    );
     assert!(execute_module(module, SOURCE), "embedded TOML module");
 }
 

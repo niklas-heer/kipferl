@@ -1,0 +1,5 @@
+{"name": "caf\u00e9-tools", "version": "1.2.0",
+ "scripts": {"test": "pytest -q", "build": "make all"},
+ "keywords": ["naïve", "tools"], "private": false,
+ "limits": {"ratio": 0.1, "big": 12345678901234567890, "tiny": 1e-07, "none": null},
+ "empty": {}, "list": []}

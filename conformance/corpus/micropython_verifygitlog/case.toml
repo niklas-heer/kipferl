@@ -1,0 +1,23 @@
+[[run]]
+name = "good-message"
+argv = ["-v", "--check-file", "good.txt"]
+
+[[run]]
+name = "bad-message"
+argv = ["--check-file", "bad.txt"]
+
+[[run]]
+name = "git-history"
+argv = ["-n", "-v"]
+env = { GIT_AUTHOR_DATE = "2024-01-02T03:04:05+0000", GIT_COMMITTER_DATE = "2024-01-02T03:04:05+0000" }
+setup = [
+    ["git", "init", "-q", "-b", "main"],
+    ["git", "add", "good.txt"],
+    ["git", "commit", "-q", "-F", "good.txt"],
+    ["git", "add", "bad.txt"],
+    ["git", "commit", "-q", "-m", "docs/readme.md: fix typo"],
+]
+
+[[run]]
+name = "help"
+argv = ["-h"]

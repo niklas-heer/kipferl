@@ -1,0 +1,27 @@
+[[run]]
+name = "office-hours"
+argv = ["*/15 9-17 * * mon-fri", "--from", "2024-03-01T17:20", "-n", "5"]
+
+[[run]]
+name = "either-day"
+argv = ["30 6,18 13 * fri", "--from", "2024-02-08"]
+
+[[run]]
+name = "leap-day"
+argv = ["0 0 29 2 *", "--from", "2024-03-01T00:00:00", "-n", "1"]
+
+[[run]]
+name = "alias"
+argv = ["@weekly", "--from", "2024-12-30T12:00"]
+
+[[run]]
+name = "never"
+argv = ["0 0 31 feb *", "--from", "2024-01-01"]
+
+[[run]]
+name = "out-of-range"
+argv = ["61 * * * *"]
+
+[[run]]
+name = "wrong-fields"
+argv = ["* * *"]

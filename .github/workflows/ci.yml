@@ -130,7 +130,7 @@ jobs:
           if [[ "${{ runner.os }}" == "Linux" ]]; then
             export CC=musl-gcc
           fi
-          cargo build --locked --release \
+          cargo build --locked --release --config .cargo/release.toml \
             -p kipferl-runtime \
             -p kipferl-loader \
             --target ${{ matrix.target }}
@@ -148,7 +148,7 @@ jobs:
           if [[ "${{ runner.os }}" == "Linux" ]]; then
             export CC=musl-gcc
           fi
-          cargo build --locked --release \
+          cargo build --locked --release --config .cargo/release.toml \
             -p kipferl-runtime \
             --no-default-features \
             --target ${{ matrix.target }}
@@ -205,7 +205,7 @@ jobs:
           if [[ "${{ runner.os }}" == "Linux" ]]; then
             export CC=musl-gcc
           fi
-          cargo build --locked --release -p kipferl-cli --target ${{ matrix.target }}
+          cargo build --locked --release --config .cargo/release.toml -p kipferl-cli --target ${{ matrix.target }}
       - name: Verify static Linux CLI
         if: runner.os == 'Linux'
         shell: bash
@@ -216,11 +216,15 @@ jobs:
             echo "$path unexpectedly contains a dynamic interpreter" >&2
             exit 1
           fi
+          if readelf -SW "$path" | grep -q "\.symtab"; then
+            echo "$path still contains its symbol table" >&2
+            exit 1
+          fi
       - name: Smoke-test Rust-hosted runtime
         shell: bash
         run: >-
           target/${{ matrix.target }}/release/pocketpy-kipferl
-          -c 'import ansi, args, base64, binascii, tui, collections, copy, csv, dataclasses, datetime, errno, fnmatch, functools, heapq, input, io, itertools, json, operator, random, statistics, term, textwrap, typing, uuid; assert ansi.fg("red") == "\x1b[31m"; assert args.count() == 1; assert base64.urlsafe_b64decode(base64.urlsafe_b64encode(b"\xfb\xfc")) == b"\xfb\xfc"; assert binascii.crc32(b"123456789") == 3421780262; assert tui.BORDER_ROUNDED == 0; assert tui.visible_len(tui.style("界", fg="red")) == 2; assert collections.Counter("aba")["a"] == 2; sample = [[1]]; duplicate = copy.deepcopy(sample); assert duplicate == sample; assert duplicate is not sample; assert duplicate[0] is not sample[0]; output = io.StringIO(); csv.writer(output).writerow(["a,b", "c"]); assert output.getvalue()[0] == chr(34); assert hasattr(dataclasses, "is_dataclass"); assert datetime.date(2024, 1, 15).weekday() == 0; assert errno.errorcode[errno.ENOENT] == "ENOENT"; assert OSError(errno.ENOENT, "ignored").args == (errno.ENOENT,); assert fnmatch.filter(["alpha", "beta"], "a*") == ["alpha"]; assert functools.reduce(lambda x, y: x + y, [1, 2, 3]) == 6; assert functools.cache(lambda x: x + 1)(2) == 3; assert heapq.nsmallest(2, [3, 1, 2]) == [1, 2]; assert input.select("", []) is None; assert input.multiselect("", []) == []; assert itertools.islice(itertools.count(1, 2), 3) == [1, 3, 5]; assert json.loads(json.dumps({"a": 1})) == {"a": 1}; assert operator.itemgetter(1)([1, 2]) == 2; assert operator.attrgetter("args")(ValueError(3)) == (3,); assert 0 <= random.getrandbits(8) < 256; assert statistics.mode([1, 2, 1]) == 1; assert statistics.variance([1, 2, 3, 4, 5]) == 2.5; assert len(term.size()) == 2; assert term.raw_mode(False) is None; assert textwrap.wrap("alpha beta", 5) == ["alpha"]; marker = []; assert typing.cast(list, marker) is marker; assert typing.TYPE_CHECKING is False; assert uuid.UUID("12345678-1234-4678-9234-567812345678").version == 4'
+          -c 'import ansi, args, base64, binascii, tui, collections, copy, csv, dataclasses, datetime, errno, fnmatch, functools, heapq, input, io, itertools, json, operator, random, statistics, term, textwrap, typing, uuid; assert ansi.fg("red") == "\x1b[31m"; assert args.count() == 1; assert base64.urlsafe_b64decode(base64.urlsafe_b64encode(b"\xfb\xfc")) == b"\xfb\xfc"; assert binascii.crc32(b"123456789") == 3421780262; assert tui.BORDER_ROUNDED == 0; assert tui.visible_len(tui.style("界", fg="red")) == 2; assert collections.Counter("aba")["a"] == 2; sample = [[1]]; duplicate = copy.deepcopy(sample); assert duplicate == sample; assert duplicate is not sample; assert duplicate[0] is not sample[0]; output = io.StringIO(); csv.writer(output).writerow(["a,b", "c"]); assert output.getvalue()[0] == chr(34); assert hasattr(dataclasses, "is_dataclass"); assert datetime.date(2024, 1, 15).weekday() == 0; assert errno.errorcode[errno.ENOENT] == "ENOENT"; assert OSError(errno.ENOENT, "gone").args == (errno.ENOENT, "gone"); assert fnmatch.filter(["alpha", "beta"], "a*") == ["alpha"]; assert functools.reduce(lambda x, y: x + y, [1, 2, 3]) == 6; assert functools.cache(lambda x: x + 1)(2) == 3; assert heapq.nsmallest(2, [3, 1, 2]) == [1, 2]; assert input.select("", []) is None; assert input.multiselect("", []) == []; assert list(itertools.islice(itertools.count(1, 2), 3)) == [1, 3, 5]; assert json.loads(json.dumps({"a": 1})) == {"a": 1}; assert operator.itemgetter(1)([1, 2]) == 2; assert operator.attrgetter("args")(ValueError(3)) == (3,); assert 0 <= random.getrandbits(8) < 256; assert statistics.mode([1, 2, 1]) == 1; assert statistics.variance([1, 2, 3, 4, 5]) == 2.5; assert len(term.size()) == 2; assert term.raw_mode(False) is None; assert textwrap.wrap("alpha beta", 5) == ["alpha", "beta"]; marker = []; assert typing.cast(list, marker) is marker; assert typing.TYPE_CHECKING is False; assert uuid.UUID("12345678-1234-4678-9234-567812345678").version == 4'
       - name: Smoke-test Rust binary-container wave
         shell: bash
         run: >-
@@ -235,12 +239,12 @@ jobs:
         shell: bash
         run: >-
           target/${{ matrix.target }}/release/pocketpy-kipferl
-          -c 'import glob, os, shutil, tempfile; from pathlib import Path; root = tempfile.mkdtemp("/tmp/kipferl-fs-smoke-"); nested = os.path.join(root, "nested"); os.makedirs(nested, exist_ok=True); source = os.path.join(nested, "source.txt"); file = open(source, "w"); file.write("kipferl"); file.close(); assert Path(source).is_file(); assert glob.glob(os.path.join(root, "**", "*.txt"), None, None, True) == [source]; copied = os.path.join(root, "copied.txt"); shutil.copy(source, copied); assert Path(copied).is_file(); shutil.rmtree(root); assert not os.path.exists(root)'
+          -c 'import glob, os, shutil, tempfile; from pathlib import Path; root = tempfile.mkdtemp(prefix="kipferl-fs-smoke-"); nested = os.path.join(root, "nested"); os.makedirs(nested, exist_ok=True); source = os.path.join(nested, "source.txt"); file = open(source, "w"); file.write("kipferl"); file.close(); assert Path(source).is_file(); assert glob.glob(os.path.join(root, "**", "*.txt"), recursive=True) == [source]; copied = os.path.join(root, "copied.txt"); shutil.copy(source, copied); assert Path(copied).is_file(); shutil.rmtree(root); assert not os.path.exists(root)'
       - name: Smoke-test Rust process-regex wave
         shell: bash
         run: >-
           target/${{ matrix.target }}/release/pocketpy-kipferl
-          -c 'import logging, re, signal, subprocess; found = re.search(r"(item)-(\d+)", "prefix item-42"); assert found.groups() == ("item", "42"); assert re.sub(r"(\w+)", r"[\1]", "hello") == "[hello]"; logger = logging.getLogger("smoke.child"); assert logger is logging.getLogger("smoke.child"); signal.signal(signal.SIGUSR1, signal.SIG_IGN); assert signal.getsignal(signal.SIGUSR1) == signal.SIG_IGN; result = subprocess.run(["sh", "-c", "printf kipferl"], capture_output=True); assert result["returncode"] == 0 and result["stdout"] == b"kipferl"'
+          -c 'import logging, re, signal, subprocess; found = re.search(r"(item)-(\d+)", "prefix item-42"); assert found.groups() == ("item", "42"); assert re.sub(r"(\w+)", r"[\1]", "hello") == "[hello]"; logger = logging.getLogger("smoke.child"); assert logger is logging.getLogger("smoke.child"); signal.signal(signal.SIGUSR1, signal.SIG_IGN); assert signal.getsignal(signal.SIGUSR1) == signal.SIG_IGN; result = subprocess.run(["sh", "-c", "printf kipferl"], capture_output=True); assert result.returncode == 0 and result.stdout == b"kipferl"'
       - name: Smoke-test Rust tooling-format wave
         shell: bash
         run: >-
@@ -288,6 +292,21 @@ jobs:
             -o "$smoke_dir/app" \
             --target ${{ matrix.suffix }}
           "$smoke_dir/app" | grep -q "rust cutover"
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            codesign --verify --deep --strict --verbose=2 "$smoke_dir/app"
+          fi
+      # With an empty HOME and without KIPFERL_* variables, so the CLI has only the runtimes that it embeds. They must be the ones above.
+      - name: Check that a built app contains bytecode for the runtime of this commit
+        run: >-
+          python3 conformance/app_bytecode.py build target/${{ matrix.target }}/release/kipferl
+          --components release-assets
+          --target ${{ matrix.suffix }}
+          --output "$RUNNER_TEMP/kipferl-apps"
+      - name: Upload the CLI for the cross-built apps and the startup check
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.suffix }}
+          path: target/${{ matrix.target }}/release/kipferl
       - name: Smoke-test bare loader diagnostics
         shell: bash
         run: |
@@ -303,6 +322,116 @@ jobs:
           --core release-assets/pocketpy-kipferl-core-${{ matrix.suffix }}
           --loader target/${{ matrix.target }}/release/kipferl-loader
           --cli target/${{ matrix.target }}/release/kipferl
+  # In its own job, so that a slow start does not skip the checks that follow a build.
+  startup:
+    name: Startup (${{ matrix.suffix }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            suffix: macos-aarch64
+          - os: macos-15-intel
+            suffix: macos-x86_64
+          - os: ubuntu-24.04
+            suffix: linux-x86_64
+          - os: ubuntu-24.04-arm
+            suffix: linux-aarch64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-${{ matrix.suffix }}
+          path: cli
+      - name: Check that the startup gate rejects 0.9.7 itself
+        shell: bash
+        run: |
+          status=0
+          GITHUB_ACTIONS='' GITHUB_STEP_SUMMARY='' python3 benchmarks/startup_gate.py \
+            --baseline-release v0.9.7 --candidate-release v0.9.7 \
+            --download-dir "$RUNNER_TEMP/kipferl-0.9.7" || status=$?
+          test "$status" -eq 1 # 2 means that nothing was measured
+      - name: Compare startup with Kipferl 0.9.7 and with the recorded speed
+        shell: bash
+        run: >-
+          chmod +x cli/kipferl &&
+          python3 benchmarks/startup_gate.py
+          --baseline-release v0.9.7
+          --download-dir "$RUNNER_TEMP/kipferl-0.9.7"
+          --candidate-kipferl cli/kipferl
+          --rounds 40
+          --warmups 5
+          --json startup-gate-${{ matrix.suffix }}.json
+      - name: Upload startup measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-gate-${{ matrix.suffix }}
+          path: startup-gate-${{ matrix.suffix }}.json
+          if-no-files-found: warn
+  cross-build:
+    name: Build macOS apps on Linux
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-assets-macos-*
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-linux-x86_64
+          path: cli
+      - name: Build and check the apps
+        run: |
+          chmod +x cli/kipferl
+          for target in macos-aarch64 macos-x86_64; do
+            python3 conformance/app_bytecode.py build cli/kipferl \
+              --components release-assets --target "$target" --output cross-built-apps
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-built-apps
+          path: cross-built-apps/
+  run-cross-built:
+    name: Run apps from Linux (${{ matrix.suffix }})
+    needs: cross-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            suffix: macos-aarch64
+          - os: macos-15-intel
+            suffix: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-built-apps
+          path: apps
+      - name: Check the bytecode and run
+        run: python3 conformance/app_bytecode.py run apps --target ${{ matrix.suffix }}
   compatibility:
     name: Compatibility
     runs-on: ubuntu-24.04
@@ -318,8 +447,8 @@ jobs:
           --check-upstream
           --report artifacts/pocketpy-patch-verification.json
       - name: Build canonical runtime
-        run: cargo build --locked --release -p kipferl-runtime
-      - name: Run full compatibility report
+        run: cargo build --locked --release --config .cargo/release.toml -p kipferl-runtime
+      - name: Run the adapted CPython tests
         run: >-
           python3 tests/compat_runner.py
           --runtime target/release/pocketpy-kipferl

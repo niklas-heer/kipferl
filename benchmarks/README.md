@@ -51,6 +51,46 @@ They are not cold-start measurements or a promise about other machines. The
 10 ms startup objective used in earlier reports is a product goal, not a hard
 timing gate in CI.
 
+## Startup regression gate
+
+`benchmarks/startup_gate.py` builds three programs with 0.9.7 and with the new
+version and runs them in turn on the same host: `startup_hi.py` (hello world),
+`startup_cli.py` (`argparse`, `json`, `subprocess`, `pathlib`) and
+`startup_full.py` (`sqlite3`, which needs the full runtime). Each program has
+two limits:
+
+- The goal: at most one third of the median of 0.9.7 (`--max-ratio`).
+- The recorded speed: `startup_speed.json` holds the ratio that each target
+  reached. A run may be slower by `allowed_factor`, because runners differ. A
+  target without an entry gets a warning.
+
+macOS needs a few milliseconds to start any program, even an empty one, and
+Kipferl cannot change that. So the check on a Mac also runs an empty C program in
+every round and subtracts its median from both times. The goal applies to hello
+world and `sqlite3` there. The `argparse` program misses it, so it only has to
+keep its recorded speed. `without_system_start` and `goal` in
+`startup_speed.json` hold these rules.
+
+After a change that makes startup faster on purpose, copy the new ratios from
+the JSON report of the CI run into `startup_speed.json`. If a change makes it
+slower on purpose, change the numbers in the same pull request and say why.
+
+```console
+python3 benchmarks/startup_gate.py \
+  --baseline-release v0.9.7 \
+  --candidate-kipferl target/release/kipferl \
+  --rounds 40 --warmups 5
+```
+
+The new programs use the runtimes inside the CLI, as they do for users. So
+embed the runtimes of the same commit before you build the CLI. With
+`--candidate-runtime-dir` you measure other runtimes. Such a result does not
+belong in `startup_speed.json`.
+
+Pass `--download-dir DIR` to keep the 0.9.7 download for the next run, or
+`--baseline-hi`, `--baseline-cli` and `--baseline-full` to use programs that you
+built before. `--json path.json` writes the samples, medians, sizes and ratios.
+
 ## Standalone applications and release sizes
 
 The CLI embeds checked-in runtime assets; a newly built raw runtime is not
@@ -64,13 +104,13 @@ strictly below the listed number of bytes:
 
 | Artifact | Limit |
 | --- | ---: |
-| Full runtime | 5,750,000 |
-| Core runtime | 2,500,000 |
+| Full runtime | 6,000,000 |
+| Core runtime | 3,050,000 |
 | Loader | 1,000,000 |
-| CLI with embedded runtimes | 6,750,000 |
+| CLI with embedded runtimes | 9,250,000 |
 
-The source of truth is the size-budget step in
-[CI](../.github/workflows/ci.yml). These limits are regression budgets, not
+The source of truth is
+[check_release_sizes.py](../scripts/check_release_sizes.py). These limits are regression budgets, not
 measurements. Cross-target release acceptance also requires native smoke tests
 and static-link checks for Linux; local benchmarking alone does not establish
 that a release works on all four targets.

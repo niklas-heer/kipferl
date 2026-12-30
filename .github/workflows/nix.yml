@@ -1,7 +1,9 @@
 name: Nix
 
 # Builds the flake when its inputs change, so a rust-version newer than the
-# locked nixpkgs fails here instead of for Nix users.
+# locked nixpkgs fails here instead of for Nix users. The package embeds the
+# runtimes that are checked in under crates/kipferl-cli/assets. The last step
+# fails if they are too old for the CLI.
 on:
   pull_request:
     paths:
@@ -11,6 +13,7 @@ on:
       - "**/Cargo.toml"
       - "Cargo.lock"
       - "**/build.rs"
+      - "crates/kipferl-cli/**"
       - ".github/workflows/nix.yml"
   push:
     branches: [main]
@@ -21,6 +24,7 @@ on:
       - "**/Cargo.toml"
       - "Cargo.lock"
       - "**/build.rs"
+      - "crates/kipferl-cli/**"
       - ".github/workflows/nix.yml"
   workflow_dispatch:
 
@@ -39,3 +43,10 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Build and version-check the package
         run: nix build --print-build-logs .#default
+      - name: Run and build an app with the package
+        run: |
+          cd "$(mktemp -d)"
+          echo 'import json; print(json.dumps({"works": True}))' > app.py
+          test "$("$GITHUB_WORKSPACE/result/bin/kipferl" run app.py)" = '{"works": true}'
+          "$GITHUB_WORKSPACE/result/bin/kipferl" build app.py -o app
+          test "$(./app)" = '{"works": true}'

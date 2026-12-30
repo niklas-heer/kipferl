@@ -10,40 +10,39 @@ fn passes_the_zig_base64_compatibility_suite() {
 }
 
 #[test]
-fn extends_pocketpy_base64_and_preserves_limits() {
+fn extends_pocketpy_base64_without_a_size_limit() {
     let output = run("import base64\n\
 assert base64.b64encode(b'Hello') == b'SGVsbG8='\n\
 assert base64.b64decode('SGVsbG8=') == b'Hello'\n\
 assert base64.urlsafe_b64decode('-_w=') == b'\\xfb\\xfc'\n\
 assert base64.urlsafe_b64decode('+/w=') == b'\\xfb\\xfc'\n\
 assert len(base64.urlsafe_b64encode(bytes([0] * 3072))) == 4096\n\
-assert len(base64.urlsafe_b64decode(bytes([65] * 4096))) == 3072");
+assert len(base64.urlsafe_b64decode(bytes([65] * 4096))) == 3072\n\
+assert len(base64.urlsafe_b64encode(bytes([0] * 30000))) == 40000\n\
+assert len(base64.urlsafe_b64decode(bytes([65] * 40000))) == 30000\n\
+assert base64.urlsafe_b64decode(b'YR==') == base64.b64decode(b'YR==\\n') == b'a'");
 
     assert!(output.status.success(), "{}", diagnostic(&output));
 }
 
 #[test]
-fn preserves_base64_errors_and_noncanonical_rejection() {
+fn reports_base64_errors() {
     for (source, expected) in [
         (
             "import base64; base64.urlsafe_b64encode('x')",
-            "TypeError: expected bytes",
+            "TypeError: a bytes-like object is required, not 'str'",
         ),
         (
             "import base64; base64.urlsafe_b64decode(1)",
-            "TypeError: expected bytes or string",
+            "TypeError: argument should be a bytes-like object or ASCII string",
         ),
         (
-            "import base64; base64.urlsafe_b64decode(b'YR==')",
-            "ValueError: invalid base64",
+            "import base64; base64.urlsafe_b64decode(b'YWJ')",
+            "binascii.Error: Incorrect padding",
         ),
         (
-            "import base64; base64.urlsafe_b64encode(bytes([0] * 3073))",
-            "ValueError: data too large",
-        ),
-        (
-            "import base64; base64.urlsafe_b64decode(bytes([65] * 4097))",
-            "ValueError: data too large",
+            "import base64; base64.b64decode(b'YWJjY')",
+            "binascii.Error: Invalid base64-encoded string: number of data characters (5)",
         ),
     ] {
         let output = run(source);
@@ -53,7 +52,7 @@ fn preserves_base64_errors_and_noncanonical_rejection() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

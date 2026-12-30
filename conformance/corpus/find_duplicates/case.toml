@@ -1,0 +1,25 @@
+[[run]]
+name = "report"
+argv = ["data"]
+
+[[run]]
+name = "delete-min-size"
+argv = ["--delete", "--min-size", "10", "data"]
+outputs = ["data/**/*"]
+
+[[run]]
+name = "link"
+argv = ["--link", "data"]
+outputs = ["data/**/*"]
+
+[[run]]
+name = "none"
+argv = ["data/unique"]
+
+[[run]]
+name = "conflicting-options"
+argv = ["--link", "--delete", "data"]
+
+[[run]]
+name = "not-a-directory"
+argv = ["data", "missing"]

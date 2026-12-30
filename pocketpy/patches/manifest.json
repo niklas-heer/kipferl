@@ -1,41 +1,22 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 24,
+  "patchset_version": 85,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
       "anchors": [
-        "kipferl patch: allow 'match' soft keyword as attribute name",
-        "kipferl patch: allow function attributes (__dict__) for CPython compatibility",
-        "kipferl patch: allow setting function.__doc__ for CPython compatibility",
-        "kipferl patch: the declaration owns its docstring; free the replaced one",
-        "kipferl patch: allow setting function.__name__ for CPython compatibility",
-        "kipferl patch: bytes.decode accepts encoding/errors args for CPython compatibility",
         "kipferl patch: WITH_EXIT_EXC opcode for exception-aware __exit__",
         "kipferl patch: ensure __exit__ runs on exceptions and can suppress",
-        "kipferl patch: compile 'with' to call __exit__ on exceptions (and allow suppression)",
-        "kipferl patch: accept a trailing comma before the parameter-list terminator",
-        "kipferl patch: accept trailing commas only inside parenthesized from-imports",
-        "kipferl patch: join adjacent plain string/bytes tokens once, preserving token ownership",
-        "kipferl patch: preserve adjacent literals and binary lengths in default arguments",
         "kipferl patch: module identity survives removal and retry of its cache entry",
-        "kipferl patch: initialize dotted parents and publish children only after success",
-        "kipferl patch: submodule fallback belongs to import-from, not ordinary getattr",
-        "kipferl patch: dotted imports bind the root unless an alias is requested",
         "kipferl patch: use the platform libm unless deterministic math is requested",
-        "kipferl patch: integral math results never use an undefined float conversion",
-        "kipferl patch: log(x, base) rounds like CPython's log(x) / log(base)",
         "kipferl patch: int() and round() never use an undefined float conversion",
-        "kipferl patch: round(x, n) keeps x when no digit at that scale fits an int64",
         "kipferl patch: keep stdc's predefined types but leave raw memory access unimportable",
         "kipferl patch: gc.untrack skips marking children, so scripts could free live objects",
         "kipferl patch: a raising gc debug callback aborts the process",
         "kipferl patch: the TValue types forge values of any type from raw payloads, so never create them",
         "kipferl patch: stdc types stay reachable through __subclasses__, so bind no raw memory access",
         "kipferl patch: keep stdc's predefined types but bind none of its raw memory functions",
-        "kipferl patch: the collector marks these fields, so never leave them uninitialized",
         "kipferl patch: an empty slice has no buffer, and memcpy needs one",
-        "kipferl patch: shift counts outside 0..63 are undefined in C",
         "kipferl patch: the repeated length must fit the int that sizes the new string",
         "kipferl patch: dimensions and their product must fit the int element count",
         "kipferl patch: the largest userdata whose object size still fits the int that allocates it",
@@ -49,61 +30,26 @@
         "kipferl patch: C methods read their receiver's userdata without checking its type",
         "kipferl patch: a method bound to a type checks its `self` or `__new__` argument",
         "kipferl patch: a class may hold another type's C magic method",
-        "kipferl patch: pickle.loads reads script-supplied bytes, so every read is bounded",
-        "kipferl patch: a malformed header raises instead of reading past the data",
-        "kipferl patch: the module name comes from the pickle and must fit the buffer",
-        "kipferl patch: a raw value from the pickle becomes a value only for plain data types;",
-        "kipferl patch: check every operand: the stack depth, nil values, sizes and memo indices",
-        "kipferl patch: the token of each try block's finally clause, compiled again on every exit",
-        "kipferl patch: break, continue and return run the finally clauses and __exit__ methods they leave",
-        "kipferl patch: find the finally clause of the try statement whose header ends at `colon`",
-        "kipferl patch: try statements accept else and finally clauses",
         "kipferl patch: __exit__ receives (exc_type, exc_value, traceback) as in CPython",
-        "kipferl patch: generator expressions and nested comprehensions compile to a nested function",
-        "kipferl patch: (<expr> for ...) is a generator expression",
-        "kipferl patch: comprehensions with several for clauses",
-        "kipferl patch: a generator expression may be the sole argument without parentheses",
         "kipferl patch: the format specification mini-language of str, int and float, as in CPython",
-        "kipferl patch: f-strings accept the !s conversion",
         "kipferl patch: format(value, format_spec='') applies the format specification mini-language",
-        "kipferl patch: an exception is being matched against the except clauses",
-        "kipferl patch: an error while evaluating an except clause leaves the try statement;",
         "kipferl patch: integers are 64-bit, so results beyond that raise OverflowError",
         "kipferl patch: an integer result that does not fit 64 bits raises instead of wrapping",
-        "kipferl patch: checked integer arithmetic",
         "kipferl patch: magnitudes are unsigned, so INT64_MIN divides correctly",
-        "kipferl patch: a shift that loses bits overflows",
         "kipferl patch: infinite and out-of-range floats overflow as in CPython",
-        "kipferl patch: a literal beyond 64 bits overflows instead of wrapping",
         "kipferl patch: detect overflow from the value, not the digit count, so leading zeros parse",
-        "kipferl patch: infinite and out-of-range results overflow as in CPython",
-        "kipferl patch: 21! does not fit 64 bits",
         "kipferl patch: dict(), update() and | accept mappings, iterables of pairs and keywords",
         "kipferl patch: signatures with keywords need the compiler and static methods need their type,",
         "kipferl patch: signatures with keywords need the compiler, so bind them once the VM is ready",
-        "kipferl patch: loop targets may nest, as in `for i, (key, value) in ...`",
-        "kipferl patch: the starred target may be anywhere, as in `first, *middle, last = items`",
         "kipferl patch: any iterable unpacks, as in `a, b = map(int, line.split())`",
         "kipferl patch: [before | after << 8] targets around the starred one, from any iterable",
         "kipferl patch: `args` holds the tuple of several arguments instead of the single one",
         "kipferl patch: exceptions have an instance __dict__, so subclasses can store attributes",
         "kipferl patch: several arguments are kept as a tuple, as in CPython",
-        "kipferl patch: `raise ... from ...` sets __cause__; read as None when unset",
-        "kipferl patch: `raise exc from cause`",
         "kipferl patch: [exception, cause] sets the cause, as `raise exc from cause` does",
         "kipferl patch: exception subclasses may take keyword arguments in __init__",
         "kipferl patch: sep and end may be None, and file= writes to any object with write()",
-        "kipferl patch: like CPython, != defaults to the negation of __eq__",
         "kipferl patch: the inverse of type(self).__eq__, unless that is NotImplemented",
-        "kipferl patch: `/` ends the positional-only parameters",
-        "kipferl patch: `*` may follow parameters with defaults, but only once",
-        "kipferl patch: a bare `*` starts keyword-only parameters",
-        "kipferl patch: a keyword-only parameter without a default starts unbound",
-        "kipferl patch: one `with` item; the items after it are nested inside its block",
-        "kipferl patch: `with a, b:` nests the remaining items",
-        "kipferl patch: digit separators",
-        "kipferl patch: a single underscore may separate digits, as in 1_000_000 or 0x_ff",
-        "kipferl patch: int() ignores surrounding whitespace and accepts digit separators",
         "kipferl patch: a required keyword-only parameter",
         "kipferl patch: None, ... and NotImplemented are hashable, so they can be dict keys;",
         "kipferl patch: each singleton type has one instance, so its type identifies it",
@@ -112,26 +58,240 @@
         "kipferl patch: str.format fields may be named, use attributes and indexes, convert with",
         "kipferl patch: keyword signatures need the compiler, so bind them once the VM is ready",
         "kipferl patch: str.format accepts keyword arguments",
-        "kipferl patch: `**mapping` in a dict display merges the mapping",
-        "kipferl patch: [*a, *b], (*a,) and {*a} expand starred items; `out` must be rooted",
-        "kipferl patch: expand starred items",
-        "kipferl patch: a `**mapping` item merges the mapping",
-        "kipferl patch: expand starred items into a list, then build the set from it",
-        "kipferl patch: an exit from a finally clause compiled for a return supersedes that return",
-        "kipferl patch: a finally clause is compiled once per way out of its try statement",
-        "kipferl patch: a jump too long for its offset fails the compilation instead of the process",
-        "kipferl patch: bools are ints, so their arithmetic is checked as well",
         "kipferl patch: a step past the 64-bit range ends the iteration",
         "kipferl patch: bind arguments as CPython does",
         "kipferl patch: `a op= b` calls a.__iop__(b) when a defines it, as CPython does.",
-        "kipferl patch: argument 1 re-raises the innermost exception being handled, which",
         "kipferl patch: the source may lie in this vector (`a.extend(a)`); growing frees it",
-        "kipferl patch: an f-string field's `!conv` and `:` prefix are split off here; the rest is a",
-        "kipferl patch: like CPython's thread-wide handled exception, a bare",
         "kipferl patch: input() raises EOFError when input ends before a line starts",
         "kipferl patch: created after the types above to keep the builtin type indices",
         "kipferl patch: `\\r\\n` terminates one line, so consume the `\\n` that follows `\\r`",
-        "kipferl patch: an empty line and the end of input are different results"
+        "kipferl patch: an empty line and the end of input are different results",
+        "kipferl patch: the leading parameters before `/`, and the kwargs from which on `*` or",
+        "kipferl patch: the type a bound C function belongs to (see pk__check_receiver)",
+        "kipferl patch: see its definition",
+        "kipferl patch: see dict",
+        "kipferl patch: the magnitude of the smallest int only fits unsigned",
+        "kipferl patch: mark positional-only and keyword-only parameters\\n        parts = []\\n        open_positional_only = False\\n        need_star = True\\n        for p in self.parameters.values():\\n            if p.kind == Parameter.POSITIONAL_ONLY:\\n                open_positional_only = True\\n            elif open_positional_only:\\n                parts.append('/')\\n                open_positional_only = False\\n            if p.kind == Parameter.KEYWORD_ONLY and need_star:\\n                parts.append('*')\\n            if p.kind in (Parameter.VAR_POSITIONAL, Parameter.KEYWORD_ONLY):\\n                need_star = False\\n            parts.append(str(p))\\n        if open_positional_only:\\n            parts.append('/')\\n        return '(' + ', '.join(parts) + ')'\\n\\n    def __repr__(self):\\n        return '<Signature ' + str(self) + '>'\\n\\n\\ndef _make_params(func):\\n    return [Parameter(*entry) for entry in _signature_data(func)]\\n\\n\\ndef signature(obj):\\n    if not callable(obj):\\n        raise TypeError(repr(obj) + ' is not a callable object')\\n    if isinstance(obj, type):\\n        return Signature(_make_params(obj.__init__)[1:])\\n    if hasattr(obj, '__func__'):\\n        return Signature(_make_params(obj.__func__)[1:])\\n    return Signature(_make_params(obj))\\n\";",
+        "kipferl patch: any iterable unpacks, as in `a, b = map(int, line.split())`;",
+        "kipferl patch: the exception hierarchy of CPython. The types with fixed indices are created",
+        "kipferl patch: a missing module raises the ImportError subclass, with its `name`",
+        "kipferl patch: programs derive their own exceptions from every builtin one",
+        "kipferl patch: bind arguments as CPython does. Parameters are numbered in declaration",
+        "kipferl patch: keywords and argument errors take the general path",
+        "kipferl patch: this API has no way to report an error, so invalid dimensions stop",
+        "kipferl patch: parameters in declaration order with their positional-only and",
+        "kipferl patch: positional parameters can be passed by keyword too",
+        "kipferl patch: positional-only and keyword-only parameters",
+        "kipferl patch: see py_bind",
+        "kipferl patch: as in CPython",
+        "kipferl patch: a negative length is a wrapped size computation",
+        "kipferl patch: no receiver type unless a type binding sets one",
+        "kipferl patch: a trace function may raise, which is how signal handlers",
+        "kipferl patch: lazy builtin type slots stay NULL until their module loads",
+        "kipferl patch: defer optional C modules and their predefined type slots until import",
+        "kipferl patch: allow lazy module loaders to create real package parents",
+        "kipferl patch: alias a module under another import path (e.g. os.path -> posixpath)",
+        "kipferl patch: load a built-in C or kPythonLibs module directly without recursing through py_import",
+        "kipferl patch: NULL if it is the name",
+        "kipferl patch: the default is computed when the function is created",
+        "kipferl patch: closures, evaluated defaults and class bodies; see kipferl/vm.c",
+        "kipferl patch: a variable shared between functions; PocketPy's own use of this type is gone",
+        "kipferl patch: attributes assigned to a function object, which other functions made from the",
+        "kipferl patch: one per name in decl->freenames, or NULL",
+        "kipferl patch: a value per decl->kwargs, or nil to use theirs",
+        "kipferl patch: KFN__COUNT values, or NULL",
+        "kipferl patch: the instruction that handles an exception",
+        "kipferl patch: runs the body of a class; p0 is its function",
+        "kipferl patch: IndentationError and TabError are SyntaxErrors of their own",
+        "kipferl patch: Kipferl's own compiler replaces PocketPy's single-pass one",
+        "kipferl patch: throw() resumes a generator with an exception",
+        "kipferl patch: [item, container] -> [item in container]",
+        "kipferl patch: resuming the generator pushes the value of the expression",
+        "kipferl patch: the argument is the distance from the value to its container",
+        "kipferl patch: the first value ends on top, so targets are assigned left to right",
+        "kipferl patch: a bare `raise` raises the innermost exception being handled, by this",
+        "kipferl patch: in the order of the variables, without the values of comprehensions",
+        "kipferl patch: an error in an except clause leaves the try statement",
+        "kipferl patch: like CPython, exec() and eval() in a function get a copy of its variables",
+        "kipferl patch: the compiler gives a method that calls super() the cell of its class",
+        "kipferl patch: Kipferl's own compiler and its instructions",
+        "kipferl patch: closures and class bodies",
+        "kipferl patch: with the attributes that CPython sets",
+        "kipferl patch: with the variables of enclosing functions",
+        "kipferl patch: attributes keep their insertion order, see kipferl/namedict.c",
+        "kipferl patch: deduplicated per-module name table",
+        "kipferl patch: fast C signature parser for py_newfunction(), avoiding full",
+        "kipferl patch: a length is not a truth value; 2**32 and -1 are lengths too",
+        "kipferl patch: a class can define __hash__ without __eq__",
+        "kipferl patch: an __iter__ written in Python can return anything",
+        "kipferl patch: a missing __len__ is a TypeError",
+        "kipferl patch: 1.0 == 1, so both have one hash",
+        "kipferl patch: ~True is -2",
+        "kipferl patch: the other operand can still know better",
+        "kipferl patch: another object can have the hash of a string and equal it",
+        "kipferl patch: a missing key without a default is an error",
+        "kipferl patch: a long string and a short one are never the same object",
+        "kipferl patch: int() removes a prefix itself",
+        "kipferl patch: round(x, None) is round(x)",
+        "kipferl patch: allow non-sanitizer musl runtimes to install a custom allocator before py_initialize",
+        "kipferl patch: skip redundant checksum for read-only precompiled stdlib bytecode",
+        "kipferl patch: reserve stdc type slots without constructing unused types at startup",
+        "kipferl patch: decompress LZ4-compressed build-time precompiled stdlib bytecode in C",
+        "kipferl patch: builtins.exit and builtins.quit raise SystemExit like CPython",
+        "kipferl patch: where the C stack and the value stack count as used up",
+        "kipferl patch: a call needs space on both stacks",
+        "kipferl patch: a collection that frees little or nothing asks for the highest threshold,",
+        "kipferl patch: a dict can contain itself",
+        "kipferl patch: a list can contain itself",
+        "kipferl patch: every reference to an object carries its type",
+        "kipferl patch: a tuple can contain itself through a list",
+        "kipferl patch: nested containers call this again and again",
+        "kipferl patch: str(data, encoding, errors)",
+        "kipferl patch: text may contain NUL characters, which strstr() takes for the end",
+        "kipferl patch: positions count characters",
+        "kipferl patch: text that is not valid UTF-8 must not end the program",
+        "kipferl patch: text may contain NUL characters",
+        "kipferl patch: bounds of any size, bool and objects with `__index__`",
+        "kipferl patch: the caller raises the IndexError, because its text depends on the type",
+        "kipferl patch: slice(stop), slice(start, stop) and slice(start, stop, step)",
+        "kipferl patch: the empty bytes default of bytes() and bytearray()",
+        "kipferl patch: the comparison may have changed a list",
+        "kipferl patch: the first items that differ decide the order of two lists or tuples",
+        "kipferl patch: comparisons have their own text",
+        "kipferl patch: comparing nested containers calls this again and again",
+        "kipferl patch: CPython counts the call of __format__() too",
+        "kipferl patch: CPython counts the call of repr() too",
+        "kipferl patch: whether `type` is a subclass of `parent`, which is a class or a tuple of classes",
+        "kipferl patch: CPython does not count nested hashes, so only the stack limits them",
+        "kipferl patch: see k_repr_append()",
+        "kipferl patch: big values need a collection earlier than small ones, see k_heap_size()",
+        "kipferl patch: collect garbage if there is enough of it. A loop needs this too, because it may",
+        "kipferl patch: the bytes that objects hold outside of the heap. Lists and dicts keep their items",
+        "kipferl patch: The number of new objects says little about memory. 20000 strings of 100 KB are 2 GB.",
+        "kipferl patch: a collection because of the size says nothing about the number of objects",
+        "kipferl patch: the next check starts a collection",
+        "kipferl patch: callers read the result as text",
+        "kipferl patch: generators that may have to run a `finally` or `with` block when they die.",
+        "kipferl patch: [callable, NULL, list or iterable, dict] -> [result]",
+        "kipferl patch: every round of a `for` loop or a comprehension comes here",
+        "kipferl patch: the argument is the number of keys in the pattern",
+        "kipferl patch: called when everything that is still in use has been marked",
+        "kipferl patch: a function of its own, because k_mark_generators() needs it too",
+        "kipferl patch: at the top of a module, locals() is globals()",
+        "kipferl patch: a module",
+        "kipferl patch: the first argument, which may be a tuple itself",
+        "kipferl patch: a collection reads the slot, which holds an old value until it is set",
+        "kipferl patch: the text did not fit and is lost",
+        "kipferl patch: false for a text that is too long",
+        "kipferl patch: the str object of each name that needed one, found by the number of the name",
+        "kipferl patch: names are numbered from 0",
+        "kipferl patch: the table doubles when it has as many names as chains",
+        "kipferl patch: the size of a str object is an int",
+        "kipferl patch: the compiler and k_merge_keyword refuse a keyword that is given twice",
+        "kipferl patch: a bound method or a callable object turns into the function behind it",
+        "kipferl patch: see k_call_type",
+        "kipferl patch: a slot for the str object of a name",
+        "kipferl patch: delete the entry whose number is at `idx` of the index; its value is returned",
+        "kipferl patch: a key may no longer be equal to itself, so look for the number",
+        "kipferl patch: an attribute of the object itself hides the method of its class",
+        "kipferl patch: the operators, conversions and rounding are in kipferl/number.c",
+        "kipferl patch: the arguments can be any object with __index__",
+        "kipferl patch: the shortest text, laid out as in CPython",
+        "kipferl patch: round(x, None) is round(x), and numbers round as in CPython",
+        "kipferl patch: a list with a NaN contains it, although NaN != NaN",
+        "kipferl patch: an object with only __getitem__ gives its items up to an IndexError",
+        "kipferl patch: a module can define a function for the names that it lacks",
+        "kipferl patch: a bool and an object with __float__ or __index__ are real numbers as well",
+        "kipferl patch: replaced by kipferl/math.c",
+        "kipferl patch: the type of `int | str`",
+        "kipferl patch: `Class[key]` asks the class. Generic classes ignore their arguments.",
+        "kipferl patch: replaced by kipferl/property.c",
+        "kipferl patch: a function without parameters has no object",
+        "kipferl patch: also for a class, see object.c",
+        "kipferl patch: fromkeys(cls, iterable, value=None) fills an object of the class",
+        "kipferl patch: CPython's error",
+        "kipferl patch: dict_keys, dict_values and dict_items",
+        "kipferl patch: str(data, encoding, errors), where nil is an argument that was not given",
+        "kipferl patch: the exception that `frame` or one of its callers handles, or NULL. An entry without",
+        "kipferl patch: a few natives take arguments by name",
+        "kipferl patch: hex() and bin() take a bool or an object with __index__ and have CPython's texts",
+        "kipferl patch: a bool or an object with __index__, and the range of CPython",
+        "kipferl patch: a bytes or bytearray of length 1",
+        "kipferl patch: also for the notes of an exception",
+        "kipferl patch: the result of iter(function, stop)",
+        "kipferl patch: bound methods, staticmethod and classmethod are in kipferl/method.c",
+        "kipferl patch: a native function is not an object on the heap",
+        "kipferl patch: a method has the attributes of its function, other built-in objects have none",
+        "kipferl patch: see kipferl/method.c",
+        "kipferl patch: a classmethod object cannot be called",
+        "kipferl patch: a method has the attributes of its function",
+        "kipferl patch: part of a built program, see kipferl/import.c",
+        "kipferl patch: where a packed program came from, and the folders with its modules",
+        "kipferl patch: only the packed modules of a built program come from here",
+        "kipferl patch: the one value of `__dict__` and globals()",
+        "kipferl patch: whether repr() shows a character as it is",
+        "kipferl patch: escape what cannot be printed, as CPython does",
+        "kipferl patch: like object.__format__(), refuse a format that only text and numbers have",
+        "kipferl patch: ask the right operand of [a, b] before the left one.",
+        "kipferl patch: a subclass on the right is asked first, as in CPython",
+        "kipferl patch: arithmetic with two operands of one type asks only the left one",
+        "kipferl patch: see kipferl/traceback.c",
+        "kipferl patch: how many equal frames follow each other",
+        "kipferl patch: NULL for the code of a module",
+        "kipferl patch: `__context__` and `__cause__`, nil when there is none",
+        "kipferl patch: the object that owns the frames, nil while they are in `stacktrace`",
+        "kipferl patch: with a cause, a context and a traceback",
+        "kipferl patch: builds for tests stop when a C function reads behind its arguments",
+        "kipferl patch: count before reading an argument",
+        "kipferl patch: see kipferl/complex.c",
+        "kipferl patch: a literal such as 2j does not depend on the name `complex`",
+        "kipferl patch: a complex number is not on the heap",
+        "kipferl patch: what is not in `args`, nil or a tuple, see kipferl/errors.c",
+        "kipferl patch: the exceptions know the name that is missing",
+        "kipferl patch: the name of a function in the error for a wrong call. The `__init__` of a type made",
+        "kipferl patch: the attributes of single exceptions",
+        "kipferl patch: `args` is set here too, for a class whose `__init__` does not set it",
+        "kipferl patch: the setter",
+        "kipferl patch: a value without an object has a number that depends on its type and content.",
+        "kipferl patch: flags must be 0; dont_inherit changes nothing here",
+        "kipferl patch: or super(type[T])",
+        "kipferl patch: the result of reversed(list)",
+        "kipferl patch: the end is final, also when the list grows",
+        "kipferl patch: the end is final",
+        "kipferl patch: write a formatted integer of `%` with at least `precision` digits",
+        "kipferl patch: the precision of an integer is the least number of digits",
+        "kipferl patch: see kipferl/attribute.c",
+        "kipferl patch: descriptors and the special methods for attributes",
+        "kipferl patch: what object.__getattribute__() does, which does not call `__getattr__`",
+        "kipferl patch: a data descriptor comes before the attributes of the object",
+        "kipferl patch: `__getattr__` also runs after an AttributeError from a property",
+        "kipferl patch: what object.__setattr__() does",
+        "kipferl patch: what object.__delattr__() does",
+        "kipferl patch: a debug build needs the stack for nested calls",
+        "kipferl patch: both methods are looked up before the block runs",
+        "kipferl patch: only a statement such as `Class.name = value` changes the names of a class",
+        "kipferl patch: a setter can return something",
+        "kipferl patch: was char*, but the text may contain NUL",
+        "kipferl patch: see kipferl/number.c",
+        "kipferl patch: see kipferl/text.c",
+        "kipferl patch: like CPython, which hashes the address of a NaN, so many of them do not collide",
+        "kipferl patch: a name may contain NUL",
+        "kipferl patch: the text may contain NUL",
+        "kipferl patch: a list with a NaN contains it, although NaN != NaN. Every new NaN has a",
+        "kipferl patch: a string may contain NUL. `extra` is the size of a short one.",
+        "kipferl patch: no method is needed for two plain values of one type",
+        "kipferl patch: py_getattr() asks a descriptor",
+        "kipferl patch: a special method can be a descriptor or another object",
+        "kipferl patch: what the instances hold, see kipferl/held.c",
+        "kipferl patch: see k_set_items()",
+        "kipferl patch: sets look it up often",
+        "kipferl patch: from a file or a built program, so it can load twice",
+        "kipferl patch: see pk_sys_modules()",
+        "kipferl patch: the first `sys.modules`",
+        "kipferl patch: the first `sys.modules` stays in use when a program puts another dict there. New",
+        "kipferl patch: what a program put there stays, for example a fake for a test",
+        "kipferl patch: a dict, or the object whose `__dict__` has the names",
+        "kipferl patch: any object, and what the code makes belongs to the module that it runs in"
       ]
     }
   ],
@@ -251,6 +411,250 @@
     {
       "id": "0029-input-eof",
       "file": "pocketpy/patches/0029-input-eof.patch"
+    },
+    {
+      "id": "0030-exception-hierarchy",
+      "file": "pocketpy/patches/0030-exception-hierarchy.patch"
+    },
+    {
+      "id": "0031-trace-raise",
+      "file": "pocketpy/patches/0031-trace-raise.patch"
+    },
+    {
+      "id": "0032-lazy-modules",
+      "file": "pocketpy/patches/0032-lazy-modules.patch"
+    },
+    {
+      "id": "0033-precompiled-bytecode",
+      "file": "pocketpy/patches/0033-precompiled-bytecode.patch"
+    },
+    {
+      "id": "0034-kipferl-compiler",
+      "file": "pocketpy/patches/0034-kipferl-compiler.patch"
+    },
+    {
+      "id": "0035-attribute-order",
+      "file": "pocketpy/patches/0035-attribute-order.patch"
+    },
+    {
+      "id": "0036-fast-startup",
+      "file": "pocketpy/patches/0036-fast-startup.patch"
+    },
+    {
+      "id": "0037-startup-alloc-reduction",
+      "file": "pocketpy/patches/0037-startup-alloc-reduction.patch"
+    },
+    {
+      "id": "0038-compact-codeobject-names",
+      "file": "pocketpy/patches/0038-compact-codeobject-names.patch"
+    },
+    {
+      "id": "0039-list-sort",
+      "file": "pocketpy/patches/0039-list-sort.patch"
+    },
+    {
+      "id": "0040-builtin-protocols",
+      "file": "pocketpy/patches/0040-builtin-protocols.patch"
+    },
+    {
+      "id": "0041-silent-wrong-results",
+      "file": "pocketpy/patches/0041-silent-wrong-results.patch"
+    },
+    {
+      "id": "0042-number-text",
+      "file": "pocketpy/patches/0042-number-text.patch"
+    },
+    {
+      "id": "0043-musl-allocator-and-lz4-bytecode",
+      "file": "pocketpy/patches/0043-musl-allocator-and-lz4-bytecode.patch"
+    },
+    {
+      "id": "0044-builtins-exit-and-null-type-guards",
+      "file": "pocketpy/patches/0044-builtins-exit-and-null-type-guards.patch"
+    },
+    {
+      "id": "0045-containers-and-stack-limits",
+      "file": "pocketpy/patches/0045-containers-and-stack-limits.patch"
+    },
+    {
+      "id": "0046-text-positions",
+      "file": "pocketpy/patches/0046-text-positions.patch"
+    },
+    {
+      "id": "0047-bytes-default",
+      "file": "pocketpy/patches/0047-bytes-default.patch"
+    },
+    {
+      "id": "0048-nested-call-limit",
+      "file": "pocketpy/patches/0048-nested-call-limit.patch"
+    },
+    {
+      "id": "0049-collect-big-values",
+      "file": "pocketpy/patches/0049-collect-big-values.patch"
+    },
+    {
+      "id": "0050-class-annotations",
+      "file": "pocketpy/patches/0050-class-annotations.patch"
+    },
+    {
+      "id": "0051-ascii-builtin",
+      "file": "pocketpy/patches/0051-ascii-builtin.patch"
+    },
+    {
+      "id": "0052-suspended-generators",
+      "file": "pocketpy/patches/0052-suspended-generators.patch"
+    },
+    {
+      "id": "0053-calls-names-and-limits",
+      "file": "pocketpy/patches/0053-calls-names-and-limits.patch"
+    },
+    {
+      "id": "0054-instance-attribute-over-method",
+      "file": "pocketpy/patches/0054-instance-attribute-over-method.patch"
+    },
+    {
+      "id": "0055-numbers-and-sequences",
+      "file": "pocketpy/patches/0055-numbers-and-sequences.patch"
+    },
+    {
+      "id": "0056-math",
+      "file": "pocketpy/patches/0056-math.patch"
+    },
+    {
+      "id": "0057-union-types",
+      "file": "pocketpy/patches/0057-union-types.patch"
+    },
+    {
+      "id": "0058-super-and-property",
+      "file": "pocketpy/patches/0058-super-and-property.patch"
+    },
+    {
+      "id": "0059-dict-views",
+      "file": "pocketpy/patches/0059-dict-views.patch"
+    },
+    {
+      "id": "0060-native-arguments",
+      "file": "pocketpy/patches/0060-native-arguments.patch"
+    },
+    {
+      "id": "0061-methods-and-types",
+      "file": "pocketpy/patches/0061-methods-and-types.patch"
+    },
+    {
+      "id": "0062-error-texts",
+      "file": "pocketpy/patches/0062-error-texts.patch"
+    },
+    {
+      "id": "0063-wide-type-numbers",
+      "file": "pocketpy/patches/0063-wide-type-numbers.patch"
+    },
+    {
+      "id": "0064-import-path",
+      "file": "pocketpy/patches/0064-import-path.patch"
+    },
+    {
+      "id": "0065-names-of-a-scope",
+      "file": "pocketpy/patches/0065-names-of-a-scope.patch"
+    },
+    {
+      "id": "0066-exception-module",
+      "file": "pocketpy/patches/0066-exception-module.patch"
+    },
+    {
+      "id": "0067-printable-text",
+      "file": "pocketpy/patches/0067-printable-text.patch"
+    },
+    {
+      "id": "0068-object-format",
+      "file": "pocketpy/patches/0068-object-format.patch"
+    },
+    {
+      "id": "0069-right-operand",
+      "file": "pocketpy/patches/0069-right-operand.patch"
+    },
+    {
+      "id": "0070-exception-chain",
+      "file": "pocketpy/patches/0070-exception-chain.patch"
+    },
+    {
+      "id": "0071-argument-count",
+      "file": "pocketpy/patches/0071-argument-count.patch"
+    },
+    {
+      "id": "0072-complex-class",
+      "file": "pocketpy/patches/0072-complex-class.patch"
+    },
+    {
+      "id": "0073-unbound-builtins",
+      "file": "pocketpy/patches/0073-unbound-builtins.patch"
+    },
+    {
+      "id": "0074-error-fields",
+      "file": "pocketpy/patches/0074-error-fields.patch"
+    },
+    {
+      "id": "0075-small-gaps",
+      "file": "pocketpy/patches/0075-small-gaps.patch"
+    },
+    {
+      "id": "0076-types-of-unimported-modules",
+      "file": "pocketpy/patches/0076-types-of-unimported-modules.patch"
+    },
+    {
+      "id": "0077-iterators-that-end",
+      "file": "pocketpy/patches/0077-iterators-that-end.patch"
+    },
+    {
+      "id": "0078-no-cmath",
+      "file": "pocketpy/patches/0078-no-cmath.patch"
+    },
+    {
+      "id": "0079-integer-precision",
+      "file": "pocketpy/patches/0079-integer-precision.patch"
+    },
+    {
+      "id": "0080-recursion-limit",
+      "file": "pocketpy/patches/0080-recursion-limit.patch"
+    },
+    {
+      "id": "0081-attribute-hooks",
+      "file": "pocketpy/patches/0081-attribute-hooks.patch"
+    },
+    {
+      "id": "0082-with-finds-both",
+      "file": "pocketpy/patches/0082-with-finds-both.patch"
+    },
+    {
+      "id": "0083-read-only-class-names",
+      "file": "pocketpy/patches/0083-read-only-class-names.patch"
+    },
+    {
+      "id": "0084-setattr-gives-none",
+      "file": "pocketpy/patches/0084-setattr-gives-none.patch"
+    },
+    {
+      "id": "0085-no-c-pickle",
+      "file": "pocketpy/patches/0085-no-c-pickle.patch"
+    },
+    {
+      "id": "0086-nul-and-nan",
+      "file": "pocketpy/patches/0086-nul-and-nan.patch"
+    },
+    {
+      "id": "0087-bound-special-methods",
+      "file": "pocketpy/patches/0087-bound-special-methods.patch"
+    },
+    {
+      "id": "0088-held-types",
+      "file": "pocketpy/patches/0088-held-types.patch"
+    },
+    {
+      "id": "0089-sys-modules",
+      "file": "pocketpy/patches/0089-sys-modules.patch"
+    },
+    {
+      "id": "0090-module-objects",
+      "file": "pocketpy/patches/0090-module-objects.patch"
     }
   ]
 }

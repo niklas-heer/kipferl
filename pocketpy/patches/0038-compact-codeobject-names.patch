@@ -1,0 +1,306 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 5816551..56cf7b3 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -27804,21 +27804,75 @@ void Function__dtor(Function* self) {
+ #define CODEOBJECT_MAGIC 0x434F
+ #define CODEOBJECT_VER_MAJOR 1
+ // kipferl patch: Kipferl's own compiler and its instructions
+-#define CODEOBJECT_VER_MINOR 4
+-#define CODEOBJECT_VER_MINOR_MIN 4
++// kipferl patch: deduplicated per-module name table
++#define CODEOBJECT_VER_MINOR 5
++#define CODEOBJECT_VER_MINOR_MIN 5
+ 
+ // Forward declarations
+ static void FuncDecl__serialize(c11_serializer* s,
+                                 const FuncDecl* decl,
+-                                const struct SourceData* parent_src);
+-static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded_src);
++                                const struct SourceData* parent_src,
++                                const c11_smallmap_n2d* name_map);
++static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d,
++                                       SourceData_ embedded_src,
++                                       const py_Name* name_table,
++                                       int name_count);
+ static void CodeObject__serialize(c11_serializer* s,
+                                   const CodeObject* co,
+-                                  const struct SourceData* parent_src);
++                                  const struct SourceData* parent_src,
++                                  const c11_smallmap_n2d* name_map);
+ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+                                           const char* filename,
+                                           const char* source,
+-                                          SourceData_ embedded_src);
++                                          SourceData_ embedded_src,
++                                          const py_Name* name_table,
++                                          int name_count);
++
++static void CodeObject__intern_name(py_Name name, c11_smallmap_n2d* map, c11_vector* table) {
++    if(c11_smallmap_n2d__get(map, name, -1) >= 0) return;
++    int idx = table->length;
++    c11__rtassert(idx <= 0xFFFF);
++    c11_vector__push(py_Name, table, name);
++    c11_smallmap_n2d__set(map, name, idx);
++}
++
++static void CodeObject__collect_names(const CodeObject* co,
++                                      c11_smallmap_n2d* map,
++                                      c11_vector* table) {
++    for(int i = 0; i < co->varnames.length; i++) {
++        CodeObject__intern_name(c11__getitem(py_Name, &co->varnames, i), map, table);
++    }
++    for(int i = 0; i < co->names.length; i++) {
++        CodeObject__intern_name(c11__getitem(py_Name, &co->names, i), map, table);
++    }
++    for(int i = 0; i < co->func_decls.length; i++) {
++        const FuncDecl* decl = c11__getitem(FuncDecl_, &co->func_decls, i);
++        for(int j = 0; j < decl->kwargs.length; j++) {
++            const FuncDeclKwArg* kw = c11__at(FuncDeclKwArg, &decl->kwargs, j);
++            CodeObject__intern_name(kw->key, map, table);
++        }
++        for(int j = 0; j < decl->freenames.length; j++) {
++            CodeObject__intern_name(c11__getitem(py_Name, &decl->freenames, j), map, table);
++        }
++        CodeObject__collect_names(&decl->code, map, table);
++    }
++}
++
++static inline void c11_serializer__write_name_id(c11_serializer* s,
++                                                 const c11_smallmap_n2d* name_map,
++                                                 py_Name name) {
++    int idx = c11_smallmap_n2d__get(name_map, name, -1);
++    c11__rtassert(idx >= 0 && idx <= 0xFFFF);
++    c11_serializer__write_i16(s, (int16_t)(uint16_t)idx);
++}
++
++static inline py_Name c11_deserializer__read_name_id(c11_deserializer* d,
++                                                     const py_Name* name_table,
++                                                     int name_count) {
++    uint16_t idx = (uint16_t)c11_deserializer__read_i16(d);
++    c11__rtassert((int)idx < name_count);
++    return name_table[idx];
++}
+ 
+ // Serialize a py_TValue constant
+ static void TValue__serialize(c11_serializer* s, py_Ref val) {
+@@ -27925,7 +27979,8 @@ static void TValue__deserialize(c11_deserializer* d, py_OutRef out) {
+ // Serialize CodeObject
+ static void CodeObject__serialize(c11_serializer* s,
+                                   const CodeObject* co,
+-                                  const struct SourceData* parent_src) {
++                                  const struct SourceData* parent_src,
++                                  const c11_smallmap_n2d* name_map) {
+     // SourceData
+     if(parent_src) {
+         c11__rtassert(co->src == parent_src);
+@@ -27957,21 +28012,21 @@ static void CodeObject__serialize(c11_serializer* s,
+     }
+     c11_serializer__write_mark(s, ']');
+ 
+-    // varnames (as cstr via py_name2str)
++    // varnames (deduplicated uint16 name table indices)
+     c11_serializer__write_i32(s, co->varnames.length);
+     c11_serializer__write_mark(s, '[');
+     for(int i = 0; i < co->varnames.length; i++) {
+         py_Name name = c11__getitem(py_Name, &co->varnames, i);
+-        c11_serializer__write_cstr(s, py_name2str(name));
++        c11_serializer__write_name_id(s, name_map, name);
+     }
+     c11_serializer__write_mark(s, ']');
+ 
+-    // names (as cstr via py_name2str)
++    // names (deduplicated uint16 name table indices)
+     c11_serializer__write_i32(s, co->names.length);
+     c11_serializer__write_mark(s, '[');
+     for(int i = 0; i < co->names.length; i++) {
+         py_Name name = c11__getitem(py_Name, &co->names, i);
+-        c11_serializer__write_cstr(s, py_name2str(name));
++        c11_serializer__write_name_id(s, name_map, name);
+     }
+     c11_serializer__write_mark(s, ']');
+ 
+@@ -27990,7 +28045,7 @@ static void CodeObject__serialize(c11_serializer* s,
+     c11_serializer__write_mark(s, '[');
+     for(int i = 0; i < co->func_decls.length; i++) {
+         const FuncDecl* decl = c11__getitem(FuncDecl_, &co->func_decls, i);
+-        FuncDecl__serialize(s, decl, co->src);
++        FuncDecl__serialize(s, decl, co->src, name_map);
+         c11_serializer__write_mark(s, '|');
+     }
+     c11_serializer__write_mark(s, ']');
+@@ -28004,7 +28059,9 @@ static void CodeObject__serialize(c11_serializer* s,
+ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+                                           const char* filename,
+                                           const char* source,
+-                                          SourceData_ embedded_src) {
++                                          SourceData_ embedded_src,
++                                          const py_Name* name_table,
++                                          int name_count) {
+     CodeObject co;
+ 
+     // SourceData
+@@ -28059,8 +28116,7 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+         c11_vector__reserve(&co.varnames_inv, varnames_len);
+     }
+     for(int i = 0; i < varnames_len; i++) {
+-        const char* s = c11_deserializer__read_cstr(d);
+-        py_Name n = py_name(s);
++        py_Name n = c11_deserializer__read_name_id(d, name_table, name_count);
+         c11_vector__push(py_Name, &co.varnames, n);
+         c11_smallmap_n2d__set(&co.varnames_inv, n, i);
+     }
+@@ -28071,8 +28127,7 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+     c11_deserializer__consume_mark(d, '[');
+     if(names_len > 0) c11_vector__reserve(&co.names, names_len);
+     for(int i = 0; i < names_len; i++) {
+-        const char* s = c11_deserializer__read_cstr(d);
+-        py_Name n = py_name(s);
++        py_Name n = c11_deserializer__read_name_id(d, name_table, name_count);
+         c11_vector__push(py_Name, &co.names, n);
+     }
+     c11_deserializer__consume_mark(d, ']');
+@@ -28093,7 +28148,7 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+     c11_deserializer__consume_mark(d, '[');
+     if(func_decls_len > 0) c11_vector__reserve(&co.func_decls, func_decls_len);
+     for(int i = 0; i < func_decls_len; i++) {
+-        FuncDecl_ decl = FuncDecl__deserialize(d, src);
++        FuncDecl_ decl = FuncDecl__deserialize(d, src, name_table, name_count);
+         c11_vector__push(FuncDecl_, &co.func_decls, decl);
+         c11_deserializer__consume_mark(d, '|');
+     }
+@@ -28109,10 +28164,11 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
+ // Serialize FuncDecl
+ static void FuncDecl__serialize(c11_serializer* s,
+                                 const FuncDecl* decl,
+-                                const struct SourceData* parent_src) {
++                                const struct SourceData* parent_src,
++                                const c11_smallmap_n2d* name_map) {
+     // CodeObject (embedded)
+     c11_serializer__write_mark(s, '{');
+-    CodeObject__serialize(s, &decl->code, parent_src);
++    CodeObject__serialize(s, &decl->code, parent_src, name_map);
+     c11_serializer__write_mark(s, '}');
+ 
+     // args
+@@ -28127,7 +28183,7 @@ static void FuncDecl__serialize(c11_serializer* s,
+     for(int i = 0; i < decl->kwargs.length; i++) {
+         FuncDeclKwArg* kw = c11__at(FuncDeclKwArg, &decl->kwargs, i);
+         c11_serializer__write_i32(s, kw->index);
+-        c11_serializer__write_cstr(s, py_name2str(kw->key));
++        c11_serializer__write_name_id(s, name_map, kw->key);
+         TValue__serialize(s, &kw->value);
+         c11_serializer__write_i8(s, kw->evaluated);
+     }
+@@ -28155,7 +28211,9 @@ static void FuncDecl__serialize(c11_serializer* s,
+     // kipferl patch: closures and class bodies
+     c11_serializer__write_cstr(s, decl->qualname ? decl->qualname : "");
+     c11_serializer__write_i32(s, decl->freenames.length);
+-    c11__foreach(py_Name, &decl->freenames, name) c11_serializer__write_cstr(s, py_name2str(*name));
++    c11__foreach(py_Name, &decl->freenames, name) {
++        c11_serializer__write_name_id(s, name_map, *name);
++    }
+     c11_serializer__write_i8(s, decl->is_class);
+     c11_serializer__write_i8(s, decl->class_cell);
+     c11_serializer__write_i8(s, decl->has_annotations);
+@@ -28163,7 +28221,10 @@ static void FuncDecl__serialize(c11_serializer* s,
+ }
+ 
+ // Deserialize FuncDecl
+-static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded_src) {
++static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d,
++                                       SourceData_ embedded_src,
++                                       const py_Name* name_table,
++                                       int name_count) {
+     FuncDecl_ self = PK_MALLOC(sizeof(FuncDecl));
+     self->rc.count = 1;
+     self->rc.dtor = FuncDecl__dtor;
+@@ -28174,9 +28235,9 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded
+ 
+     // CodeObject (embedded)
+     c11_deserializer__consume_mark(d, '{');
+-    self->code = CodeObject__deserialize(d, NULL, NULL, embedded_src);
++    self->code = CodeObject__deserialize(d, NULL, NULL, embedded_src, name_table, name_count);
+     c11_deserializer__consume_mark(d, '}');
+-    
++
+     // args
+     int args_len = c11_deserializer__read_i32(d);
+     c11_deserializer__consume_mark(d, '[');
+@@ -28184,21 +28245,22 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded
+                        c11_deserializer__read_bytes(d, args_len * sizeof(int32_t)),
+                        args_len);
+     c11_deserializer__consume_mark(d, ']');
++
++    // kwargs
++    int kwargs_len = c11_deserializer__read_i32(d);
++    if(args_len + kwargs_len > 0) c11_vector__reserve(&self->kw_to_index, args_len + kwargs_len);
+     // kipferl patch: positional parameters can be passed by keyword too
+     c11__foreach(int32_t, &self->args, index) {
+         py_Name name = c11__getitem(py_Name, &self->code.varnames, *index);
+         c11_smallmap_n2d__set(&self->kw_to_index, name, *index);
+     }
+ 
+-    // kwargs
+-    int kwargs_len = c11_deserializer__read_i32(d);
+     c11_deserializer__consume_mark(d, '[');
+     if(kwargs_len > 0) c11_vector__reserve(&self->kwargs, kwargs_len);
+     for(int i = 0; i < kwargs_len; i++) {
+         FuncDeclKwArg* kw = c11_vector__emplace(&self->kwargs);
+         kw->index = c11_deserializer__read_i32(d);
+-        const char* key_str = c11_deserializer__read_cstr(d);
+-        kw->key = py_name(key_str);
++        kw->key = c11_deserializer__read_name_id(d, name_table, name_count);
+         TValue__deserialize(d, &kw->value);
+         kw->evaluated = c11_deserializer__read_i8(d) != 0;
+         c11_smallmap_n2d__set(&self->kw_to_index, kw->key, kw->index);
+@@ -28236,7 +28298,7 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded
+     int free_len = c11_deserializer__read_i32(d);
+     if(free_len > 0) c11_vector__reserve(&self->freenames, free_len);
+     for(int i = 0; i < free_len; i++) {
+-        c11_vector__push(py_Name, &self->freenames, py_name(c11_deserializer__read_cstr(d)));
++        c11_vector__push(py_Name, &self->freenames, c11_deserializer__read_name_id(d, name_table, name_count));
+     }
+     self->is_class = c11_deserializer__read_i8(d) != 0;
+     self->class_cell = c11_deserializer__read_i8(d) != 0;
+@@ -28247,9 +28309,23 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d, SourceData_ embedded
+ 
+ // Public API: Serialize CodeObject to bytes
+ void* CodeObject__dumps(const CodeObject* co, int* size) {
++    c11_smallmap_n2d name_map;
++    c11_smallmap_n2d__ctor(&name_map);
++    c11_vector name_table;
++    c11_vector__ctor(&name_table, sizeof(py_Name));
++    CodeObject__collect_names(co, &name_map, &name_table);
++
+     c11_serializer s;
+     c11_serializer__ctor(&s, CODEOBJECT_MAGIC, CODEOBJECT_VER_MAJOR, CODEOBJECT_VER_MINOR);
+-    CodeObject__serialize(&s, co, NULL);
++    c11_serializer__write_i32(&s, name_table.length);
++    for(int i = 0; i < name_table.length; i++) {
++        py_Name n = c11__getitem(py_Name, &name_table, i);
++        c11_serializer__write_cstr(&s, py_name2str(n));
++    }
++    CodeObject__serialize(&s, co, NULL, &name_map);
++
++    c11_smallmap_n2d__dtor(&name_map);
++    c11_vector__dtor(&name_table);
+     return c11_serializer__submit(&s, size);
+ }
+ 
+@@ -28272,7 +28348,14 @@ static char* CodeObject__loads_with_source(const void* data,
+         return error_msg;
+     }
+ 
+-    *out = CodeObject__deserialize(&d, filename, source, NULL);
++    int name_count = c11_deserializer__read_i32(&d);
++    py_Name* name_table = name_count > 0 ? PK_MALLOC(sizeof(py_Name) * (size_t)name_count) : NULL;
++    for(int i = 0; i < name_count; i++) {
++        name_table[i] = py_name(c11_deserializer__read_cstr(&d));
++    }
++
++    *out = CodeObject__deserialize(&d, filename, source, NULL, name_table, name_count);
++    PK_FREE(name_table);
+     c11_deserializer__dtor(&d);
+     return NULL;
+ }

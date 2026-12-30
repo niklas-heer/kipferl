@@ -1,0 +1,31 @@
+[[run]]
+name = "stdin-with-links"
+argv = ["v2.0.0", "--date", "2024-05-01", "--stdin", "--url", "https://example.com/r"]
+stdin = """
+a1b2c3d4e5 feat(cli)!: drop the old flags, see #12
+b2c3d4e5f6 fix: handle empty files (#7)
+c3d4e5f6a7 feat: add colors
+d4e5f6a7b8 Merge things by hand
+e5f6a7b8c9 fix(api): retry on timeout
+f6a7b8c9d0 chore: update tools
+"""
+
+[[run]]
+name = "git-since-tag"
+argv = ["v1.1.0", "--date", "2024-06-30"]
+env = { GIT_AUTHOR_DATE = "2024-01-02T03:04:05+0000", GIT_COMMITTER_DATE = "2024-01-02T03:04:05+0000" }
+setup = [
+    ["git", "init", "-q", "-b", "main"],
+    ["git", "commit", "-q", "--allow-empty", "-m", "feat: first version"],
+    ["git", "tag", "v1.0.0"],
+    ["git", "commit", "-q", "--allow-empty", "-m", "docs: explain install"],
+    ["git", "commit", "-q", "--allow-empty", "-m", "perf(core): cache results"],
+]
+
+[[run]]
+name = "help"
+argv = ["--help"]
+
+[[run]]
+name = "bad-date"
+argv = ["v1", "--date", "2024-13-01"]

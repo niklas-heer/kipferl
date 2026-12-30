@@ -23,6 +23,17 @@ POLICY_FIXTURES = {
     "scripts/test_check_branding.py": "Contains deliberately invalid branding fixtures.",
 }
 ALLOWED_LINES = {
+    # These tests put the markers of old file formats into a script on purpose.
+    "crates/kipferl-format/tests/v2_format.rs": {
+        r'''"# markers inside source: {} {} MCHARM01\n{}\nprint('ok')\n",''',
+    },
+    "crates/kipferl-runtime/src/main.rs": {
+        r'''entry_source: "print('KPFRL002 KPFRLP02 MCHARM01')\n".to_owned(),''',
+        r'''let big_padding = "# KPFRL002 KPFRLP02 MCHARM01\n".repeat(20_000);''',
+    },
+    "conformance/tests/test_app_bytecode.py": {
+        r'''self.refused("before 0.10", b"\x7fELF" + b"MCHARM01" * 6)''',
+    },
     "crates/kipferl-format/src/lib.rs": {
         'pub const TRAILER_MAGIC: [u8; 8] = *b"MCHARM01";',
         'assert_eq!(TRAILER_MAGIC, *b"MCHARM01");',

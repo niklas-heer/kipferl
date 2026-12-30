@@ -1,11 +1,15 @@
-"""Return a sorted list of matching paths.
+"""Pathname patterns, as in CPython. Results come in the order of the directory.
 
-root_dir and dir_fd are accepted but ignored. recursive=True enables the
-runtime's limited ** traversal, capped at 65 directory levels and matching
-files by the final pattern component. iglob and rglob are not provided.
+dir_fd raises NotImplementedError.
 """
 
-from typing import List, Optional
+from collections.abc import Iterator
+from os import PathLike
+from typing import AnyStr, Optional, Union
 
-def glob(pathname: str, root_dir: Optional[str] = None, dir_fd: Optional[int] = None,
-         recursive: bool = False) -> List[str]: ...
+def escape(pathname: AnyStr) -> AnyStr: ...
+def glob(pathname: AnyStr, *, root_dir: Optional[Union[str, bytes, PathLike]] = None, dir_fd: Optional[int] = None,
+         recursive: bool = False, include_hidden: bool = False) -> list[AnyStr]: ...
+def iglob(pathname: AnyStr, *, root_dir: Optional[Union[str, bytes, PathLike]] = None, dir_fd: Optional[int] = None,
+          recursive: bool = False, include_hidden: bool = False) -> Iterator[AnyStr]: ...
+def has_magic(s: Union[str, bytes]) -> bool: ...

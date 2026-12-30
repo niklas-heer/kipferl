@@ -3,8 +3,11 @@
 //! `PocketPy` 2.2 replaced libm with approximations (`sqrt(9)` was
 //! `2.9999999999999996`). Float `repr` round-trips, so equal output is
 //! bit-for-bit equality with `CPython` on the same host.
+mod support;
+
 use std::io;
 use std::process::{Command, Output};
+use support::cpython;
 
 fn check(condition: bool, message: impl std::fmt::Display) -> io::Result<()> {
     if condition {
@@ -16,7 +19,7 @@ fn check(condition: bool, message: impl std::fmt::Display) -> io::Result<()> {
 
 fn run(program: &str, source: &str) -> io::Result<Output> {
     let mut command = Command::new(program);
-    if program == "python3" {
+    if program == cpython() {
         // Instrument the runtime under test, not the system CPython oracle.
         for variable in [
             "LD_PRELOAD",
@@ -33,7 +36,7 @@ fn run(program: &str, source: &str) -> io::Result<Output> {
 
 fn matches_cpython(source: &str) -> io::Result<()> {
     let actual = run(env!("CARGO_BIN_EXE_pocketpy-kipferl"), source)?;
-    let expected = run("python3", source)?;
+    let expected = run(cpython(), source)?;
     for (name, output) in [("Kipferl", &actual), ("CPython", &expected)] {
         check(
             output.status.success(),

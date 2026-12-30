@@ -1,109 +1,161 @@
-use std::ffi::c_int;
-
-use kipferl_pocketpy_sys as ffi;
-
-use super::fnmatch_core;
-use crate::native::{
-    Arguments, NativeFunction, NativeModule, RootFrame, Value, return_string_bytes, return_value,
-    type_error,
+//! `fnmatch`: shell-style name patterns.
+use super::codec::code_points;
+use super::filesystem_core::fspath;
+use super::fnmatch_core::Pattern;
+use super::py_api::{
+    Args, Kept, Obj, Py, PyResult, callback, module, run_python_asset, type_error,
 };
+use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value};
 
-const FUNCTIONS: &[NativeFunction] = &[
-    NativeFunction {
-        name: c"fnmatch",
-        callback: fnmatch,
+const SIGNATURES: &[NativeSignature] = &[
+    NativeSignature {
+        signature: c"fnmatch(name, pat)",
+        callback: match_path,
     },
-    NativeFunction {
-        name: c"fnmatchcase",
-        callback: fnmatchcase,
+    NativeSignature {
+        signature: c"fnmatchcase(name, pat)",
+        callback: match_name,
     },
-    NativeFunction {
-        name: c"filter",
+    NativeSignature {
+        signature: c"filter(names, pat)",
         callback: filter,
     },
-    NativeFunction {
-        name: c"translate",
-        callback: translate,
+    NativeSignature {
+        signature: c"_match_parts(parts, patterns, ignore_case)",
+        callback: match_parts,
     },
 ];
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"fnmatch",
-    kind: crate::native::NativeModuleKind::Create,
-    functions: FUNCTIONS,
-    signatures: &[],
+    kind: NativeModuleKind::Create,
+    functions: &[],
+    signatures: SIGNATURES,
     int_constants: &[],
     type_aliases: &[],
-    initializer: None,
+    initializer: Some(initialize),
 };
 
-unsafe extern "C" fn fnmatch(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    match_names(argc, stack)
+fn initialize(_: Value) {
+    if let Some(module) = module(c"fnmatch") {
+        run_python_asset!(module, c"fnmatch.py", "python/fnmatch.py");
+    }
 }
 
-unsafe extern "C" fn fnmatchcase(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    match_names(argc, stack)
+/// Code points of a `str`, or the numbers in `bytes`; the flag tells `bytes`.
+fn points(value: Obj) -> Option<(Vec<u32>, bool)> {
+    value.str_bytes().map_or_else(
+        || {
+            let bytes = value.bytes()?;
+            Some((bytes.into_iter().map(u32::from).collect(), true))
+        },
+        |text| Some((code_points(&text).collect(), false)),
+    )
 }
 
-fn match_names(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(2, 2) {
-        return false;
-    }
-    let Some(name) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"name must be a string");
-    };
-    let Some(pattern) = arguments.get(1).and_then(Value::string) else {
-        return type_error(c"pattern must be a string");
-    };
-
-    let mut roots = RootFrame::new();
-    let matched = roots.boolean(fnmatch_core::matches(&pattern, &name));
-    return_value(matched)
+/// A pattern that knows which type of name it accepts.
+struct Matcher {
+    pattern: Pattern,
+    is_bytes: bool,
 }
 
-unsafe extern "C" fn filter(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(2, 2) {
-        return false;
+impl Matcher {
+    fn new(pattern: Obj) -> PyResult<Self> {
+        let (points, is_bytes) = points(pattern).ok_or_else(|| {
+            type_error(&format!(
+                "object of type '{}' has no len()",
+                pattern.type_name()
+            ))
+        })?;
+        Ok(Self {
+            pattern: Pattern::new(&points),
+            is_bytes,
+        })
     }
-    let Some(names) = arguments.get(0) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
-    };
-    if names.list_len().is_none() {
-        return type_error(c"names must be a list");
-    }
-    let Some(pattern) = arguments.get(1).and_then(Value::string) else {
-        return type_error(c"pattern must be a string");
-    };
 
-    let mut roots = RootFrame::new();
-    let output = roots.list();
-    for index in 0..names.list_len().unwrap_or(0) {
-        let Some(item) = names.list_item(index) else {
-            continue;
-        };
-        if item
-            .string()
-            .is_some_and(|name| fnmatch_core::matches(&pattern, &name))
-        {
-            output.list_append(item);
+    fn matches(&self, name: Obj) -> PyResult<bool> {
+        let (points, is_bytes) = points(name).ok_or_else(|| {
+            type_error(&format!(
+                "expected string or bytes-like object, got '{}'",
+                name.type_name()
+            ))
+        })?;
+        if self.is_bytes != is_bytes {
+            return Err(type_error(if is_bytes {
+                "cannot use a string pattern on a bytes-like object"
+            } else {
+                "cannot use a bytes pattern on a string-like object"
+            }));
         }
+        Ok(self.pattern.matches(&points))
     }
-    return_value(output)
 }
 
-unsafe extern "C" fn translate(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
-    let Some(pattern) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"pattern must be a string");
-    };
-    return_string_bytes(&fnmatch_core::translate(&pattern))
+fn is_match(name: Obj, pattern: Obj) -> PyResult<Py> {
+    Ok(Py::Bool(Matcher::new(pattern)?.matches(name)?))
 }
+
+callback!(match_path, |arguments| {
+    // The second `__fspath__` may collect what the first one returned.
+    let name = Kept::new(fspath(arguments.get(0)?)?);
+    let pattern = fspath(arguments.get(1)?)?;
+    is_match(name.get(), pattern)
+});
+callback!(match_name, |arguments| is_match(
+    arguments.get(0)?,
+    arguments.get(1)?
+));
+
+callback!(filter, |arguments| {
+    let matcher = Matcher::new(fspath(arguments.get(1)?)?)?;
+    let mut kept = Vec::new();
+    arguments.get(0)?.for_each(|name| {
+        if matcher.matches(name)? {
+            kept.push(name.to_py());
+        }
+        Ok(())
+    })?;
+    Ok(Py::List(kept))
+});
+
+fn folded(points: Vec<u32>, ignore_case: bool) -> Vec<u32> {
+    if !ignore_case {
+        return points;
+    }
+    points
+        .into_iter()
+        .flat_map(|value| {
+            char::from_u32(value).map_or_else(
+                || vec![value],
+                |character| character.to_lowercase().map(u32::from).collect(),
+            )
+        })
+        .collect()
+}
+
+fn part_list(arguments: &Args, index: usize, ignore_case: bool) -> PyResult<Vec<Vec<u32>>> {
+    arguments
+        .get(index)?
+        .sequence()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|part| {
+            let (part, _) = points(part).ok_or_else(|| type_error("path parts must be str"))?;
+            Ok(folded(part, ignore_case))
+        })
+        .collect()
+}
+
+// Match path components from the right, as `PurePath.match` does.
+callback!(match_parts, |arguments| {
+    let ignore_case = arguments.get(2)?.truthy()?;
+    let parts = part_list(arguments, 0, ignore_case)?;
+    let patterns = part_list(arguments, 1, ignore_case)?;
+    let matched = patterns.len() <= parts.len()
+        && patterns
+            .iter()
+            .rev()
+            .zip(parts.iter().rev())
+            .all(|(pattern, part)| Pattern::new(pattern).matches(part));
+    Ok(Py::Bool(matched))
+});

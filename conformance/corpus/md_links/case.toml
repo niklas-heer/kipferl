@@ -1,0 +1,11 @@
+[[run]]
+name = "directory"
+argv = ["--root", "docs", "docs"]
+
+[[run]]
+name = "one-good-file"
+argv = ["docs/guide/setup.md"]
+
+[[run]]
+name = "missing-path"
+argv = ["docs", "nowhere"]

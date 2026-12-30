@@ -120,7 +120,7 @@ fn propagates_reduce_partial_comparator_and_cache_key_errors() {
     for (source, expected) in [
         (
             "import functools; functools.reduce(lambda x, y: x + y, [])",
-            "TypeError: reduce() of empty sequence with no initial value",
+            "TypeError: reduce() of empty iterable with no initial value",
         ),
         (
             "import functools; functools.partial(lambda x: x)()",
@@ -151,7 +151,7 @@ fn propagates_reduce_partial_comparator_and_cache_key_errors() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

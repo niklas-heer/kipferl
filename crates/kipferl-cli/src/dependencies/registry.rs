@@ -74,7 +74,7 @@ impl Registry {
                     let constraint = text
                         .parse::<pep508_rs::pep440_rs::VersionSpecifiers>()
                         .map_err(invalid)?;
-                    if !constraint.contains(&"3.11.0".parse().map_err(invalid)?) {
+                    if !constraint.contains(&super::PYTHON_VERSION.parse().map_err(invalid)?) {
                         continue;
                     }
                 }

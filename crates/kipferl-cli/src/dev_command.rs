@@ -3,13 +3,13 @@ use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Write};
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 
-use crate::run_command;
+use crate::{arguments, run_command};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -95,7 +95,7 @@ pub fn execute(
             return Ok(1);
         }
     };
-    let runtime_path = match run_command::prepare_runtime() {
+    let runtime = match run_command::prepare_runtime_with_capabilities() {
         Ok(path) => path,
         Err(error) => {
             writeln!(
@@ -110,7 +110,7 @@ pub fn execute(
         &options,
         &script_path,
         &targets,
-        &runtime_path,
+        &runtime,
         current_directory,
         stdout,
         stderr,
@@ -121,7 +121,7 @@ fn watch(
     options: &Options,
     script_path: &Path,
     targets: &[WatchTarget],
-    runtime_path: &Path,
+    runtime: &(PathBuf, bool),
     current_directory: &Path,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -155,9 +155,9 @@ fn watch(
 
     let terminal = TerminalState::capture();
     let mut child = Some(spawn_script(
-        runtime_path,
+        runtime,
         script_path,
-        &options.script_arguments,
+        options,
         current_directory,
         stdout,
     )?);
@@ -208,13 +208,7 @@ fn watch(
             }
             writeln!(stdout, "{CYAN}{BOLD}↻{RESET} Change detected, restarting…")?;
             stdout.flush()?;
-            child = match spawn_script(
-                runtime_path,
-                script_path,
-                &options.script_arguments,
-                current_directory,
-                stdout,
-            ) {
+            child = match spawn_script(runtime, script_path, options, current_directory, stdout) {
                 Ok(running) => {
                     reported_exit = false;
                     Some(running)
@@ -241,16 +235,12 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-w" | "--watch" => {
-                let path = arguments
-                    .next()
-                    .ok_or_else(|| format!("{argument} requires a path"))?;
+                let path = arguments::value(argument, "a path", &mut arguments)?;
                 watch_paths.push(PathBuf::from(path));
             }
             "--clear" => clear = true,
             "--debounce" => {
-                let value = arguments
-                    .next()
-                    .ok_or_else(|| "--debounce requires milliseconds".to_owned())?;
+                let value = arguments::value(argument, "milliseconds", &mut arguments)?;
                 let milliseconds = value
                     .parse::<u64>()
                     .map_err(|_| "--debounce must be a non-negative integer".to_owned())?;
@@ -378,22 +368,27 @@ fn is_ignored(path: &Path) -> bool {
 }
 
 fn spawn_script(
-    runtime_path: &Path,
+    runtime: &(PathBuf, bool),
     script_path: &Path,
-    script_arguments: &[String],
+    options: &Options,
     current_directory: &Path,
     stdout: &mut dyn Write,
 ) -> io::Result<Child> {
-    let transformed_path = run_command::prepare_transformed_script(script_path)?;
+    let (runtime_path, supports_payload) = runtime;
+    let mut command = run_command::script_command(
+        runtime_path,
+        *supports_payload,
+        script_path,
+        &options.script.to_string_lossy(),
+    )?;
     writeln!(
         stdout,
         "{CYAN}→{RESET} Running {BOLD}{}{RESET}",
         script_path.display()
     )?;
     stdout.flush()?;
-    Command::new(runtime_path)
-        .arg(transformed_path)
-        .args(script_arguments)
+    command
+        .args(&options.script_arguments)
         .current_dir(current_directory)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())

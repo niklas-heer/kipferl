@@ -53,10 +53,10 @@ for i in range(4000):
     assert average == i + 1
     assert statistics.median([i + 2, i, i + 1]) == i + 1
     assert statistics.mode([encoded, encoded, b'x']) is encoded
-    statistic_retained.append(average)
+    statistic_retained.append((i + 1, average))
     if len(statistic_retained) == 32:
         for value in statistic_retained:
-            assert type(value) is float
+            assert value[0] == value[1]
         statistic_retained = []
     heap = [i + 2, i, i + 1]
     heapq.heapify(heap)
@@ -70,7 +70,7 @@ for i in range(4000):
             assert len(value) == 2
         heap_retained = []
     counter = itertools.count(i, 2)
-    assert itertools.islice(counter, 1, 5, 2) == [i + 2, i + 6]
+    assert list(itertools.islice(counter, 1, 5, 2)) == [i + 2, i + 6]
     assert next(counter) == i + 10
     repeated = itertools.repeat(encoded, 2)
     assert next(repeated) is encoded
@@ -83,13 +83,14 @@ for i in range(4000):
         for value in iterator_retained:
             assert len(next(value)) == 4
         iterator_retained = []
-    assert itertools.chain([i], (i + 1,), 'x') == [i, i + 1, 'x']
-    assert itertools.takewhile(lambda x: x < 3, [1, 2, 4]) == [1, 2]
-    assert itertools.dropwhile(lambda x: x < 3, [1, 2, 4]) == [4]
+    assert list(itertools.chain([i], (i + 1,), 'x')) == [i, i + 1, 'x']
+    assert list(itertools.takewhile(lambda x: x < 3, [1, 2, 4])) == [1, 2]
+    assert list(itertools.dropwhile(lambda x: x < 3, [1, 2, 4])) == [4]
     assert errno.errorcode[errno.ENOENT] == 'ENOENT'
     assert 'EAGAIN'.isupper() is True
-    os_error = OSError(i, 'ignored')
-    assert os_error.args == (i,)
+    os_error = OSError(i, 'message', 'name')
+    assert os_error.args == (i, 'message') and os_error.errno == i
+    assert os_error.strerror == 'message' and os_error.filename == 'name'
     nested = [[i], encoded]
     nested_copy = copy.deepcopy(nested)
     assert nested_copy == nested and nested_copy is not nested
@@ -141,11 +142,11 @@ for i in range(4000):
     assert typing.get_args(hint) == ()
     assert typing.get_origin(hint) is None
     wrapped = textwrap.wrap('alpha beta gamma', 10)
-    assert wrapped == ['alpha beta']
+    assert wrapped == ['alpha beta', 'gamma']
     assert textwrap.fill('alpha beta gamma', 10) == 'alpha beta\ngamma'
     assert textwrap.dedent('  alpha\n  beta') == 'alpha\nbeta'
     assert textwrap.indent('alpha\nbeta', '> ') == '> alpha\n> beta'
-    assert textwrap.shorten('alpha beta gamma', 10) == 'alpha...'
+    assert textwrap.shorten('alpha beta gamma', 10) == '[...]'
     styled = tui.style('界', fg='#abc', bold=True)
     assert styled == '\x1b[1;38;2;170;187;204m界\x1b[0m'
     assert tui.visible_len(styled) == 2
@@ -180,7 +181,7 @@ for i in range(4000):
     assert caught
     caught = False
     try:
-        statistics.mean([True])
+        statistics.mean(['x'])
     except TypeError:
         caught = True
     assert caught
@@ -204,7 +205,7 @@ for i in range(4000):
     assert caught
     caught = False
     try:
-        OSError(1, 2, 3)
+        OSError(1, message='x')
     except TypeError:
         caught = True
     assert caught

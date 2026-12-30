@@ -1,0 +1,26 @@
+{
+  "about": "Startup time of the current version divided by that of Kipferl 0.9.7, as startup_gate.py measures it. A run may reach the ratio times allowed_factor. See README.md.",
+  "allowed_factor": 1.4,
+  "targets": {
+    "linux-x86_64": {
+      "measured": "2026-12-30 in CI with the release files of 44f747d and 77c84d4, the slower of two runs. The runners differ: the faster one gave 0.083, 0.196 and 0.076",
+      "ratios": { "hi": 0.116, "cli": 0.261, "full": 0.103 }
+    },
+    "linux-aarch64": {
+      "measured": "2026-12-30 in CI with the release files of 44f747d and 77c84d4, the slower of two runs. The faster one gave 0.090, 0.224 and 0.077",
+      "ratios": { "hi": 0.107, "cli": 0.237, "full": 0.094 }
+    },
+    "macos-aarch64": {
+      "measured": "2026-12-30 in CI with the release files, the slowest of six runs without the time of an empty program. The fastest ones gave 0.181, 0.433 and 0.214",
+      "without_system_start": true,
+      "goal": ["hi", "full"],
+      "ratios": { "hi": 0.277, "cli": 0.576, "full": 0.255 }
+    },
+    "macos-x86_64": {
+      "measured": "2026-12-30 in CI with the release files, the slowest of seven runs without the time of an empty program. The fastest ones gave 0.128, 0.331 and 0.078",
+      "without_system_start": true,
+      "goal": ["hi", "full"],
+      "ratios": { "hi": 0.263, "cli": 0.492, "full": 0.169 }
+    }
+  }
+}

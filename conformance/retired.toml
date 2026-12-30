@@ -1,0 +1,12 @@
+# Behaviours, symbols and corpus scripts that we agreed to give up or change. The ratchet accepts nothing else.
+# Each entry is a public statement, so write a reason that a user understands.
+#
+# [[retired]]
+# name = "subprocess.run.returns-a-dict"      # or "corpus/tree_view"
+# since = "0.10.0"
+# reason = "CPython returns CompletedProcess, and so does Kipferl now"
+
+[[retired]]
+name = "corpus/validate.py"
+since = "0.10.0"
+reason = "Only the text that explains a failed run changed, and comments. What a run compares is the same"

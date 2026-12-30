@@ -125,7 +125,7 @@ fn run_keeps_stdout_for_program_output_and_reports_tracebacks_on_stderr() {
     assert_failure_streams(
         &output,
         &fixture,
-        "Traceback (most recent call last):\n  File \"<dir>/app.py\", line 9\n    main()\n  File \"<dir>/app.py\", line 7, in main\n    helper.boom(3)\n  File \"<dir>/helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\nerror: Python execution failed\n",
+        "Traceback (most recent call last):\n  File \"<dir>/app.py\", line 9, in <module>\n    main()\n  File \"<dir>/app.py\", line 7, in main\n    helper.boom(3)\n  File \"<dir>/helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\n",
     );
 }
 
@@ -134,19 +134,19 @@ fn built_core_and_full_applications_report_tracebacks_on_stderr() {
     let fixture = Fixture::new();
     fixture.write("helper.py", HELPER);
     fixture.write("app.py", FAILING_APP);
-    // `re` is outside the core runtime, so this variant selects the full profile.
-    fixture.write("full.py", &format!("import re\n{FAILING_APP}"));
+    // `sqlite3` is outside the core runtime, so this variant selects the full profile.
+    fixture.write("full.py", &format!("import sqlite3\n{FAILING_APP}"));
     assert!(fixture.build("app.py", "core-app").contains("core"));
     assert!(fixture.build("full.py", "full-app").contains("full"));
     assert_failure_streams(
         &fixture.binary("core-app"),
         &fixture,
-        "Traceback (most recent call last):\n  File \"app.py\", line 9\n    main()\n  File \"app.py\", line 7, in main\n    helper.boom(3)\n  File \"helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\nerror: Python execution failed\n",
+        "Traceback (most recent call last):\n  File \"app.py\", line 9, in <module>\n    main()\n  File \"app.py\", line 7, in main\n    helper.boom(3)\n  File \"helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\n",
     );
     assert_failure_streams(
         &fixture.binary("full-app"),
         &fixture,
-        "Traceback (most recent call last):\n  File \"full.py\", line 10\n    main()\n  File \"full.py\", line 8, in main\n    helper.boom(3)\n  File \"helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\nerror: Python execution failed\n",
+        "Traceback (most recent call last):\n  File \"full.py\", line 10, in <module>\n    main()\n  File \"full.py\", line 8, in main\n    helper.boom(3)\n  File \"helper.py\", line 2, in boom\n    raise ValueError('bad ' + str(value))\nValueError: bad 3\n",
     );
 }
 
@@ -172,12 +172,12 @@ fn import_time_and_chained_failures_show_only_user_frames() {
     assert_eq!(
         frame_headers(&stderr),
         [
-            "  File \"<dir>/importer.py\", line 2",
-            "  File \"<dir>/broken.py\", line 2",
+            "  File \"<dir>/importer.py\", line 2, in <module>",
+            "  File \"<dir>/broken.py\", line 2, in <module>",
         ],
         "{stderr}"
     );
-    assert!(stderr.ends_with("RuntimeError: at import\nerror: Python execution failed\n"));
+    assert!(stderr.ends_with("RuntimeError: at import\n"));
 
     fixture.build("importer.py", "importer");
     let built = fixture.binary("importer");
@@ -186,8 +186,8 @@ fn import_time_and_chained_failures_show_only_user_frames() {
     assert_eq!(
         frame_headers(&stderr),
         [
-            "  File \"importer.py\", line 2",
-            "  File \"broken.py\", line 2",
+            "  File \"importer.py\", line 2, in <module>",
+            "  File \"broken.py\", line 2, in <module>",
         ],
         "{stderr}"
     );
@@ -196,7 +196,7 @@ fn import_time_and_chained_failures_show_only_user_frames() {
     assert!(chained.stdout.is_empty());
     assert_eq!(
         fixture.anonymize(&chained.stderr),
-        "Traceback (most recent call last):\n  File \"<dir>/chained.py\", line 2\n    {}['missing']\nKeyError: 'missing'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"<dir>/chained.py\", line 4\n    raise ValueError('second')\nValueError: second\nerror: Python execution failed\n"
+        "Traceback (most recent call last):\n  File \"<dir>/chained.py\", line 2, in <module>\n    {}['missing']\nKeyError: 'missing'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"<dir>/chained.py\", line 4, in <module>\n    raise ValueError('second')\nValueError: second\n"
     );
 }
 
@@ -207,7 +207,7 @@ fn starter_argument_errors_go_to_stderr_with_a_failure_status() {
         ("cli", &["--unknown"][..]),
         ("interactive", &["unexpected"][..]),
         ("api", &["https://example.com"][..]),
-        ("api", &["example.com", "no-slash"][..]),
+        ("api", &["owner/name", "no-slash"][..]),
     ] {
         let name = format!("{template}_starter");
         let created = fixture.cli(&["new", &name, "--template", template]);
@@ -225,7 +225,7 @@ fn starter_argument_errors_go_to_stderr_with_a_failure_status() {
         assert_eq!(output.status.code(), Some(2), "{template} {arguments:?}");
         assert!(output.stdout.is_empty(), "{template} {arguments:?}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).starts_with("Error: "),
+            String::from_utf8_lossy(&output.stderr).starts_with("usage: "),
             "{template} {arguments:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );

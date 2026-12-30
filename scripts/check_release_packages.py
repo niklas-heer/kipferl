@@ -226,8 +226,9 @@ def run_smoke(cli: Path, runtime: Path, target: str, mode: str) -> dict:
         wheel = project / ".kipferl/cache" / (record["wheel_sha256"] + ".whl")
         if not wheel.is_file() or digest(wheel) != record["wheel_sha256"]:
             raise SmokeFailure("online add did not create the exact isolated cached wheel")
-        run("reviewed-runtime-resources", [str(runtime), str(ROOT / "compatibility/packages/smoke/tzdata.py")],
-            offline=True, cwd=installed)
+        # As a file, the hook would import itself: it is named tzdata.py, and the folder of a script comes first.
+        hook = (ROOT / "compatibility/packages/smoke/tzdata.py").read_text(encoding="utf-8")
+        run("reviewed-runtime-resources", [str(runtime), "-c", hook], offline=True, cwd=installed)
         run("installed-integrity", [str(cli), "deps", "check"], offline=True)
         if run("installed-cli-resources", [str(cli), "run"], offline=True)["stdout"].strip() != SUCCESS:
             raise SmokeFailure("installed CLI resource smoke did not report success")

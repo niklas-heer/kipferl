@@ -17,23 +17,23 @@ fn preserves_typevar_alias_sentinel_and_identity_behavior() {
         "assert T.__name__ == 'T'\n",
         "assert repr(T) == '~T'\n",
         "assert type(T) is typing.TypeVar\n",
-        "assert repr(typing.TypeVar('x' * 126)) == '~' + 'x' * 126\n",
-        "assert repr(typing.TypeVar('x' * 127)) == '~T'\n",
-        "assert repr(typing.TypeVar(1)) == '~T'\n",
+        "assert repr(typing.TypeVar('x' * 200)) == '~' + 'x' * 200\n",
         "assert typing.List.__name__ == 'List'\n",
         "assert typing.Any is not typing.Optional\n",
         "marker = []\n",
         "assert typing.cast(list, marker) is marker\n",
-        "assert typing.overload(marker) is marker\n",
+        "assert typing.overload(marker) is not marker\n",
         "assert typing.final(marker) is marker\n",
         "assert typing.no_type_check(marker) is marker\n",
-        "assert typing.runtime_checkable(marker) is marker\n",
+        "class Closable(typing.Protocol):\n    def close(self): ...\n",
+        "assert typing.runtime_checkable(Closable) is Closable\n",
         "assert typing.override(marker) is marker\n",
         "assert typing.TypeGuard is not typing.TypeIs\n",
         "assert typing.get_args(T) == ()\n",
         "assert typing.get_origin(T) is None\n",
-        "assert typing.get_type_hints(marker) == {}\n",
-        "assert typing.get_type_hints(marker, {}, {}) == {}",
+        "def hinted(value: 'int'): pass\n",
+        "assert typing.get_type_hints(hinted) == {'value': int}\n",
+        "assert typing.get_type_hints(hinted, {}, {'int': str}) == {'value': str}",
     ));
 
     assert!(output.status.success(), "{}", diagnostic(&output));
@@ -44,19 +44,19 @@ fn preserves_typing_argument_and_alias_errors() {
     for (source, expected) in [
         (
             "import typing; typing.TypeVar()",
-            "TypeError: __new__() missing 1 required positional argument: 'name'",
+            "TypeError: TypeVar.__init__() missing 1 required positional argument: 'name'",
         ),
         (
             "import typing; typing.cast(int)",
-            "TypeError: too few arguments",
+            "TypeError: cast() missing 1 required positional argument: 'val'",
         ),
         (
             "import typing; typing.cast(int, 1, 2)",
-            "TypeError: too many arguments",
+            "TypeError: cast() takes 2 positional arguments but 3 were given",
         ),
         (
             "import typing; typing.List()",
-            "TypeError: object.__new__(List) is not safe, use List.__new__() instead",
+            "TypeError: Type List cannot be instantiated; use list() instead",
         ),
     ] {
         let output = run(source);
@@ -66,7 +66,7 @@ fn preserves_typing_argument_and_alias_errors() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

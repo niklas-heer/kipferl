@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use crate::builtin_modules;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeProfile {
     Core,
@@ -73,7 +75,9 @@ pub fn analyze(source: &str) -> Analysis {
     }
 
     for module in &imports {
-        if let Some(capability) = full_runtime_capability(module) {
+        if module.split('.').next() == Some("importlib") {
+            reasons.push("dynamic code or import via importlib".to_owned());
+        } else if let Some(capability) = builtin_modules::full_runtime_capability(module) {
             reasons.push(format!("{module} requires the {capability} capability"));
         }
     }
@@ -189,22 +193,6 @@ fn skip_statement(tokens: &[Token], mut index: usize) -> usize {
         index += 1;
     }
     index.saturating_add(1).min(tokens.len())
-}
-
-fn full_runtime_capability(module: &str) -> Option<&'static str> {
-    let root = module.split('.').next().unwrap_or(module);
-    match root {
-        "gzip" | "tarfile" | "zipfile" => Some("archive"),
-        "hashlib" | "hmac" => Some("crypto"),
-        "http" => Some("HTTP/TLS"),
-        "importlib" => Some("dynamic import"),
-        "input" => Some("interactive Ratatui"),
-        "kdl" | "toml" | "tomllib" | "yaml" => Some("extended format"),
-        "re" => Some("regex"),
-        "sqlite3" => Some("SQLite"),
-        "time" => Some("timezone"),
-        _ => None,
-    }
 }
 
 fn tokenize(source: &str) -> Vec<Token> {
@@ -342,26 +330,33 @@ mod tests {
     }
 
     #[test]
-    fn selects_full_for_every_optional_capability() {
-        for module in [
-            "gzip",
-            "hashlib",
-            "hmac",
-            "http.client",
-            "input",
-            "kdl",
-            "re",
-            "sqlite3",
-            "tarfile",
-            "time",
-            "toml",
-            "tomllib",
-            "yaml",
-            "zipfile",
-        ] {
-            let analysis = analyze(&format!("import {module}\n"));
-            assert_eq!(analysis.profile, RuntimeProfile::Full, "{module}");
-            assert!(!analysis.reasons.is_empty(), "{module}");
+    fn selects_full_for_exactly_the_modules_that_only_the_full_runtime_has() {
+        for (module, feature) in crate::builtin_modules::MODULES {
+            let expected = if feature.is_some() || *module == "importlib" {
+                RuntimeProfile::Full
+            } else {
+                RuntimeProfile::Core
+            };
+            for source in [
+                format!("import {module}\n"),
+                format!("from {module} import name\n"),
+            ] {
+                let analysis = analyze(&source);
+                assert_eq!(analysis.profile, expected, "{source}");
+                assert_eq!(
+                    analysis.reasons.is_empty(),
+                    expected == RuntimeProfile::Core,
+                    "{source}"
+                );
+            }
+        }
+        // The list has to contain something for the loop above to mean anything.
+        for module in ["http.client", "sqlite3", "yaml"] {
+            assert_eq!(
+                analyze(&format!("import {module}\n")).profile,
+                RuntimeProfile::Full,
+                "{module}"
+            );
         }
     }
 

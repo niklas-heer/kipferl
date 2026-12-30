@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::{Command, Output};
+use support::cpython;
 
 #[expect(
     clippy::expect_used,
@@ -60,7 +63,7 @@ print('float boundaries passed')
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"float boundaries passed\n");
     assert!(output.stderr.is_empty(), "{output:?}");
-    let reference = Command::new("python3")
+    let reference = Command::new(cpython())
         .args(["-c", source])
         .output()
         .expect("run CPython differential oracle");
@@ -68,7 +71,6 @@ print('float boundaries passed')
     assert_eq!(output.stdout, reference.stdout);
 }
 
-#[cfg(feature = "timezone")]
 #[test]
 fn fractional_timestamps_round_down_before_the_unix_epoch() {
     let source = "import time\nassert tuple(time.gmtime(-0.25)) == (1969, 12, 31, 23, 59, 59, 2, 365, 0)\nassert tuple(time.gmtime(-1.25)) == (1969, 12, 31, 23, 59, 58, 2, 365, 0)\n";
@@ -106,11 +108,7 @@ items = [1, 2, 3]
 def predicate(value):
     items.clear()
     return True
-try:
-    itertools.takewhile(predicate, items)
-    raise AssertionError('predicate mutation was accepted')
-except RuntimeError:
-    pass
+assert list(itertools.takewhile(predicate, items)) == [1]
 source_list = []
 class ListHook:
     def __deepcopy__(self, memo):
@@ -118,7 +116,7 @@ class ListHook:
         return 'copied'
 source_list.append(ListHook())
 source_list.append('tail')
-assert copy.deepcopy(source_list) == ['copied', 'tail']
+assert copy.deepcopy(source_list) == ['copied']
 source_dict = {}
 class DictHook:
     def __deepcopy__(self, memo):
@@ -126,7 +124,11 @@ class DictHook:
         return 'copied'
 source_dict['first'] = DictHook()
 source_dict['second'] = 'tail'
-assert copy.deepcopy(source_dict) == {'first': 'copied', 'second': 'tail'}
+try:
+    copy.deepcopy(source_dict)
+    raise AssertionError('dict mutation was accepted')
+except RuntimeError as error:
+    assert str(error) == 'dictionary changed size during iteration'
 print('mutating callbacks handled')
 ");
     assert!(output.status.success(), "{output:?}");
@@ -139,9 +141,9 @@ fn extreme_native_sizes_and_indices_raise_catchable_errors() {
     let output = run(r"
 import itertools, struct
 try:
-    struct.pack('f', 1e300)
+    struct.pack('<f', 1e300)
     raise AssertionError('float overflow was accepted')
-except ValueError:
+except OverflowError:
     pass
 try:
     bytearray(9223372036854775807)
@@ -160,7 +162,6 @@ print('extreme inputs rejected')
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
-#[cfg(feature = "regex")]
 #[test]
 fn regex_replacements_preserve_utf8_after_escaped_characters() {
     let source = r"
@@ -209,33 +210,101 @@ print('raw memory access stays unavailable')
 }
 
 // `pkpy.TValue[int].__new__(list, address)` built a list whose object pointer
-// was the given integer, so any list operation read or wrote that address. The
-// concrete TValue types and stdc's memory types stayed reachable through
-// `object.__subclasses__()`, and pickle.loads copied raw values from its input.
+// was the given integer, so any list operation read or wrote that address.
+// Neither `TValue` nor `stdc` (nor its `Memory` and typed pointer classes) is
+// created at all, so none can be reached through imports, `object.__subclasses__`,
+// `type()`, or `__class__`, and `pickle.loads` rejects raw pointer payloads as
+// well as reserved/unloaded type slots.
 #[test]
 fn forged_values_are_not_scriptable() {
     let output = run(r"
-import pkpy, pickle
+import pkpy, pickle, sys
+
 assert not hasattr(pkpy, 'TValue')
-names = [c.__name__ for c in object.__subclasses__()]
-assert not [n for n in names if n.startswith('TValue')], names
-memory = [c for c in object.__subclasses__() if c.__name__ == 'Memory'][0]
-for c in memory.__subclasses__():
-    assert not hasattr(c, 'read') and not hasattr(c, 'write') and not hasattr(c, 'array'), c
+
+# `stdc` must not be importable by any import mechanism or present in sys.modules.
+def do_import_stmt():
+    import stdc
+    return stdc
+
+for loader in (do_import_stmt, lambda: __import__('stdc'), lambda: __import__('stdc', {}, {}, ['Memory'])):
     try:
-        c()
-        raise AssertionError('stdc value was created')
-    except TypeError:
+        loader()
+        raise AssertionError('stdc was importable')
+    except ImportError:
         pass
+assert 'stdc' not in sys.modules
+
+# Walk the entire reachable class graph from `object` (plus types of loaded
+# modules/builtins via `type()` and `__class__`) to verify neither `TValue*`
+# nor `stdc`'s `Memory` / raw C pointer classes exist anywhere in the VM.
+seen = set()
+stack = [object, type(object), type(object()), type(type)]
+for mod in list(sys.modules.values()):
+    stack.append(type(mod))
+    cls_attr = getattr(mod, '__class__', None)
+    if isinstance(cls_attr, type):
+        stack.append(cls_attr)
+_builtins = __import__('builtins')
+for attr in dir(_builtins):
+    obj = getattr(_builtins, attr)
+    stack.append(type(obj))
+    cls_attr = getattr(obj, '__class__', None)
+    if isinstance(cls_attr, type):
+        stack.append(cls_attr)
+    if isinstance(obj, type):
+        stack.append(obj)
+while stack:
+    cls = stack.pop()
+    if cls in seen:
+        continue
+    seen.add(cls)
+    for sub in type.__subclasses__(cls):
+        if sub not in seen:
+            stack.append(sub)
+
+stdc_names = {
+    'Memory', 'Char', 'UChar', 'Short', 'UShort', 'Int', 'UInt',
+    'Long', 'ULong', 'LongLong', 'ULongLong', 'Float', 'Double',
+    'Pointer', 'Bool',
+}
+bad_tvalue = [c.__name__ for c in seen if c.__name__.startswith('TValue')]
+assert not bad_tvalue, bad_tvalue
+bad_stdc = [
+    c.__name__ for c in seen
+    if c.__name__ in stdc_names and getattr(c, '__module__', None) in ('stdc', None)
+]
+assert not bad_stdc, bad_stdc
+assert not [c for c in seen if c.__name__ == 'Memory'], seen
+
+# Crafted pickles in the format of older versions: raw forged pointers, malformed
+# headers/streams, and pickles targeting reserved NULL `stdc` type indices or
+# unloaded `vmath` type slots.
 forged = b'PK99(list)\n0\n*' + bytes([99, 0, 1, 0, 0, 0, 0, 0, 16] + [0] * 15) + b'-'
+forged_stdc_slot = b'PK\n0\n\x1f\x2c\x00-'
+forged_unloaded_vmath = b'PK\n0\n*' + bytes([55, 0, 0, 0, 0, 0, 0, 0, 0] + [0] * 15) + b'-'
 for data in [forged, b'PK\n0\n\x1f\x15\x7f-', b'PK\n1\n\x00\x05-', b'PK\n0\n\x1d\x08ab',
              b'PK1(' + b'x' * 300 + b'.y)\n0\n-', b'PK\n0\n' + b'\x03' * 20000 + b'-',
-             b'PK\n0\n\x27\x17\x00\x00\x00\x01\x06-']:
+             b'PK\n0\n\x27\x17\x00\x00\x00\x01\x06-', forged_stdc_slot, forged_unloaded_vmath]:
     try:
         pickle.loads(data)
         raise AssertionError('malformed pickle was accepted')
-    except (ValueError, ImportError) as error:
-        print(type(error).__name__)
+    except pickle.UnpicklingError:
+        pass
+# Pickles that ask for objects without their constructor, or give a state or
+# items to values that have none.
+new = lambda module, name: b'\x80\x02c' + module + b'\n' + name + b'\n)\x81'
+for data in [new(b'_io', b'FileIO') + b'.', new(b're', b'Pattern') + b'.',
+             new(b'builtins', b'len') + b'.', new(b'array2d', b'array2d') + b'.', b'K\x01}b.', b'c__builtin__\nlen\n}b.',
+             b'K\x01(K\x02e.', b'K\x01K\x02K\x03s.', b'K\x01K\x02R.', b'c__builtin__\nint\nK\x02R.',
+             b'\x80\x04K\x01(K\x02\x90.', b'r\xff\xff\xff\x7f.', b'Nr\xff\xff\xff\x7f0j\xfe\xff\xff\x7f.']:
+    try:
+        repr(pickle.loads(data))
+        raise AssertionError('malformed pickle was accepted: %r' % data)
+    except (pickle.UnpicklingError, TypeError, AttributeError, ImportError):
+        pass
+# A Random without __init__ is not seeded. It works and gives zeros, as in CPython.
+assert pickle.loads(new(b'_random', b'Random') + b'.').random() == 0
 class Point:
     def __init__(self, x):
         self.x = x
@@ -249,12 +318,108 @@ assert pickle.loads(pickle.dumps(grid)).tolist() == grid.tolist()
 print('value forging stays unavailable')
 ");
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        output.stdout,
-        b"ValueError\nValueError\nValueError\nValueError\nImportError\nValueError\nValueError\n\
-value forging stays unavailable\n"
-    );
+    assert_eq!(output.stdout, b"value forging stays unavailable\n");
     assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+// The engine's own pickle format crashed when it read a type whose module was not
+// imported yet.
+#[test]
+fn pickles_import_the_module_of_their_values() {
+    let output = run(r"
+import array2d, pickle, vmath
+grid = array2d.array2d(2, 1, 'ab')
+grid[1, 0] = [grid]
+matrix = vmath.mat3x3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)
+for value in (grid, vmath.vec2(1.5, 2.0), vmath.vec4i(1, 2, 3, 4), vmath.color32(1, 2, 3, 4), matrix):
+    for protocol in range(6):
+        data = pickle.dumps(value, protocol)
+        assert protocol or str(pickle.loads(data)) == str(value)
+        print(data.hex())
+");
+    assert!(output.status.success(), "{output:?}");
+    let pickles = String::from_utf8(output.stdout).expect("hexadecimal digits");
+    assert_eq!(pickles.lines().count(), 30);
+    for data in pickles.lines() {
+        let output = run(&format!(
+            "import pickle; print(type(pickle.loads(bytes.fromhex('{data}'))).__name__)"
+        ));
+        assert!(output.status.success(), "{data}: {output:?}");
+    }
+}
+
+// `isinstance()` reads `__class__` only from objects whose class can answer for itself.
+#[test]
+fn isinstance_asks_a_class_with_its_own_attribute_hook() {
+    let output = run(r"
+class Real:
+    pass
+class Proxy:
+    def __getattribute__(self, name):
+        return Real if name == '__class__' else object.__getattribute__(self, name)
+class Inherited(Proxy):
+    pass
+for value in (Proxy(), Inherited()):
+    assert isinstance(value, Real) and isinstance(value, (int, Real)) and isinstance(value, Proxy)
+    assert not isinstance(value, int)
+assert not isinstance(Real(), Proxy)
+print('asked')
+");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"asked\n");
+}
+
+// The published Kipferl 0.9.7 wrote the fixture with `pickle.dumps()`: a dict with a
+// date and an object of the program. Its format copied values from memory, so there is
+// no reader for it.
+#[test]
+fn a_pickle_of_kipferl_0_9_is_refused_with_advice() {
+    let output = run(&format!(
+        r"
+import io, pickle, tempfile
+with open('{}', 'rb') as file:
+    OLD = file.read()
+class Reader(pickle.Unpickler):
+    def persistent_load(self, id):
+        return 'object ' + id
+def sources(data):
+    yield io.BytesIO(data)
+    with tempfile.TemporaryFile() as file:
+        file.write(data)
+        file.seek(0)
+        yield file
+def refused(load, *words):
+    try:
+        load()
+    except pickle.UnpicklingError as error:
+        for word in words:
+            assert word in str(error), error
+    else:
+        raise AssertionError('loaded')
+# The second one is dumps(b'ab') of 0.9.7, which needs no types.
+for data in (OLD, b'PK\n1\n\x1e\x07ab\x01\x05-'):
+    advice = 'written by Kipferl 0.9 or older', 'JSON'
+    refused(lambda: pickle.loads(data), *advice)
+    for file in sources(data):
+        refused(lambda: pickle.load(file), *advice)
+    # A file that cannot show what follows gives no advice here.
+    for file, words in zip(sources(data), ((), advice)):
+        refused(lambda: Reader(file).load(), *words)
+# Such IDs are valid when an instruction follows the line.
+for data, value in ((b'PK\n.', 'object K'), (b'PK\n0PK(1)\n.', 'object K(1)'), (b'PK\n2.', 'object K')):
+    for file in sources(data):
+        assert Reader(file).load() == value
+    for file in sources(data):
+        refused(lambda: pickle.load(file), 'persistent id')
+print('advice')
+",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pickle_0_9_7.pkl"
+        )
+    ));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"advice\n");
 }
 
 // C methods and constructors trusted their first argument's type: `dict.clear([1])`
@@ -271,7 +436,7 @@ class Borrowed(dict):
 def borrowed_set():
     Borrowed()[0] = 1
 calls = [lambda: dict.clear([1]), lambda: dict.__len__([1]), lambda: list.__len__({}),
-         lambda: str.upper(5), lambda: list.sort({}), lambda: random.Random.choices([], [1]),
+         lambda: str.upper(5), lambda: list.sort({}), lambda: random._Generator.shuffle([], [1]),
          lambda: bytearray.__len__([]), lambda: bytearray.__setitem__([], 0, 1),
          lambda: dict.__new__(list), lambda: BaseException.__new__(list),
          lambda: random.Random.__new__(list), lambda: enum.Enum.__new__(list),
@@ -389,7 +554,7 @@ for depth in [10, 11, 18]:
         exec(nested(depth), scope)
         print(depth, scope['f']())
     except SyntaxError as error:
-        print(depth, 'too deeply nested try/finally' in str(error))
+        print(depth, 'code is too large to compile' in str(error))
 scope = {}
 try:
     exec('def g(x):\n    if x:\n' + '        x = x + 1\n' * 20000 + '    return x\n', scope)
@@ -400,7 +565,7 @@ exec('total = 0\n' + 'total = total + 1\n' * 40000, scope)
 print(scope['total'])
 ");
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"10 10\n11 True\n18 True\nTrue\n40000\n");
+    assert_eq!(output.stdout, b"10 10\n11 11\n18 True\nTrue\n40000\n");
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 

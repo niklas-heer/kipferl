@@ -369,8 +369,8 @@ export default function HomePage() {
         <section className={styles.hero}>
           <div className={styles.heroTopline}>
             <span className={styles.eyebrow}>THE PYTHON-STYLE CLI TOOLKIT</span>
-            <Link href={stableReleaseUrl} className={styles.releaseBadge}>
-              <span /> Kipferl {stableVersion} <ArrowUpRight size={14} />
+            <Link href="/changelog" className={styles.releaseBadge}>
+              <span /> Kipferl {stableVersion} <ArrowRight size={14} />
             </Link>
           </div>
           <div className={styles.heroGrid}>
@@ -424,8 +424,8 @@ export default function HomePage() {
             <span>macOS + Linux · ARM64 + x86_64</span>
           </div>
           <div>
-            <strong>1,725 checks</strong>
-            <span>Available compatibility checks passed</span>
+            <strong>Tested</strong>
+            <span>Every change is compared with Python itself</span>
           </div>
           <Link href={stableReleaseUrl}>
             Inspect the release evidence <ArrowUpRight size={17} />
@@ -677,7 +677,7 @@ export default function HomePage() {
           <span>Python-style code. Standalone tools.</span>
           <nav aria-label="Footer">
             <Link href="/docs">Docs</Link>
-            <Link href={stableReleaseUrl}>What’s new</Link>
+            <Link href="/changelog">Changelog</Link>
             <Link href="/docs/guides/development">Contribute</Link>
             <Link href="https://github.com/niklas-heer/kipferl">GitHub</Link>
             <a href="https://nheer.io/?v=1">More projects</a>

@@ -1,0 +1,27 @@
+[[run]]
+name = "sanger-stdin"
+argv = []
+stdin = "5<@BFHHI#IIIDAA+\n!!''*((((***+))\n"
+
+[[run]]
+name = "solexa-file"
+argv = ["-n", "2", "quals.txt"]
+files = { "quals.txt" = "hhhh;;<<ggf\nhhhhhfffff\nhgfedcb\nabcdefg\n" }
+
+[[run]]
+name = "illumina-15"
+argv = []
+stdin = "ffffBBBBBBdddccc\nBBBBhhhh\n"
+
+[[run]]
+name = "no-encoding"
+argv = []
+stdin = "!!!~~~\n"
+
+[[run]]
+name = "two-files"
+argv = ["a", "b"]
+
+[[run]]
+name = "bad-number"
+argv = ["-n", "x"]

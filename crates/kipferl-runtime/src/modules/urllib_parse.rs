@@ -1,153 +1,58 @@
-use std::ffi::c_int;
+//! `urllib.parse`. The functions are in `python/urllib_parse.py`; the loops over
+//! single bytes are here.
 
-use kipferl_pocketpy_sys as ffi;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
-use crate::native::{
-    Arguments, NativeModule, NativeModuleKind, NativeSignature, Value, execute_module,
-    return_string, type_error,
-};
-
-const SIGNATURES: &[NativeSignature] = &[
-    NativeSignature {
-        signature: c"quote(string, safe='/')",
-        callback: quote,
-    },
-    NativeSignature {
-        signature: c"unquote(string)",
-        callback: unquote,
-    },
-];
-
-const SOURCE: &str = r"
-class ParseResult:
-    def __init__(self, scheme, netloc, path, params, query, fragment):
-        self.scheme = scheme
-        self.netloc = netloc
-        self.path = path
-        self.params = params
-        self.query = query
-        self.fragment = fragment
-
-    def __getitem__(self, i):
-        return (self.scheme, self.netloc, self.path, self.params, self.query, self.fragment)[i]
-
-    def __iter__(self):
-        return iter((self.scheme, self.netloc, self.path, self.params, self.query, self.fragment))
-
-def urlparse(url, scheme='', allow_fragments=True):
-    fragment = ''
-    if allow_fragments and '#' in url:
-        index = url.index('#')
-        fragment = url[index + 1:]
-        url = url[:index]
-    query = ''
-    if '?' in url:
-        index = url.index('?')
-        query = url[index + 1:]
-        url = url[:index]
-    parsed_scheme = scheme
-    had_slashes = '://' in url
-    if had_slashes:
-        index = url.index('://')
-        parsed_scheme = url[:index]
-        url = url[index + 3:]
-    netloc = ''
-    path = url
-    if had_slashes:
-        if '/' in url:
-            index = url.index('/')
-            netloc = url[:index]
-            path = url[index:]
-        else:
-            netloc = url
-            path = ''
-    return ParseResult(parsed_scheme, netloc, path, '', query, fragment)
-
-def urlunparse(components):
-    if hasattr(components, 'scheme'):
-        scheme, netloc, path = components.scheme, components.netloc, components.path
-        params, query, fragment = components.params, components.query, components.fragment
-    else:
-        scheme, netloc, path, params, query, fragment = components
-    result = (scheme + '://' if scheme else '') + netloc + path
-    if params:
-        result += ';' + params
-    if query:
-        result += '?' + query
-    if fragment:
-        result += '#' + fragment
-    return result
-
-def urljoin(base, url, allow_fragments=True):
-    if '://' in url:
-        return url
-    parsed = urlparse(base)
-    if url.startswith('/'):
-        return urlunparse((parsed.scheme, parsed.netloc, url, '', '', ''))
-    path = parsed.path
-    slash = 0
-    for i in range(len(path)):
-        if path[i] == '/':
-            slash = i
-    return urlunparse((parsed.scheme, parsed.netloc, path[:slash + 1] + url, '', '', ''))
-
-def urlencode(query, doseq=False, safe='', encoding=None, errors=None, quote_via=None):
-    items = list(query.items()) if hasattr(query, 'items') else list(query)
-    parts = []
-    for key, value in items:
-        parts.append(quote(str(key), '').replace('%20', '+') + '=' + quote(str(value), '').replace('%20', '+'))
-    return '&'.join(parts)
-";
+use super::py_api::{self, Py, bind, callback, type_error};
+use crate::native::{NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"urllib.parse",
     kind: NativeModuleKind::Create,
     functions: &[],
-    signatures: SIGNATURES,
+    signatures: &[],
     int_constants: &[],
     type_aliases: &[],
     initializer: Some(initialize),
 };
 
-fn initialize(module: Value) {
-    assert!(
-        execute_module(module, SOURCE),
-        "embedded urllib.parse module"
-    );
+fn initialize(_module: Value) {
+    let Some(module) = py_api::module(c"urllib.parse") else {
+        return;
+    };
+    bind(module, c"_quote(data, safe)", quote);
+    bind(module, c"_unquote(text)", unquote);
+    bind(module, c"_ip_version(text)", ip_version);
+    py_api::run_python_asset!(module, c"urllib.parse", "python/urllib_parse.py");
 }
 
-unsafe extern "C" fn quote(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(input) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"quote() requires a string");
-    };
-    let safe = arguments
-        .get(1)
-        .and_then(Value::string)
-        .unwrap_or_else(|| "/".to_owned());
-    let mut output = String::with_capacity(input.len());
-    for byte in input.bytes() {
+callback!(quote, |arguments| {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let data = arguments.get(0)?.bytes_like()?;
+    let safe = arguments.get(1)?.bytes_like()?;
+    let mut output = Vec::with_capacity(data.len());
+    for byte in data {
         if byte.is_ascii_alphanumeric()
             || b"_.-~".contains(&byte)
-            || safe.as_bytes().contains(&byte)
+            || (byte.is_ascii() && safe.contains(&byte))
         {
-            output.push(char::from(byte));
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(output, "%{byte:02X}");
+            output.push(byte);
+            continue;
+        }
+        output.push(b'%');
+        for digit in [byte >> 4, byte & 15] {
+            if let Some(digit) = DIGITS.get(usize::from(digit)) {
+                output.push(*digit);
+            }
         }
     }
-    return_string(&output)
-}
+    Ok(Py::Str(output))
+});
 
-unsafe extern "C" fn unquote(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(input) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"unquote() requires a string");
-    };
-    let mut bytes = input.as_bytes();
+callback!(unquote, |arguments| {
+    let input = arguments.get(0)?;
+    let input = input.str_bytes().map_or_else(|| input.bytes_like(), Ok)?;
+    let mut bytes = input.as_slice();
     let mut output = Vec::with_capacity(bytes.len());
     while let Some((&first, rest)) = bytes.split_first() {
         if first == b'%'
@@ -158,24 +63,32 @@ unsafe extern "C" fn unquote(argc: c_int, stack: ffi::py_StackRef) -> bool {
             bytes = tail;
             continue;
         }
-        output.push(if first == b'+' { b' ' } else { first });
+        output.push(first);
         bytes = rest;
     }
-    let Ok(output) = String::from_utf8(output) else {
-        return type_error(c"decoded URL is not UTF-8");
-    };
-    return_string(&output)
-}
+    Ok(Py::Bytes(output))
+});
+
+// 4 or 6, or 0 for a text that is no address.
+callback!(ip_version, |arguments| {
+    let text = arguments
+        .get(0)?
+        .str_bytes()
+        .ok_or_else(|| type_error("an address must be a str"))?;
+    let text = String::from_utf8_lossy(&text);
+    if text.parse::<Ipv4Addr>().is_ok() {
+        return Ok(Py::Int(4));
+    }
+    let (address, zone) = text
+        .split_once('%')
+        .map_or((&*text, None), |(address, zone)| (address, Some(zone)));
+    let zone_is_valid = zone.is_none_or(|zone| !zone.is_empty() && !zone.contains('%'));
+    let is_address = address.parse::<Ipv6Addr>().is_ok();
+    Ok(Py::Int(if is_address && zone_is_valid { 6 } else { 0 }))
+});
 
 fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => byte.checked_sub(b'0'),
-        b'a'..=b'f' => byte
-            .checked_sub(b'a')
-            .and_then(|digit| digit.checked_add(10)),
-        b'A'..=b'F' => byte
-            .checked_sub(b'A')
-            .and_then(|digit| digit.checked_add(10)),
-        _ => None,
-    }
+    char::from(byte)
+        .to_digit(16)
+        .and_then(|digit| u8::try_from(digit).ok())
 }

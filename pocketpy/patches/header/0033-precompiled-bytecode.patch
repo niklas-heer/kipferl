@@ -1,0 +1,34 @@
+diff --git i/pocketpy/vendor/pocketpy.h w/pocketpy/vendor/pocketpy.h
+index c4d5f94..944105a 100644
+--- i/pocketpy/vendor/pocketpy.h
++++ w/pocketpy/vendor/pocketpy.h
+@@ -410,6 +410,29 @@ PK_API bool py_compilefile(const char* src_path,
+                            const char* dst_path) PY_RAISE;
+ /// Run a compiled code object.
+ PK_API bool py_execo(const void* data, int size, const char* filename, py_Ref module) PY_RAISE PY_RETURN;
++/// Hook invoked before compiling source in `py_exec(..., EXEC_MODE, ...)`.
++/// Return true when precompiled bytecode handled execution and `*out_ok` holds its result.
++typedef bool (*py_PrecompiledExecFn)(const char* source,
++                                     const char* filename,
++                                     enum py_CompileMode mode,
++                                     py_Ref module,
++                                     bool* out_ok);
++/// Install a process-wide precompiled bytecode hook for `py_exec`.
++PK_API void py_set_precompiled_exec(py_PrecompiledExecFn fn);
++/// Compile a source string into serialized bytecode; free `*out_data` with `py_free_bytecode`.
++PK_API bool py_compile_to_bytecode(const char* source,
++                                   const char* filename,
++                                   enum py_CompileMode mode,
++                                   void** out_data,
++                                   int* out_size) PY_RAISE;
++/// Free a bytecode buffer returned by `py_compile_to_bytecode`.
++PK_API void py_free_bytecode(void* data);
++/// Run a compiled code object, optionally attaching `source` text for traceback lines.
++PK_API bool py_execo_with_source(const void* data,
++                                 int size,
++                                 const char* filename,
++                                 const char* source,
++                                 py_Ref module) PY_RAISE PY_RETURN;
+ /// Run a source string.
+ /// @param source source string.
+ /// @param filename filename (for error messages).

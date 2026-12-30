@@ -12,20 +12,23 @@ fn passes_the_zig_binascii_compatibility_suite() {
 #[test]
 fn exposes_aliases_crc_and_string_decoding() {
     let output = run("import binascii\n\
-assert binascii.Error is ValueError\n\
-assert binascii.Incomplete is ValueError\n\
+assert binascii.Error.__bases__ == (ValueError,)\n\
+assert binascii.Incomplete.__bases__ == (Exception,)\n\
 assert binascii.unhexlify('DeAdBeEf') == b'\\xde\\xad\\xbe\\xef'\n\
 assert binascii.a2b_base64('YQ==\\n') == b'a'\n\
 assert binascii.b2a_base64(b'') == b'\\n'\n\
 assert binascii.crc32(b'') == 0\n\
 assert binascii.crc32(b'123456789') == 3421780262\n\
-assert binascii.crc32(b'123456789', []) == 3421780262");
+assert binascii.crc32(b'6789', binascii.crc32(b'12345')) == 3421780262\n\
+assert binascii.a2b_base64(b'YR==') == b'a'\n\
+assert len(binascii.b2a_base64(bytes([0] * 30000))) == 40001\n\
+assert len(binascii.a2b_base64(binascii.b2a_base64(bytes([0] * 30000)))) == 30000");
 
     assert!(output.status.success(), "{}", diagnostic(&output));
 }
 
 #[test]
-fn preserves_binascii_errors_and_buffer_limits() {
+fn reports_binascii_errors() {
     for (source, expected) in [
         (
             "import binascii; binascii.hexlify('x')",
@@ -33,23 +36,19 @@ fn preserves_binascii_errors_and_buffer_limits() {
         ),
         (
             "import binascii; binascii.unhexlify(b'a')",
-            "ValueError: Odd-length string",
+            "binascii.Error: Odd-length string",
         ),
         (
             "import binascii; binascii.unhexlify(b'gg')",
-            "ValueError: Non-hexadecimal digit found",
+            "binascii.Error: Non-hexadecimal digit found",
         ),
         (
-            "import binascii; binascii.a2b_base64(b'YR==')",
-            "ValueError: Invalid base64-encoded string",
+            "import binascii; binascii.a2b_base64(b'YWJ')",
+            "binascii.Error: Incorrect padding",
         ),
         (
-            "import binascii; binascii.b2a_base64(bytes([0] * 6142))",
-            "ValueError: data too large",
-        ),
-        (
-            "import base64, binascii; binascii.a2b_base64(base64.b64encode(bytes([0] * 8193)))",
-            "ValueError: data too large",
+            "import binascii; binascii.crc32(b'x', [])",
+            "TypeError: 'list' object cannot be interpreted as an integer",
         ),
         (
             "import binascii; binascii.crc32('x')",
@@ -63,7 +62,7 @@ fn preserves_binascii_errors_and_buffer_limits() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

@@ -1,13 +1,17 @@
 use kipferl_pocketpy_sys as ffi;
 
-use crate::native::{NativeModule, NativeModuleKind, Value, execute_module};
+use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module};
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r"
 class SkipTest(Exception):
     pass
 
 class TestResult:
     def __init__(self):
+        import sys
+        self._original_stdout = sys.stdout
+        self._original_stderr = sys.stderr
         self.testsRun = 0
         self.failures = []
         self.errors = []
@@ -56,9 +60,15 @@ def skipIf(condition, reason):
 def skipUnless(condition, reason):
     return _SkipDecorator(not condition, reason)
 
-def expectedFailure(func):
-    func.__unittest_expected_failure__ = True
-    return func
+def expectedFailure(test_item):
+    test_item.__unittest_expecting_failure__ = True
+    return test_item
+
+def _safe_repr(obj):
+    try:
+        return repr(obj)
+    except Exception:
+        return object.__repr__(obj)
 
 class TestCase:
     def __init__(self, methodName='runTest'):
@@ -66,6 +76,11 @@ class TestCase:
 
     def fail(self, msg=None):
         raise AssertionError(msg or 'test failed')
+
+    def _formatMessage(self, msg, standardMsg):
+        if msg is None:
+            return standardMsg
+        return '%s : %s' % (standardMsg, msg)
 
     def assertTrue(self, expr, msg=None):
         if not expr: self.fail(msg)
@@ -79,17 +94,21 @@ class TestCase:
     def assertNotEqual(self, first, second, msg=None):
         if first == second: self.fail(msg)
 
-    def assertIs(self, first, second, msg=None):
-        if first is not second: self.fail(msg)
+    def assertIs(self, expr1, expr2, msg=None):
+        if expr1 is not expr2:
+            self.fail(self._formatMessage(msg, '%s is not %s' % (_safe_repr(expr1), _safe_repr(expr2))))
 
-    def assertIsNot(self, first, second, msg=None):
-        if first is second: self.fail(msg)
+    def assertIsNot(self, expr1, expr2, msg=None):
+        if expr1 is expr2:
+            self.fail(self._formatMessage(msg, 'unexpectedly identical: %s' % (_safe_repr(expr1),)))
 
-    def assertIsNone(self, value, msg=None):
-        if value is not None: self.fail(msg)
+    def assertIsNone(self, obj, msg=None):
+        if obj is not None:
+            self.fail(self._formatMessage(msg, '%s is not None' % (_safe_repr(obj),)))
 
-    def assertIsNotNone(self, value, msg=None):
-        if value is None: self.fail(msg)
+    def assertIsNotNone(self, obj, msg=None):
+        if obj is None:
+            self.fail(self._formatMessage(msg, 'unexpectedly None'))
 
     def assertIn(self, member, container, msg=None):
         if member not in container: self.fail(msg)
@@ -103,20 +122,40 @@ class TestCase:
     def assertNotIsInstance(self, obj, cls, msg=None):
         if isinstance(obj, cls): self.fail(msg)
 
-    def assertGreater(self, first, second, msg=None):
-        if not first > second: self.fail(msg)
+    def assertGreater(self, a, b, msg=None):
+        if not a > b:
+            self.fail(self._formatMessage(msg, '%s not greater than %s' % (_safe_repr(a), _safe_repr(b))))
 
-    def assertLess(self, first, second, msg=None):
-        if not first < second: self.fail(msg)
+    def assertLess(self, a, b, msg=None):
+        if not a < b:
+            self.fail(self._formatMessage(msg, '%s not less than %s' % (_safe_repr(a), _safe_repr(b))))
 
-    def assertGreaterEqual(self, first, second, msg=None):
-        if not first >= second: self.fail(msg)
+    def assertGreaterEqual(self, a, b, msg=None):
+        if not a >= b:
+            self.fail(self._formatMessage(msg, '%s not greater than or equal to %s' % (_safe_repr(a), _safe_repr(b))))
 
-    def assertLessEqual(self, first, second, msg=None):
-        if not first <= second: self.fail(msg)
+    def assertLessEqual(self, a, b, msg=None):
+        if not a <= b:
+            self.fail(self._formatMessage(msg, '%s not less than or equal to %s' % (_safe_repr(a), _safe_repr(b))))
 
-    def assertAlmostEqual(self, first, second, places=7, msg=None):
-        if round(abs(first - second), places) != 0: self.fail(msg)
+    def assertAlmostEqual(self, first, second, places=None, msg=None, delta=None):
+        if first == second:
+            return
+        if delta is not None and places is not None:
+            raise TypeError('specify delta or places not both')
+        diff = abs(first - second)
+        if delta is not None:
+            if diff <= delta:
+                return
+            limit = '%s delta' % _safe_repr(delta)
+        else:
+            if places is None:
+                places = 7
+            if round(diff, places) == 0:
+                return
+            limit = '%r places' % places
+        self.fail(self._formatMessage(msg, '%s != %s within %s (%s difference)' % (
+            _safe_repr(first), _safe_repr(second), limit, _safe_repr(diff))))
 
     def assertRaises(self, expected, *args, **kwargs):
         if len(args) == 0:
@@ -140,7 +179,7 @@ class TestCase:
         if getattr(original, '__unittest_skip__', False):
             result.skipped.append(getattr(original, '__unittest_skip_why__', 'skipped'))
             return result
-        expected = getattr(original, '__unittest_expected_failure__', False)
+        expected = getattr(original, '__unittest_expecting_failure__', False)
         if hasattr(self, 'setUp'):
             self.setUp()
         succeeded = False
@@ -201,7 +240,7 @@ pub(super) const MODULE: NativeModule = NativeModule {
     reason = "Initialization runs before user code; failure to compile the checked-in compatibility source is a fatal runtime build defect."
 )]
 fn initialize(module: Value) {
-    if !execute_module(module, SOURCE) {
+    if !execute_inline_module!(module, "inline/unittest.rs#SOURCE", SOURCE) {
         // SAFETY: module initialization failed with a live PocketPy exception.
         unsafe { ffi::py_printexc() };
         panic!("embedded unittest module");

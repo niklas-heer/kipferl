@@ -10,12 +10,12 @@ fn passes_the_zig_itertools_compatibility_suite() {
 }
 
 #[test]
-fn preserves_iterator_state_identity_and_eager_legacy_results() {
+fn preserves_iterator_state_and_identity() {
     let output = run(concat!(
         "import itertools\n",
         "counter = itertools.count(10, 2)\n",
         "assert iter(counter) is counter\n",
-        "assert itertools.islice(counter, 1, 5, 2) == [12, 16]\n",
+        "assert list(itertools.islice(counter, 1, 5, 2)) == [12, 16]\n",
         "assert next(counter) == 20\n",
         "first = []\n",
         "second = {}\n",
@@ -29,14 +29,26 @@ fn preserves_iterator_state_identity_and_eager_legacy_results() {
         "assert next(repeated) is first\n",
         "assert next(repeated) is first\n",
         "assert list(itertools.repeat(first, -2)) == []\n",
-        "assert itertools.chain((1, 2), 'ab') == [1, 2, 'a', 'b']\n",
-        "assert type(itertools.chain([1], [2])) is list\n",
-        "assert itertools.takewhile(lambda x: x < 3, [1, 2, 4, 1]) == [1, 2]\n",
-        "assert itertools.dropwhile(lambda x: x < 3, [1, 2, 4, 1]) == [4, 1]\n",
+        "assert list(itertools.chain((1, 2), 'ab')) == [1, 2, 'a', 'b']\n",
+        "chained = itertools.chain([1], [2])\n",
+        "assert type(chained) is itertools.chain and iter(chained) is chained\n",
+        "assert list(itertools.takewhile(lambda x: x < 3, [1, 2, 4, 1])) == [1, 2]\n",
+        "assert list(itertools.dropwhile(lambda x: x < 3, [1, 2, 4, 1])) == [4, 1]\n",
         "def nested(value):\n",
-        "    assert itertools.takewhile(lambda item: item < 2, [1, 3]) == [1]\n",
+        "    assert list(itertools.takewhile(lambda item: item < 2, [1, 3])) == [1]\n",
         "    return value < 3\n",
-        "assert itertools.takewhile(nested, [1, 2, 4]) == [1, 2]",
+        "assert list(itertools.takewhile(nested, [1, 2, 4])) == [1, 2]\n",
+        // An iterator that is changed while its source runs stays valid.
+        "def restart():\n",
+        "    yield 1\n",
+        "    yield from itertools.islice(outer, 1)\n",
+        "outer = itertools.chain(restart())\n",
+        "assert next(outer) == 1\n",
+        "try:\n",
+        "    next(outer)\n",
+        "    assert False\n",
+        "except ValueError as error:\n",
+        "    assert str(error) == 'generator already executing'\n",
     ));
 
     assert!(output.status.success(), "{}", diagnostic(&output));
@@ -47,43 +59,43 @@ fn preserves_itertools_binding_restriction_and_predicate_errors() {
     for (source, expected) in [
         (
             "import itertools; itertools.count(1, 2, 3)",
-            "TypeError: count() takes from 0 to 2 positional arguments but 3 were given",
+            "TypeError: count() takes at most 2 arguments (3 given)",
         ),
         (
             "import itertools; itertools.cycle()",
-            "TypeError: cycle() missing 1 required positional argument: 'iterable'",
+            "TypeError: cycle expected 1 argument, got 0",
         ),
         (
-            "import itertools; itertools.cycle((1, 2))",
-            "TypeError: cycle() argument must be list or string",
+            "import itertools; itertools.cycle(5)",
+            "TypeError: 'int' object is not iterable",
         ),
         (
             "import itertools; itertools.repeat()",
-            "TypeError: repeat() missing 1 required positional argument: 'object'",
+            "TypeError: repeat() missing required argument 'object' (pos 1)",
         ),
         (
-            "import itertools; itertools.chain([1], 2)",
-            "TypeError: chain() arguments must be iterable",
+            "import itertools; list(itertools.chain([1], 2))",
+            "TypeError: 'int' object is not iterable",
         ),
         (
             "import itertools; itertools.islice([1])",
-            "TypeError: islice() requires 1 to 3 positional args after iterable",
+            "TypeError: islice expected at least 2 arguments, got 1",
         ),
         (
             "import itertools; itertools.islice([1], 0, 1, 0)",
-            "ValueError: step must be >= 1",
+            "ValueError: Step for islice() must be a positive integer or None.",
         ),
         (
-            "import itertools; itertools.takewhile(lambda x: x, (1, 2))",
-            "TypeError: takewhile() iterable must be a list",
+            "import itertools; itertools.takewhile(lambda x: x, 5)",
+            "TypeError: 'int' object is not iterable",
         ),
         (
-            "import itertools; itertools.dropwhile(lambda x: x, (1, 2))",
-            "TypeError: dropwhile() iterable must be a list",
+            "import itertools; itertools.dropwhile(lambda x: x)",
+            "TypeError: dropwhile expected 2 arguments, got 1",
         ),
         (
-            "import itertools; itertools.takewhile(lambda x: 1 / 0, [1])",
-            "ZeroDivisionError: float division by zero",
+            "import itertools; next(itertools.takewhile(lambda x: 1 / 0, [1]))",
+            "ZeroDivisionError: division by zero",
         ),
     ] {
         let output = run(source);
@@ -93,7 +105,7 @@ fn preserves_itertools_binding_restriction_and_predicate_errors() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

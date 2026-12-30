@@ -31,8 +31,9 @@ fn preserves_numeric_identity_sequence_and_call_helpers() {
         "assert operator.iconcat(self_concat, self_concat) is self_concat\n",
         "assert self_concat == [1, 2, 1, 2]\n",
         "assert operator.length_hint([1, 2]) == 2\n",
-        "assert operator.length_hint('界') == 3\n",
-        "assert operator.length_hint(iter([]), 9) == 9\n",
+        "assert operator.length_hint('界') == 1\n",
+        "assert operator.length_hint(iter([]), 9) == 0\n",
+        "assert operator.length_hint((item for item in []), 9) == 9\n",
         "assert operator.call(lambda a, b: a + b, 2, 3) == 5",
     ));
 
@@ -70,15 +71,15 @@ fn preserves_extension_errors_and_limits() {
     for (source, expected) in [
         (
             "import operator; operator.index(1.5)",
-            "TypeError: 'index' requires an integer",
+            "TypeError: 'float' object cannot be interpreted as an integer",
         ),
         (
             "import operator; operator.concat(1, 2)",
-            "TypeError: can only concatenate sequences",
+            "TypeError: 'int' object can't be concatenated",
         ),
         (
-            "import operator; operator.countOf((1, 2), 1)",
-            "TypeError: expected list",
+            "import operator; operator.countOf(5, 1)",
+            "TypeError: argument of type 'int' is not iterable",
         ),
         (
             "import operator; operator.indexOf([1], 2)",
@@ -86,15 +87,15 @@ fn preserves_extension_errors_and_limits() {
         ),
         (
             "import operator; operator.itemgetter()",
-            "TypeError: itemgetter requires at least one argument",
+            "TypeError: itemgetter expected 1 argument, got 0",
         ),
         (
             "import operator; operator.attrgetter()",
-            "TypeError: attrgetter requires at least one argument",
+            "TypeError: attrgetter expected 1 argument, got 0",
         ),
         (
             "import operator; operator.methodcaller(1)(object())",
-            "TypeError: method name must be string",
+            "TypeError: method name must be a string",
         ),
     ] {
         let output = run(source);
@@ -104,7 +105,7 @@ fn preserves_extension_errors_and_limits() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

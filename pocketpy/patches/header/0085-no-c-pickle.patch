@@ -1,0 +1,17 @@
+diff --git c/pocketpy/vendor/pocketpy.h w/pocketpy/vendor/pocketpy.h
+index efa5074..ac88263 100644
+--- c/pocketpy/vendor/pocketpy.h
++++ w/pocketpy/vendor/pocketpy.h
+@@ -1050,12 +1050,6 @@ PK_API bool py_json_dumps(py_Ref val, int indent) PY_RAISE PY_RETURN;
+ /// Python equivalent to `json.loads(val)`.
+ PK_API bool py_json_loads(const char* source) PY_RAISE PY_RETURN;
+ 
+-/************* pickle module *************/
+-/// Python equivalent to `pickle.dumps(val)`.
+-PK_API bool py_pickle_dumps(py_Ref val) PY_RAISE PY_RETURN;
+-/// Python equivalent to `pickle.loads(val)`.
+-PK_API bool py_pickle_loads(const unsigned char* data, int size) PY_RAISE PY_RETURN;
+-
+ /************* pkpy module *************/
+ /// Begin the watchdog with `timeout` in milliseconds.
+ /// `PK_ENABLE_WATCHDOG` must be defined to `1` to use this feature.

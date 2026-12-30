@@ -45,12 +45,14 @@ _kipferl() {
         deps) choices="check list catalog audit --help" ;;
     esac
     if [[ $COMP_CWORD == 1 ]]; then
-        choices="new init run dev build test add sync deps completions --help --version"
+        choices="new init run dev check build release test add sync deps completions --help --version"
     elif [[ -z "$choices" && "$cur" == -* ]]; then
         case "${COMP_WORDS[1]}" in
             new) choices="--template --minimal --stubs --ai --all --help" ;;
             init) choices="--stubs --ai --all --help" ;;
+            check) choices="--json --schema --strict --status --help" ;;
             build) choices="--output --mode --target --asset --targets --full-runtime --yes --help" ;;
+            release) choices="--output --target --asset --full-runtime --yes --dry-run --github --confirm --name --version --description --homepage --license --repository --download-url --help" ;;
             dev) choices="--watch --clear --debounce --help" ;;
             add) choices="--allow-unverified --help" ;;
             sync) choices="--locked --offline --help" ;;
@@ -74,7 +76,7 @@ autoload -Uz compinit
 (( $+functions[compdef] )) || compinit
 _kipferl() {
     local -a commands
-    commands=('new:Create a project' 'init:Add editor support' 'run:Run a script' 'dev:Watch and restart' 'build:Build a standalone app' 'test:Run tests' 'add:Add a PyPI dependency' 'sync:Restore locked dependencies' 'deps:Check packages and compatibility catalog' 'completions:Generate shell completions')
+    commands=('new:Create a project' 'init:Add editor support' 'run:Run a script' 'dev:Watch and restart' 'check:Find what Kipferl does not support' 'build:Build a standalone app' 'release:Make archives, an installer and a formula' 'test:Run tests' 'add:Add a PyPI dependency' 'sync:Restore locked dependencies' 'deps:Check packages and compatibility catalog' 'completions:Generate shell completions')
     if (( CURRENT == 2 )); then
         _describe 'command' commands
         return
@@ -90,12 +92,14 @@ _kipferl() {
     case "$words[2]" in
         new) _arguments '--template[Starter template]:template:(cli api interactive)' '--minimal[Create only a script]' '--stubs[Add editor stubs]' '--ai[AI instructions]:type:(agents claude copilot all)' '--all[Add editor and AI support]' '--help[Show help]' '*:name:' ;;
         init) _arguments '--stubs[Add editor stubs]' '--ai[AI instructions]:type:(agents claude copilot all)' '--all[Add editor and AI support]' '--help[Show help]' ;;
+        check) _arguments '--json[Print the result as JSON]' '--schema[Print the JSON Schema of the output]' '--strict[Fail on differences and unknowns too]' '--status[Conformance status file]:path:_files' '--help[Show help]' '*:script or directory:_files' ;;
         build) _arguments '--output[Output path]:path:_files' '*--asset[Bundle a path]:path:_files' '--mode[Build mode]:mode:(universal executable single)' '--target[Target platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '--full-runtime[Include all modules]' '--yes[Download missing components without asking]' '--targets[List targets]' '--help[Show help]' '*:script:_files' ;;
+        release) _arguments '--output[Output directory]:path:_files -/' '*--target[Build only this platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '*--asset[Bundle a path]:path:_files' '--full-runtime[Include all modules]' '--yes[Download missing components without asking]' '--dry-run[Show the plan and stop]' '--github[Create a GitHub release with gh]' '--confirm[Tag to publish]:tag:' '--name[Command name]:name:' '--version[Version]:version:' '--description[One line]:text:' '--homepage[Website]:url:' '--license[SPDX identifier]:license:' '--repository[GitHub repository]:owner/name:' '--download-url[Where the files will be]:url:' '--help[Show help]' '*:script:_files' ;;
         dev) _arguments '*--watch[Watch a path]:path:_files' '--clear[Clear terminal]' '--debounce[Debounce milliseconds]:milliseconds:' '--help[Show help]' '*:script:_files' ;;
         add) _arguments '--allow-unverified[Accept packages without matching compatibility tests]' '--help[Show help]' '*:requirement:' ;;
         sync) _arguments '--locked[Restore exact locked packages]' '--offline[Use cached wheels only]' '--help[Show help]' ;;
         deps) _arguments '--limit[Maximum audit rows]:rows:' '--json[Machine-readable evidence]' '--help[Show help]' ;;
-        test) _arguments '--compat[Compatibility suite]' '--report[Write compatibility report]' '--verbose[Verbose compatibility results]' '--module[Compatibility module]:module:' '--help[Show help]' '*:test:_files' ;;
+        test) _arguments '--compat[Regression check of Kipferl itself]' '--report[Write the result to a file]' '--verbose[Show the details of a failure]' '--module[Check only this module]:module:' '--help[Show help]' '*:test:_files' ;;
         *) _files ;;
     esac
 }
@@ -103,7 +107,7 @@ compdef _kipferl kipferl
 "#;
 
 const FISH: &str = r"# Generated by kipferl completions fish
-complete -c kipferl -n '__fish_use_subcommand' -a 'new init run dev build test add sync deps completions'
+complete -c kipferl -n '__fish_use_subcommand' -a 'new init run dev check build release test add sync deps completions'
 complete -c kipferl -s h -l help -d 'Show help'
 complete -c kipferl -n '__fish_use_subcommand' -l version -d 'Show version'
 complete -c kipferl -n '__fish_seen_subcommand_from new' -l template -x -a 'cli api interactive'
@@ -111,6 +115,10 @@ complete -c kipferl -n '__fish_seen_subcommand_from new' -l minimal -d 'Create o
 complete -c kipferl -n '__fish_seen_subcommand_from new init' -l stubs -d 'Add editor stubs'
 complete -c kipferl -n '__fish_seen_subcommand_from new init' -l ai -x -a 'agents claude copilot all'
 complete -c kipferl -n '__fish_seen_subcommand_from new init' -l all -d 'Add editor and AI support'
+complete -c kipferl -n '__fish_seen_subcommand_from check' -l json -d 'Print the result as JSON'
+complete -c kipferl -n '__fish_seen_subcommand_from check' -l schema -d 'Print the JSON Schema of the output'
+complete -c kipferl -n '__fish_seen_subcommand_from check' -l strict -d 'Fail on differences and unknowns too'
+complete -c kipferl -n '__fish_seen_subcommand_from check' -l status -r -d 'Conformance status file'
 complete -c kipferl -n '__fish_seen_subcommand_from build' -s o -l output -r
 complete -c kipferl -n '__fish_seen_subcommand_from build' -l asset -r
 complete -c kipferl -n '__fish_seen_subcommand_from build' -s m -l mode -x -a 'universal executable single'
@@ -118,6 +126,21 @@ complete -c kipferl -n '__fish_seen_subcommand_from build' -s t -l target -x -a 
 complete -c kipferl -n '__fish_seen_subcommand_from build' -l targets
 complete -c kipferl -n '__fish_seen_subcommand_from build' -l full-runtime
 complete -c kipferl -n '__fish_seen_subcommand_from build' -s y -l yes -d 'Download missing components without asking'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -s o -l output -r -d 'Output directory'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -s t -l target -x -a 'macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l asset -r
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l full-runtime
+complete -c kipferl -n '__fish_seen_subcommand_from release' -s y -l yes -d 'Download missing components without asking'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l dry-run -d 'Show the plan and stop'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l github -d 'Create a GitHub release with gh'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l confirm -x -d 'Tag to publish'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l name -x -d 'Command name'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l version -x -d 'Version of the app'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l description -x -d 'One line about the app'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l homepage -x
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l license -x -d 'SPDX identifier'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l repository -x -d 'GitHub repository, owner/name'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l download-url -x -d 'Where the files will be'
 complete -c kipferl -n '__fish_seen_subcommand_from dev' -s w -l watch -r
 complete -c kipferl -n '__fish_seen_subcommand_from dev' -l clear
 complete -c kipferl -n '__fish_seen_subcommand_from dev' -l debounce -x

@@ -61,6 +61,11 @@ artifact gate merely to replace a statically linked C component.
 
 ## Verification
 
+> **Correction, December 2026:** the compatibility scores in this document came
+> from tests adapted to Kipferl. Some of them accepted results that differ from
+> CPython, so they do not show how compatible Kipferl is. See
+> [conformance/STATUS.md](../conformance/STATUS.md) for current results.
+
 - Full compatibility: 1,668/1,668 available checks (100%).
 - Targeted modules: 51 fully compatible, 0 partial, 1 unavailable host baseline.
 - HTTP: real loopback request/response plus content-length and chunked parser

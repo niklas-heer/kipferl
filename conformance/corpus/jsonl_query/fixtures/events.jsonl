@@ -1,0 +1,6 @@
+{"time": "09:00", "path": "/api/items", "status": 200, "ms": 12, "user": {"name": "ada"}, "tags": ["a", "b"]}
+{"time": "09:01", "path": "/api/items/7", "status": 404, "ms": 3.5, "user": {"name": "bob"}, "tags": []}
+{"time": "09:02", "path": "/home", "status": 500, "ms": 250, "user": {"name": "ada"}}
+{"time": "09:03", "path": "/api/übung", "status": 503, "ms": null, "user": {"name": "zoë"}, "tags": ["x"]}
+{"time": "09:04", "path": "/api/items", "status": "timeout", "ms": 1000, "user": null}
+{"time": "09:05", "path": "/home", "status": 200, "ms": 8, "user": {"name": "ada"}}

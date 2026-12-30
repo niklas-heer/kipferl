@@ -13,7 +13,7 @@ fn passes_the_zig_copy_compatibility_suite() {
 fn preserves_shallow_identity_constructor_fallback_and_bytearray_copying() {
     let output = run(concat!(
         "import copy\n",
-        "assert copy.Error is RuntimeError\n",
+        "assert copy.Error.__bases__ == (Exception,)\n",
         "atomic = (None, True, 3, 4.5, 'x', (1, 2))\n",
         "for value in atomic:\n",
         "    assert copy.copy(value) is value\n",
@@ -84,10 +84,26 @@ fn calls_custom_deepcopy_and_copy_hooks_and_propagates_errors() {
         "assert result == [[42], [42]] and result[0] is result[1]\n",
         "class CopyHook:\n",
         "    def __copy__(self): return 43\n",
-        "assert copy.deepcopy(CopyHook()) == 43\n",
-        "class Unknown: pass\n",
-        "unknown = Unknown()\n",
-        "assert copy.deepcopy(unknown) is unknown",
+        // deepcopy() has a hook of its own and does not use __copy__.
+        "assert type(copy.deepcopy(CopyHook())) is CopyHook\n",
+        "class Plain: pass\n",
+        "plain = Plain()\n",
+        "plain.items = [1]\n",
+        "twin = copy.deepcopy(plain)\n",
+        "assert twin is not plain and twin.items == [1]\n",
+        "assert twin.items is not plain.items\n",
+        "class Table(dict): pass\n",
+        "table = Table(a=[1])\n",
+        "table.note = 'x'\n",
+        "twin = copy.deepcopy(table)\n",
+        "assert type(twin) is Table and twin == table and twin.note == 'x'\n",
+        "assert twin['a'] is not table['a']\n",
+        "assert copy.copy(table)['a'] is table['a']\n",
+        "failure = OSError(2, 'missing')\n",
+        "assert copy.deepcopy(failure).args == (2, 'missing')\n",
+        "data = bytearray(b'ab')\n",
+        "assert copy.deepcopy(data) == data\n",
+        "assert copy.deepcopy(data) is not data",
     ));
     assert!(output.status.success(), "{}", diagnostic(&output));
 
@@ -101,13 +117,8 @@ fn calls_custom_deepcopy_and_copy_hooks_and_propagates_errors() {
             "TypeError: deepcopy() missing 1 required positional argument: 'x'",
         ),
         (
-            concat!(
-                "import copy\n",
-                "class Unsupported:\n",
-                "    def __init__(self): pass\n",
-                "copy.copy(Unsupported())",
-            ),
-            "TypeError: object does not support copy",
+            concat!("import copy\n", "copy.copy(x for x in [])",),
+            "TypeError: cannot pickle 'generator' object",
         ),
         (
             concat!(
@@ -135,7 +146,7 @@ fn calls_custom_deepcopy_and_copy_hooks_and_propagates_errors() {
             "{}",
             diagnostic(&output)
         );
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

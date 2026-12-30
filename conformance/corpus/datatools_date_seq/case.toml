@@ -1,0 +1,24 @@
+[[run]]
+name = "days"
+argv = ["20240227", "20240302"]
+
+[[run]]
+name = "weekdays-format"
+argv = ["-w", "Mon,Wed", "-f", "%a %d %b %Y (day %j)", "20240101", "20240120"]
+
+[[run]]
+name = "months"
+argv = ["202311", "202402"]
+
+[[run]]
+name = "years-regex"
+argv = ["-r", "[05]$|.*0$", "1995", "2012"]
+
+[[run]]
+name = "hours"
+argv = ["2024022822", "2024022901", "--format", "%Y-%m-%dT%H:00"]
+
+[[run]]
+name = "length-mismatch"
+argv = ["2024", "202401"]
+compare = ["stdout", "stderr_last_line", "exit_code"]

@@ -238,6 +238,8 @@ async function privacy(browser) {
       ]),
       mode,
     );
+    // Next.js may still prefetch pages through the simulated origin.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.close();
   }
 }

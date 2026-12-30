@@ -1,86 +1,68 @@
-# kipferl Project
+# Working on this project
 
-This project uses **kipferl** - a CLI toolkit for building beautiful command-line applications with PocketPy.
+This is a command-line program written in Python 3.12 and run by **Kipferl**.
+Kipferl runs it with its own small Python runtime, not with CPython, and can turn it into one executable.
 
-## Critical Context
+## Check every change
 
-- **Runtime**: PocketPy with native Rust modules (NOT CPython)
-- **Dependencies**: Use native modules, compatible local Python files, or pure-Python wheels installed with `kipferl add`. Check `kipferl deps catalog` for tested versions and blockers. Commit `kipferl.json` and `kipferl.lock`; restore with `kipferl sync --locked`. CPython extensions and source builds are unsupported
-- **Output**: Target-specific standalone binaries; size depends on runtime profile and bundled assets
-- **50+ runtime modules** including: ansi, args, argparse, base64, tui, collections, configparser, copy, csv, dataclasses, datetime, fnmatch, functools, glob, gzip, hashlib, heapq, hmac, http.client, input, itertools, json, kdl, logging, math, operator, os, pathlib, random, re, secrets, shutil, signal, sqlite3, statistics, struct, subprocess, tarfile, tempfile, term, textwrap, time, toml, tomllib, typing, unittest, urllib.parse, uuid, xml.etree.ElementTree, yaml, zipfile
+```sh
+kipferl check --json   # what the program uses and Kipferl lacks
+kipferl test           # the tests
+kipferl run -- --help  # the program itself; arguments go after --
+```
 
-## Import Pattern
+Do not guess what Kipferl supports, and do not rely on lists from memory. Run `kipferl check --json` after each change and fix what it reports.
+
+- Exit status 0: nothing unsupported was found. 1: something is unsupported or not valid Python 3.12. 2: the check could not run.
+- Each entry in `findings` has `file`, `line`, `column`, `name`, `reason`, and often a `suggestion`.
+- `status` is one of:
+  - `unsupported`: fails in Kipferl. Replace it.
+  - `invalid`: not valid Python 3.12.
+  - `different`: works, with the difference that `reason` describes.
+  - `unknown`: cannot be decided by reading the source. Run that code to find out.
+- `guarded: true` means that the program handles the gap itself, for example with `except ImportError`.
+- `untested` lists names that no test compares with CPython yet. They may behave differently, so test them.
+
+`kipferl check --schema` prints the JSON Schema. A clean check does not prove that the program works: run the tests and the program too.
+
+## Terminal interface
+
+These modules come with Kipferl and need no installation:
 
 ```python
-# Import the native modules directly in new code
-import tui
 import input
+import tui
 
-tui.box("Ready", title="Status")
-choice = input.select("Next step:", ["Build", "Test", "Exit"])
+tui.box("Ready", title="Status", border_color="cyan")
+tui.table([["Name", "Size"], ["app.py", "2 KB"]], headers=True)
+tui.progress(3, 10, label="Copying")  # call tui.progress_done() at the end
+tui.success("Done")                   # also error, warning and info
+name = input.prompt("Name?", default="Ada")
+color = input.select("Color?", ["Red", "Blue"])
+if input.confirm("Continue?"):
+    ...
 ```
 
-The CLI still transforms legacy `from kipferl import ...` source for
-compatibility, but generated projects use the explicit modules.
+All names and parameters are in `.kipferl/stubs/tui.pyi` and `.kipferl/stubs/input.pyi`. If the folder is missing, run `kipferl init --stubs`.
 
-## Available TUI Functions
+- Print results to standard output and errors to standard error.
+- Show progress bars only when `sys.stdout.isatty()` is true, so that piped output stays clean.
 
-- `box(content, title=None, border="rounded", border_color=None)` - Draw a box
-- `table(rows, headers=False, border="square", border_color=None)` - Display formatted table
-- `rule(title=None, color=None, width=80)` - Horizontal divider
-- `progress(current, total, label=None, width=40, elapsed=None)` - Progress bar
-- `spinner(frame, message=None, color=None)` - Animated spinner
-- `progress_done()` - Complete progress/spinner line
-- `success(msg)`, `error(msg)`, `warning(msg)`, `info(msg)` - Status messages
-- `select(prompt, choices)` -> str - Interactive selection
-- `multiselect(prompt, choices)` -> list - Multiple selection
-- `confirm(prompt, default=True)` -> bool - Yes/no prompt
-- `prompt(message, default=None)` -> str - Text input
-- `password(message)` -> str - Hidden input
+## Packages
 
-## Running & Building
+- Prefer the standard library and local modules.
+- `kipferl add <requirement>` installs a pure Python package from PyPI. There is no pip and no virtual environment. Packages with compiled code, such as numpy, cannot run.
+- Commit `kipferl.json` and `kipferl.lock`. `kipferl sync --locked` restores the packages.
 
-```bash
-kipferl run myapp.py           # Run script
-kipferl build myapp.py -o app  # Build standalone binary
-kipferl build myapp.py -o app --full-runtime  # Disable tree shaking when imports are dynamic
-```
+## Tests
 
-## Project Workflow
+- Tests are files named `test_*.py` in `tests/`. Each runs in its own process, and a failed `assert` fails it.
+- Keep work out of the top level of the program (`if __name__ == "__main__":`), so that a test can import it.
 
-For projects containing `kipferl.json`, use `kipferl run`, `kipferl dev`,
-`kipferl test`, and `kipferl build`; explicit script paths override the entry.
-Keep local modules in the project. Include resources with `--asset <path>` or
-configuration assets, then resolve them relative to `__file__`. Test the built
-executable away from the source directory before sharing it.
+## Ship it
 
-## Runtime Compatibility
+- `kipferl build` writes one executable for this computer. Use `--target` for another one, and `--full-runtime` when modules are imported by a name that is known only at run time.
+- `kipferl release` writes archives, an installer and a Homebrew formula for all systems.
+- Name data files in `assets` in `kipferl.json`, and find them relative to `__file__`.
 
-Use the installed Kipferl runtime to verify behavior; the standard-library
-surface is curated and editor stubs are not a CPython compatibility guarantee.
-In runtimes built from the current source:
-
-- `subprocess.run` returns a dictionary. Captured output retains the first 1 MiB
-  per stream while draining the rest; uncaptured streams are discarded.
-- HTTP timeouts must be finite, nonnegative, and fit the platform clock, or
-  `None`. Invalid timeouts raise `ValueError` when making the request.
-- `bytearray(n)` zero-filled allocation is limited to 64 MiB. `islice` requires
-  nonnegative start/stop and a positive step; it returns a list.
-- Comparison and predicate callbacks should leave input collection lengths
-  unchanged; detected mutation raises `RuntimeError`. `deepcopy` snapshots
-  container entries before invoking custom hooks.
-- Numeric range failures in `math.ldexp` and f32 `struct.pack` use `ValueError`
-  where CPython raises `OverflowError`.
-- Integers are 64-bit: a result beyond that raises `OverflowError`. Write the
-  limits as `sys.maxsize` and `-sys.maxsize - 1`; `2**63 - 1` overflows.
-
-Runtime fixes require a matching runtime build; rebuilding the CLI alone does
-not update its checked-in embedded runtime assets. See the repository README
-for source-development and release instructions.
-
-## Do NOT Suggest
-
-- requests, httpx, aiohttp (use `http.client` instead)
-- numpy, pandas, scipy (pure Python alternatives only)
-- async/await patterns (limited PocketPy support)
-- Runtime type checking (use stubs for IDE only)
+Documentation: https://kipferl.dev/docs

@@ -1,32 +1,42 @@
-use std::ffi::c_int;
-
-use kipferl_pocketpy_sys as ffi;
-
+use super::py_api::{Py, callback, type_error, value_error};
 use super::toml_core;
-use crate::native::{
-    Arguments, NativeModule, NativeModuleKind, NativeSignature, Value, execute_module,
-    return_string, type_error, value_error_message,
-};
+use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value, execute_module};
 
 const SIGNATURES: &[NativeSignature] = &[NativeSignature {
-    signature: c"_loads(data)",
+    signature: c"_loads(data, keep_floats)",
     callback: loads,
 }];
 
-const SOURCE: &str = r"
-import json as _json
+const SOURCE: &str = r#"
+class TOMLDecodeError(ValueError):
+    """An error raised if a document is not valid TOML."""
 
-def loads(data):
-    return _json.loads(_loads(data))
+def loads(data, /, *, parse_float=float):
+    if not isinstance(data, str):
+        raise TypeError("a bytes-like object is required, not 'str'")
+    try:
+        document, texts = _loads(data, parse_float is not float)
+    except ValueError as error:
+        raise TOMLDecodeError(str(error)) from None
+    floats = []
+    for text in texts:
+        value = parse_float(text)
+        if isinstance(value, (dict, list)):
+            raise ValueError("parse_float must not return dicts or lists")
+        floats.append(value)
+    return _decode(document, floats)
 
-def load(source):
+def load(source, /, *, parse_float=float):
     if hasattr(source, 'read'):
-        return loads(source.read())
-    stream = open(source, 'rb')
-    data = stream.read()
-    stream.close()
-    return loads(data)
-";
+        data = source.read()
+    else:
+        stream = open(source, 'rb')
+        data = stream.read()
+        stream.close()
+    if isinstance(data, str):
+        raise TypeError("File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`")
+    return loads(data.decode(), parse_float=parse_float)
+"#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"tomllib",
@@ -39,27 +49,24 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize(module: Value) {
+    assert!(
+        execute_module(module, toml_core::DECODER),
+        "embedded decoder"
+    );
     assert!(execute_module(module, SOURCE), "embedded tomllib module");
 }
 
-unsafe extern "C" fn loads(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(value) = arguments.get(0) else {
-        return type_error(c"TOML input must be a string or bytes");
-    };
-    let text = if let Some(text) = value.string() {
-        text
-    } else if let Some(bytes) = value.bytes() {
-        match String::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(_) => return type_error(c"TOML must be UTF-8"),
-        }
+callback!(loads, |arguments| {
+    let text = arguments
+        .get(0)?
+        .string()
+        .ok_or_else(|| type_error("TOML input must be a string"))?;
+    let result = if arguments.get(1)?.truthy()? {
+        toml_core::loads_with_floats(&text)
     } else {
-        return type_error(c"TOML input must be a string or bytes");
+        toml_core::loads(&text).map(|document| (document, Vec::new()))
     };
-    match toml_core::loads(&text) {
-        Ok(value) => return_string(&value),
-        Err(error) => value_error_message(&error),
-    }
-}
+    let (document, floats) = result.map_err(|error| value_error(&error))?;
+    let floats = floats.into_iter().map(Py::from).collect();
+    Ok(Py::Tuple(vec![Py::from(document), Py::List(floats)]))
+});

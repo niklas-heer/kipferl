@@ -4,7 +4,7 @@ description: Install pure-Python dependencies with compatibility evidence and re
 ---
 
 Kipferl can resolve and install pure-Python wheels from PyPI without pip or a
-system Python installation in **Kipferl 0.9.7**.
+system Python installation in **Kipferl 0.10.0**.
 [Install the stable release](/docs/getting-started/installation#stable-release)
 to use these commands; v0.6.0 predates the package manager.
 
@@ -78,7 +78,7 @@ checks cover version constants and the `TZif` headers of four timezone data
 files. This is evidence for loading package resources;
 it does not establish timezone conversion support or provide `zoneinfo`.
 
-With the v0.9.7 CLI and a project, install the exact version:
+With the v0.10.0 CLI and a project, install the exact version:
 
 ```bash
 kipferl deps catalog
@@ -143,6 +143,42 @@ preparing the application.
 Review and commit a changed lock after resolving. Do not edit wheel hashes or
 runtime identity in the lock to work around a mismatch.
 
+## Upgrade to 0.10.0
+
+Version 0.10.0 follows Python 3.12 much more closely, so scripts that worked
+around the old behaviour need small edits. Start with this command. It lists what
+Kipferl does not support in your program and does not run it:
+
+```bash
+kipferl check app.py
+```
+
+`kipferl check` does not find changes in behaviour. Look for these first:
+
+- **Save before you upgrade:** pickles that Kipferl 0.9 wrote. The new version
+  refuses them. Load them with the old version and save the data as JSON.
+- **`sqlite3` keeps changes only after `commit()`.** Without it they are gone
+  when the program ends. Use `with connection:` or pass `isolation_level=None`.
+- **`json.load()` and `json.dump()` take an open file**, not a file name.
+- **`csv.reader` and `itertools` return iterators.** Use `list(...)` where you
+  need a list.
+- **Exceptions have the hierarchy of Python.** `struct.error` and
+  `zipfile.BadZipFile`, for example, are no longer a `ValueError`.
+- **Positions in text count characters**, not bytes. Remove corrections that you
+  added for letters such as "ä".
+- **Nothing is imported from the folder where you start the program.** Pack the
+  module into the app or add its folder to `sys.path`.
+
+The [changelog](/changelog) marks every change of this kind with "Breaking".
+
+The embedded runtime changed, so runtime-bound dependency locks need a refresh:
+rerun `kipferl add` for your declared requirements, review and commit the lock,
+then run your application tests. Never edit hashes to bypass a mismatch.
+Standalone applications built with earlier versions keep the old behaviour.
+Rebuild and redistribute them to give them the security fixes. Applications built
+with `--mode executable` or `--mode single` use the `pocketpy-kipferl` runtime
+found on `PATH`: test them against the 0.10.0 runtime before you install it.
+
 ## Upgrade to 0.9.1
 
 Version 0.9.1 fixes security and data-loss problems in standalone applications
@@ -179,7 +215,7 @@ more. One change breaks existing scripts:
   operation that overflows raises first.
 - Write the limits as `sys.maxsize` and `-sys.maxsize - 1`: `2**63 - 1` and
   `-2**63` compute `2**63` first and raise. Integer literals beyond 64 bits,
-  such as `0xFFFFFFFFFFFFFFFF`, are a `SyntaxError`.
+  such as `0xFFFFFFFFFFFFFFFF`, raise `OverflowError` when the line runs.
 - `int()`, `round()` and `math.floor`/`ceil`/`trunc` raise `OverflowError`
   instead of `ValueError` for infinities and floats beyond 64 bits.
   `OverflowError` is not a `ValueError`, so widen handlers that caught
@@ -188,7 +224,7 @@ more. One change breaks existing scripts:
 - Augmented assignment changes lists, dicts and sets in place, so
   `items += more` inside a function changes the caller's list.
 - `repr()` of a string containing `'` but no `"` uses double quotes, and
-  argument errors use CPython's messages. Update tests that compare this text.
+  many argument errors have a new text. Update tests that compare this text.
 
 The embedded runtime changed, so runtime-bound dependency locks need a refresh:
 rerun `kipferl add` for your declared requirements, review and commit the lock,
@@ -288,7 +324,7 @@ Update shell scripts, CI configuration, Python imports, and environment settings
 before upgrading. Native imports such as `import tui` remain available. Remove
 an old command symlink or a stale binary directory from `PATH` if it still
 selects the previous executable, and verify `kipferl --version` reports
-`v0.9.7`. Homebrew users can run `brew update` and `brew upgrade kipferl`;
+`v0.10.0`. Homebrew users can run `brew update` and `brew upgrade kipferl`;
 users of the old formula should follow the
 [replacement instructions](/docs/getting-started/installation#stable-homebrew).
 
@@ -375,8 +411,8 @@ which may differ from the embedded runtime recorded in the lock. See [portable p
 - Only pure-Python wheels with a supported `py3`/`none`/`any` tag are accepted.
   Native extensions, source builds, `.pth` hooks, `.pyc` files, and wheel `.data` installation
   schemes are unsupported.
-- Python version requirements are checked against the runtime's advertised
-  Python version, currently `3.11.0`. That metadata check is separate from PocketPy compatibility.
+- A package can require a Python version. Kipferl counts as Python `3.12.0`. That
+  says nothing about whether the package works, so test it.
 - Missing APIs, computed imports, plugin discovery, and optional code paths
   cannot all be established by compilation. An unverified package may install
   successfully and still fail an application test or the build's import check.

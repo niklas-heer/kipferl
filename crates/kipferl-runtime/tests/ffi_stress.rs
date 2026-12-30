@@ -119,7 +119,7 @@ fn diagnostic(output: &Output) -> String {
 #[test]
 fn replacing_function_docstrings_frees_the_previous_text() {
     let output = run(
-        "def f():\n    'original'\nfor i in range(50):\n    f.__doc__ = 'doc ' + str(i)\nassert f.__doc__ == 'doc 49'\nf.__doc__ = None\nassert f.__doc__ is None\nf.__doc__ = 'last'\ntry:\n    f.__doc__ = 5\nexcept TypeError:\n    pass\nassert f.__doc__ == 'last'\n",
+        "def f():\n    'original'\nfor i in range(50):\n    f.__doc__ = 'doc ' + str(i)\nassert f.__doc__ == 'doc 49'\nf.__doc__ = None\nassert f.__doc__ is None\nf.__doc__ = 'last'\nf.__doc__ = 5\nassert f.__doc__ == 5\n",
         &[],
     );
     assert!(output.status.success(), "{}", diagnostic(&output));

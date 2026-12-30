@@ -1,0 +1,33 @@
+diff --git i/pocketpy/vendor/pocketpy.h w/pocketpy/vendor/pocketpy.h
+index 944105a..03b9344 100644
+--- i/pocketpy/vendor/pocketpy.h
++++ w/pocketpy/vendor/pocketpy.h
+@@ -53,7 +53,8 @@
+ // This is the maximum size of the value stack in py_TValue units
+ // The actual size in bytes equals `sizeof(py_TValue) * PK_VM_STACK_SIZE`
+ #ifndef PK_VM_STACK_SIZE            // can be overridden by cmake
+-    #define PK_VM_STACK_SIZE        16384
++    // kipferl patch: the recursion limit of 1000 calls has to fit, also with many local variables
++    #define PK_VM_STACK_SIZE        262144
+ #endif
+ 
+ // This is the maximum number of local variables in a function
+@@ -694,6 +695,8 @@ PK_API py_GlobalRef py_retval();
+ #define py_sysr0() py_getreg(12)    // for debugger
+ #define py_sysr1() py_getreg(13)    // for pybind11
+ 
++/// kipferl patch: whether the object has a `__dict__`. The functions below need one.
++PK_API bool py_hasdict(py_Ref self);
+ /// Get an item from the object's `__dict__`.
+ /// Return `NULL` if not found.
+ PK_API py_ItemRef py_getdict(py_Ref self, py_Name name);
+@@ -763,6 +766,9 @@ PK_API bool py_vectorcall(uint16_t argc, uint16_t kwargc) PY_RAISE PY_RETURN;
+ /// The result will be set to `py_retval()`.
+ /// The stack remains unchanged if successful.
+ PK_API bool py_call(py_Ref f, int argc, py_Ref argv) PY_RAISE PY_RETURN;
++/// kipferl patch: raise `RecursionError` if little of the C stack or the value stack is left.
++/// `py_call` checks it. A native function that calls itself must check it too.
++PK_API bool py_checkstack(void) PY_RAISE;
+ /// Call a type to create a new instance.
+ PK_API bool py_tpcall(py_Type type, int argc, py_Ref argv) PY_RAISE PY_RETURN;
+ 

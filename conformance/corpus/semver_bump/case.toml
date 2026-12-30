@@ -1,0 +1,28 @@
+[[run]]
+name = "minor-in-all-files"
+argv = ["bump", "minor", "pyproject.toml", "package.json", "VERSION"]
+outputs = ["pyproject.toml", "package.json", "VERSION"]
+
+[[run]]
+name = "prerelease-dry-run"
+argv = ["bump", "pre", "--label", "beta", "-n", "pyproject.toml", "VERSION"]
+outputs = ["VERSION"]
+
+[[run]]
+name = "sort"
+argv = ["sort"]
+stdin = "1.0.0 1.0.0-rc.1 1.0.0-alpha.beta 1.0.0-alpha.1\n1.0.0-alpha 1.0.0-beta.11 1.0.0-beta.2 0.9.12 0.10.0\n"
+
+[[run]]
+name = "not-newer"
+argv = ["bump", "1.0.0", "pyproject.toml"]
+outputs = ["pyproject.toml"]
+
+[[run]]
+name = "no-command"
+argv = []
+
+[[run]]
+name = "invalid-version"
+argv = ["sort", "-r"]
+stdin = "1.2.3 01.2.3\n"

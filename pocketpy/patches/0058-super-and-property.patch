@@ -1,0 +1,329 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 190849e..c990de9 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -7398,6 +7398,11 @@ static bool type__name__(int argc, py_Ref argv) {
+ }
+ 
+ static bool type__getitem__(int argc, py_Ref argv) {
++    PY_CHECK_ARGC(2);
++    // kipferl patch: `Class[key]` asks the class. Generic classes ignore their arguments.
++    py_Ref method = py_tpfindname(py_totype(argv), py_name("__class_getitem__"));
++    if(method && py_istype(method, tp_classmethod)) method = py_getslot(method, 0);
++    if(method && !py_istype(method, tp_type)) return py_call(method, 2, argv);
+     py_assign(py_retval(), argv);
+     return true;
+ }
+@@ -7452,6 +7457,7 @@ static bool type__subclasses__(int argc, py_Ref argv) {
+ 
+ #include "../kipferl/stack.c"
+ #include "../kipferl/object.c"
++#include "../kipferl/super.c"
+ 
+ void pk_object__register() {
+     py_bindmagic(tp_object, __new__, pk__object_new);
+@@ -7474,51 +7480,8 @@ void pk_object__register() {
+     py_bindmethod(tp_type, "__subclasses__", type__subclasses__);
+ }
+ // src/bindings\py_property.c
+-static bool property__new__(int argc, py_Ref argv) {
+-    py_newobject(py_retval(), tp_property, 2, 0);
+-    if(argc == 1 + 1) {
+-        py_setslot(py_retval(), 0, py_arg(1));
+-        py_setslot(py_retval(), 1, py_None());
+-    } else if(argc == 1 + 2) {
+-        py_setslot(py_retval(), 0, py_arg(1));
+-        py_setslot(py_retval(), 1, py_arg(2));
+-    } else {
+-        return TypeError("property() expected 1 or 2 arguments, got %d", argc - 1);
+-    }
+-    return true;
+-}
+-
+-static bool property_setter(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(2);
+-    py_setslot(argv, 1, py_arg(1));
+-    py_assign(py_retval(), argv);
+-    return true;
+-}
+-
+-static bool property_fget(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    py_Ref fget = py_getslot(argv, 0);
+-    py_assign(py_retval(), fget);
+-    return true;
+-}
+-
+-static bool property_fset(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    py_Ref fset = py_getslot(argv, 1);
+-    py_assign(py_retval(), fset);
+-    return true;
+-}
+-
+-py_Type pk_property__register() {
+-    py_Type type = pk_newtype("property", tp_object, NULL, NULL, false, true);
+-
+-    py_bindmagic(type, __new__, property__new__);
+-    py_bindmethod(type, "setter", property_setter);
+-
+-    py_bindproperty(type, "fget", property_fget, NULL);
+-    py_bindproperty(type, "fset", property_fset, NULL);
+-    return type;
+-}
++// kipferl patch: replaced by kipferl/property.c
++#include "../kipferl/property.c"
+ 
+ // src/bindings\py_range.c
+ typedef struct Range {
+@@ -19914,7 +19877,8 @@ static bool super__new__(int argc, py_Ref argv) {
+     py_Ref self_arg = NULL;
+     if(argc == 1) {
+         // super()
+-        if(!frame->is_locals_special) {
++        // kipferl patch: a function without parameters has no object
++        if(!frame->is_locals_special && k_has_first_argument(frame)) {
+             // kipferl patch: the compiler gives a method that calls super() the cell of its class
+             Function* func = k_frame_function(frame);
+             py_Ref cell = k_find_cell(func, py_name("__class__"));
+@@ -19922,44 +19886,28 @@ static bool super__new__(int argc, py_Ref argv) {
+             py_Ref cls = k_cell_value(cell);
+             if(py_isnil(cls)) return RuntimeError("super(): empty __class__ cell");
+             class_arg = py_totype(cls);
+-            if(func->decl->args.length > 0 || func->decl->starred_arg == 0) {
+-                self_arg = &frame->locals[0];
+-                if(self_arg->type == tp_cell) self_arg = k_cell_value(self_arg);
+-                if(py_isnil(self_arg)) return RuntimeError("super(): arg[0] deleted");
+-            }
++            self_arg = &frame->locals[0];
++            if(self_arg->type == tp_cell) self_arg = k_cell_value(self_arg);
++            if(py_isnil(self_arg)) return RuntimeError("super(): arg[0] deleted");
+         }
+         if(class_arg == 0 || self_arg == NULL) return RuntimeError("super(): no arguments");
+-        if(self_arg->type == tp_type) {
+-            // f(cls, ...)
+-            class_arg = pk_typeinfo(class_arg)->base;
+-            if(class_arg == 0) return RuntimeError("super(): base class is invalid");
+-            py_assign(py_retval(), py_tpobject(class_arg));
+-            return true;
+-        }
+     } else if(argc == 3) {
+         // super(type[T], obj)
+-        PY_CHECK_ARG_TYPE(1, tp_type);
++        if(!py_istype(py_arg(1), tp_type)) {
++            return TypeError("super() argument 1 must be a type, not %t", py_arg(1)->type);
++        }
+         class_arg = py_totype(py_arg(1));
+         self_arg = py_arg(2);
+-        if(!py_isinstance(self_arg, class_arg)) {
+-            return TypeError("super(type, obj): obj must be an instance of type");
+-        }
+     } else {
+         return TypeError("super() takes 0 or 2 arguments");
+     }
+-
+-    class_arg = pk_typeinfo(class_arg)->base;
+-    if(class_arg == 0) return RuntimeError("super(): base class is invalid");
+-
+-    py_Type* p_class_arg = py_newobject(py_retval(), tp_super, 1, sizeof(py_Type));
+-    *p_class_arg = class_arg;
+-    py_setslot(py_retval(), 0, self_arg);
+-    return true;
++    return k_new_super(class_arg, self_arg);  // kipferl patch: also for a class, see object.c
+ }
+ 
+ py_Type pk_super__register() {
+     py_Type type = pk_newtype("super", tp_object, NULL, NULL, false, true);
+     py_bindmagic(type, __new__, super__new__);
++    py_bindmagic(type, __repr__, super__repr__);  // kipferl patch
+     pk_typeinfo(type)->getattribute = super__getattribute;
+     return type;
+ }
+@@ -27493,14 +27441,12 @@ void py_bindfunc(py_Ref obj, const char* name, py_CFunction f) {
+ 
+ void py_bindproperty(py_Type type, const char* name, py_CFunction getter, py_CFunction setter) {
+     py_TValue tmp;
+-    py_newobject(&tmp, tp_property, 2, 0);
++    k_new_property(&tmp);  // kipferl patch
+     py_newnativefunc(py_getslot(&tmp, 0), getter);
+     py_getslot(&tmp, 0)->extra = type;  // kipferl patch: see py_bind
+     if(setter) {
+         py_newnativefunc(py_getslot(&tmp, 1), setter);
+         py_getslot(&tmp, 1)->extra = type;
+-    } else {
+-        py_setslot(&tmp, 1, py_None());
+     }
+     py_setdict(py_tpobject(type), py_name(name), &tmp);
+ }
+@@ -29302,28 +29248,31 @@ static bool dict_setdefault(int argc, py_Ref argv) {
+     return true;
+ }
+ 
++// kipferl patch: fromkeys(cls, iterable, value=None) fills an object of the class
+ static bool dict_fromkeys(int argc, py_Ref argv) {
+-    if(argc < 1 || argc > 2) return TypeError("fromkeys expected 1 or 2 arguments, got %d", argc);
+-    py_StackRef result = py_pushtmp();
+-    py_StackRef iterator = py_pushtmp();
+-    py_StackRef key = py_pushtmp();
+-    py_newdict(result);
+-    bool ok = false;
+-    if(!py_iter(py_arg(0))) goto __OUT;
+-    *iterator = *py_retval();
+-    while(true) {
+-        int res = py_next(iterator);
+-        if(res == -1) goto __OUT;
+-        if(res == 0) break;
++    if(argc < 2) return TypeError("fromkeys expected at least 1 argument, got 0");
++    if(argc > 3) return TypeError("fromkeys expected at most 2 arguments, got %d", argc - 1);
++    bool is_dict = py_totype(argv) == tp_dict;
++    if(is_dict) py_newdict(py_retval());
++    else if(!py_call(argv, 0, NULL)) return false;
++    py_push(py_retval());
++    if(!py_iter(&argv[1])) return false;
++    py_push(py_retval());
++    py_Ref value = argc == 3 ? &argv[2] : py_None();
++    int found;
++    while((found = py_next(py_peek(-1))) == 1) {
+         // hashing the key overwrites py_retval()
+-        *key = *py_retval();
+-        if(!Dict__set(py_touserdata(result), key, argc == 2 ? py_arg(1) : py_None())) goto __OUT;
++        py_push(py_retval());
++        py_Ref result = py_peek(-3);
++        bool ok = is_dict ? Dict__set(py_touserdata(result), py_peek(-1), value)
++                          : py_setitem(result, py_peek(-1), value);
++        if(!ok) return false;
++        py_pop();
+     }
+-    *py_retval() = *result;
+-    ok = true;
+-__OUT:
+-    py_shrink(3);
+-    return ok;
++    if(found < 0) return false;
++    *py_retval() = *py_peek(-2);
++    py_shrink(2);
++    return true;
+ }
+ 
+ static bool dict__or__(int argc, py_Ref argv) {
+@@ -29420,7 +29369,14 @@ void pk_dict__bind_signatures() {
+     py_setdict(py_tpobject(tp_namedict), py_name("_kipferl_base"), type);  // see abc.rs
+     py_bind(py_tpobject(tp_namedict), "update(self, *args, **kwargs)", namedict_update);
+     py_bind(type, "setdefault(self, key, default=None)", dict_setdefault);
+-    py_bindstaticmethod(tp_dict, "fromkeys", dict_fromkeys);
++    py_bind(py_tpobject(tp_property),
++            "__new__(cls, fget=None, fset=None, fdel=None, doc=None)",
++            property__new__);
++    py_newnativefunc(py_pushtmp(), dict_fromkeys);
++    py_newobject(py_retval(), tp_classmethod, 1, 0);
++    py_setslot(py_retval(), 0, py_peek(-1));
++    py_setdict(type, py_name("fromkeys"), py_retval());
++    py_pop();
+ }
+ 
+ py_Type pk_dict__register() {
+@@ -30636,8 +30592,7 @@ bool py_getattr(py_Ref self, py_Name name) {
+     if(cls_var) {
+         // handle descriptor
+         if(py_istype(cls_var, tp_property)) {
+-            py_Ref getter = py_getslot(cls_var, 0);
+-            return py_call(getter, 1, self);
++            return k_call_property(cls_var, K_GETTER, name, 1, self);  // kipferl patch
+         }
+     }
+     // handle instance __dict__
+@@ -30722,15 +30677,13 @@ bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
+     if(cls_var) {
+         // handle descriptor
+         if(py_istype(cls_var, tp_property)) {
+-            py_Ref setter = py_getslot(cls_var, 1);
+-            if(!py_isnone(setter)) {
+-                py_push(setter);
+-                py_push(self);
+-                py_push(val);
+-                return py_vectorcall(1, 0);
+-            } else {
+-                return TypeError("readonly attribute: '%n'", name);
+-            }
++            // kipferl patch
++            py_StackRef arguments = pk_current_vm->stack.sp;
++            py_push(self);
++            py_push(val);
++            if(!k_call_property(cls_var, K_SETTER, name, 2, arguments)) return false;
++            py_shrink(2);
++            return true;
+         }
+     }
+ 
+@@ -30742,18 +30695,26 @@ bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
+         return true;
+     }
+ 
+-    return TypeError("cannot set attribute");
++    // kipferl patch: CPython's error
++    if(cls_var == NULL) return AttributeError(self, name);
++    return py_exception(tp_AttributeError, "'%t' object attribute '%n' is read-only", self->type, name);
+ }
+ 
+ bool py_delattr(py_Ref self, py_Name name) {
+     py_TypeInfo* ti = pk_typeinfo(self->type);
+     if(ti->delattribute) return ti->delattribute(self, name);
+ 
++    // kipferl patch
++    py_Ref cls_var = pk_tpfindname(ti, name);
++    if(cls_var && py_istype(cls_var, tp_property)) {
++        return k_call_property(cls_var, K_DELETER, name, 1, self);
++    }
++
+     if(self->is_ptr && self->_obj->slots == -1) {
+         if(py_deldict(self, name)) return true;
+         return AttributeError(self, name);
+     }
+-    return TypeError("cannot delete attribute");
++    return AttributeError(self, name);  // kipferl patch
+ }
+ 
+ bool py_getitem(py_Ref self, py_Ref key) {
+@@ -31071,7 +31032,8 @@ bool pk_loadmethod(py_StackRef self, py_Name name) {
+             type = py_totype(self);
+         } else if(self->type == tp_super) {
+             // super(T, obj).__new__(...)
+-            type = *(py_Type*)py_touserdata(self);
++            type = ((k_Super*)py_touserdata(self))->start;
++            if(type == 0) return false;
+         } else {
+             // invalid usage of `__new__`
+             return false;
+@@ -31086,16 +31048,9 @@ bool pk_loadmethod(py_StackRef self, py_Name name) {
+     }
+ 
+     py_TValue self_bak;  // to avoid overlapping
+-    // handle super() proxy
+-    if(py_istype(self, tp_super)) {
+-        type = *(py_Type*)py_touserdata(self);
+-        // BUG: here we modify `self` which refers to the stack directly
+-        // If `pk_loadmethod` fails, `self` will be corrupted
+-        self_bak = *py_getslot(self, 0);
+-    } else {
+-        type = self->type;
+-        self_bak = *self;
+-    }
++    if(py_istype(self, tp_super)) return k_load_super_method(self, name);  // kipferl patch
++    type = self->type;
++    self_bak = *self;
+ 
+     py_TypeInfo* ti = pk_typeinfo(type);
+ 
+@@ -31132,12 +31087,6 @@ bool pk_loadmethod(py_StackRef self, py_Name name) {
+         }
+         return true;
+     }
+-    if(name == __init__ && self->type == tp_super) {
+-        // kipferl patch: super().__init__() ends at object, which has nothing to do
+-        py_newnativefunc(&self[0], k_object_init);
+-        self[1] = self_bak;
+-        return true;
+-    }
+     return false;
+ }
+ 

@@ -1,0 +1,16 @@
+[[run]]
+name = "table"
+argv = []
+stdin = "name,qty,note\napple,3,\"red, ripe\"\nwatermelon,12,Größe L\nfig,,\n"
+
+[[run]]
+name = "empty-input"
+argv = []
+stdin = ""
+compare = ["stdout", "stderr_last_line", "exit_code"]
+
+[[run]]
+name = "row-too-long"
+argv = []
+stdin = "a,b\n1,2,3\n"
+compare = ["stdout", "stderr_last_line", "exit_code"]

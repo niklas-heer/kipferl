@@ -1,11 +1,8 @@
-use std::ffi::c_int;
-
 use kipferl_pocketpy_sys as ffi;
 
-use crate::native::{
-    Arguments, RootFrame, Value, bind_type_method, bind_type_signature, return_string,
-    return_string_list, return_value, type_error, value_error,
-};
+use super::py_api::{Args, Py, PyResult, callback, type_error as wrong_type};
+use super::regex_core::digit_value;
+use crate::native::bind_type_method;
 
 pub(super) fn register() {
     let methods: &[(&std::ffi::CStr, crate::native::Callback)] = &[
@@ -15,11 +12,15 @@ pub(super) fn register() {
         (c"isspace", isspace),
         (c"islower", islower),
         (c"istitle", istitle),
-        (c"isdecimal", isdigit),
-        (c"isnumeric", isdigit),
+        (c"isdecimal", isdecimal),
+        (c"isnumeric", isnumeric),
         (c"isidentifier", isidentifier),
         (c"isprintable", isprintable),
         (c"isascii", isascii),
+        (c"upper", upper),
+        (c"lower", lower),
+        (c"capitalize", capitalize),
+        (c"title", title),
     ];
     for &(name, callback) in methods {
         bind_type_method(
@@ -33,288 +34,278 @@ pub(super) fn register() {
         c"isupper",
         isupper,
     );
-    bind_type_signature(
-        crate::native::predefined_type(ffi::py_PredefinedType_tp_str),
-        c"rsplit(self, sep=None, maxsplit=-1)",
-        rsplit,
-    );
-    bind_type_signature(
-        crate::native::predefined_type(ffi::py_PredefinedType_tp_str),
-        c"split(self, sep=None, maxsplit=-1)",
-        split,
-    );
-    bind_type_signature(
-        crate::native::predefined_type(ffi::py_PredefinedType_tp_str),
-        c"replace(self, old, new, count=-1)",
-        replace,
-    );
 }
 
-fn return_bool(value: bool) -> bool {
-    let mut roots = RootFrame::new();
-    let result = roots.boolean(value);
-    return_value(result)
-}
+callback!(upper, |arguments| Ok(Py::Str(change_case(
+    receiver(arguments)?,
+    <[u8]>::make_ascii_uppercase,
+    str::to_uppercase
+))));
 
-fn string_argument(argc: c_int, stack: ffi::py_StackRef) -> Result<String, ()> {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return Err(());
-    }
-    arguments.get(0).and_then(Value::string).ok_or_else(|| {
-        let _ = type_error(c"expected string");
-    })
-}
+callback!(lower, |arguments| Ok(Py::Str(change_case(
+    receiver(arguments)?,
+    <[u8]>::make_ascii_lowercase,
+    str::to_lowercase
+))));
 
-unsafe extern "C" fn isdigit(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    return_bool(!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-}
+callback!(capitalize, |arguments| Ok(Py::Str(titled(
+    &receiver(arguments)?,
+    |at_start, _| at_start
+))));
 
-unsafe extern "C" fn isalpha(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    return_bool(!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphabetic()))
-}
+callback!(title, |arguments| Ok(Py::Str(titled(
+    &receiver(arguments)?,
+    |_, after_letter| !after_letter
+))));
 
-unsafe extern "C" fn isalnum(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    return_bool(!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric()))
-}
-
-unsafe extern "C" fn isspace(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    return_bool(
-        !value.is_empty()
-            && value
-                .bytes()
-                .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)),
-    )
-}
-
-unsafe extern "C" fn islower(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    let has_cased = value.bytes().any(|byte| byte.is_ascii_lowercase());
-    return_bool(has_cased && !value.bytes().any(|byte| byte.is_ascii_uppercase()))
-}
-
-unsafe extern "C" fn istitle(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    let mut previous_cased = false;
-    let mut has_cased = false;
-    for byte in value.bytes() {
-        if byte.is_ascii_uppercase() {
-            if previous_cased {
-                return return_bool(false);
+/// Change every character to lower case but those that `is_first` picks, which
+/// get title case. It learns whether the character starts the text, and whether
+/// it follows a letter that has a case.
+fn titled(text: &[u8], is_first: fn(bool, bool) -> bool) -> Vec<u8> {
+    let mut changed = Vec::with_capacity(text.len());
+    let (mut at_start, mut after_letter) = (true, false);
+    for chunk in text.utf8_chunks() {
+        // the whole text decides the lower case of a sigma
+        let lower = chunk.valid().to_lowercase();
+        let mut rest = lower.as_str();
+        for character in chunk.valid().chars() {
+            let size = character.to_lowercase().map(char::len_utf8).sum();
+            let (own, later) = rest.split_at_checked(size).unwrap_or((rest, ""));
+            rest = later;
+            if is_first(at_start, after_letter) {
+                changed.extend_from_slice(title_case(character).as_bytes());
+            } else {
+                changed.extend_from_slice(own.as_bytes());
             }
-            previous_cased = true;
-            has_cased = true;
-        } else if byte.is_ascii_lowercase() {
-            if !previous_cased {
-                return return_bool(false);
-            }
-            previous_cased = true;
-            has_cased = true;
-        } else {
-            previous_cased = false;
+            after_letter = has_case(character);
+            at_start = false;
+        }
+        changed.extend_from_slice(chunk.invalid());
+        if !chunk.invalid().is_empty() {
+            (at_start, after_letter) = (false, false);
         }
     }
-    return_bool(has_cased)
+    changed
 }
 
-unsafe extern "C" fn isidentifier(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    let mut bytes = value.bytes();
-    let Some(first) = bytes.next() else {
-        return return_bool(false);
-    };
-    return_bool(
-        (first.is_ascii_alphabetic() || first == b'_')
-            && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
-    )
+fn has_case(character: char) -> bool {
+    character.is_lowercase() || character.is_uppercase() || is_title(character)
 }
 
-unsafe extern "C" fn isprintable(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    return_bool(value.bytes().all(|byte| (0x20..=0x7e).contains(&byte)))
-}
-
-unsafe extern "C" fn isascii(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok(value) = string_argument(argc, stack) else {
-        return false;
-    };
-    return_bool(value.is_ascii())
-}
-
-unsafe extern "C" fn isupper(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
+/// The title case of Unicode, which differs from upper case only for letters
+/// that stand for several ones, and for Georgian.
+fn title_case(character: char) -> String {
+    match character {
+        '\u{1C4}'..='\u{1C6}' => return '\u{1C5}'.to_string(),
+        '\u{1C7}'..='\u{1C9}' => return '\u{1C8}'.to_string(),
+        '\u{1CA}'..='\u{1CC}' => return '\u{1CB}'.to_string(),
+        '\u{1F1}'..='\u{1F3}' => return '\u{1F2}'.to_string(),
+        // an apostrophe and an n: the letter is not the first of the two
+        '\u{149}' => return "\u{2BC}N".to_owned(),
+        '\u{10D0}'..='\u{10FF}'
+        | '\u{1F88}'..='\u{1F8F}'
+        | '\u{1F98}'..='\u{1F9F}'
+        | '\u{1FA8}'..='\u{1FAF}'
+        | '\u{1FBC}'
+        | '\u{1FCC}'
+        | '\u{1FFC}' => return character.to_string(),
+        _ => {}
     }
-    let Some(value) = arguments
-        .get(0)
-        .and_then(super::super::native::Value::string)
-    else {
-        return type_error(c"expected string");
-    };
-    let mut has_cased = false;
-    for byte in value.bytes() {
-        if byte.is_ascii_lowercase() {
-            let mut roots = RootFrame::new();
-            let result = roots.boolean(false);
-            return return_value(result);
-        }
-        if byte.is_ascii_uppercase() {
-            has_cased = true;
-        }
+    let mut upper = character.to_uppercase();
+    if upper.len() == 1 {
+        return upper.collect();
     }
-    let mut roots = RootFrame::new();
-    let result = roots.boolean(has_cased);
-    return_value(result)
-}
-
-/// The receiver, the separator (`None` splits on whitespace runs) and
-/// `maxsplit`, where a negative count means no limit.
-fn split_arguments(
-    argc: c_int,
-    stack: ffi::py_StackRef,
-) -> Result<(String, Option<String>, Option<usize>), ()> {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(value) = arguments.get(0).and_then(Value::string) else {
-        let _ = type_error(c"expected string");
-        return Err(());
-    };
-    let separator = match arguments.get(1) {
-        Some(separator) if !separator.is_none() => {
-            let Some(separator) = separator.string() else {
-                let _ = type_error(c"must be str or None");
-                return Err(());
-            };
-            if separator.is_empty() {
-                let _ = value_error(c"empty separator");
-                return Err(());
-            }
-            Some(separator)
-        }
-        _ => None,
-    };
-    let Some(maxsplit) = arguments.get(2).map_or(Some(-1), Value::integer) else {
-        let _ = type_error(c"maxsplit must be an integer");
-        return Err(());
-    };
-    Ok((value, separator, usize::try_from(maxsplit).ok()))
-}
-
-/// Python's whitespace split: runs of whitespace separate fields, and the
-/// remainder after `limit` splits keeps its trailing whitespace.
-fn split_whitespace(value: &str, limit: Option<usize>) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut rest = value.trim_start();
-    while !rest.is_empty() {
-        if limit == Some(parts.len()) {
-            parts.push(rest.to_owned());
-            break;
-        }
-        let Some(end) = rest.find(char::is_whitespace) else {
-            parts.push(rest.to_owned());
-            break;
-        };
-        let (field, tail) = rest.split_at(end);
-        parts.push(field.to_owned());
-        rest = tail.trim_start();
+    // Greek letters with an iota below keep it there: there is one letter for
+    // most of them, and a mark for the others
+    if upper.clone().last() == Some('\u{399}') {
+        return iota_below(character).map_or_else(
+            || {
+                let marked: String = upper.collect();
+                marked.replace('\u{399}', "\u{345}")
+            },
+            String::from,
+        );
     }
-    parts
+    let first = upper.next().map(String::from).unwrap_or_default();
+    first + &upper.flat_map(char::to_lowercase).collect::<String>()
 }
 
-fn rsplit_whitespace(value: &str, limit: Option<usize>) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut rest = value.trim_end();
-    while !rest.is_empty() {
-        if limit == Some(parts.len()) {
-            parts.push(rest.to_owned());
-            break;
-        }
-        let Some(start) = rest.rfind(char::is_whitespace) else {
-            parts.push(rest.to_owned());
-            break;
-        };
-        let (head, field) = rest.split_at(start);
-        parts.push(field.trim_start().to_owned());
-        rest = head.trim_end();
+/// The capital letter with an iota below for a small one.
+fn iota_below(small: char) -> Option<char> {
+    let distance = match small {
+        '\u{1F80}'..='\u{1F87}' | '\u{1F90}'..='\u{1F97}' | '\u{1FA0}'..='\u{1FA7}' => 8,
+        '\u{1FB3}' | '\u{1FC3}' | '\u{1FF3}' => 9,
+        _ => return None,
+    };
+    char::from_u32(u32::from(small).saturating_add(distance))
+}
+
+fn receiver(arguments: &Args) -> PyResult<Vec<u8>> {
+    if arguments.len() != 1 {
+        return Err(wrong_type("expected no arguments"));
     }
-    parts.reverse();
-    parts
+    arguments
+        .get(0)?
+        .str_bytes()
+        .ok_or_else(|| wrong_type("expected string"))
 }
 
-unsafe extern "C" fn split(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok((value, separator, limit)) = split_arguments(argc, stack) else {
-        return false;
-    };
-    let values = match (separator, limit) {
-        (None, limit) => split_whitespace(&value, limit),
-        (Some(separator), None) => value.split(&separator).map(str::to_owned).collect(),
-        (Some(separator), Some(limit)) => value
-            .splitn(limit.saturating_add(1), &separator)
-            .map(str::to_owned)
-            .collect(),
-    };
-    return_string_list(&values)
+/// Text with a lone surrogate is not valid UTF-8; its valid parts change too.
+fn change_case(mut text: Vec<u8>, ascii: fn(&mut [u8]), full: fn(&str) -> String) -> Vec<u8> {
+    if text.is_ascii() {
+        ascii(&mut text);
+        return text;
+    }
+    let mut changed = Vec::with_capacity(text.len());
+    for chunk in text.utf8_chunks() {
+        changed.extend_from_slice(full(chunk.valid()).as_bytes());
+        changed.extend_from_slice(chunk.invalid());
+    }
+    changed
 }
 
-unsafe extern "C" fn rsplit(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Ok((value, separator, limit)) = split_arguments(argc, stack) else {
-        return false;
-    };
-    let values = match (separator, limit) {
-        (None, limit) => rsplit_whitespace(&value, limit),
-        (Some(separator), None) => value.split(&separator).map(str::to_owned).collect(),
-        (Some(separator), Some(limit)) => {
-            let mut values = value
-                .rsplitn(limit.saturating_add(1), &separator)
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            values.reverse();
-            values
+/// `isalpha()` and the like: every character passes, and there is at least one.
+fn every(arguments: &Args, passes: fn(char) -> bool) -> PyResult<Py> {
+    let text = receiver(arguments)?;
+    // text with a lone surrogate is not valid UTF-8
+    let every =
+        std::str::from_utf8(&text).is_ok_and(|text| !text.is_empty() && text.chars().all(passes));
+    Ok(Py::Bool(every))
+}
+
+/// `isupper()` and `islower()`: there is a letter of the wanted case, and none
+/// of another case.
+fn cased(arguments: &Args, wanted: fn(char) -> bool, unwanted: fn(char) -> bool) -> PyResult<Py> {
+    let text = receiver(arguments)?;
+    let mut found = false;
+    for character in text.utf8_chunks().flat_map(|chunk| chunk.valid().chars()) {
+        if unwanted(character) || is_title(character) {
+            return Ok(Py::Bool(false));
         }
-    };
-    return_string_list(&values)
+        found |= wanted(character);
+    }
+    Ok(Py::Bool(found))
 }
 
-unsafe extern "C" fn replace(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let (Some(value), Some(old), Some(new)) = (
-        arguments.get(0).and_then(Value::string),
-        arguments.get(1).and_then(Value::string),
-        arguments.get(2).and_then(Value::string),
-    ) else {
-        return type_error(c"replace() arguments must be str");
-    };
-    let Some(count) = arguments.get(3).map_or(Some(-1), Value::integer) else {
-        return type_error(c"count must be an integer");
-    };
-    // a negative count replaces every occurrence
-    let result = usize::try_from(count).map_or_else(
-        |_| value.replace(&old, &new),
-        |count| value.replacen(&old, &new, count),
-    );
-    return_string(&result)
+/// Letters such as \u{01C5} are in title case: neither upper nor lower.
+fn is_title(character: char) -> bool {
+    !character.is_ascii()
+        && !character.is_uppercase()
+        && !character.is_lowercase()
+        && character.is_alphabetic()
+        && !character.to_lowercase().eq([character])
 }
+
+fn is_letter(character: char) -> bool {
+    character.is_alphabetic() && !character.is_numeric()
+}
+
+fn is_letter_or_number(character: char) -> bool {
+    character.is_alphabetic() || character.is_numeric()
+}
+
+fn is_decimal(character: char) -> bool {
+    character.is_ascii_digit() || (!character.is_ascii() && digit_value(character).is_some())
+}
+
+/// Digits that are not decimal, such as superscripts and circled digits.
+const OTHER_DIGITS: &[(u32, u32)] = &[
+    (0xb2, 0xb3),
+    (0xb9, 0xb9),
+    (0x1369, 0x1371),
+    (0x19da, 0x19da),
+    (0x2070, 0x2070),
+    (0x2074, 0x2079),
+    (0x2080, 0x2089),
+    (0x2460, 0x2468),
+    (0x2474, 0x247c),
+    (0x2488, 0x2490),
+    (0x24ea, 0x24ea),
+    (0x24f5, 0x24fd),
+    (0x24ff, 0x24ff),
+    (0x2776, 0x277e),
+    (0x2780, 0x2788),
+    (0x278a, 0x2792),
+    (0x10a40, 0x10a43),
+    (0x10e60, 0x10e68),
+    (0x11052, 0x1105a),
+    (0x1f100, 0x1f10a),
+];
+
+fn is_digit(character: char) -> bool {
+    let code = u32::from(character);
+    is_decimal(character)
+        || OTHER_DIGITS
+            .iter()
+            .any(|&(first, last)| (first..=last).contains(&code))
+}
+
+pub(super) fn is_space(character: char) -> bool {
+    character.is_whitespace() || ('\x1c'..='\x1f').contains(&character)
+}
+
+unsafe extern "C" {
+    /// The engine has the table of Unicode 15.0 for `repr()`.
+    safe fn pk_is_printable(code: u32) -> bool;
+}
+
+callback!(isdigit, |arguments| every(arguments, is_digit));
+callback!(isdecimal, |arguments| every(arguments, is_decimal));
+callback!(isnumeric, |arguments| every(arguments, char::is_numeric));
+callback!(isalpha, |arguments| every(arguments, is_letter));
+callback!(isalnum, |arguments| every(arguments, is_letter_or_number));
+callback!(isspace, |arguments| every(arguments, is_space));
+
+callback!(isprintable, |arguments| {
+    let text = receiver(arguments)?;
+    // Text with a lone surrogate is no UTF-8, and a surrogate is not printable.
+    let printable = |text: &str| {
+        text.chars()
+            .all(|character| pk_is_printable(character.into()))
+    };
+    Ok(Py::Bool(std::str::from_utf8(&text).is_ok_and(printable)))
+});
+
+callback!(isascii, |arguments| Ok(Py::Bool(
+    receiver(arguments)?.is_ascii()
+)));
+
+callback!(isidentifier, |arguments| {
+    let text = receiver(arguments)?;
+    let starts = |character: char| character == '_' || character.is_alphabetic();
+    let valid = std::str::from_utf8(&text).is_ok_and(|text| {
+        text.starts_with(starts)
+            && text
+                .chars()
+                .all(|character| starts(character) || character.is_numeric())
+    });
+    Ok(Py::Bool(valid))
+});
+
+callback!(isupper, |arguments| cased(
+    arguments,
+    char::is_uppercase,
+    char::is_lowercase
+));
+
+callback!(islower, |arguments| cased(
+    arguments,
+    char::is_lowercase,
+    char::is_uppercase
+));
+
+callback!(istitle, |arguments| {
+    let text = receiver(arguments)?;
+    let mut after_cased = false;
+    let mut found = false;
+    for character in text.utf8_chunks().flat_map(|chunk| chunk.valid().chars()) {
+        let first = character.is_uppercase() || is_title(character);
+        let cased = first || character.is_lowercase();
+        if cased && first == after_cased {
+            return Ok(Py::Bool(false));
+        }
+        after_cased = cased;
+        found |= cased;
+    }
+    Ok(Py::Bool(found))
+});

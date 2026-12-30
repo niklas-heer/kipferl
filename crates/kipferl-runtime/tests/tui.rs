@@ -155,7 +155,7 @@ fn preserves_empty_results_and_argument_errors() {
             text(&output.stdout)
         );
         assert!(text(&output.stderr).contains(expected));
-        assert!(text(&output.stderr).contains("Python execution failed"));
+        assert!(text(&output.stderr).starts_with("Traceback (most recent call last):\n"));
     }
 }
 #[expect(

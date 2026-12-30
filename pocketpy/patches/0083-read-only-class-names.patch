@@ -1,0 +1,28 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index d621c9d..2b34ec0 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -6977,8 +6977,15 @@ static bool namedict__get(int argc, py_Ref argv) {
+     return true;
+ }
+ 
++// kipferl patch: only a statement such as `Class.name = value` changes the names of a class
++static bool k_names_can_change(py_Ref names, const char* change) {
++    if(py_getslot(names, 0)->type != tp_type) return true;
++    return TypeError("'mappingproxy' object does not support item %s", change);
++}
++
+ static bool namedict__setitem__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(3);
++    if(!k_names_can_change(argv, "assignment")) return false;
+     PY_CHECK_ARG_TYPE(1, tp_str);
+     py_Name name = py_namev(py_tosv(py_arg(1)));
+     py_setdict(py_getslot(argv, 0), name, py_arg(2));
+@@ -6988,6 +6995,7 @@ static bool namedict__setitem__(int argc, py_Ref argv) {
+ 
+ static bool namedict__delitem__(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(2);
++    if(!k_names_can_change(argv, "deletion")) return false;
+     PY_CHECK_ARG_TYPE(1, tp_str);
+     py_Name name = py_namev(py_tosv(py_arg(1)));
+     if(!py_deldict(py_getslot(argv, 0), name)) return KeyError(py_arg(1));

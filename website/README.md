@@ -24,10 +24,10 @@ After `mise run website-check`, run these commands from `website/` and leave the
 
 ```sh
 mise exec -- bunx playwright install chromium webkit
-mise exec -- bun run start --hostname 127.0.0.1
+mise exec -- bunx serve@14.2.5 out -l tcp://127.0.0.1:3000
 ```
 
-In another terminal, run `mise exec -- bun run test:browser` from `website/`. Set `PORT` in both terminals to use a port other than 3000. The suite checks all nine examples, playback, keyboard controls, touch, search, accessibility and privacy signals. It simulates the production hosts using local files. After deployment, run `node tests/walkthrough.mjs --live` for the public UI checks. Both modes block real counts.
+In another terminal, run `mise exec -- bun run test:browser` from `website/`. To use another port, change it in the `serve` command and set `PORT` for the tests. The suite checks all nine examples, playback, keyboard controls, touch, search, accessibility and privacy signals. It simulates the production hosts using local files. After deployment, run `node tests/walkthrough.mjs --live` for the public UI checks. Both modes block real counts.
 
 See [daily totals](counters/README.md) for the action relay, deployment order and rollback.
 
@@ -38,6 +38,8 @@ See [daily totals](counters/README.md) for the action relay, deployment order an
 | `content/docs/` | MDX documentation; `meta.json` defines navigation |
 | `src/app/(home)/page.tsx` | Landing page |
 | `src/app/blog/` | Dated release stories and engineering articles |
+| `src/app/(home)/changelog/` | Changelog page, built from `../CHANGELOG.md` |
+| `src/app/changelog.xml/route.ts` | Atom feed with one entry per release |
 | `src/app/docs/[[...slug]]/page.tsx` | Shared documentation rendering and source-version notice |
 | `src/lib/source.ts` | Content loading and machine-readable documentation |
 | `src/app/api/search/route.ts` | Search index |
@@ -73,7 +75,7 @@ The root `demo.gif` and `public/demo.gif` are refreshed from this same recording
 so historical article embeds show the current branding. Their captions identify
 the newer workflow rather than implying it was available in the older release.
 
-Documentation covers stable v0.9.7 and the current `main` checkout. Clearly
+Documentation covers stable v0.10.0 and the current `main` checkout. Clearly
 label future source-only changes. The homepage, shared docs notice, and
 AI-readable export read the stable version from `src/lib/release.ts`;
 `scripts/check_docs_version.py` keeps it, the installation guide, and the
@@ -81,6 +83,14 @@ README aligned with the repository's `VERSION`.
 Preserve the historical scope of release articles and performance measurements;
 do not imply that rebuilding source updates the CLI's embedded release assets.
 The public contributor guide lives in `content/docs/guides/development.mdx`.
+
+The changelog page, its feed and `llms-full.txt` read the repository's
+`CHANGELOG.md` at build time. Edit only that file. `src/lib/changelog.ts` checks
+the version headings, dates, group names and comparison links, and the build
+stops with the line number when an entry does not parse. Minor and major
+versions get the most room on the page. A release looks small when it only has
+security updates, or when its text says "The CLI, runtime, and loader are
+unchanged". `tests/changelog.mjs` checks the page and runs with `test:browser`.
 
 Recipe blocks in `content/docs/guides/recipes.mdx` mirror `examples/recipes/`.
 From the repository root, run:

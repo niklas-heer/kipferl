@@ -123,4 +123,7 @@ tagged release workflow rebuilds all four components, injects them into each
 CLI build, creates checksums, and updates Homebrew only for stable tags.
 
 Do not restore Zig setup or `cargo-zigbuild` to the normal CI or release path.
+Measure the size, speed and math results of Linux files only with
+`mise run build-like-release`, which uses the C compiler of the releases in a
+container. Files built with another compiler give other numbers.
 See `RUST_MIGRATION.md` and issue #13 for the recorded decisions and gates.

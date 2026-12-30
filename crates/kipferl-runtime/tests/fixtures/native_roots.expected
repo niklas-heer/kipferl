@@ -1,0 +1,24 @@
+FileNotFoundError [Errno 2] No such file or directory: 'missing-directory/a-rather-long-name' -> 'another-missing-directory/with-a-long-name' missing-directory/a-rather-long-name another-missing-directory/with-a-long-name
+FileNotFoundError [Errno 2] No such file or directory: 'missing-directory/a-rather-long-name' -> 'another-missing-directory/with-a-long-name' missing-directory/a-rather-long-name another-missing-directory/with-a-long-name
+FileNotFoundError [Errno 2] No such file or directory: 'missing-directory/a-rather-long-name' -> 'another-missing-directory/with-a-long-name' missing-directory/a-rather-long-name another-missing-directory/with-a-long-name
+FileNotFoundError [Errno 2] No such file or directory: 'missing-directory/a-rather-long-name' missing-directory/a-rather-long-name None
+FileNotFoundError [Errno 2] No such file or directory: 'missing-directory/a-rather-long-name' missing-directory/a-rather-long-name None
+FileNotFoundError [Errno 2] No such file or directory: 'missing-directory/a-rather-long-name' missing-directory/a-rather-long-name None
+('P', 2)
+('P', 2)
+b'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n'
+FileNotFoundError [Errno 2] No such file or directory: 'missing-directory/a-rather-long-name' missing-directory/a-rather-long-name None
+True
+some/long/prefix/
+../../prefix/a
+a-long-name-that-the-opener-ignores 4
+a-long-name-that-the-opener-ignores <_io.TextIOWrapper name='a-long-name-that-the-opener-ignores' mode='w' encoding='UTF-8'>
+0
+Mon Jan  2 03:04:05 2024
+a-name-that-is-computed-every-time line one
+ line two
+
+['before', ', ', 'evil text', ', ', 'after', '\n']
+
+[Errno text] text: 'name'
+FileNotFoundError(2, 'a-long-message-here')
