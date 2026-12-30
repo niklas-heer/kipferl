@@ -413,6 +413,18 @@ fn known_failures_explain_a_difference() {
 }
 
 #[test]
+fn a_part_of_a_missing_package_names_the_package() {
+    assert_eq!(
+        check("import asyncio.no_such_part\n"),
+        ["1:8 unsupported asyncio"]
+    );
+    assert_eq!(
+        check("from __future__ import annotations\n"),
+        ["1:24 unsupported __future__.annotations"]
+    );
+}
+
+#[test]
 fn untested_names_are_counted_but_not_findings() {
     let support = support();
     let result = analyze("import os\nos.walk('.')\n", &support, &|_| {

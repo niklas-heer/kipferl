@@ -305,9 +305,13 @@ impl<'a> Checker<'a> {
             );
             return false;
         }
+        // The data does not list what is inside a missing package.
+        if let Some(parent) = self.support.missing_parent(name).map(str::to_owned) {
+            return self.known(&parent, Kind::Module, range);
+        }
         let root = name.split('.').next().unwrap_or(name);
         let reason = if root != name && self.support.get(root).is_some() {
-            format!("Neither Python 3.12 nor Kipferl has a module {name}.")
+            format!("Kipferl has {root}, but no module {name}.")
         } else {
             format!("The module {name} is not part of Kipferl and not a file of this program.")
         };
@@ -332,7 +336,8 @@ impl<'a> Checker<'a> {
             .module
             .as_ref()
             .map_or(import.range, |module| module.range);
-        if module == "__future__" {
+        let searchable = self.module(module, range);
+        if module == "__future__" && searchable {
             // A future import is a request to the compiler.
             for alias in &import.names {
                 self.known(
@@ -342,7 +347,6 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        let searchable = self.module(module, range);
         for alias in &import.names {
             self.imported_name(module, alias, searchable);
         }
