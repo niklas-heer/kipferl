@@ -1,6 +1,6 @@
 # behaviour: concurrent.futures.ThreadPoolExecutor.map.keeps-the-order
-# known-failure: the concurrent.futures module does not exist
-# known-signature: ImportError: No module named 'concurrent.futures'
+# known-failure: the concurrent package does not exist
+# known-signature: ModuleNotFoundError: No module named 'concurrent'
 from concurrent.futures import ThreadPoolExecutor
 
 with ThreadPoolExecutor(max_workers=2) as pool:

@@ -1,0 +1,132 @@
+"""What the inventory looks at. Reviewed by people; everything else about it is generated."""
+
+from .returned import RETURNED
+
+# Modules listed name by name. Kipferl may not ship a standard module that is absent here: the inventory check fails.
+DETAILED = """
+__future__ abc argparse array base64 binascii bisect builtins cmath collections collections.abc concurrent.futures configparser
+contextlib copy csv dataclasses datetime decimal difflib dis enum errno fnmatch fractions functools gc getpass glob gzip hashlib heapq hmac html
+http http.client importlib inspect io itertools json keyword logging math operator os os.path pathlib
+pickle platform pprint queue random re secrets shlex shutil signal sqlite3 stat statistics string struct subprocess sys tarfile
+tempfile textwrap threading time tomllib traceback types typing unicodedata unittest urllib urllib.error urllib.parse
+urllib.request uuid warnings xml xml.etree xml.etree.ElementTree zipfile zlib zoneinfo
+""".split()
+
+# Not useful in a command-line program, or only for CPython's own tests.
+IGNORED = set("antigravity idlelib lib2to3 this turtle turtledemo test msilib nt ntpath winreg winsound msvcrt pydoc_data".split())
+
+# Expressions that make a receiver for method probes. Without one, a method's signature stays unknown.
+SAMPLES = {
+    "argparse.ArgumentParser": "argparse.ArgumentParser(prog='p')",
+    "argparse.Namespace": "argparse.Namespace(a=1)",
+    "array.array": "array.array('i', [1])",
+    "builtins.BaseException": "BaseException('m')",
+    "builtins.Exception": "Exception('m')",
+    "builtins.OSError": "OSError(2, 'm')",
+    "builtins.bool": "True",
+    "builtins.bytearray": "bytearray(b'a')",
+    "builtins.bytes": "b'a'",
+    "builtins.complex": "complex(1, 2)",
+    "builtins.dict": "{'a': 1}",
+    "builtins.float": "1.5",
+    "builtins.frozenset": "frozenset([1])",
+    "builtins.int": "7",
+    "builtins.list": "[1]",
+    "builtins.range": "range(3)",
+    "builtins.set": "set([1])",
+    "builtins.slice": "slice(1, 2)",
+    "builtins.str": "'a'",
+    "builtins.tuple": "(1,)",
+    "collections.ChainMap": "collections.ChainMap({'a': 1})",
+    "collections.Counter": "collections.Counter('ab')",
+    "collections.OrderedDict": "collections.OrderedDict([('a', 1)])",
+    "collections.defaultdict": "collections.defaultdict(int)",
+    "collections.deque": "collections.deque([1])",
+    "configparser.ConfigParser": "configparser.ConfigParser()",
+    "csv.DictReader": "csv.DictReader(['a', '1'])",
+    "datetime.date": "datetime.date(2024, 1, 2)",
+    "datetime.datetime": "datetime.datetime(2024, 1, 2, 3, 4, 5)",
+    "datetime.time": "datetime.time(1, 2, 3)",
+    "datetime.timedelta": "datetime.timedelta(1)",
+    "datetime.timezone": "datetime.timezone(datetime.timedelta(0))",
+    "decimal.Decimal": "decimal.Decimal('1.5')",
+    "fractions.Fraction": "fractions.Fraction(1, 2)",
+    "functools.partial": "functools.partial(len, 'a')",
+    "hmac.HMAC": "hmac.new(b'k', b'm', 'sha256')",
+    "http.client.HTTPConnection": "http.client.HTTPConnection('127.0.0.1', 9)",
+    "io.BytesIO": "io.BytesIO(b'a')",
+    "io.StringIO": "io.StringIO('a')",
+    "json.JSONDecodeError": "json.JSONDecodeError('m', 'd', 0)",
+    "json.JSONDecoder": "json.JSONDecoder()",
+    "json.JSONEncoder": "json.JSONEncoder()",
+    "logging.Formatter": "logging.Formatter()",
+    "logging.Handler": "logging.Handler()",
+    "logging.Logger": "logging.Logger('n')",
+    "logging.StreamHandler": "logging.StreamHandler()",
+    "pathlib.Path": "pathlib.Path('probe-dir/a.txt')",
+    "pathlib.PurePath": "pathlib.PurePath('a/b')",
+    "pathlib.PurePosixPath": "pathlib.PurePosixPath('a/b')",
+    "random.Random": "random.Random(1)",
+    "re.Match": "re.match('a', 'a')",
+    "re.Pattern": "re.compile('a')",
+    "sqlite3.Connection": "sqlite3.connect(':memory:')",
+    "sqlite3.Cursor": "sqlite3.connect(':memory:').cursor()",
+    "string.Formatter": "string.Formatter()",
+    "string.Template": "string.Template('$a')",
+    "struct.Struct": "struct.Struct('i')",
+    "subprocess.CalledProcessError": "subprocess.CalledProcessError(1, ['x'])",
+    "subprocess.CompletedProcess": "subprocess.CompletedProcess(['x'], 0)",
+    "subprocess.Popen": "subprocess.Popen(['true'])",
+    "subprocess.TimeoutExpired": "subprocess.TimeoutExpired(['x'], 1)",
+    "tempfile.TemporaryDirectory": "tempfile.TemporaryDirectory()",
+    "textwrap.TextWrapper": "textwrap.TextWrapper()",
+    "threading.Thread": "threading.Thread(target=len, args=('a',))",
+    "unittest.TestCase": "unittest.TestCase()",
+    "urllib.request.Request": "urllib.request.Request('http://localhost/')",
+    "uuid.UUID": "uuid.UUID(int=1)",
+    "xml.etree.ElementTree.Element": "xml.etree.ElementTree.Element('a')",
+    "xml.etree.ElementTree.ElementTree": "xml.etree.ElementTree.ElementTree(xml.etree.ElementTree.Element('a'))",
+    **{name: expression for name, expression in RETURNED.items()},
+}
+
+# Calling these with a fitting number of arguments would end, block or fork the probe.
+NEVER_CALL = {
+    "asyncio.run", "builtins.breakpoint", "builtins.exit", "builtins.help", "builtins.input", "builtins.quit", "faulthandler", "getpass.getpass",
+    "logging.shutdown", "os._exit", "os.abort", "os.fork", "os.forkpty", "os.wait", "os.wait3", "os.wait4", "os.waitid", "os.waitpid", "os.closerange",
+    "os.setsid", "os.setpgrp", "os.sync", "os.times", "select.select", "signal.pause", "signal.sigwait", "signal.sigwaitinfo", "signal.sigtimedwait",
+    "signal.default_int_handler", "sys.breakpointhook", "sys.exit", "sys.TextIO.close", "sys.TextIO.detach", "sys.settrace", "sys.setprofile", "threading.settrace", "threading.setprofile",
+    "threading.settrace_all_threads", "threading.setprofile_all_threads", "timeit.main", "timeit.default_timer", "unittest.main",
+    "threading.main_thread", "warnings.resetwarnings", "warnings.simplefilter",
+}
+
+# These pass their extra keywords on, so inspect does not show them.
+FORWARDS = {name: "subprocess.Popen" for name in ("subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output")}
+
+# Public dunder methods that programs rely on through syntax or built-in functions.
+PROTOCOLS = """
+__iter__ __next__ __reversed__ __len__ __contains__ __getitem__ __setitem__ __delitem__ __missing__ __enter__ __exit__ __call__ __eq__ __ne__ __lt__
+__le__ __gt__ __ge__ __hash__ __bool__ __int__ __float__ __index__ __complex__ __round__ __abs__ __neg__ __pos__ __invert__ __add__ __radd__ __iadd__
+__sub__ __rsub__ __mul__ __rmul__ __truediv__ __rtruediv__ __floordiv__ __rfloordiv__ __mod__ __rmod__ __divmod__ __pow__ __rpow__ __and__ __or__
+__ror__ __ior__ __xor__ __lshift__ __rshift__ __str__ __repr__ __format__ __bytes__ __fspath__ __aiter__ __anext__ __aenter__ __aexit__ __await__
+""".split()
+
+# One small program per ast node. The key must appear when CPython parses it.
+SYNTAX = {
+    "AnnAssign": "x: int = 1", "Assert": "assert True, 'm'", "Assign": "x = y = 1", "AsyncFor": "async def f():\n    async for x in y: pass",
+    "AsyncFunctionDef": "async def f(): pass", "AsyncWith": "async def f():\n    async with x as y: pass", "Attribute": "x = str.upper",
+    "AugAssign": "x = 1\nx += 1", "Await": "async def f(): await x", "BinOp": "x = 1 + 2", "BoolOp": "x = 1 and 2 or 3", "Break": "while True: break",
+    "Call": "len('a')", "ClassDef": "class A(object, metaclass=type): pass", "Compare": "x = 1 < 2 <= 3", "Constant": "x = 1", "Continue": "for x in []: continue",
+    "Delete": "x = 1\ndel x", "Dict": "x = {'a': 1, **{}}", "DictComp": "x = {k: 1 for k in 'ab'}", "ExceptHandler": "try: pass\nexcept ValueError as e: pass",
+    "Expr": "1", "For": "for x in []: pass\nelse: pass", "FormattedValue": "x = f'{1!r:>{4}}'", "FunctionDef": "def f(a, /, b, *c, d=1, **e) -> int: pass",
+    "GeneratorExp": "x = (y for y in [])", "Global": "def f():\n    global x", "If": "if 1: pass\nelif 2: pass\nelse: pass", "IfExp": "x = 1 if 2 else 3",
+    "Import": "import json as j", "ImportFrom": "from json import (loads as l, dumps)", "JoinedStr": "x = f'a{1}'", "Lambda": "x = lambda a, *b, c=1: a",
+    "List": "x = [1, *[2]]", "ListComp": "x = [a for a in [1] if a]", "Match": "match 1:\n    case 1: pass", "MatchAs": "match 1:\n    case x if x: pass",
+    "MatchClass": "match 1:\n    case int(real=1): pass", "MatchMapping": "match {}:\n    case {'a': 1, **r}: pass", "MatchOr": "match 1:\n    case 1 | 2: pass",
+    "MatchSequence": "match [1]:\n    case [1, _]: pass", "MatchSingleton": "match 1:\n    case None: pass", "MatchStar": "match [1]:\n    case [1, *r]: pass",
+    "MatchValue": "match 1:\n    case 1: pass", "MatMult": "class A:\n    def __matmul__(self, o): return 1\nx = A() @ A()", "NamedExpr": "print(x := 1)",
+    "Nonlocal": "def f():\n    x = 1\n    def g():\n        nonlocal x", "Pass": "pass", "Raise": "def f(): raise ValueError from None", "Return": "def f(): return 1",
+    "Set": "x = {1, *[2]}", "SetComp": "x = {a for a in [1]}", "Slice": "x = [1][0:1:1]", "Starred": "a, *b = [1, 2]", "Subscript": "x = [1][0]",
+    "Try": "try: pass\nexcept: pass\nelse: pass\nfinally: pass", "TryStar": "try: pass\nexcept* ValueError: pass", "Tuple": "x = 1, 2", "TypeAlias": "type X = int",
+    "TypeVar": "def f[T](x: T): pass", "TypeVarTuple": "def f[*T](*x: *T): pass", "ParamSpec": "def f[**P](): pass", "UnaryOp": "x = not -1", "While": "while False: pass\nelse: pass",
+    "With": "with open('/dev/null') as a, open('/dev/null') as b: pass", "Yield": "def f(): yield 1", "YieldFrom": "def f(): yield from []",
+}

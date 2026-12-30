@@ -1,0 +1,323 @@
+"""List what CPython offers and find out what Kipferl has of it.
+
+Kipferl has no `inspect`, so a signature is compared by calling: how many positional arguments does each runtime take, and
+which keywords? Both runtimes run the same probe program. Anything the probe cannot decide is `unknown`, never equal.
+"""
+
+import ast
+import concurrent.futures
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from .case import ROOT, Case
+from .execute import Program, python_program, run
+from .lint import RUNTIME_FACTS
+from .returned import RETURNED
+from .surface_config import DETAILED, FORWARDS, IGNORED, NEVER_CALL, PROTOCOLS, SAMPLES, SYNTAX
+
+SURFACE = ROOT / "conformance" / "surface"
+CALLABLE = ("function", "method", "class-method", "class")
+
+PRELUDE = '''
+class Zq:
+    pass
+
+z = Zq()
+
+def out(name, what, detail):
+    print("\\x1eK|" + name + "|" + what + "|" + repr(detail))
+
+def attempt(call):
+    try:
+        call()
+    except BaseException as error:
+        return type(error).__name__ + ": " + str(error)
+    return ""
+
+def probe(name, get, counts, keywords, bases):
+    out(name, "begin", "")
+    try:
+        value = get()
+    except BaseException as error:
+        out(name, "absent", type(error).__name__ + ": " + str(error))
+        return
+    if isinstance(value, type):
+        out(name, "kind", "class")
+        out(name, "name", value.__name__)
+        for text, base in bases:
+            out(name, "base " + text, attempt(lambda: 1 // int(issubclass(value, base()))))
+    elif callable(value):
+        out(name, "kind", "function")
+    else:
+        out(name, "kind", "constant")
+        out(name, "type", type(value).__name__)
+        try:
+            out(name, "value", value)
+        except BaseException as error:
+            pass
+    for count in counts:
+        out(name, "count " + str(count), attempt(lambda: get()(*([z] * count))))
+    for keyword in keywords:
+        out(name, "keyword " + keyword, attempt(lambda: get()(**{keyword: z})))
+'''
+WRONG_COUNT = re.compile(r"^TypeError: (?!.*Zq)(?=.*argument).*(takes|expected|missing|require|too few|too many|at least|at most|given|no arguments|not found)", re.S)
+WRONG_KEYWORD = re.compile(r"^TypeError: .*((invalid|unexpected) keyword argument|(no|not accept|not support) keyword arguments?|positional-only arguments? passed|unexpected keyword)", re.S)
+BOGUS = "kf_no_such_parameter"
+
+
+class Host:
+    """One runtime that can run probe programs."""
+
+    def __init__(self, program: Program):
+        self.program = program
+
+    def execute(self, source: str) -> tuple[str, list[list[str]]]:
+        case = Case(Path("probe"), "probe", source.encode(), timeout=4, files={"probe-dir/a.txt": b"a\n"})
+        observed, _ = run(case, self.program, prefix="kfc-probe-")
+        lines = [line.partition("\x1eK|")[2].split("|", 2) for line in observed.stdout.split("\n") if "\x1eK|" in line]
+        return observed.status, [line for line in lines if len(line) == 3]
+
+
+def _owner(name: str, surface: dict) -> tuple[str, str]:
+    """Split a name into its class or returned type and its last part. Modules have no owner."""
+    prefix, _, last = name.rpartition(".")
+    if surface.get(prefix, {}).get("kind") in ("class", "returned-type"):
+        return prefix, last
+    return "", last
+
+
+def _module(name: str) -> str:
+    return max((module for module in DETAILED if name == module or name.startswith(module + ".")), key=len, default=name)
+
+
+def _counts(entry: dict) -> list[int]:
+    kinds = [kind for _, kind in entry.get("parameters", [])]
+    if entry.get("signature") is None:
+        return list(range(6))
+    if "VAR_POSITIONAL" in kinds:
+        return [0, 1, 2]
+    return list(range(min(sum(kind.startswith("POSITIONAL") for kind in kinds) + 2, 10)))
+
+
+def _probe_line(name: str, surface: dict) -> str:
+    entry = surface[name]
+    owner, last = _owner(name, surface)
+    expression = name
+    if owner:
+        receiver = SAMPLES.get(owner)
+        needs_receiver = entry["kind"] in ("method", "attribute", "protocol")
+        if receiver and needs_receiver:
+            expression = f"({receiver}).{last}"
+        elif owner in RETURNED:
+            expression = f"type({RETURNED[owner]}).{last}"
+    counts, keywords = [], []
+    bound = not owner or entry["kind"] in ("class", "class-method") or owner in SAMPLES
+    if entry["kind"] in CALLABLE and name not in NEVER_CALL and bound:
+        counts = _counts(entry)
+        parameters = entry["parameters"] + surface.get(FORWARDS.get(name, ""), {}).get("parameters", [])
+        keywords = sorted({parameter for parameter, kind in parameters if kind in ("POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY") and parameter != "self"})
+        keywords.append(BOGUS)
+    bases = "".join(f'("{base}", lambda: {base}), ' for base in entry.get("bases", []))
+    return f"probe({name!r}, lambda: {expression}, {counts}, {keywords}, [{bases}])"
+
+
+def _imports(names: list[str]) -> str:
+    """Import what the probes mention. A missing module only fails its own probes."""
+    wanted = {_module(name) for name in names}
+    for name in names:
+        owner = name.rpartition(".")[0]
+        for text in (SAMPLES.get(owner, ""), RETURNED.get(owner, "")):
+            wanted |= {module for module in DETAILED if re.search(rf"(?<![\w.]){re.escape(module)}\.", text)}
+    return "".join(f"try:\n    import {module}\nexcept BaseException as error:\n    pass\n" for module in sorted(wanted))
+
+
+def _run_probes(host: Host, names: list[str], surface: dict) -> dict[str, dict]:
+    """Run the probes in as few processes as possible. A crash costs one name, not the module."""
+    results: dict[str, dict] = {}
+    remaining = list(names)
+    while remaining:
+        source = PRELUDE + _imports(remaining) + "\n".join(_probe_line(name, surface) for name in remaining) + '\nout("end", "end", "")\n'
+        status, lines = host.execute(source)
+        for name, what, detail in lines:
+            try:
+                results.setdefault(name, {})[what] = ast.literal_eval(detail)
+            except (ValueError, SyntaxError):
+                results.setdefault(name, {})[what] = detail
+        if results.pop("end", None):
+            break
+        started = [name for name in remaining if name in results]
+        if not started:  # the program itself did not start, so no name can be blamed
+            results.update({name: {"crash": f"{status} before the first probe"} for name in remaining})
+            break
+        guilty = started[-1]
+        results.setdefault(guilty, {})["crash"] = status
+        remaining = remaining[remaining.index(guilty) + 1 :]
+    return results
+
+
+def probe(host: Host, surface: dict, jobs: int = 4) -> dict[str, dict]:
+    groups: dict[str, list[str]] = {}
+    for name, entry in surface.items():
+        if entry["kind"] not in ("module", "syntax", "returned-type"):
+            groups.setdefault(_module(name), []).append(name)
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        found = pool.map(lambda names: _run_probes(host, names, surface), groups.values())
+    return {name: value for group in found for name, value in group.items()}
+
+
+def probe_modules(host: Host, names: list[str]) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Which modules import, and which public names each one has."""
+    source = PRELUDE + "".join(
+        f"try:\n    import {name} as m\n    out({name!r}, 'present', [k for k in dir(m) if k[0] != '_'])\nexcept BaseException as error:\n    out({name!r}, 'absent', type(error).__name__ + ': ' + str(error))\n" for name in names
+    )
+    _, lines = host.execute(source + 'out("end", "end", "")\n')
+    if not lines or lines[-1][0] != "end":
+        raise SystemExit("the module probe did not finish; the inventory cannot be trusted")
+    status = {name: what for name, what, _ in lines[:-1]}
+    return status, {name: ast.literal_eval(detail) for name, what, detail in lines[:-1] if what == "present"}
+
+
+def probe_syntax(host: Host) -> dict[str, str]:
+    """Compile one small program per syntax node. Nothing is executed."""
+    source = PRELUDE + "".join(f"out({name!r}, 'compile', attempt(lambda: compile({code!r}, 'x', 'exec')))\n" for name, code in SYNTAX.items())
+    _, lines = host.execute(source)
+    return {name: ast.literal_eval(detail) for name, _, detail in lines}
+
+
+def calls(entry: dict, result: dict) -> dict:
+    """Turn raw probe answers into what the callable accepts."""
+    counts = [int(what.split()[1]) for what, message in result.items() if what.startswith("count ") and not WRONG_COUNT.match(message)]
+    tried = [what.split()[1] for what in result if what.startswith("keyword ")]
+    accepted = [name for name in tried if not WRONG_KEYWORD.match(result[f"keyword {name}"])]
+    if not tried:
+        return {}
+    return {"counts": sorted(counts), "keywords": sorted(name for name in accepted if name != BOGUS), "any_keyword": BOGUS in accepted}
+
+
+def cpython_surface(python: str, jobs: int = 4) -> dict[str, dict]:
+    config = {
+        "detailed": DETAILED,
+        "ignored": sorted(IGNORED),
+        "protocols": PROTOCOLS,
+        "samples": SAMPLES,
+        "returned": sorted(RETURNED),
+        "host_facts": sorted(f"{module}.{name}" for module, names in RUNTIME_FACTS.items() for name in names),
+    }
+    script = Path(__file__).with_name("describe_cpython.py")
+    described = subprocess.run([python, "-I", "-B", str(script)], input=json.dumps(config), capture_output=True, text=True, check=False, env={"LC_ALL": "C.UTF-8", "TZ": "UTC", "PATH": "/usr/bin:/bin", "HOME": "/"})
+    if described.returncode:
+        raise SystemExit(described.stderr.strip()[-2000:])
+    surface = json.loads(described.stdout)
+    host = Host(python_program(python))
+    results = probe(host, surface, jobs)
+    for name, entry in surface.items():
+        if entry["kind"] in ("module", "returned-type"):
+            continue
+        result = results.get(name, {})
+        if "crash" in result or "absent" in result:
+            raise SystemExit(f"{name}: the probe fails in CPython itself ({result}). Add it to NEVER_CALL or fix its sample.")
+        accepted = calls(entry, result)
+        if accepted:
+            entry["accepts"] = accepted
+    for name, code in SYNTAX.items():
+        if not any(type(node).__name__ == name for node in ast.walk(ast.parse(code))):
+            raise SystemExit(f"the example for syntax.{name} does not contain that node")
+        surface[f"syntax.{name}"] = {"kind": "syntax"}
+    return surface
+
+
+def surface_path(system: str) -> Path:
+    return SURFACE / f"cpython-3.12-{system}.json"
+
+
+def dump_lines(entries: dict[str, dict]) -> str:
+    """JSON with one entry per line, so that a diff shows the names that changed."""
+    lines = [f"{json.dumps(name)}: {json.dumps(entry, sort_keys=True, ensure_ascii=False)}" for name, entry in sorted(entries.items())]
+    return "{\n" + ",\n".join(lines) + "\n}\n"
+
+
+def judge_symbol(name: str, entry: dict, result: dict) -> tuple[str, list[str]]:
+    """Return missing, different, unknown or same, with the reasons."""
+    if not result:
+        return "unknown", ["the probe gave no answer"]
+    if "crash" in result:
+        return "unknown", [f"the probe ended with {result['crash']}"]
+    if "absent" in result:
+        message = str(result["absent"])
+        last = name.rpartition(".")[2]
+        if message.startswith(("AttributeError", "NameError")) and re.search(rf"'{re.escape(last)}'", message):
+            return "missing", []
+        return "unknown", [f"the probe failed: {' '.join(message.split())[:120]}"]
+    reasons = []
+    expected_kind = {"class": "class", "constant": "constant"}.get(entry["kind"], "function")
+    if entry["kind"] in ("class", "function", "constant", "method", "class-method") and result.get("kind") != expected_kind and not (expected_kind == "function" and result.get("kind") == "class"):
+        reasons.append(f"is a {result.get('kind')}, not a {expected_kind}")
+    if entry["kind"] == "class" and result.get("kind") == "class":
+        if "name" in entry and result.get("name") != entry["name"]:
+            reasons.append(f"is an alias of {result.get('name')}")
+        reasons += [f"does not derive from {what.split()[1]}" for what, message in result.items() if what.startswith("base ") and message]
+    if entry["kind"] == "constant":
+        if result.get("type") != entry["type"]:
+            reasons.append(f"has type {result.get('type')}, not {entry['type']}")
+        elif "value" in entry and repr(result.get("value")) != entry["value"]:
+            reasons.append(f"has the value {str(result.get('value'))[:60]!r}, not {entry['value'][:60]}")
+    expected, actual = entry.get("accepts"), calls(entry, result)
+    if expected and actual and not reasons:
+        rejected = sorted(set(expected["keywords"]) - set(actual["keywords"]))
+        if rejected:
+            reasons.append("rejects the keywords " + ", ".join(rejected))
+        lost, gained = sorted(set(expected["counts"]) - set(actual["counts"])), sorted(set(actual["counts"]) - set(expected["counts"]))
+        if lost:
+            reasons.append("rejects calls with " + _numbers(lost))
+        if gained:
+            reasons.append("also accepts calls with " + _numbers(gained))
+        if actual["any_keyword"] and not expected["any_keyword"]:
+            reasons.append("accepts keywords that do not exist")
+    if reasons:
+        return "different", reasons
+    if entry["kind"] in CALLABLE and not (expected and actual):
+        return "unknown", ["its parameters could not be compared"]
+    return "same", []
+
+
+def judge_surface(surface: dict, host: Host, jobs: int = 4) -> tuple[dict[str, tuple[str, list[str]]], dict[str, list[str]]]:
+    """Compare every name. Also return the public names that only Kipferl's modules have."""
+    modules = [name for name, entry in surface.items() if entry["kind"] == "module"]
+    present, names = probe_modules(host, modules)
+    unlisted = sorted(name for name in modules if present.get(name) == "present" and name not in DETAILED)
+    if unlisted:
+        raise SystemExit(f"Kipferl ships {', '.join(unlisted)}, which the inventory does not list name by name. Add them to DETAILED in harness/surface_config.py.")
+    wanted = {name: entry for name, entry in surface.items() if entry["kind"] in ("module", "syntax", "returned-type") or present.get(_module(name)) == "present"}
+    results = probe(host, wanted, jobs)
+    compiled = probe_syntax(host)
+    judged: dict[str, tuple[str, list[str]]] = {}
+    for name in sorted(surface, key=lambda item: (item.count("."), item)):
+        entry = surface[name]
+        kind = entry["kind"]
+        owner, last = _owner(name, surface)
+        if kind == "module":
+            state = present.get(name, "unknown")
+            judged[name] = ({"present": "same", "absent": "missing"}.get(state, "unknown"), [])
+        elif kind == "syntax":
+            message = compiled.get(last)
+            judged[name] = ("unknown", ["the probe gave no answer"]) if message is None else ("missing", [message[:120]]) if message else ("same", [])
+        elif kind == "returned-type":
+            continue
+        elif name not in wanted or judged.get(owner, ("", []))[0] == "missing":
+            judged[name] = ("missing", [])
+        else:
+            judged[name] = judge_symbol(name, entry, results.get(name, {}))
+    extra = {}
+    for module, found in names.items():
+        known = {name.rpartition(".")[2] for name in surface if name.rpartition(".")[0] == module}
+        known |= {name[len(module) + 1 :].partition(".")[0] for name in surface if name.startswith(module + ".")}
+        unknown = sorted(name for name in found if name not in known and module != "builtins")
+        if unknown:
+            extra[module] = unknown
+    return judged, extra
+
+
+def _numbers(values: list[int]) -> str:
+    return " or ".join(map(str, values)) + (" argument" if values == [1] else " arguments")

@@ -5,6 +5,7 @@ usage: sabotage_driver.py CONFIG_JSON [case arguments]
 
 import ast
 import json
+import os
 import sys
 import types
 
@@ -59,7 +60,8 @@ def _start():
             return owner, parts[-1], getattr(owner, parts[-1], None)
         return missing()
 
-    tree = ast.parse(open("case.py", "rb").read(), "case.py")
+    path = os.path.abspath("case.py")  # CPython also makes __file__ absolute
+    tree = ast.parse(open(path, "rb").read(), path)
 
     class RemoveStatements(ast.NodeTransformer):
         def __init__(self, wanted):
@@ -107,9 +109,9 @@ def _start():
             _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect)
 
     atexit.register(save)
-    code = compile(ast.fix_missing_locations(tree), "case.py", "exec")
+    code = compile(ast.fix_missing_locations(tree), path, "exec")
     main = types.ModuleType("__main__")
-    main.__file__ = "case.py"
+    main.__file__ = path
     main.__dict__.update(names)
     sys.modules["__main__"] = main
     save()
@@ -144,7 +146,8 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
         return Broken()
 
     def recorder(value):
-        if value is None or not callable(value) or getattr(value, "__name__", "") in caller_sensitive:
+        module = getattr(value, "__module__", None) or getattr(owner, "__module__", None) or ""
+        if not callable(value) or getattr(value, "__name__", "") in caller_sensitive or module.partition(".")[0] in ("warnings", "_warnings", "logging", "inspect", "traceback"):
             return value
 
         def call(*args, **keywords):

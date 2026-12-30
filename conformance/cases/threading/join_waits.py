@@ -1,6 +1,6 @@
 # behaviour: threading.Thread.join.waits-for-the-result
 # known-failure: the threading module does not exist
-# known-signature: ImportError: No module named 'threading'
+# known-signature: ModuleNotFoundError: No module named 'threading'
 import threading
 import time
 

@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import corpus, edit, runner  # noqa: E402
+from harness import corpus, edit, inventory, ratchet, runner, status  # noqa: E402
 from harness.execute import find_python, pinned_version, prepare_process  # noqa: E402
 
 SYMBOLS = {"pass": "ok", "known": "known", "fail": "FAIL", "changed": "CHANGED", "unexpected-pass": "PROMOTE", "invalid": "INVALID"}
@@ -124,7 +124,73 @@ def command_corpus(arguments: list[str]) -> int:
     return 0
 
 
-COMMANDS = {"lint": command_lint, "corpus": command_corpus}
+def command_status(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py status", description="Write status.json and STATUS.md from a fresh run of every case and probe.")
+    parser.add_argument("--core-runtime", help="also test this core runtime")
+    parser.add_argument("--check", action="store_true", help="write nothing; fail if the committed files differ from this run")
+    parser.add_argument("--output", type=Path, help="write status.json here instead")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    started = time.monotonic()
+    baseline = runner.make_baseline(not options.no_cache)
+    committed = inventory.surface_path(runner.target_os())
+    surface, same = status.check_surface(baseline.python, committed, options.jobs)
+    if not same:
+        if options.check:
+            print(f"{committed.relative_to(runner.ROOT)} does not match CPython. Run: python3 conformance/run.py status")
+            return 1
+        committed.parent.mkdir(exist_ok=True)
+        committed.write_text(inventory.dump_lines(surface))
+    full = make_runtime(options, "raw")
+    runtimes = {full.profile: full}
+    if options.core_runtime:
+        core = runner.Runtime(options.core_runtime, None, "raw")
+        if core.profile != "core":
+            parser.error("--core-runtime is not a core build")
+        runtimes[core.profile] = core
+    built = status.build(surface, runtimes, baseline, options.jobs)
+    if options.check:
+        problems = status.drift(built, surface)
+        print(*problems, sep="\n")
+        print(f"{'The status files are out of date' if problems else 'The status files match this run'} ({time.monotonic() - started:.1f}s)")
+        return 1 if problems else 0
+    if options.output:
+        options.output.write_text(status.dump(built))
+    else:
+        status.write(built, surface)
+    print(json.dumps(built["summary"], indent=2))
+    print(f"written in {time.monotonic() - started:.1f}s")
+    return 0
+
+
+def command_ratchet(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py ratchet", description="Refuse to lose anything that an earlier commit had.")
+    parser.add_argument("--base", action="append", default=[], help="commit to compare with, may repeat (default: the last release with a status file)")
+    parser.add_argument("--status", type=Path, default=status.STATUS, help="the status of the current tree")
+    parser.add_argument("--lock-corpus", action="store_true", help="write corpus.lock.json for the corpus as it is now")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    if options.lock_corpus:
+        ratchet.LOCK.write_text(json.dumps(ratchet.fresh_lock(), indent=2, sort_keys=True) + "\n")
+        print(f"wrote {ratchet.LOCK.relative_to(runner.ROOT)}")
+        return 0
+    release = ratchet.last_release()
+    bases = list(dict.fromkeys([*options.base, *([release] if release else [])])) or [""]
+    current = json.loads(options.status.read_text())
+    baseline = runner.make_baseline(not options.no_cache)
+    runtime = make_runtime(options, "raw")
+    problems = []
+    for base in bases:
+        found = ratchet.check(base, current, runtime, baseline, options.jobs)
+        problems += [problem for problem in found if problem not in problems]
+        has_status = base and ratchet.show(base, "conformance/status.json") is not None
+        print(f"compared with {base or 'nothing, because no release has a status file yet'}{'' if has_status or not base else ' (it has no status file yet)'}")
+    print(*(f"LOST  {problem}" for problem in problems), sep="\n")
+    print(f"{len(problems)} problems" if problems else "nothing was lost")
+    return 1 if problems else 0
+
+
+COMMANDS = {"lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet}
 
 
 def use_pinned_python() -> None:

@@ -151,6 +151,10 @@ class Baseline:
             result.update(problems=problems + proof["problems"], path=proof["path"], evidence=proof["evidence"])
         return result
 
+    def plain(self, case: Case) -> dict:
+        observation, problem = self.observe(case)
+        return {"problems": [problem] if problem else [], "observation": observation, "path": [], "evidence": {}}
+
     @staticmethod
     def _problem(case: Case, left: Observation, right: Observation, unused: list[str]) -> str:
         if left.status == "timeout" or right.status == "timeout":
@@ -167,10 +171,10 @@ class Baseline:
         return ""
 
 
-def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
+def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = True) -> Result:
     known = case.known_for(runtime.tags)
     result = Result(case.name, runtime.mode, "invalid", case=case, reason=known.reason if known else "")
-    proof = baseline.examine(case)
+    proof = baseline.examine(case) if lint_case else baseline.plain(case)
     if proof["problems"]:
         result.detail = "\n".join(f"  {line}" for line in proof["problems"])
         return result
@@ -190,7 +194,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
         if result.differences:
             result.signature = signature(result.differences, observed, work)
             result.detail = render(result.differences)
-        elif runtime.mode == "raw":
+        elif runtime.mode == "raw" and lint_case:
             _follow(case, program, proof["path"], result)
     result.evidence = proof["evidence"]
     if not result.signature:
@@ -239,10 +243,10 @@ def select(filters: list[str], root: Path = CASES) -> tuple[list[Case], list[Res
     return cases, broken
 
 
-def run_all(cases: list[Case], runtime: Runtime, baseline: Baseline, jobs: int) -> list[Result]:
+def run_all(cases: list[Case], runtime: Runtime, baseline: Baseline, jobs: int, lint_cases: bool = True) -> list[Result]:
     applicable = [case for case in cases if target_os() in case.targets and runtime.profile in case.profiles and runtime.mode in case.modes]
     with concurrent.futures.ThreadPoolExecutor(max(1, jobs)) as pool:
-        return list(pool.map(lambda case: judge(case, runtime, baseline), applicable))
+        return list(pool.map(lambda case: judge(case, runtime, baseline, lint_cases), applicable))
 
 
 def lint_all(cases: list[Case], baseline: Baseline, jobs: int) -> dict[str, list[str]]:
