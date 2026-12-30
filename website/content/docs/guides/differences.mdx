@@ -69,7 +69,7 @@ Modules:
 - `io.BufferedIOBase`, `io.IOBase`, `io.RawIOBase` and 1 more: the base classes of io have the names of their private counterparts.
 - `json`: `json.dumps` with indent stops at 9997 levels, whatever the recursion limit is.
 - `logging`: funcName is `<module>` for a call in a class body, CPython gives the name of the class.
-- `math`, `statistics`: the last digits of sin, exp and similar functions can differ in Linux release builds (only in the Linux release files).
+- `math`: the last digits of sin, cosh and similar functions can differ in Linux release builds (only in the Linux release files).
 - `operator`: an iterator over a bytearray, a deque, an array, an OrderedDict or a class with `__getitem__` gives no length hint or another one.
 - `pickle`: `list[int]`, `typing.List[int]` and `Callable[...]` give the class without the parameters.
 - `pickle`: re.I and `signal.SIGINT` are plain integers.

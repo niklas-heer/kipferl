@@ -6,10 +6,10 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux-x86_64 | raw | core | 0.9.7 | `f411f2e910a7ec7d` | 1181 | 59 | 166 |
-| linux-x86_64 | raw | full | 0.9.7 | `25229747287f5a72` | 1330 | 75 | 1 |
-| linux-x86_64 | run | full | 0.9.7 | `7bc37e7fbc444105` | 1330 | 73 | 3 |
-| linux-x86_64 | built | full | 0.9.7 | `7bc37e7fbc444105` | 1301 | 99 | 6 |
+| linux-x86_64 | raw | core | 0.9.7 | `20e3466e4e585245` | 1182 | 58 | 166 |
+| linux-x86_64 | raw | full | 0.9.7 | `de058dc797b2fd8e` | 1331 | 74 | 1 |
+| linux-x86_64 | run | full | 0.9.7 | `dc2ee68a1c5061b0` | 1331 | 72 | 3 |
+| linux-x86_64 | built | full | 0.9.7 | `dc2ee68a1c5061b0` | 1302 | 98 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
@@ -20,10 +20,10 @@ have counts as a difference here.
 
 ## Summary
 
-- Behaviours that match CPython: 1305. Known to differ: 101.
+- Behaviours that match CPython: 1306. Known to differ: 100.
 - Differences: 42 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
 - Whole scripts that run unchanged with `kipferl run`: 37 of 50.
-- Public names of the listed modules and syntax nodes: 670 verified, 5,449 untested, 413 different, 184 unknown, 3,557 missing.
+- Public names of the listed modules and syntax nodes: 671 verified, 5,449 untested, 412 different, 184 unknown, 3,557 missing.
 - Random expressions with the same result: 2,933 of 3,000.
 
 A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves
@@ -73,7 +73,7 @@ These raise no error: a program goes on with another value than under CPython. R
 | A built-in module removed from `sys.modules` comes back as the same object, not as a new one | `` stdout line 3: expected 'False', got 'True' `` | [import_removed_library_module](cases/language/import_removed_library_module.py) |
 | a module of the standard library wins over a file of the same name next to the script | `` stdout line 1: expected 'my own choice', got 'an option' `` | [import_shadows_library](cases/language/import_shadows_library.py) |
 | funcName is `<module>` for a call in a class body, CPython gives the name of the class | `` stdout line 1: expected 'Settings\|class body', got '<module>\|class body' `` | [class_body](cases/logging/class_body.py) |
-| the last digits of sin, exp and similar functions can differ in Linux release builds (only in the Linux release files) | `` stdout line 1: expected '0.5984721441039565 2.718281828459045 1.5430806348152437 0.5493061443340549', got '0.5 `` | [last_digits](cases/math/last_digits.py), [geometric_mean](cases/statistics/geometric_mean.py) |
+| the last digits of sin, cosh and similar functions can differ in Linux release builds (only in the Linux release files) | `` stdout line 1: expected '0.5984721441039565 2.718281828459045 1.5430806348152437 0.5493061443340549', got '0.5 `` | [last_digits](cases/math/last_digits.py) |
 | an iterator over a bytearray, a deque, an array, an OrderedDict or a class with `__getitem__` gives no length hint or another one | `` stdout line 1: expected '2 [97, 98]', got '0 [97, 98]' `` | [length_hint_of_other_iterators](cases/operator/length_hint_of_other_iterators.py) |
 | re.I and `signal.SIGINT` are plain integers | `` stdout line 1: expected 're.IGNORECASE', got '2' `` | [flags_and_signals](cases/pickle/flags_and_signals.py) |
 | `list[int]`, `typing.List[int]` and `Callable[...]` give the class without the parameters | `` stdout line 1: expected 'list[int]', got "<class 'list'>" `` | [generic_aliases](cases/pickle/generic_aliases.py) |
@@ -237,7 +237,7 @@ The harness could not decide whether these names are the same. Each group has a 
 | `optparse.OptionContainer` is an abstract class. `optparse.OptionGroup` and `optparse.OptionParser` have the same methods and are compared | `optparse.OptionContainer.add_option`, `optparse.OptionContainer.add_options`, `optparse.OptionContainer.destroy` and 9 more |  |
 | nobody can make a `pathlib.WindowsPath` outside Windows, not even CPython, so there is nothing to compare | `pathlib.WindowsPath.absolute`, `pathlib.WindowsPath.as_posix`, `pathlib.WindowsPath.as_uri` and 47 more |  |
 
-413 names are `different`. 44 of them only because of a behaviour above, the others have a cause in [differences.toml](differences.toml).
+412 names are `different`. 43 of them only because of a behaviour above, the others have a cause in [differences.toml](differences.toml).
 
 ## The core of the language
 
@@ -307,7 +307,7 @@ The text of an error does not count as a difference above, but it differs in 116
 
 A form is a number of arguments, such as `dir()` and `dir(value)`, or a keyword, such as `sorted(values, key=...)`. The matrix calls every
 built-in function and method in every form that CPython takes. For the modules, a form counts as tested when a case that is written for
-the name calls it that way and its output needs the keyword: 1,023 forms are tested, 6,715 are not. A case passes 35 more
+the name calls it that way and its output needs the keyword: 1,024 forms are tested, 6,714 are not. A case passes 35 more
 keywords, but its output is the same without them. `python3 conformance/run.py forms json` lists all of them for a module. A tested form
 stays tested, so the list grows only when Kipferl gets a new name.
 
@@ -417,7 +417,7 @@ The other way round, 259 names also accept a call that CPython refuses. A script
 | `signal` | 10 | 0 | 11 |
 | `sqlite3` | 10 | 3 | 84 |
 | `stat` | 0 | 0 | 13 |
-| `statistics` | 23 | 0 | 55 |
+| `statistics` | 24 | 0 | 54 |
 | `string` | 2 | 0 | 38 |
 | `struct` | 7 | 0 | 21 |
 | `subprocess` | 25 | 0 | 162 |
@@ -1231,6 +1231,7 @@ and the object.
 - `statistics.correlation` (verified): [supports-ranks](cases/statistics/relations.py).
 - `statistics.covariance` (verified): [checks-the-lengths](cases/statistics/relations.py).
 - `statistics.fmean` (verified): [takes-weights-and-iterators](cases/statistics/averages.py).
+- `statistics.geometric_mean` (verified): [rounds-like-cpython](cases/statistics/geometric_mean.py).
 - `statistics.harmonic_mean` (verified): [takes-weights](cases/statistics/averages.py).
 - `statistics.linear_regression` (verified): [returns-slope-and-intercept](cases/statistics/relations.py).
 - `statistics.mean` (verified): [keeps-integers-exact](cases/statistics/exact.py), [reports-empty-data](cases/statistics/errors.py).
@@ -1477,7 +1478,7 @@ and the object.
 | `signal` | 7 | 80 | 32 | 2 | 184 |
 | `sqlite3` | 8 | 45 | 2 | 0 | 235 |
 | `stat` | 0 | 52 | 0 | 0 | 29 |
-| `statistics` | 16 | 28 | 1 | 0 | 0 |
+| `statistics` | 17 | 28 | 0 | 0 | 0 |
 | `string` | 2 | 28 | 0 | 0 | 0 |
 | `struct` | 4 | 10 | 1 | 0 | 0 |
 | `subprocess` | 4 | 44 | 5 | 0 | 0 |
