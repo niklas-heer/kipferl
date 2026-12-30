@@ -1213,7 +1213,7 @@ callback!(read_lines, |arguments| {
         } else {
             Py::Bytes(line)
         });
-        if hint.is_some_and(|hint| total >= hint) {
+        if hint.is_some_and(|hint| total > hint) {
             break;
         }
     }
@@ -1224,8 +1224,10 @@ callback!(pub write_lines, |arguments| {
     let file = arguments.get(0)?;
     if is_text(file) {
         open_text(arguments)?;
-    } else {
+    } else if is_binary(file) {
         open_binary(arguments, "write")?;
+    } else if file.attribute(c"closed")?.truthy()? {
+        return Err(value_error("I/O operation on closed file."));
     }
     arguments.get(1)?.for_each(|line| {
         file.call_method(c"write", &[line.to_py()])?;

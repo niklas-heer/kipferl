@@ -525,7 +525,7 @@ callback!(string_read_lines, |arguments| {
     let mut total = 0_usize;
     loop {
         let line = text_line(&mut memory, None);
-        if line.is_empty() || hint.is_some_and(|hint| total >= hint) {
+        if line.is_empty() || hint.is_some_and(|hint| total > hint) {
             memory.position = memory.position.saturating_sub(line.len());
             return Ok(Py::List(lines));
         }
