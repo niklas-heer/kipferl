@@ -301,8 +301,10 @@ fn packaged(target: &str, artifact: &[u8], runtime: &[u8]) -> V2Payload {
             u64::try_from(runtime.len()).expect("artifact size fits u64"),
             "{target}"
         );
+        let mut expected_runtime = runtime.to_vec();
+        let _ = kipferl_format::seal_v2_app_marker(&mut expected_runtime);
         assert!(
-            artifact.starts_with(runtime),
+            artifact.starts_with(&expected_runtime),
             "{target}: the app has another runtime"
         );
         artifact[runtime.len()..artifact.len() - V2_TRAILER_SIZE].to_vec()
@@ -510,11 +512,11 @@ fn run_repairs_same_size_cache_corruption() {
 
     for entry in fs::read_dir(&cache).expect("read repaired cache") {
         let path = entry.expect("cached file").path();
-        let mode = if path.extension().is_some_and(|extension| extension == "py") {
-            0o000
-        } else {
-            0o111
-        };
+        let is_data = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| matches!(extension, "py" | "kpf"));
+        let mode = if is_data { 0o000 } else { 0o111 };
         fs::set_permissions(&path, fs::Permissions::from_mode(mode))
             .expect("remove cache read permissions");
     }
@@ -523,11 +525,11 @@ fn run_repairs_same_size_cache_corruption() {
     assert_eq!(text(&repaired.stdout), "original\n");
     for entry in fs::read_dir(&cache).expect("read accessible cache") {
         let path = entry.expect("cached file").path();
-        let expected_mode = if path.extension().is_some_and(|extension| extension == "py") {
-            0o600
-        } else {
-            0o755
-        };
+        let is_data = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| matches!(extension, "py" | "kpf"));
+        let expected_mode = if is_data { 0o600 } else { 0o755 };
         assert_eq!(
             fs::metadata(path)
                 .expect("cache metadata")
