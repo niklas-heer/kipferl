@@ -1217,3 +1217,16 @@ has the module `pickle`. `header/0085-no-c-pickle.patch` removes `py_pickle_dump
 - `==` on two integers, floats or strings no longer goes through a method call, and lists use it for their items.
 
 Different from CPython: a NaN from `array.array` or `json.loads` is a new or the same object in other cases.
+
+## 0087: special methods go through their descriptor
+
+`0087-bound-special-methods.patch` binds every special method in the way that CPython does: find it in the type, then call `__get__`.
+
+- `__bool__` as a property, `__set_name__` as a classmethod, `__index__` as a staticmethod and similar forms work.
+  The engine ignored them, or called them with the wrong arguments.
+- `py_tpfindmagic` gives a method object for everything that is not a plain function. The common case costs the same.
+- `@classmethod` over a property, a staticmethod or another descriptor gives what the inner one returns. It gave a bound
+  method, which is always true.
+- `__new__`, `__init_subclass__`, `__class_getitem__`, `__reversed__` and `__length_hint__` follow the same rule, and
+  `yield from` finds `send` as an ordinary attribute.
+- The hidden function `_kipferl_special(value, name)` does this lookup for library code in Python.

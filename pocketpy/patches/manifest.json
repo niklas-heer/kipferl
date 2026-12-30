@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 81,
+  "patchset_version": 82,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -274,7 +274,6 @@
         "kipferl patch: what object.__setattr__() does",
         "kipferl patch: what object.__delattr__() does",
         "kipferl patch: a debug build needs the stack for nested calls",
-        "kipferl patch: a special method can be an object",
         "kipferl patch: both methods are looked up before the block runs",
         "kipferl patch: only a statement such as `Class.name = value` changes the names of a class",
         "kipferl patch: a setter can return something",
@@ -286,7 +285,9 @@
         "kipferl patch: the text may contain NUL",
         "kipferl patch: a list with a NaN contains it, although NaN != NaN. Every new NaN has a",
         "kipferl patch: a string may contain NUL. `extra` is the size of a short one.",
-        "kipferl patch: no method is needed for two plain values of one type"
+        "kipferl patch: no method is needed for two plain values of one type",
+        "kipferl patch: py_getattr() asks a descriptor",
+        "kipferl patch: a special method can be a descriptor or another object"
       ]
     }
   ],
@@ -634,6 +635,10 @@
     {
       "id": "0086-nul-and-nan",
       "file": "pocketpy/patches/0086-nul-and-nan.patch"
+    },
+    {
+      "id": "0087-bound-special-methods",
+      "file": "pocketpy/patches/0087-bound-special-methods.patch"
     }
   ]
 }

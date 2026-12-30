@@ -28,10 +28,10 @@ _WIDER = {"b": "h", "H": "i"}
 
 def _integer(typecode, value):
     if not isinstance(value, int):
-        index = getattr(type(value), "__index__", None)
+        index = _kipferl_special(value, "__index__")
         if index is None:
             raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
-        value = index(value)
+        value = index()
     if typecode not in _LIMITS:
         return int(value)
     low, high, name = _LIMITS[typecode]
@@ -138,10 +138,10 @@ class array:
             return value
         if self.typecode in ("f", "d"):
             if not isinstance(value, (int, float)):
-                convert = getattr(type(value), "__float__", None)
+                convert = _kipferl_special(value, "__float__")
                 if convert is None:
                     raise TypeError(f"must be real number, not {type(value).__name__}")
-                value = convert(value)
+                value = convert()
             return float(value) if self.typecode == "d" else _single(float(value))
         return _integer(self.typecode, value)
 

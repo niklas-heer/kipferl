@@ -16,10 +16,10 @@ def abs(a, /):
 def index(a, /):
     if isinstance(a, int):
         return int(a)
-    ask = getattr(type(a), "__index__", None)
+    ask = _kipferl_special(a, "__index__")
     if ask is None:
         raise TypeError("'%s' object cannot be interpreted as an integer" % type(a).__name__)
-    result = ask(a)
+    result = ask()
     if not isinstance(result, int):
         raise TypeError("__index__ returned non-int (type %s)" % type(result).__name__)
     return int(result)
@@ -176,11 +176,11 @@ def length_hint(obj, default=0):
             return len(obj)
         except TypeError:
             pass
-    ask = getattr(cls, "__length_hint__", None)
+    ask = _kipferl_special(obj, "__length_hint__")
     if ask is None:
         return default
     try:
-        hint = ask(obj)
+        hint = ask()
     except TypeError:
         return default
     if hint is NotImplemented:

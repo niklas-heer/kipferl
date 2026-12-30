@@ -177,7 +177,7 @@ static void k_note_set_name(py_Type type, c11_sv attribute, py_TypeInfo* owner) 
 static bool k_set_name_entry(py_Ref key, py_Ref value, void* ctx) {
     KClassBody* body = ctx;
     if(!py_isstr(key)) return true;
-    py_Ref hook = py_tpfindname(value->type, py_name("__set_name__"));
+    py_Ref hook = py_tpfindmagic(value->type, py_name("__set_name__"));
     if(hook == NULL) return true;
     py_TypeInfo* ti = py_touserdata(body->cls);
     py_push(hook);
@@ -202,10 +202,18 @@ static bool k_init_subclass(VM* self, py_Ref cls, py_Ref keywords) {
         if(count == 0) return true;
         return TypeError("%t.__init_subclass__() takes no keyword arguments", ti->index);
     }
-    if(hook->type == tp_classmethod) hook = py_getslot(hook, 0);
     py_StackRef call = self->stack.sp;
-    py_push(hook);
-    py_push(cls);
+    if(hook->type == tp_classmethod && k_is_plain_method(py_getslot(hook, 0))) {
+        py_push(py_getslot(hook, 0));
+        py_push(cls);
+    } else {
+        // super(cls, cls) gives anything else as an attribute of the class
+        if(!k_new_super(ti->index, cls)) return false;
+        py_push(py_retval());
+        if(!py_getattr(call, py_name("__init_subclass__"))) return false;
+        *call = *py_retval();
+        py_pushnil();
+    }
     if(count * 2 > K_STACK_ARGUMENTS) {
         py_newlist(self->stack.sp++);
         py_push(keywords);
@@ -477,19 +485,10 @@ static bool k_push_attribute(py_Name name) {
 
 /************ calling objects that are not functions ************/
 
-// Bind a method found on the type of `self`: [?, ?] -> [callable, receiver or NULL]
+// Bind a method found on the type of `self`: [?, ?] -> [method, self]
 static void k_bind_special(py_Ref method, py_Ref self, py_StackRef out) {
-    py_TValue receiver = *py_NIL();
-    if(method->type == tp_function || method->type == tp_nativefunc) {
-        receiver = *self;
-    } else if(method->type == tp_classmethod) {
-        receiver = *py_tpobject(self->type);
-    } else if(method->type == pk_current_vm->tp_method_object) {
-        receiver = *self;
-    }
-    bool is_wrapper = method->type == tp_classmethod || method->type == tp_staticmethod;
-    out[0] = is_wrapper ? *py_getslot(method, 0) : *method;
-    out[1] = receiver;
+    out[1] = *self;
+    out[0] = *method;
 }
 
 // Find the special method of the object at the top: [object] -> [method, receiver or NULL].
@@ -557,6 +556,19 @@ static bool k_resolve_callable(VM* self, py_StackRef p, uint16_t* argc) {
     }
 }
 
+// The `__new__` of a class, which is an ordinary attribute: only `out` may be behind the stack
+static bool k_load_new(py_Ref cls, py_Ref method, py_TValue* out) {
+    if(method->type == tp_staticmethod) {
+        *out = *py_getslot(method, 0);
+    } else if(k_is_plain_method(method)) {
+        *out = *method;
+    } else {
+        if(!py_getattr(cls, __new__)) return false;
+        *out = *py_retval();
+    }
+    return true;
+}
+
 // Create an object: `__new__(cls, ...)`, then `__init__(self, ...)`.
 // [type, NULL, args..., kwargs...] -> [], the result is the return value
 static bool k_call_type(VM* self, py_StackRef p, uint16_t argc, uint16_t kwargc) {
@@ -570,7 +582,7 @@ static bool k_call_type(VM* self, py_StackRef p, uint16_t argc, uint16_t kwargc)
         if(!py_callcfunc(pk__object_new, 1, p)) return false;
     } else {
         py_StackRef call = self->stack.sp;
-        call[0] = method->type == tp_staticmethod ? *py_getslot(method, 0) : *method;
+        if(!k_load_new(p, method, call)) return false;
         call[1] = *p;
         memcpy(&call[2], &p[2], size);
         self->stack.sp = (py_StackRef)((char*)&call[2] + size);
@@ -686,8 +698,8 @@ static bool k_call_long(VM* self, py_StackRef p) {
                 if(is_plain) {
                     if(!py_callcfunc(pk__object_new, 1, p)) return false;
                 } else {
-                    py_TValue call[2] = {
-                        method->type == tp_staticmethod ? *py_getslot(method, 0) : *method, *p};
+                    py_TValue call[2] = {*p, *p};
+                    if(!k_load_new(p, method, call)) return false;
                     if(!k_call_long_copy(self, call, list)) return false;
                 }
                 method = py_tpfindmagic(type, __init__);

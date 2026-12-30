@@ -89,8 +89,7 @@ static bool super__getattribute(py_Ref self, py_Name name) {
             return true;
         case tp_staticmethod: found = py_getslot(found, 0); break;
         case tp_classmethod:
-            py_newboundmethod(py_retval(), k_class_of_super(self), py_getslot(found, 0));
-            return true;
+            return k_bind_held(py_getslot(found, 0), k_class_of_super(self));
         case tp_property:
             if(super->on_class) break;
             return k_call_property(found, 0, name, 1, object);
@@ -127,6 +126,7 @@ static bool k_load_super_method(py_StackRef self, py_Name name) {
             self[0] = *py_getslot(found, 0);
             return true;
         case tp_classmethod:
+            if(!k_is_plain_method(py_getslot(found, 0))) return false;
             self[1] = *k_class_of_super(self);
             self[0] = *py_getslot(found, 0);
             return true;

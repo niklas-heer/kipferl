@@ -415,12 +415,10 @@ static KResume k_yield_from(VM* self) {
         if(iterator->type == tp_generator) {
             ok = generator_send(2, args);
         } else {
-            py_Ref send = py_tpfindname(iterator->type, py_name("send"));
-            if(send == NULL) {
-                AttributeError(iterator, py_name("send"));
-                return KR_ERROR;
-            }
-            ok = py_call(send, 2, args);
+            py_push(iterator);
+            if(!k_push_attribute(py_name("send"))) return KR_ERROR;
+            py_push(&args[1]);
+            ok = py_vectorcall(1, 0);
         }
         if(!ok) {
             if(!py_matchexc(tp_StopIteration)) return KR_ERROR;

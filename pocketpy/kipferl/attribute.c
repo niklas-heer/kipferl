@@ -40,6 +40,13 @@ static bool k_call_special(py_Ref self, py_Name name, int argc, const py_TValue*
 
 /************ descriptors ************/
 
+static py_Name k_property_name(py_Ref property) {
+    py_Ref getter = py_getslot(property, K_GETTER);
+    if(getter->type != tp_function) return py_name("?");
+    const Function* function = py_touserdata(getter);
+    return py_name(function->decl->code.name->data);
+}
+
 static bool k_has_get(py_Ref attribute) { return k_descriptor_has(attribute, K_HAS_GET); }
 
 // descriptor.__get__(object or None, owner)
@@ -61,8 +68,9 @@ static bool k_call_set(py_Ref descriptor, py_Ref object, py_Ref value) {
 /************ special methods that are objects ************/
 
 // The engine calls a special method with the object as the first argument. That is right for a
-// function. Any other object gets the object through `__get__`, or not at all. A `method object`
-// stands for such an attribute until it is called, and each type keeps its own.
+// function. Any other attribute gets the object through `__get__`, or not at all: a property gives
+// the method, a classmethod takes the class, a bound method or a class takes nothing more. A
+// `method object` stands for such an attribute until it is called, and each type keeps its own.
 static py_Ref k_method_object(py_TypeInfo* ti, py_Name name, py_Ref found) {
     if(name == __new__) return found;
     if(py_isnil(&ti->methods)) py_newobject(&ti->methods, tp_object, -1, 0);
@@ -75,14 +83,52 @@ static py_Ref k_method_object(py_TypeInfo* ti, py_Name name, py_Ref found) {
     return py_getdict(&ti->methods, name);
 }
 
+// What a classmethod with `held` gives for the class `owner`. It asks a descriptor for its value,
+// so a property behind a classmethod is an attribute of the class.
+static bool k_bind_held(py_Ref held, py_Ref owner) {
+    switch(held->type) {
+        case tp_property: return k_call_property(held, K_GETTER, k_property_name(held), 1, owner);
+        case tp_staticmethod: *py_retval() = *py_getslot(held, 0); return true;
+        case tp_classmethod: return k_bind_held(py_getslot(held, 0), owner);
+        default:
+            if(k_has_get(held)) return k_call_get(held, owner, py_totype(owner));
+            py_newboundmethod(py_retval(), owner, held);
+            return true;
+    }
+}
+
+// What the attribute `found` of the class of `self` gives for it, as the special method `name`
+static bool k_bind_attribute(py_Ref found, py_Ref self) {
+    switch(found->type) {
+        case tp_property: return k_call_property(found, K_GETTER, k_property_name(found), 1, self);
+        case tp_staticmethod: *py_retval() = *py_getslot(found, 0); return true;
+        case tp_classmethod: return k_bind_held(py_getslot(found, 0), py_tpobject(self->type));
+        default:
+            if(k_has_get(found)) return k_call_get(found, self, self->type);
+            *py_retval() = *found;
+            return true;
+    }
+}
+
 // Replace the method object by what to call for `self`
 static bool k_bind_method_object(py_StackRef method, py_Ref self) {
-    py_TValue attribute = *py_getslot(method, 0);
-    if(k_has_get(&attribute)) {
-        if(!k_call_get(&attribute, self, self->type)) return false;
-        attribute = *py_retval();
+    if(!k_bind_attribute(py_getslot(method, 0), self)) return false;
+    *method = *py_retval();
+    return true;
+}
+
+// _kipferl_special(object, name): what the engine would call for a special method, or None. For
+// functions written in Python that are native ones in CPython.
+static bool k_find_special(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(2);
+    PY_CHECK_ARG_TYPE(1, tp_str);
+    py_Ref found = py_tpfindname(argv->type, py_namev(py_tosv(&argv[1])));
+    if(found == NULL || py_isnone(found)) {
+        py_newnone(py_retval());
+        return true;
     }
-    *method = attribute;
+    if(!k_is_plain_method(found)) return k_bind_attribute(found, argv);
+    py_newboundmethod(py_retval(), argv, found);
     return true;
 }
 
@@ -267,15 +313,11 @@ static bool classmethod__get__(int argc, py_Ref argv) {
     if(!k_get_arguments(argc, argv)) return false;
     bool has_owner = argc == 3 && !py_isnone(&argv[2]);
     py_Ref owner = has_owner ? &argv[2] : py_tpobject(argv[1].type);
-    py_newboundmethod(py_retval(), owner, py_getslot(argv, 0));
-    return true;
-}
-
-static py_Name k_property_name(py_Ref property) {
-    py_Ref getter = py_getslot(property, K_GETTER);
-    if(getter->type != tp_function) return py_name("?");
-    const Function* function = py_touserdata(getter);
-    return py_name(function->decl->code.name->data);
+    if(!py_istype(owner, tp_type)) {
+        py_newboundmethod(py_retval(), owner, py_getslot(argv, 0));
+        return true;
+    }
+    return k_bind_held(py_getslot(argv, 0), owner);
 }
 
 static bool property__get__(int argc, py_Ref argv) {
