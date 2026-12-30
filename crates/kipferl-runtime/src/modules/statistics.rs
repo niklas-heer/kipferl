@@ -1,264 +1,133 @@
-use std::ffi::c_int;
+//! `statistics`. The functions are in `python/statistics.py`; the private module
+//! `_statistics` has the sums that must not lose digits.
 
-use kipferl_pocketpy_sys as ffi;
-
+use super::py_api::{self, Args, Obj, Py, PyResult, bind, callback, type_error, value_error};
 use super::statistics_core::{self, Number};
-use crate::native::{
-    Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value, return_number,
-    return_value, type_error, value_error,
-};
+use crate::native::{NativeModule, NativeModuleKind, Value};
 
-const FUNCTIONS: &[NativeFunction] = &[
-    NativeFunction {
-        name: c"mean",
-        callback: mean,
-    },
-    NativeFunction {
-        name: c"median",
-        callback: median,
-    },
-    NativeFunction {
-        name: c"median_low",
-        callback: median_low,
-    },
-    NativeFunction {
-        name: c"median_high",
-        callback: median_high,
-    },
-    NativeFunction {
-        name: c"mode",
-        callback: mode,
-    },
-    NativeFunction {
-        name: c"variance",
-        callback: variance,
-    },
-    NativeFunction {
-        name: c"pvariance",
-        callback: pvariance,
-    },
-    NativeFunction {
-        name: c"stdev",
-        callback: stdev,
-    },
-    NativeFunction {
-        name: c"pstdev",
-        callback: pstdev,
-    },
-];
+unsafe extern "C" {
+    safe fn erf(value: f64) -> f64;
+}
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"statistics",
     kind: NativeModuleKind::Create,
-    functions: FUNCTIONS,
+    functions: &[],
     signatures: &[],
     int_constants: &[],
     type_aliases: &[],
-    initializer: None,
+    initializer: Some(|_| {
+        if let Some(module) = py_api::module(c"statistics") {
+            py_api::run_python_asset!(module, c"statistics", "python/statistics.py");
+        }
+    }),
 };
 
-#[derive(Clone, Copy)]
-enum Sequence {
-    List(Value),
-    Tuple(Value),
+pub(super) const CORE: NativeModule = NativeModule {
+    name: c"_statistics",
+    kind: NativeModuleKind::Create,
+    functions: &[],
+    signatures: &[],
+    int_constants: &[],
+    type_aliases: &[],
+    initializer: Some(initialize),
+};
+
+fn initialize(_module: Value) {
+    let Some(module) = py_api::module(c"_statistics") else {
+        return;
+    };
+    bind(module, c"quotient(values, divisors)", quotient);
+    bind(module, c"fsum(values)", fsum);
+    bind(module, c"spread(differences, divisor)", spread);
+    bind(module, c"root_spread(differences, divisor)", root_spread);
+    bind(module, c"variance(values, sample)", variance);
+    bind(module, c"deviation(values, sample)", deviation);
+    bind(module, c"sumprod(left, right)", sumprod);
+    bind(module, c"erf(x)", error_function);
 }
 
-impl Sequence {
-    fn from_value(value: Value) -> Option<Self> {
-        if value.list_len().is_some() {
-            Some(Self::List(value))
-        } else if value.tuple_len().is_some() {
-            Some(Self::Tuple(value))
-        } else {
-            None
-        }
+fn number(value: Obj) -> PyResult<Number> {
+    let plain = value.value();
+    if let Some(value) = plain.integer() {
+        return Ok(Number::Integer(value));
     }
-
-    fn len(self) -> usize {
-        match self {
-            Self::List(value) => value.list_len().unwrap_or(0),
-            Self::Tuple(value) => value.tuple_len().unwrap_or(0),
-        }
+    if let Some(value) = plain.boolean() {
+        return Ok(Number::Integer(i64::from(value)));
     }
-
-    fn item(self, index: usize) -> Option<Value> {
-        match self {
-            Self::List(value) => value.list_item(index),
-            Self::Tuple(value) => value.tuple_item(index),
-        }
+    if let Some(value) = plain.number() {
+        return Ok(Number::Float(value));
     }
+    // Members of IntEnum hold their number elsewhere.
+    if value.lookup(c"__index__")?.is_some() {
+        return value.index().map(Number::Integer);
+    }
+    Err(type_error(&format!(
+        "can't convert type '{}' to numerator/denominator",
+        value.type_name()
+    )))
 }
 
-fn return_result(value: Number) -> bool {
+fn numbers(arguments: &Args, index: usize) -> PyResult<Vec<Number>> {
+    arguments
+        .get(index)?
+        .map_items(number)
+        .unwrap_or_else(|| Err(type_error("expected a list of numbers")))
+}
+
+const fn result(value: Number) -> Py {
     match value {
-        Number::Integer(value) => {
-            let mut roots = RootFrame::new();
-            let value = roots.integer(value);
-            return_value(value)
-        }
-        Number::Float(value) => return_number(value),
+        Number::Integer(value) => Py::Int(value),
+        Number::Float(value) => Py::Float(value),
     }
 }
 
-/// The numbers of the first argument. Raises when there are none.
-fn sample_argument(
-    argc: c_int,
-    stack: ffi::py_StackRef,
-    empty: &'static std::ffi::CStr,
-) -> Option<Vec<Number>> {
-    let sequence = sequence_argument(argc, stack)?;
-    if sequence.len() == 0 {
-        type_error(empty);
-        return None;
+callback!(quotient, |arguments| {
+    let values = numbers(arguments, 0)?;
+    let divisors = numbers(arguments, 1)?;
+    Ok(result(statistics_core::quotient(&values, &divisors)))
+});
+
+callback!(fsum, |arguments| {
+    Ok(Py::Float(statistics_core::sum(&numbers(arguments, 0)?)))
+});
+
+callback!(spread, |arguments| {
+    let differences = numbers(arguments, 0)?;
+    let divisor = arguments.get(1)?.index()?;
+    Ok(result(statistics_core::spread(&differences, divisor)))
+});
+
+callback!(root_spread, |arguments| {
+    let differences = numbers(arguments, 0)?;
+    let divisor = arguments.get(1)?.index()?;
+    Ok(Py::Float(statistics_core::root_spread(
+        &differences,
+        divisor,
+    )))
+});
+
+callback!(variance, |arguments| {
+    let values = numbers(arguments, 0)?;
+    let sample = arguments.get(1)?.truthy()?;
+    Ok(result(statistics_core::variance(&values, sample)))
+});
+
+callback!(deviation, |arguments| {
+    let values = numbers(arguments, 0)?;
+    let sample = arguments.get(1)?.truthy()?;
+    Ok(Py::Float(statistics_core::deviation(&values, sample)))
+});
+
+callback!(sumprod, |arguments| {
+    let left = numbers(arguments, 0)?;
+    let right = numbers(arguments, 1)?;
+    if left.len() != right.len() {
+        return Err(value_error("Inputs are not the same length"));
     }
-    numeric_values(sequence)
-}
+    Ok(result(statistics_core::sum_of_products(&left, &right)))
+});
 
-unsafe extern "C" fn mean(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    sample_argument(argc, stack, c"mean requires at least one data point")
-        .is_some_and(|values| return_result(statistics_core::mean(&values)))
-}
-
-unsafe extern "C" fn median(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    sample_argument(argc, stack, c"no median for empty data")
-        .is_some_and(|mut values| return_result(statistics_core::median(&mut values)))
-}
-
-unsafe extern "C" fn median_low(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    sample_argument(argc, stack, c"no median for empty data")
-        .is_some_and(|mut values| return_result(statistics_core::median_low(&mut values)))
-}
-
-unsafe extern "C" fn median_high(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    sample_argument(argc, stack, c"no median for empty data")
-        .is_some_and(|mut values| return_result(statistics_core::median_high(&mut values)))
-}
-
-unsafe extern "C" fn mode(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Some(sequence) = sequence_argument(argc, stack) else {
-        return false;
-    };
-    if sequence.len() == 0 {
-        return type_error(c"mode requires at least one data point");
-    }
-
-    let mut unique_roots = RootFrame::new();
-    let mut values: Vec<(Value, usize)> = Vec::new();
-    for index in 0..sequence.len() {
-        let Some(item) = sequence.item(index) else {
-            return type_error(c"mode requires at least one data point");
-        };
-        let new_value = {
-            let mut candidate_root = RootFrame::new();
-            let candidate = candidate_root.copy(item);
-            let mut found = false;
-            for entry in &mut values {
-                match entry.0.equals(candidate) {
-                    Ok(true) => {
-                        let Some(count) = entry.1.checked_add(1) else {
-                            return value_error(c"too many observations");
-                        };
-                        entry.1 = count;
-                        found = true;
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(()) => return false,
-                }
-            }
-            if found {
-                None
-            } else {
-                Some(candidate.snapshot())
-            }
-        };
-        if let Some(snapshot) = new_value {
-            if values.len() >= 256 {
-                return value_error(c"too many unique values");
-            }
-            // No PocketPy operation occurs between dropping the candidate
-            // frame and restoring its snapshot into the persistent frame.
-            values.push((unique_roots.restore(snapshot), 1));
-        }
-    }
-
-    let mut selected = None;
-    let mut maximum_count = 0;
-    for (value, count) in &values {
-        if *count > maximum_count {
-            maximum_count = *count;
-            selected = Some(*value);
-        }
-    }
-    selected.map_or_else(
-        || value_error(c"mode requires at least one data point"),
-        return_value,
-    )
-}
-
-unsafe extern "C" fn variance(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    dispersion(argc, stack, true, false)
-}
-
-unsafe extern "C" fn pvariance(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    dispersion(argc, stack, false, false)
-}
-
-unsafe extern "C" fn stdev(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    dispersion(argc, stack, true, true)
-}
-
-unsafe extern "C" fn pstdev(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    dispersion(argc, stack, false, true)
-}
-
-fn dispersion(argc: c_int, stack: ffi::py_StackRef, sample: bool, square_root: bool) -> bool {
-    let Some(sequence) = sequence_argument(argc, stack) else {
-        return false;
-    };
-    let minimum = if sample { 2 } else { 1 };
-    if sequence.len() < minimum {
-        return type_error(if sample {
-            c"variance requires at least two data points"
-        } else {
-            c"pvariance requires at least one data point"
-        });
-    }
-    let Some(values) = numeric_values(sequence) else {
-        return false;
-    };
-    if square_root {
-        return return_number(statistics_core::deviation(&values, sample));
-    }
-    return_result(statistics_core::variance(&values, sample))
-}
-
-fn sequence_argument(argc: c_int, stack: ffi::py_StackRef) -> Option<Sequence> {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return None;
-    }
-    let Some(value) = arguments.get(0) else {
-        crate::native::type_error(c"missing native argument");
-        return None;
-    };
-    if let Some(sequence) = Sequence::from_value(value) {
-        return Some(sequence);
-    }
-    type_error(c"expected data");
-    None
-}
-
-/// Read the samples as numbers. A failed conversion leaves its exception.
-fn numeric_values(sequence: Sequence) -> Option<Vec<Number>> {
-    let mut values = Vec::with_capacity(sequence.len());
-    for index in 0..sequence.len() {
-        let item = sequence.item(index)?;
-        values.push(match item.integer() {
-            Some(value) => Number::Integer(value),
-            None => Number::Float(item.cast_number().ok()?),
-        });
-    }
-    Some(values)
-}
+callback!(error_function, |arguments| {
+    Ok(Py::Float(erf(arguments.get(0)?.float()?)))
+});

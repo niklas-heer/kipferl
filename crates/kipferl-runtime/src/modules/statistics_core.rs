@@ -1,5 +1,3 @@
-use std::cmp::Ordering;
-
 /// One sample. An integer stays an integer, as in Python's results.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Number {
@@ -17,16 +15,6 @@ impl Number {
         match self {
             Self::Integer(value) => value as f64,
             Self::Float(value) => value,
-        }
-    }
-
-    fn compare(self, other: Self) -> Ordering {
-        match (self, other) {
-            (Self::Integer(left), Self::Integer(right)) => left.cmp(&right),
-            _ => self
-                .value()
-                .partial_cmp(&other.value())
-                .unwrap_or(Ordering::Equal),
         }
     }
 }
@@ -76,11 +64,21 @@ impl Double {
         }
     }
 
-    fn divide(self, divisor: f64) -> Self {
-        let high = self.high / divisor;
-        let product = Self::product(high, divisor);
-        let rest = (self.high - product.high) - product.low + self.low;
-        Self::sum(high, rest / divisor)
+    fn divide(self, divisor: Self) -> Self {
+        let high = self.high / divisor.high;
+        let product = Self::product(high, divisor.high);
+        let rest = high.mul_add(
+            -divisor.low,
+            (self.high - product.high) - product.low + self.low,
+        );
+        Self::sum(high, rest / divisor.high)
+    }
+
+    fn divide_by(self, divisor: f64) -> Self {
+        self.divide(Self {
+            high: divisor,
+            low: 0.0,
+        })
     }
 
     fn square_root(self) -> f64 {
@@ -147,12 +145,12 @@ fn integers(values: &[Number]) -> Option<Vec<i128>> {
 /// `numerator / denominator` as an integer when that is exact.
 fn ratio(numerator: i128, denominator: i128) -> Option<Result<i64, Double>> {
     if numerator.checked_rem(denominator)? == 0 {
-        return i64::try_from(numerator.checked_div(denominator)?)
-            .ok()
-            .map(Ok);
+        let quotient = numerator.checked_div(denominator)?;
+        return Some(i64::try_from(quotient).map_err(|_| Double::integer(quotient)));
     }
-    let divisor = Double::integer(denominator);
-    Some(Err(Double::integer(numerator).divide(divisor.high)))
+    Some(Err(
+        Double::integer(numerator).divide(Double::integer(denominator))
+    ))
 }
 
 /// The largest scale that keeps a sum of many huge floats finite.
@@ -160,12 +158,12 @@ const SCALE: f64 = 1.0 / 18_446_744_073_709_551_616.0;
 
 fn float_mean(values: &[f64]) -> Double {
     let count = sample_count(values.len());
-    let mean = exact_sum(values.iter().copied()).divide(count);
+    let mean = exact_sum(values.iter().copied()).divide_by(count);
     if mean.high.is_finite() {
         return mean;
     }
     if values.iter().all(|value| value.is_finite()) {
-        let scaled = exact_sum(values.iter().map(|value| value * SCALE)).divide(count);
+        let scaled = exact_sum(values.iter().map(|value| value * SCALE)).divide_by(count);
         return Double {
             high: scaled.high / SCALE,
             low: scaled.low / SCALE,
@@ -177,69 +175,136 @@ fn float_mean(values: &[f64]) -> Double {
     }
 }
 
-pub(super) fn mean(values: &[Number]) -> Number {
-    if let Some(integers) = integers(values)
-        && let Some(sum) = integers
-            .iter()
-            .try_fold(0_i128, |sum, value| sum.checked_add(*value))
-        && let Ok(count) = i128::try_from(integers.len())
-        && let Some(result) = ratio(sum, count)
+fn integer_sum(values: &[Number]) -> Option<i128> {
+    integers(values)?
+        .iter()
+        .try_fold(0_i128, |sum, value| sum.checked_add(*value))
+}
+
+fn floats(values: &[Number]) -> Vec<f64> {
+    values.iter().map(|value| value.value()).collect()
+}
+
+fn precise_quotient(values: &[Number], divisors: &[Number]) -> Result<i64, Double> {
+    if let (Some(sum), Some(divisor)) = (integer_sum(values), integer_sum(divisors))
+        && let Some(result) = ratio(sum, divisor)
     {
-        return match result {
-            Ok(value) => Number::Integer(value),
-            Err(value) => Number::Float(value.high),
+        return result;
+    }
+    // The mean of large numbers is finite even when their sum is not.
+    if let [Number::Integer(count)] = divisors
+        && usize::try_from(*count) == Ok(values.len())
+    {
+        return Err(float_mean(&floats(values)));
+    }
+    let divisor = exact_sum(divisors.iter().map(|value| value.value()));
+    Err(exact_sum(values.iter().map(|value| value.value())).divide(divisor))
+}
+
+/// The sum of `values` divided by the sum of `divisors`, rounded once.
+pub(super) fn quotient(values: &[Number], divisors: &[Number]) -> Number {
+    match precise_quotient(values, divisors) {
+        Ok(value) => Number::Integer(value),
+        Err(value) => Number::Float(value.high),
+    }
+}
+
+/// The sum of floats, rounded once.
+pub(super) fn sum(values: &[Number]) -> f64 {
+    let total = exact_sum(values.iter().map(|value| value.value())).high;
+    if total.is_nan() {
+        return values.iter().map(|value| value.value()).sum();
+    }
+    total
+}
+
+fn integer_products(left: &[Number], right: &[Number]) -> Option<i128> {
+    let (left, right) = (integers(left)?, integers(right)?);
+    left.iter()
+        .zip(right)
+        .try_fold(0_i128, |sum, (left, right)| {
+            sum.checked_add(left.checked_mul(right)?)
+        })
+}
+
+const fn is_integer(value: Number) -> bool {
+    matches!(value, Number::Integer(_))
+}
+
+/// `math.sumprod()`, but a sum of integers with more than 64 bits is a float.
+///
+/// `CPython` adds the leading pairs of integers exactly, then the pairs with a
+/// float, and rounds after each pair from the next pair of integers on.
+pub(super) fn sum_of_products(left: &[Number], right: &[Number]) -> Number {
+    if let Some(sum) = integer_products(left, right) {
+        return i64::try_from(sum).map_or_else(
+            |_| Number::Float(Double::integer(sum).high),
+            Number::Integer,
+        );
+    }
+    let mut pairs = left.iter().copied().zip(right.iter().copied()).peekable();
+    let mut total = 0.0;
+    let mut leading = 0_i128;
+    while let Some((Number::Integer(left), Number::Integer(right))) =
+        pairs.next_if(|(left, right)| is_integer(*left) && is_integer(*right))
+    {
+        leading = leading.saturating_add(i128::from(left).saturating_mul(i128::from(right)));
+    }
+    total += Double::integer(leading).high;
+    let mut products = Vec::new();
+    while let Some((left, right)) =
+        pairs.next_if(|(left, right)| !is_integer(*left) || !is_integer(*right))
+    {
+        products.push(Double::product(left.value(), right.value()));
+    }
+    let exact = exact_sum(
+        products
+            .iter()
+            .flat_map(|product| [product.high, product.low]),
+    );
+    total += if exact.high.is_nan() {
+        products.iter().map(|product| product.high).sum()
+    } else {
+        exact.high
+    };
+    for (left, right) in pairs {
+        total += match (left, right) {
+            (Number::Integer(left), Number::Integer(right)) => {
+                Double::integer(i128::from(left).saturating_mul(i128::from(right))).high
+            }
+            _ => left.value() * right.value(),
         };
     }
-    let values: Vec<f64> = values.iter().map(|value| value.value()).collect();
-    Number::Float(float_mean(&values).high)
+    Number::Float(total)
 }
 
-fn sort(values: &mut [Number]) {
-    if values.iter().any(|value| value.value().is_nan()) {
-        // NaN has no order, which `sort_by` does not accept. Adjacent swaps do.
-        for limit in (1..values.len()).rev() {
-            for index in 0..limit {
-                if let Some([left, right]) = values.get_mut(index..=index.saturating_add(1))
-                    && left.compare(*right) == Ordering::Greater
-                {
-                    std::mem::swap(left, right);
-                }
-            }
-        }
-    } else {
-        values.sort_by(|left, right| left.compare(*right));
+fn precise_spread(differences: &[Number], divisor: i64) -> Result<i64, Double> {
+    if let Some(sum) = integer_products(differences, differences)
+        && let Some(result) = ratio(sum, i128::from(divisor))
+    {
+        return result;
+    }
+    let squares: Vec<_> = differences
+        .iter()
+        .map(|value| Number::Float(value.value() * value.value()))
+        .collect();
+    precise_quotient(&squares, &[Number::Integer(divisor)])
+}
+
+/// The variance of samples with these differences from a known center.
+pub(super) fn spread(differences: &[Number], divisor: i64) -> Number {
+    match precise_spread(differences, divisor) {
+        Ok(value) => Number::Integer(value),
+        Err(value) => Number::Float(value.high),
     }
 }
 
-fn sorted_item(values: &[Number], index: usize) -> Number {
-    values
-        .get(index)
-        .copied()
-        .unwrap_or(Number::Float(f64::NAN))
-}
-
-pub(super) fn median(values: &mut [Number]) -> Number {
-    sort(values);
-    let high = sorted_item(values, values.len() / 2);
-    if values.len() % 2 == 1 {
-        return high;
+/// The square root of `spread`.
+pub(super) fn root_spread(differences: &[Number], divisor: i64) -> f64 {
+    match precise_spread(differences, divisor) {
+        Ok(value) => Double::integer(i128::from(value)).square_root(),
+        Err(value) => value.square_root(),
     }
-    let low = sorted_item(values, (values.len() / 2).saturating_sub(1));
-    if let (Number::Integer(low), Number::Integer(high)) = (low, high) {
-        let sum = i128::from(low).saturating_add(i128::from(high));
-        return Number::Float(Double::integer(sum).divide(2.0).high);
-    }
-    Number::Float(low.value().midpoint(high.value()))
-}
-
-pub(super) fn median_low(values: &mut [Number]) -> Number {
-    sort(values);
-    sorted_item(values, values.len().saturating_sub(1) / 2)
-}
-
-pub(super) fn median_high(values: &mut [Number]) -> Number {
-    sort(values);
-    sorted_item(values, values.len() / 2)
 }
 
 fn integer_variance(values: &[Number], sample: bool) -> Option<Result<i64, Double>> {
@@ -274,7 +339,7 @@ fn precise_variance(values: &[Number], sample: bool) -> Result<i64, Double> {
         ]
     });
     let degrees = sample_count(values.len()) - f64::from(u8::from(sample));
-    Err(exact_sum(squares).divide(degrees))
+    Err(exact_sum(squares).divide_by(degrees))
 }
 
 pub(super) fn variance(values: &[Number], sample: bool) -> Number {
@@ -294,17 +359,11 @@ pub(super) fn deviation(values: &[Number], sample: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::Number::{Float, Integer};
-    use super::{deviation, mean, median, median_high, median_low, variance};
+    use super::{Number, deviation, quotient, spread, sum, sum_of_products, variance};
 
-    #[test]
-    fn median_avoids_overflow_and_empty_inputs_do_not_panic() {
-        let largest = Float(f64::MAX);
-        assert_eq!(median(&mut [largest, largest]), largest);
-        assert_eq!(median(&mut [Float(-f64::MAX), largest]), Float(0.0));
-        assert_eq!(mean(&[largest, largest]), largest);
-        assert!(median(&mut []).value().is_nan());
-        assert!(median_low(&mut []).value().is_nan());
-        assert!(median_high(&mut []).value().is_nan());
+    fn mean(values: &[Number]) -> Number {
+        let count = i64::try_from(values.len()).unwrap_or(0);
+        quotient(values, &[Integer(count)])
     }
 
     #[test]
@@ -312,21 +371,24 @@ mod tests {
         let large = 9_007_199_254_740_993;
         assert_eq!(mean(&[Integer(large), Integer(large)]), Integer(large));
         assert_eq!(mean(&[Integer(1), Integer(2)]), Float(1.5));
-        assert_eq!(
-            median(&mut [Integer(3), Integer(large), Integer(1)]),
-            Integer(3)
-        );
-        assert_eq!(median(&mut [Integer(1), Integer(3)]), Float(2.0));
-        assert_eq!(median_low(&mut [Integer(2), Integer(1)]), Integer(1));
-        assert_eq!(median_high(&mut [Integer(2), Integer(1)]), Integer(2));
         let numbers = [Integer(1), Integer(2), Integer(3)];
         assert_eq!(variance(&numbers, true), Integer(1));
         assert_eq!(variance(&numbers, false), Float(2.0 / 3.0));
         assert_eq!(deviation(&numbers, true).to_bits(), 1.0_f64.to_bits());
+        assert_eq!(sum_of_products(&numbers, &numbers), Integer(14));
+        assert_eq!(
+            sum_of_products(&[Integer(i64::MAX)], &[Integer(2)]),
+            Float(18_446_744_073_709_551_616.0)
+        );
+        assert_eq!(
+            spread(&[Integer(1 << 40), Integer(0)], 1 << 40),
+            Integer(1 << 40)
+        );
     }
 
     #[test]
     fn floats_round_once() {
+        assert_eq!(mean(&[Float(f64::MAX), Float(f64::MAX)]), Float(f64::MAX));
         assert_eq!(
             mean(&[Float(1e16), Integer(1), Float(-1e16)]),
             Float(1.0 / 3.0)
@@ -335,6 +397,11 @@ mod tests {
         assert_eq!(
             deviation(&samples, true).to_bits(),
             0.152_752_523_165_194_66_f64.to_bits()
+        );
+        assert_eq!(sum(&[Float(0.1); 10]).to_bits(), 1.0_f64.to_bits());
+        assert_eq!(
+            sum_of_products(&[Float(10.0), Float(0.1)], &[Float(0.1), Float(-10.0)]),
+            Float(0.0)
         );
     }
 }

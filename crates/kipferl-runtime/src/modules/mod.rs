@@ -200,6 +200,7 @@ const MODULES: &[NativeModule] = &[
     #[cfg(feature = "sqlite")]
     sqlite3::MODULE,
     statistics::MODULE,
+    statistics::CORE,
     shutil::MODULE,
     #[cfg(feature = "archives")]
     tarfile::MODULE,
