@@ -103,6 +103,33 @@ fn keeps_the_known_yaml_differences_from_pyyaml() {
     assert_eq!(text(&output.stderr), "");
 }
 
+/// The expected values come from `PyYAML` 6.0.5.
+#[test]
+fn keeps_the_last_of_several_equal_yaml_keys() {
+    let output = run(concat!(
+        "import yaml\n",
+        "print(yaml.safe_load('a: 1\\nb: 2\\na: 3\\n'))\n",
+        "print(yaml.safe_load('- [1, {b: 1, b: {c: 2, c: 3}}]\\n'))\n",
+        "print(yaml.safe_load('~: 1\\nnull: 2\\n1: a\\n1: b\\n'))\n",
+        "print(yaml.safe_load('x: &b {k: 1, j: 2}\\ny:\\n  <<: *b\\n  k: 5\\n  k: 6\\n'))\n",
+        "try:\n",
+        "    yaml.safe_load('a: !unknown 1')\n",
+        "except ValueError as error:\n",
+        "    print(error)\n",
+    ));
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert_eq!(
+        text(&output.stdout),
+        concat!(
+            "{'a': 3, 'b': 2}\n",
+            "[[1, {'b': {'c': 3}}]]\n",
+            "{None: 2, 1: 'b'}\n",
+            "{'x': {'k': 1, 'j': 2}, 'y': {'k': 6, 'j': 2}}\n",
+            "unsupported YAML value: unknown tag\n",
+        )
+    );
+}
+
 #[test]
 fn writes_keys_that_are_not_text() {
     let output = run(concat!(

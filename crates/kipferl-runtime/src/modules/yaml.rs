@@ -1,6 +1,10 @@
 use std::ffi::c_int;
+use std::fmt;
 
 use kipferl_pocketpy_sys as ffi;
+use serde::de::{
+    Deserialize, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
+};
 
 use super::toml_core::{self, write_number, write_pairs, write_string};
 use crate::native::{
@@ -77,8 +81,8 @@ unsafe extern "C" fn loads(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some(text) = arguments.get(0).and_then(Value::string) else {
         return type_error(c"YAML input must be a string");
     };
-    let mut value: yaml_serde::Value = match yaml_serde::from_str(&text) {
-        Ok(value) => value,
+    let mut value = match yaml_serde::from_str(&text) {
+        Ok(Document(value)) => value,
         Err(error) => return value_error_message(&format!("invalid YAML: {error}")),
     };
     if let Err(error) = value.apply_merge() {
@@ -88,6 +92,86 @@ unsafe extern "C" fn loads(argc: c_int, stack: ffi::py_StackRef) -> bool {
     match write_value(&mut output, &value) {
         Ok(()) => return_string(&output),
         Err(message) => value_error_message(message),
+    }
+}
+
+/// A YAML value in which the last of several equal keys wins, as in `PyYAML`.
+/// `yaml_serde` rejects such mappings when it reads a plain `Value`.
+struct Document(yaml_serde::Value);
+
+impl<'de> Deserialize<'de> for Document {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(DocumentVisitor).map(Self)
+    }
+}
+
+struct DocumentVisitor;
+
+impl<'de> Visitor<'de> for DocumentVisitor {
+    type Value = yaml_serde::Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any YAML value")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(value.into())
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(yaml_serde::Value::Null)
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(yaml_serde::Value::Null)
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, value: D) -> Result<Self::Value, D::Error> {
+        value.deserialize_any(self)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+        let mut sequence = Vec::new();
+        while let Some(Document(item)) = items.next_element()? {
+            sequence.push(item);
+        }
+        Ok(yaml_serde::Value::Sequence(sequence))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+        let mut mapping = yaml_serde::Mapping::new();
+        while let Some((Document(key), Document(value))) = items.next_entry()? {
+            mapping.insert(key, value);
+        }
+        Ok(yaml_serde::Value::Mapping(mapping))
+    }
+
+    fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<Self::Value, A::Error> {
+        // Only the unknown tag matters: `write_value` rejects it.
+        let (tag, contents) = data.variant::<String>()?;
+        let Document(value) = contents.newtype_variant()?;
+        Ok(yaml_serde::Value::Tagged(Box::new(
+            yaml_serde::value::TaggedValue {
+                tag: yaml_serde::value::Tag::new(tag),
+                value,
+            },
+        )))
     }
 }
 

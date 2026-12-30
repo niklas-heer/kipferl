@@ -1038,6 +1038,7 @@ dependencies = [
  "md-5",
  "ratatui",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha1",
  "sha2",
