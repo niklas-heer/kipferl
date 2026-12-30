@@ -120,8 +120,15 @@ fn v2_payload_round_trips_marker_bytes_modules_assets_and_large_scripts()
     ensure(decoded.has_assets(), "expected assets")?;
 
     let mut fake_runtime = vec![0_u8; 64];
+    // Spurious magic followed by arbitrary bytes must be ignored.
     fake_runtime.extend_from_slice(&kipferl_format::BYTECODE_FINGERPRINT_MAGIC);
-    fake_runtime.extend_from_slice(&[0x42; 32]);
+    fake_runtime.extend_from_slice(&[0xaa; 36]);
+    // Valid CRC-framed record.
+    let mut record = [0_u8; 40];
+    record[..8].copy_from_slice(&kipferl_format::BYTECODE_FINGERPRINT_MAGIC);
+    record[8..40].copy_from_slice(&[0x42; 32]);
+    fake_runtime.extend_from_slice(&record);
+    fake_runtime.extend_from_slice(&crc32_ieee(&record).to_le_bytes());
     fake_runtime.extend_from_slice(&[0_u8; 64]);
     ensure(
         kipferl_format::find_runtime_bytecode_fingerprint(&fake_runtime) == Some([0x42; 32]),

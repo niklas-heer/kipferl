@@ -26,10 +26,10 @@ pub const V2_MACHO_SECTION: &str = "__payload";
 pub const V2_MACHO_PLACEHOLDER: [u8; 8] = *b"KPFRLV2\0";
 
 /// 8-byte prefix placed immediately before a runtime binary's 32-byte SHA-256
-/// bytecode compatibility fingerprint.
+/// bytecode compatibility fingerprint and 4-byte IEEE CRC-32 check.
 pub const BYTECODE_FINGERPRINT_MAGIC: [u8; 8] = *b"KPFRLBC1";
-/// Byte size of the runtime bytecode fingerprint record (`magic + sha256`).
-pub const BYTECODE_FINGERPRINT_RECORD_SIZE: usize = 40;
+/// Byte size of the runtime bytecode fingerprint record (`magic + sha256 + crc32`).
+pub const BYTECODE_FINGERPRINT_RECORD_SIZE: usize = 44;
 const V2_FLAG_HAS_BYTECODE: u32 = 1 << 0;
 
 const MAX_MODULES: usize = 4_096;
@@ -242,8 +242,10 @@ pub struct V2AssetFile {
 /// Locate the unique 32-byte runtime bytecode fingerprint embedded inside a
 /// compiled `kipferl-runtime` executable (ELF or Mach-O).
 ///
-/// Returns `None` if no record is found or if the marker appears more than once
-/// with different fingerprints.
+/// Each valid record is 44 bytes: `KPFRLBC1 || sha256(32) || crc32_ieee(40)`.
+/// Spurious occurrences of the 8-byte magic (for example in constants or debug
+/// strings) are ignored because their CRC-32 does not match. Returns `None` if
+/// no valid record is found or if two valid records disagree.
 #[must_use]
 pub fn find_runtime_bytecode_fingerprint(binary: &[u8]) -> Option<[u8; 32]> {
     let mut found: Option<[u8; 32]> = None;
@@ -258,22 +260,26 @@ pub fn find_runtime_bytecode_fingerprint(binary: &[u8]) -> Option<[u8; 32]> {
         else {
             break;
         };
-        let fp_start = offset
-            .checked_add(pos)?
-            .checked_add(BYTECODE_FINGERPRINT_MAGIC.len())?;
-        let fp_end = fp_start.checked_add(32)?;
-        let Some(fp_slice) = binary.get(fp_start..fp_end) else {
+        let rec_start = offset.checked_add(pos)?;
+        let rec_end = rec_start.checked_add(BYTECODE_FINGERPRINT_RECORD_SIZE)?;
+        let Some(record) = binary.get(rec_start..rec_end) else {
             break;
         };
-        let fp: [u8; 32] = fp_slice.try_into().ok()?;
-        if let Some(existing) = found {
-            if existing != fp {
-                return None;
+        let body = record.get(..40)?;
+        let expected_crc = read_u32_le(record, 40)?;
+        if crc32_ieee(body) == expected_crc {
+            let fp: [u8; 32] = body.get(8..40)?.try_into().ok()?;
+            if let Some(existing) = found {
+                if existing != fp {
+                    return None;
+                }
+            } else {
+                found = Some(fp);
             }
+            offset = rec_end;
         } else {
-            found = Some(fp);
+            offset = rec_start.checked_add(1)?;
         }
-        offset = fp_end;
     }
     found
 }
