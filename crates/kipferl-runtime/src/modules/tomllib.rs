@@ -14,10 +14,17 @@ const SIGNATURES: &[NativeSignature] = &[NativeSignature {
 }];
 
 const SOURCE: &str = r#"
+class TOMLDecodeError(ValueError):
+    """An error raised if a document is not valid TOML."""
+
 def loads(data):
     if not isinstance(data, str):
         raise TypeError("a bytes-like object is required, not 'str'")
-    return _decode(_loads(data))
+    try:
+        document = _loads(data)
+    except ValueError as error:
+        raise TOMLDecodeError(str(error)) from None
+    return _decode(document)
 
 def load(source):
     if hasattr(source, 'read'):
