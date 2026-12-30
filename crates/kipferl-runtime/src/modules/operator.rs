@@ -1,5 +1,6 @@
-use crate::native::{NativeModule, NativeModuleKind, Value, execute_module};
+use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module};
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const COMPATIBILITY_SOURCE: &str = r#"
 def pos(value):
     if isinstance(value, int):
@@ -161,7 +162,11 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 fn initialize(module: Value) {
     assert!(
-        execute_module(module, COMPATIBILITY_SOURCE),
+        execute_inline_module!(
+            module,
+            "inline/operator.rs#COMPATIBILITY_SOURCE",
+            COMPATIBILITY_SOURCE
+        ),
         "embedded operator compatibility layer failed"
     );
 }

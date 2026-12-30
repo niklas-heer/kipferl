@@ -843,10 +843,6 @@ pub fn new_module(name: &'static CStr) -> Obj {
 }
 
 /// Run embedded Python source in `module`, with `file` shown in tracebacks.
-#[expect(
-    clippy::panic,
-    reason = "The source is part of this binary, so a failure is a build defect and not an input error."
-)]
 pub fn run_source(module: Obj, file: &'static CStr, source: &str) {
     let loaded = CString::new(source).is_ok_and(|source| {
         // SAFETY: the module is live and both strings outlive the call.
@@ -860,20 +856,79 @@ pub fn run_source(module: Obj, file: &'static CStr, source: &str) {
         }
     });
     if !loaded {
-        // SAFETY: the failed execution left an exception to print, and the
-        // engine returns null or a NUL-terminated description.
-        let description = unsafe {
-            let text = ffi::py_formatexc();
-            if text.is_null() {
-                String::new()
-            } else {
-                CStr::from_ptr(text).to_string_lossy().into_owned()
-            }
-        };
-        eprintln!("{description}");
-        panic!("embedded module source {file:?} failed");
+        panic_embedded_failure(file);
     }
 }
+
+/// Run a build-time precompiled stdlib asset in `module` without embedding its
+/// raw Python text in `.rodata`.
+#[cfg(kipferl_precompiled_stdlib)]
+#[expect(
+    clippy::panic,
+    reason = "The bytecode asset is part of this binary, so a failure is a build defect and not an input error."
+)]
+pub fn run_precompiled_asset(module: Obj, file: &'static CStr, asset_key: &str) {
+    // SAFETY: `module.permanent()` is live in the active VM and `file` is static.
+    let Some(loaded) =
+        (unsafe { crate::precompiled::exec_precompiled_asset(asset_key, file, module.permanent()) })
+    else {
+        panic!("missing precompiled bytecode asset {asset_key} for {file:?}");
+    };
+    if !loaded {
+        panic_embedded_failure(file);
+    }
+}
+
+#[expect(
+    clippy::panic,
+    reason = "The source is part of this binary, so a failure is a build defect and not an input error."
+)]
+fn panic_embedded_failure(file: &'static CStr) -> ! {
+    // SAFETY: the failed execution left an exception to print, and the
+    // engine returns null or a NUL-terminated description.
+    let description = unsafe {
+        let text = ffi::py_formatexc();
+        if text.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(text).to_string_lossy().into_owned()
+        }
+    };
+    eprintln!("{description}");
+    panic!("embedded module source {file:?} failed");
+}
+
+#[cfg(kipferl_precompiled_stdlib)]
+macro_rules! run_python_asset {
+    ($module:expr, $file:expr, $path:literal) => {
+        $crate::modules::py_api::run_precompiled_asset($module, $file, $path)
+    };
+}
+
+#[cfg(not(kipferl_precompiled_stdlib))]
+macro_rules! run_python_asset {
+    ($module:expr, $file:expr, $path:literal) => {
+        $crate::modules::py_api::run_source($module, $file, include_str!($path))
+    };
+}
+
+pub(super) use run_python_asset;
+
+#[cfg(kipferl_precompiled_stdlib)]
+macro_rules! run_inline_asset {
+    ($module:expr, $file:expr, $asset_key:literal, $source:ident) => {
+        $crate::modules::py_api::run_precompiled_asset($module, $file, $asset_key)
+    };
+}
+
+#[cfg(not(kipferl_precompiled_stdlib))]
+macro_rules! run_inline_asset {
+    ($module:expr, $file:expr, $asset_key:literal, $source:ident) => {
+        $crate::modules::py_api::run_source($module, $file, $source)
+    };
+}
+
+pub(super) use run_inline_asset;
 
 #[cfg(test)]
 mod tests {

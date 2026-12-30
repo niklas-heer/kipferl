@@ -9,7 +9,7 @@ use super::filesystem_core::{
 use super::os_error::{raise_errno, strerror};
 use super::py_api::{
     Args, Error, Obj, Py, PyResult, Raised, bind, callback, collect, import, module, new_object,
-    raise, run_source, type_error, value_error,
+    raise, run_python_asset, type_error, value_error,
 };
 use super::stream::{
     Fail, file_status, flush_all, has_unwritten, last_error, read_descriptor, set_error,
@@ -213,7 +213,7 @@ fn setup() -> PyResult<()> {
         os.set_dict(name, &Py::Int(i64::from(*value)))?;
     }
     os.set_dict(c"path", &path.to_py())?;
-    run_source(os, c"os.py", include_str!("python/os.py"));
+    run_python_asset!(os, c"os.py", "python/os.py");
     Ok(())
 }
 
@@ -232,7 +232,7 @@ fn initialize_core(_: Value) {
 
 fn initialize_stat(_: Value) {
     if let Some(stat) = module(c"stat") {
-        run_source(stat, c"stat.py", include_str!("python/stat.py"));
+        run_python_asset!(stat, c"stat.py", "python/stat.py");
     }
 }
 

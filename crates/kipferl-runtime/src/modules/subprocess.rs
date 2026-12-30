@@ -17,7 +17,7 @@ use super::os::{environment_block, new_pipe, settle_all};
 use super::os_error::{raise_decode, raise_encode, raise_errno};
 use super::py_api::{
     Args, Error, Obj, Py, PyResult, bind, callback, drop_state, import, module, new_object,
-    new_type, object_type, raise, run_source, type_error, value_error,
+    new_type, object_type, raise, run_python_asset, type_error, value_error,
 };
 use super::signal;
 use super::stream::{last_error, set_error};
@@ -54,11 +54,7 @@ fn initialize(_: Value) {
         bind(module, c"_outputs(transfer)", outputs);
         bind(module, c"_encode(text, encoding, errors)", encode);
         bind(module, c"_decode(data, encoding, errors)", decode);
-        run_source(
-            module,
-            c"subprocess.py",
-            include_str!("python/subprocess.py"),
-        );
+        run_python_asset!(module, c"subprocess.py", "python/subprocess.py");
     }
 }
 

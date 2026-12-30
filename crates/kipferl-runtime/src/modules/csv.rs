@@ -63,7 +63,7 @@ struct Dialect {
 
 fn initialize_classes(_module: Value) {
     if let Some(module) = py_api::module(c"csv") {
-        py_api::run_source(module, c"csv", include_str!("python/csv.py"));
+        py_api::run_python_asset!(module, c"csv", "python/csv.py");
     }
 }
 

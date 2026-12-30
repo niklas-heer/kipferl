@@ -6,10 +6,11 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::py_api::{Py, bind, callback, type_error, type_object};
 use crate::native::{
-    Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value, execute_module,
-    predefined_type, return_value, type_error as raise_type_error,
+    Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value,
+    execute_inline_module, predefined_type, return_value, type_error as raise_type_error,
 };
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r#"
 def pow(base, exp, mod=None):
     if mod is None:
@@ -410,7 +411,7 @@ fn initialize(module: Value) {
     let names = predefined_type(ffi::py_PredefinedType_tp_namedict);
     bind(type_object(names), c"__len__(self)", names_len);
     assert!(
-        execute_module(module, SOURCE),
+        execute_inline_module!(module, "inline/builtins_compat.rs#SOURCE", SOURCE),
         "embedded builtins compatibility layer failed"
     );
 }

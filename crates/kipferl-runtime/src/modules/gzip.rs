@@ -14,6 +14,6 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 fn initialize(_module: Value) {
     if let Some(module) = py_api::module(c"gzip") {
-        py_api::run_source(module, c"gzip", include_str!("python/gzip.py"));
+        py_api::run_python_asset!(module, c"gzip", "python/gzip.py");
     }
 }

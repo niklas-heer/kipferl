@@ -1,5 +1,6 @@
-use crate::native::{NativeModule, NativeModuleKind, Value, execute_module};
+use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module};
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const COMPATIBILITY_SOURCE: &str = r#"
 from random import _kipferl_secure_word
 
@@ -76,7 +77,11 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 fn initialize(module: Value) {
     assert!(
-        execute_module(module, COMPATIBILITY_SOURCE),
+        execute_inline_module!(
+            module,
+            "inline/uuid.rs#COMPATIBILITY_SOURCE",
+            COMPATIBILITY_SOURCE
+        ),
         "embedded uuid compatibility layer failed"
     );
 }

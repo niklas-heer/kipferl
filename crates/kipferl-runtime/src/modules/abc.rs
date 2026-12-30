@@ -40,7 +40,7 @@ fn initialize(_: Value) {
         }
     }
     bind(module, c"_is_abstract_base(cls)", is_abstract_base);
-    py_api::run_source(module, c"abc", include_str!("python/abc.py"));
+    py_api::run_python_asset!(module, c"abc", "python/abc.py");
     bind(builtins, c"isinstance(obj, class_or_tuple, /)", isinstance);
     bind(builtins, c"issubclass(cls, class_or_tuple, /)", issubclass);
 }

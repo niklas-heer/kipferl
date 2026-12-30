@@ -5,6 +5,7 @@ use kipferl_pocketpy_sys as ffi;
 use super::py_api::{self, Args, Error, Obj, Py, PyResult, Raised, bind, callback, raise};
 use crate::native::{NativeModule, NativeModuleKind, Value};
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r#"
 class error(Exception):
     pass
@@ -102,7 +103,7 @@ fn initialize(_module: Value) {
         bind(module, c"_pack(name, format, values)", pack);
         bind(module, c"unpack(format, buffer)", unpack);
         bind(module, c"calcsize(format)", calcsize);
-        py_api::run_source(module, c"struct", SOURCE);
+        py_api::run_inline_asset!(module, c"struct", "inline/struct_module.rs#SOURCE", SOURCE);
     }
 }
 

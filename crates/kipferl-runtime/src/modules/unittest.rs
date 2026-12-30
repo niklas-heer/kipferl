@@ -1,7 +1,8 @@
 use kipferl_pocketpy_sys as ffi;
 
-use crate::native::{NativeModule, NativeModuleKind, Value, execute_module};
+use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module};
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r"
 class SkipTest(Exception):
     pass
@@ -201,7 +202,7 @@ pub(super) const MODULE: NativeModule = NativeModule {
     reason = "Initialization runs before user code; failure to compile the checked-in compatibility source is a fatal runtime build defect."
 )]
 fn initialize(module: Value) {
-    if !execute_module(module, SOURCE) {
+    if !execute_inline_module!(module, "inline/unittest.rs#SOURCE", SOURCE) {
         // SAFETY: module initialization failed with a live PocketPy exception.
         unsafe { ffi::py_printexc() };
         panic!("embedded unittest module");

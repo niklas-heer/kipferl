@@ -167,6 +167,7 @@ fn run() -> Result<(), String> {
 
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo::rustc-check-cfg=cfg(kipferl_sanitizer)");
+    println!("cargo::rustc-check-cfg=cfg(kipferl_precompiled_stdlib)");
     println!("cargo:rerun-if-env-changed=CFLAGS");
     println!("cargo:rerun-if-env-changed=RUSTFLAGS");
     println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
@@ -218,6 +219,9 @@ fn run() -> Result<(), String> {
 
     let can_precompile =
         target_endian == "little" && target_width == "64" && cfg!(target_endian = "little");
+    if can_precompile {
+        println!("cargo::rustc-cfg=kipferl_precompiled_stdlib");
+    }
 
     let entries = if can_precompile {
         precompile_all(&manifest_dir, &vendor_dir, &out_dir, &fingerprint)?
@@ -234,6 +238,13 @@ struct GeneratedEntry {
     hash_hi: u64,
     raw_len: usize,
     bytecode: Vec<u8>,
+    asset_keys: Vec<String>,
+}
+
+struct FileJob {
+    asset_key: String,
+    source: Vec<u8>,
+    bc_out: PathBuf,
 }
 
 fn sanitizer_enabled() -> bool {
@@ -339,7 +350,7 @@ fn precompile_all(
 
     let mut manifest = String::new();
     let mut klib_jobs: Vec<(String, PathBuf, PathBuf)> = Vec::new();
-    let mut file_jobs: Vec<(String, Vec<u8>, PathBuf)> = Vec::new();
+    let mut file_jobs: Vec<FileJob> = Vec::new();
     let mut next_id = 0_usize;
 
     let python_dir = manifest_dir.join("src/modules/python");
@@ -412,14 +423,22 @@ fn precompile_all(
         let (Ok(src), Ok(bc)) = (fs::read(&src_path), fs::read(&bc_path)) else {
             continue;
         };
-        insert_entry(&mut by_key, &src, &bc);
+        insert_entry(&mut by_key, &src, &bc, None);
     }
-    for (label, src, bc_path) in file_jobs {
-        let Ok(bc) = fs::read(&bc_path) else {
-            println!("cargo:warning=skipping precompiled bytecode for {label}");
-            continue;
-        };
-        insert_entry(&mut by_key, &src, &bc);
+    for job in file_jobs {
+        let bc = fs::read(&job.bc_out).map_err(|error| {
+            format!(
+                "precompiler failed to produce bytecode for {}: {error}",
+                job.asset_key
+            )
+        })?;
+        if bc.is_empty() {
+            return Err(format!(
+                "precompiler produced empty bytecode for {}",
+                job.asset_key
+            ));
+        }
+        insert_entry(&mut by_key, &job.source, &bc, Some(job.asset_key));
     }
 
     Ok(by_key.into_values().collect())
@@ -436,7 +455,7 @@ fn collect_python_dir_jobs(
     disabled_py_refs: &std::collections::BTreeSet<String>,
     work_dir: &Path,
     manifest: &mut String,
-    file_jobs: &mut Vec<(String, Vec<u8>, PathBuf)>,
+    file_jobs: &mut Vec<FileJob>,
     next_id: &mut usize,
 ) -> Result<(), String> {
     println!("cargo:rerun-if-changed={}", python_dir.display());
@@ -486,7 +505,11 @@ fn collect_python_dir_jobs(
             path.display(),
             bc_out.display()
         );
-        file_jobs.push((filename, bytes, bc_out));
+        file_jobs.push(FileJob {
+            asset_key: format!("python/{filename}"),
+            source: bytes,
+            bc_out,
+        });
         *next_id = next_id.saturating_add(1);
     }
     Ok(())
@@ -497,7 +520,7 @@ fn collect_inline_rust_jobs(
     feature_gates: &BTreeMap<String, String>,
     work_dir: &Path,
     manifest: &mut String,
-    file_jobs: &mut Vec<(String, Vec<u8>, PathBuf)>,
+    file_jobs: &mut Vec<FileJob>,
     next_id: &mut usize,
 ) -> Result<
     (
@@ -550,7 +573,7 @@ fn collect_inline_rust_jobs(
             .and_then(|name| name.to_str())
             .unwrap_or("module")
             .to_owned();
-        for source in extracted {
+        for (const_name, source) in extracted {
             if source.as_bytes().contains(&0) {
                 continue;
             }
@@ -565,7 +588,11 @@ fn collect_inline_rust_jobs(
                 src_path.display(),
                 bc_out.display()
             );
-            file_jobs.push((label.clone(), source.into_bytes(), bc_out));
+            file_jobs.push(FileJob {
+                asset_key: format!("inline/{label}#{const_name}"),
+                source: source.into_bytes(),
+                bc_out,
+            });
             *next_id = next_id.saturating_add(1);
         }
     }
@@ -576,21 +603,27 @@ fn insert_entry(
     by_key: &mut BTreeMap<(usize, u64, u64), GeneratedEntry>,
     src: &[u8],
     bytecode: &[u8],
+    asset_key: Option<String>,
 ) {
     if bytecode.is_empty() {
         return;
     }
     let (hash_lo, hash_hi) = hash_source_128(src);
     let raw_len = bytecode.len();
-    let compressed = compress_lz4_hc(bytecode);
     let key = (src.len(), hash_lo, hash_hi);
-    by_key.entry(key).or_insert(GeneratedEntry {
+    let entry = by_key.entry(key).or_insert_with(|| GeneratedEntry {
         source_len: src.len(),
         hash_lo,
         hash_hi,
         raw_len,
-        bytecode: compressed,
+        bytecode: compress_lz4_hc(bytecode),
+        asset_keys: Vec::new(),
     });
+    if let Some(asset_key) = asset_key
+        && !entry.asset_keys.contains(&asset_key)
+    {
+        entry.asset_keys.push(asset_key);
+    }
 }
 
 fn lz4_hash4(src: &[u8], pos: usize) -> Option<usize> {
@@ -817,9 +850,12 @@ fn find_host_cc() -> Result<String, String> {
     Err("no working host C compiler found (tried HOST_CC, cc, clang, gcc)".to_owned())
 }
 
-fn extract_inline_python_consts(rust_source: &str) -> Vec<String> {
+fn extract_inline_python_consts(rust_source: &str) -> Vec<(&'static str, String)> {
     let mut results = Vec::new();
-    for needle in ["const SOURCE: &str =", "const COMPATIBILITY_SOURCE: &str ="] {
+    for (const_name, needle) in [
+        ("SOURCE", "const SOURCE: &str ="),
+        ("COMPATIBILITY_SOURCE", "const COMPATIBILITY_SOURCE: &str ="),
+    ] {
         let mut cursor = 0_usize;
         while let Some(rest) = rust_source.get(cursor..) {
             let Some(found) = rest.find(needle) else {
@@ -841,7 +877,7 @@ fn extract_inline_python_consts(rust_source: &str) -> Vec<String> {
                     if let Some(end_idx) = after_open.find(&closing)
                         && let Some(content) = after_open.get(..end_idx)
                     {
-                        results.push(content.to_owned());
+                        results.push((const_name, content.to_owned()));
                     }
                 }
             }
@@ -891,12 +927,27 @@ fn emit_generated_files(
          }\n\n",
     );
     code.push_str(
+        "pub struct PrecompiledAsset {\n\
+         \x20   pub key: &'static str,\n\
+         \x20   pub blob_offset: usize,\n\
+         \x20   pub blob_len: usize,\n\
+         \x20   pub raw_len: usize,\n\
+         }\n\n",
+    );
+    code.push_str(
         "pub static PRECOMPILED_BLOB: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/precompiled_bytecode.bin\"));\n\n",
     );
+    let mut assets: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
     code.push_str("pub const PRECOMPILED_ENTRIES: &[PrecompiledEntry] = &[\n");
     for entry in entries {
         let offset = blob.len();
         blob.extend_from_slice(&entry.bytecode);
+        for asset_key in &entry.asset_keys {
+            assets.insert(
+                asset_key.clone(),
+                (offset, entry.bytecode.len(), entry.raw_len),
+            );
+        }
         let _ = writeln!(
             code,
             "    PrecompiledEntry {{ source_len: {}, hash_lo: {}, hash_hi: {}, blob_offset: {}, blob_len: {}, raw_len: {} }},",
@@ -906,6 +957,17 @@ fn emit_generated_files(
             format_dec_usize(offset),
             format_dec_usize(entry.bytecode.len()),
             format_dec_usize(entry.raw_len),
+        );
+    }
+    code.push_str("];\n\n");
+    code.push_str("pub const PRECOMPILED_ASSETS: &[PrecompiledAsset] = &[\n");
+    for (key, (offset, blob_len, raw_len)) in assets {
+        let _ = writeln!(
+            code,
+            "    PrecompiledAsset {{ key: {key:?}, blob_offset: {}, blob_len: {}, raw_len: {} }},",
+            format_dec_usize(offset),
+            format_dec_usize(blob_len),
+            format_dec_usize(raw_len),
         );
     }
     code.push_str("];\n");

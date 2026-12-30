@@ -279,6 +279,36 @@ pub fn execute_module(module: Value, source: &str) -> bool {
     }
 }
 
+/// Execute a build-time precompiled inline Rust-module script directly from
+/// `.rodata` without retaining its raw Python text in the binary.
+#[cfg(kipferl_precompiled_stdlib)]
+pub fn execute_precompiled_module(module: Value, asset_key: &str) -> bool {
+    // SAFETY: `module` is active and rooted globally, and the filename is static.
+    let result = unsafe {
+        crate::precompiled::exec_precompiled_asset(asset_key, c"<rust-module>", module.raw)
+    };
+    if let Some(ok) = result {
+        return ok;
+    }
+    value_error(c"missing precompiled bytecode for embedded module")
+}
+
+#[cfg(kipferl_precompiled_stdlib)]
+macro_rules! execute_inline_module {
+    ($module:expr, $asset_key:literal, $source:ident) => {
+        $crate::native::execute_precompiled_module($module, $asset_key)
+    };
+}
+
+#[cfg(not(kipferl_precompiled_stdlib))]
+macro_rules! execute_inline_module {
+    ($module:expr, $asset_key:literal, $source:ident) => {
+        $crate::native::execute_module($module, $source)
+    };
+}
+
+pub(crate) use execute_inline_module;
+
 pub fn create_type(module: Value, name: &'static CStr) -> ffi::py_Type {
     create_type_with_destructor(module, name, None)
 }

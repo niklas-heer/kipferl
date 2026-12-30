@@ -30,14 +30,18 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize_classes(_: Value) {
-    for (name, source) in [
-        (c"json.decoder", include_str!("python/json_decoder.py")),
-        (c"json.encoder", include_str!("python/json_encoder.py")),
-    ] {
-        py_api::run_source(py_api::new_module(name), name, source);
-    }
+    py_api::run_python_asset!(
+        py_api::new_module(c"json.decoder"),
+        c"json.decoder",
+        "python/json_decoder.py"
+    );
+    py_api::run_python_asset!(
+        py_api::new_module(c"json.encoder"),
+        c"json.encoder",
+        "python/json_encoder.py"
+    );
     if let Some(module) = py_api::module(c"json") {
-        py_api::run_source(module, c"json", include_str!("python/json.py"));
+        py_api::run_python_asset!(module, c"json", "python/json.py");
     }
 }
 

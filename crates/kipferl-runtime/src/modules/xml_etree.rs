@@ -1,5 +1,6 @@
-use crate::native::{NativeModule, NativeModuleKind, Value, execute_module};
+use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module};
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r#"
 import re as _re
 
@@ -210,7 +211,7 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 fn initialize(module: Value) {
     assert!(
-        execute_module(module, SOURCE),
+        execute_inline_module!(module, "inline/xml_etree.rs#SOURCE", SOURCE),
         "embedded ElementTree module"
     );
 }

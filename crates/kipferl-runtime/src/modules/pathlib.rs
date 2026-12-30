@@ -1,5 +1,5 @@
 //! `pathlib`, adapted from `CPython`'s Python source.
-use super::py_api::{module, run_source};
+use super::py_api::{module, run_python_asset};
 use crate::native::{NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -14,6 +14,6 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 fn initialize(_: Value) {
     if let Some(module) = module(c"pathlib") {
-        run_source(module, c"pathlib.py", include_str!("python/pathlib.py"));
+        run_python_asset!(module, c"pathlib.py", "python/pathlib.py");
     }
 }

@@ -1,5 +1,6 @@
-use crate::native::{NativeModule, NativeModuleKind, Value, execute_module};
+use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module};
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const COMPATIBILITY_SOURCE: &str = r#"
 _ITEM_SIZES = {
     "b": 1, "B": 1, "u": 4,
@@ -240,7 +241,7 @@ pub(super) const MODULE: NativeModule = NativeModule {
     reason = "Initialization runs before user code; failure to compile the checked-in compatibility source is a fatal runtime build defect."
 )]
 fn initialize(module: Value) {
-    if !execute_module(module, COMPATIBILITY_SOURCE) {
+    if !execute_inline_module!(module, "inline/array.rs#COMPATIBILITY_SOURCE", COMPATIBILITY_SOURCE) {
         // SAFETY: module initialization failed with an active PocketPy
         // exception; print it before aborting startup so embedded-source
         // regressions remain diagnosable.

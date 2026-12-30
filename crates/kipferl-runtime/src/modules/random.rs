@@ -7,7 +7,8 @@ use super::bytearray::is_bytearray;
 use super::random_core::{Twister, float_hash, text_key};
 use crate::native::{
     Arguments, Callback, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value,
-    bind_type_method, call_type, create_type, execute_module, predefined_type, return_number,
+    bind_type_method, call_type, create_type, execute_inline_module, predefined_type,
+    return_number,
     return_value, runtime_error, type_error, value_error,
 };
 
@@ -32,6 +33,7 @@ const METHODS: &[(&CStr, Callback)] = &[
 ];
 
 /// The methods of `CPython` 3.12, so that a seed gives the same values.
+#[cfg(not(kipferl_precompiled_stdlib))]
 const COMPATIBILITY_SOURCE: &str = r#"
 def _check_integer(value):
     if not isinstance(value, int):
@@ -195,7 +197,11 @@ fn initialize(module: Value) {
         bind_type_method(generator, name, *callback);
     }
     assert!(
-        execute_module(module, COMPATIBILITY_SOURCE),
+        execute_inline_module!(
+            module,
+            "inline/random.rs#COMPATIBILITY_SOURCE",
+            COMPATIBILITY_SOURCE
+        ),
         "embedded random compatibility layer failed"
     );
 }

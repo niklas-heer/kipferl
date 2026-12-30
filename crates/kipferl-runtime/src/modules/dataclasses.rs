@@ -53,11 +53,7 @@ fn initialize(_: Value) {
         bind(object, c"__setattr__(*arguments)", set_attribute);
         bind(object, c"__delattr__(*arguments)", delete_attribute);
     }
-    py_api::run_source(
-        module,
-        c"dataclasses",
-        include_str!("python/dataclasses.py"),
-    );
+    py_api::run_python_asset!(module, c"dataclasses", "python/dataclasses.py");
 }
 
 callback!(freeze, |args| {

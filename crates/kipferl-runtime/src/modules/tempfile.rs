@@ -1,6 +1,6 @@
 //! `tempfile`, adapted from `CPython`'s Python source.
 use super::os::random_bytes;
-use super::py_api::{Py, bind, callback, module, run_source};
+use super::py_api::{Py, bind, callback, module, run_python_asset};
 use crate::native::{NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -16,7 +16,7 @@ pub(super) const MODULE: NativeModule = NativeModule {
 fn initialize(_: Value) {
     if let Some(module) = module(c"tempfile") {
         bind(module, c"_random_name()", random_name);
-        run_source(module, c"tempfile.py", include_str!("python/tempfile.py"));
+        run_python_asset!(module, c"tempfile.py", "python/tempfile.py");
     }
 }
 

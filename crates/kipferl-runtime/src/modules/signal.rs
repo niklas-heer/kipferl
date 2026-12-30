@@ -12,13 +12,11 @@ use kipferl_pocketpy_sys as ffi;
 use super::filesystem_core::c_integer;
 use super::os_error::raise_errno;
 use super::py_api::{
-    Args, Kept, Obj, Py, PyResult, bind, callback, module, new_module, raise_named, run_source,
-    set_trace, type_error, value_error,
+    Args, Kept, Obj, Py, PyResult, bind, callback, module, new_module, raise_named,
+    run_python_asset, set_trace, type_error, value_error,
 };
 use super::stream::last_error;
 use crate::native::{NativeModule, NativeModuleKind, Value};
-
-const SOURCE: &str = include_str!("python/signal.py");
 
 const SIGNALS: &[(&CStr, c_int)] = &[
     (c"SIGHUP", libc::SIGHUP),
@@ -85,7 +83,7 @@ fn initialize(_: Value) {
             })
             .collect();
         let _ = core.set_dict(c"names", &Py::List(names));
-        run_source(module, c"signal.py", SOURCE);
+        run_python_asset!(module, c"signal.py", "python/signal.py");
     }
 }
 

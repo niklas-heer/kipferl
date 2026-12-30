@@ -17,8 +17,6 @@ use super::regex_core::{
 };
 use crate::native::{NativeModule, NativeModuleKind, Value};
 
-const SOURCE: &str = include_str!("python/re.py");
-
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"re",
     kind: NativeModuleKind::Create,
@@ -100,7 +98,7 @@ fn initialize(module: Value) {
     method(types.matches, c"__next__", iterator_next);
     bind(module, c"_native_compile(pattern, flags)", compile);
     bind(module, c"escape(pattern)", escape);
-    py_api::run_source(module, c"re", SOURCE);
+    py_api::run_python_asset!(module, c"re", "python/re.py");
     publish_match(module);
 }
 

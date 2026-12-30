@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::py_api::{Obj, Py, bind, callback, module, run_source, type_error};
+use super::py_api::{Obj, Py, bind, callback, module, run_inline_asset, type_error};
 use super::py_containers;
 use crate::native::{NativeModule, NativeModuleKind, Value};
 use crate::traceback;
@@ -26,6 +26,7 @@ unsafe extern "C" {
 
 static ATEXIT_LOADED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r#"
 def _setup(_invoke):
     callbacks = []
@@ -82,7 +83,7 @@ fn initialize(_: Value) {
     if let Some(atexit_module) = module(c"atexit") {
         ATEXIT_LOADED.store(true, Ordering::Release);
         bind(atexit_module, c"_invoke(func, args, kwargs)", invoke);
-        run_source(atexit_module, c"atexit.py", SOURCE);
+        run_inline_asset!(atexit_module, c"atexit.py", "inline/atexit.rs#SOURCE", SOURCE);
     }
 }
 

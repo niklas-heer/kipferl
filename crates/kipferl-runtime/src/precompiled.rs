@@ -119,6 +119,42 @@ pub fn hit_count() -> usize {
     PRECOMPILED_HITS.load(Ordering::Relaxed)
 }
 
+/// Execute a build-time precompiled stdlib asset directly from `.rodata`
+/// without embedding or hashing its raw Python source.
+///
+/// Returns `None` if `asset_key` is not in the precompiled asset table.
+///
+/// # Safety
+/// `module` must be a valid live module reference in the currently active
+/// `PocketPy` VM.
+pub(crate) unsafe fn exec_precompiled_asset(
+    asset_key: &str,
+    filename: &CStr,
+    module: ffi::py_Ref,
+) -> Option<bool> {
+    let index = PRECOMPILED_ASSETS
+        .binary_search_by_key(&asset_key, |entry| entry.key)
+        .ok()?;
+    let entry = PRECOMPILED_ASSETS.get(index)?;
+    let end = entry.blob_offset.checked_add(entry.blob_len)?;
+    let bytecode = PRECOMPILED_BLOB.get(entry.blob_offset..end)?;
+    let comp_len = c_int::try_from(bytecode.len()).ok()?;
+    let raw_len = c_int::try_from(entry.raw_len).ok()?;
+    PRECOMPILED_HITS.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: `bytecode` lives in static `.rodata` for the entire process
+    // lifetime, `raw_len` is its build-time uncompressed size, and `filename`
+    // and `module` satisfy `py_execo_trusted_lz4`.
+    Some(unsafe {
+        py_execo_trusted_lz4(
+            bytecode.as_ptr().cast(),
+            comp_len,
+            raw_len,
+            filename.as_ptr(),
+            module,
+        )
+    })
+}
+
 fn module_lookup_key(module: &V2Module) -> String {
     let slashed = module.name.replace('.', "/");
     if module.is_package {
@@ -571,8 +607,8 @@ fn hash_source_128(data: &[u8]) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        BytecodeError, PRECOMPILED_ENTRIES, RUNTIME_BYTECODE_FINGERPRINT, hash_source_128,
-        verify_fingerprint,
+        BytecodeError, PRECOMPILED_ASSETS, PRECOMPILED_BLOB, PRECOMPILED_ENTRIES,
+        RUNTIME_BYTECODE_FINGERPRINT, hash_source_128, verify_fingerprint,
     };
 
     #[test]
@@ -609,5 +645,28 @@ mod tests {
             hash_source_128(b"print(1)\n"),
             hash_source_128(b"print(2)\n")
         );
+        assert!(
+            PRECOMPILED_ASSETS.len() >= 30,
+            "expected precompiled asset table to cover embedded stdlib files, got {}",
+            PRECOMPILED_ASSETS.len()
+        );
+        for window in PRECOMPILED_ASSETS.windows(2) {
+            if let [left, right] = window {
+                assert!(
+                    left.key < right.key,
+                    "PRECOMPILED_ASSETS must stay strictly sorted: {:?} >= {:?}",
+                    left.key,
+                    right.key
+                );
+            }
+        }
+        for asset in PRECOMPILED_ASSETS {
+            let end = asset
+                .blob_offset
+                .checked_add(asset.blob_len)
+                .expect("asset slice end");
+            assert!(end <= PRECOMPILED_BLOB.len(), "asset {} out of bounds", asset.key);
+            assert!(asset.raw_len > 0, "asset {} raw_len must be > 0", asset.key);
+        }
     }
 }

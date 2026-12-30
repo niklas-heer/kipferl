@@ -2,7 +2,9 @@
 use super::codec::code_points;
 use super::filesystem_core::fspath;
 use super::fnmatch_core::Pattern;
-use super::py_api::{Args, Kept, Obj, Py, PyResult, callback, module, run_source, type_error};
+use super::py_api::{
+    Args, Kept, Obj, Py, PyResult, callback, module, run_python_asset, type_error,
+};
 use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value};
 
 const SIGNATURES: &[NativeSignature] = &[
@@ -36,7 +38,7 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 fn initialize(_: Value) {
     if let Some(module) = module(c"fnmatch") {
-        run_source(module, c"fnmatch.py", include_str!("python/fnmatch.py"));
+        run_python_asset!(module, c"fnmatch.py", "python/fnmatch.py");
     }
 }
 

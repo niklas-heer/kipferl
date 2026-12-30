@@ -3,7 +3,7 @@ use std::ffi::c_int;
 use kipferl_pocketpy_sys as ffi;
 
 use crate::native::{
-    Arguments, NativeModule, NativeModuleKind, NativeSignature, Value, execute_module,
+    Arguments, NativeModule, NativeModuleKind, NativeSignature, Value, execute_inline_module,
     return_string, type_error,
 };
 
@@ -18,6 +18,7 @@ const SIGNATURES: &[NativeSignature] = &[
     },
 ];
 
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r"
 class ParseResult:
     def __init__(self, scheme, netloc, path, params, query, fragment):
@@ -186,7 +187,7 @@ pub(super) const MODULE: NativeModule = NativeModule {
 
 fn initialize(module: Value) {
     assert!(
-        execute_module(module, SOURCE),
+        execute_inline_module!(module, "inline/urllib_parse.rs#SOURCE", SOURCE),
         "embedded urllib.parse module"
     );
 }

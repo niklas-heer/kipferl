@@ -4,7 +4,7 @@ use std::ffi::{CStr, CString};
 use kipferl_pocketpy_sys as ffi;
 
 use super::py_api::{
-    Error, Kept, Py, PyResult, callback, module, new_module, raise, run_source, type_error,
+    Error, Kept, Py, PyResult, callback, module, new_module, raise, run_python_asset, type_error,
     value_error,
 };
 use super::{file_types, os_error, signal, temporary};
@@ -46,13 +46,13 @@ fn setup() -> PyResult<()> {
     signal::register();
     file_types::register();
     temporary::register();
-    run_source(
+    run_python_asset!(
         new_module(c"_structseq"),
         c"_structseq.py",
-        include_str!("python/structseq.py"),
+        "python/structseq.py"
     );
     let sys = module(c"sys").ok_or_else(|| raise(Error::Runtime, "sys is missing"))?;
-    run_source(sys, c"sys.py", include_str!("python/sys.py"));
+    run_python_asset!(sys, c"sys.py", "python/sys.py");
     let engine = sys
         .dict_attribute(c"version")
         .and_then(|version| version.string())

@@ -13,7 +13,7 @@ use super::codec::{code_points, push_code_point};
 use super::file_types::{accept, exit, limit, write_lines};
 use super::py_api::{
     Args, Py, PyResult, bind, callback, drop_state, method, module, new_object, new_type, property,
-    raise_named, run_source, type_error, type_object, value_error,
+    raise_named, run_python_asset, type_error, type_object, value_error,
 };
 use super::text_stream::Newline;
 use crate::native::{Callback, NativeModule, NativeModuleKind, Value};
@@ -94,7 +94,7 @@ fn initialize(_: Value) {
     let string = new_type(core, c"StringIO", text, Some(drop_state::<TextState>));
     bind_bytes(bytes);
     bind_string(string);
-    run_source(io, c"io.py", include_str!("python/io.py"));
+    run_python_asset!(io, c"io.py", "python/io.py");
 }
 
 fn bind_all(value_type: ffi::py_Type, methods: &[(&'static CStr, Callback)]) {

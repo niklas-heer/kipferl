@@ -6,7 +6,7 @@ use super::os::struct_sequence;
 use super::os_error::raise_errno;
 use super::py_api::{
     Args, Error, Kept, Obj, Py, PyResult, Raised, bind, callback, import, module, raise,
-    run_source, type_error, value_error,
+    run_python_asset, type_error, value_error,
 };
 use super::py_containers::new_text;
 use super::regex_core::python_repr;
@@ -78,7 +78,7 @@ fn initialize(_: Value) {
         // Storing a number in a module cannot fail.
         let _ = module.set_dict(name, &Py::Int(i64::from(clock)));
     }
-    run_source(module, c"time.py", include_str!("python/time.py"));
+    run_python_asset!(module, c"time.py", "python/time.py");
 }
 
 // ---------------------------------------------------------------------------

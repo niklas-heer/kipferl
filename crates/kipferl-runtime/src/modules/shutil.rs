@@ -7,7 +7,7 @@ use std::os::fd::FromRawFd;
 
 use super::filesystem_core::{c_integer, path_argument};
 use super::os_error::raise_io;
-use super::py_api::{Py, bind, callback, module, run_source};
+use super::py_api::{Py, bind, callback, module, run_python_asset};
 use super::signal;
 use crate::native::{NativeModule, NativeModuleKind, Value};
 
@@ -33,7 +33,7 @@ fn initialize(_: Value) {
             copy_attributes,
         );
         bind(module, c"_remove_tree(path)", remove_tree);
-        run_source(module, c"shutil.py", include_str!("python/shutil.py"));
+        run_python_asset!(module, c"shutil.py", "python/shutil.py");
     }
 }
 

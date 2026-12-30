@@ -12,7 +12,7 @@ use rusqlite::types::Value as SqlValue;
 use super::random::bytearray_content;
 use crate::native::{
     Arguments, NativeModule, NativeModuleKind, NativeSignature, RootFrame, Value,
-    create_type_with_destructor, execute_module, return_value, type_error, value_error,
+    create_type_with_destructor, execute_inline_module, return_value, type_error, value_error,
 };
 
 static HANDLE_TYPE: AtomicI16 = AtomicI16::new(0);
@@ -69,6 +69,7 @@ const SIGNATURES: &[NativeSignature] = &[
 
 /// The parts of the DB-API that need no access to `SQLite`. The native functions
 /// return a pair of a code and a message when `SQLite` reports an error.
+#[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r#"
 import atexit as _atexit
 import gc as _gc
@@ -530,7 +531,10 @@ fn initialize(module: Value) {
         .string(rusqlite::version())
         .expect("SQLite version string fits PocketPy");
     module.set_attribute(c"sqlite_version", version);
-    assert!(execute_module(module, SOURCE), "embedded sqlite3 module");
+    assert!(
+        execute_inline_module!(module, "inline/sqlite3.rs#SOURCE", SOURCE),
+        "embedded sqlite3 module"
+    );
 }
 
 unsafe extern "C" fn handle_destructor(userdata: *mut c_void) {

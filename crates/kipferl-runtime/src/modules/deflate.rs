@@ -75,7 +75,7 @@ fn initialize(_module: Value) {
     property(types.decompressor, c"unused_data", unused_data);
     bind(module, c"compressor(level)", new_compressor);
     bind(module, c"decompressor()", new_decompressor);
-    py_api::run_source(module, c"_deflate", include_str!("python/deflate.py"));
+    py_api::run_python_asset!(module, c"_deflate", "python/deflate.py");
 }
 
 fn error(message: &str) -> Raised {

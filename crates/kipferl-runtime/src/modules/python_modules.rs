@@ -8,29 +8,25 @@ use std::ffi::CStr;
 use super::py_api;
 use crate::native::{NativeModule, NativeModuleKind};
 
-fn load(name: &'static CStr, source: &str) {
-    if let Some(module) = py_api::module(name) {
-        py_api::run_source(module, name, source);
-    }
-}
-
-/// Load a module and the modules inside it. A parent that has content of its own
-/// is no package for the engine, so its children have to exist before a
-/// program can name them.
-fn load_with_child(name: &'static CStr, source: &str, child: &'static CStr, child_source: &str) {
+fn load_with_child(
+    name: &'static CStr,
+    run_parent: impl FnOnce(py_api::Obj),
+    child: &'static CStr,
+    run_child: impl FnOnce(py_api::Obj),
+) {
     let inner = py_api::new_module(child);
-    py_api::run_source(inner, child, child_source);
-    load(name, source);
-    if let (Some(outer), Some(attribute)) = (
-        py_api::module(name),
-        child
+    run_child(inner);
+    if let Some(outer) = py_api::module(name) {
+        run_parent(outer);
+        if let Some(attribute) = child
             .to_bytes()
             .iter()
             .rposition(|byte| *byte == b'.')
             .and_then(|dot| child.to_bytes_with_nul().get(dot.saturating_add(1)..))
-            .and_then(|text| CStr::from_bytes_with_nul(text).ok()),
-    ) {
-        let _ = outer.set_dict(attribute, &inner.to_py());
+            .and_then(|text| CStr::from_bytes_with_nul(text).ok())
+        {
+            let _ = outer.set_dict(attribute, &inner.to_py());
+        }
     }
 }
 
@@ -43,7 +39,11 @@ macro_rules! python_module {
             signatures: &[],
             int_constants: &[],
             type_aliases: &[],
-            initializer: Some(|_| load($name, include_str!($file))),
+            initializer: Some(|_| {
+                if let Some(module) = py_api::module($name) {
+                    py_api::run_python_asset!(module, $name, $file);
+                }
+            }),
         };
     };
     ($constant:ident, $name:literal, $file:literal, $child:literal, $child_file:literal) => {
@@ -57,9 +57,9 @@ macro_rules! python_module {
             initializer: Some(|_| {
                 load_with_child(
                     $name,
-                    include_str!($file),
+                    |outer| py_api::run_python_asset!(outer, $name, $file),
                     $child,
-                    include_str!($child_file),
+                    |inner| py_api::run_python_asset!(inner, $child, $child_file),
                 );
             }),
         };
