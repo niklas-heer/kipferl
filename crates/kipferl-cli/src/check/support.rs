@@ -1,13 +1,16 @@
 //! What Kipferl supports, as measured by the conformance suite.
 //!
-//! The facts come from `conformance/status.json`, which the suite generates and
-//! `build.rs` embeds. Kipferl's own modules, such as `tui`, have no counterpart
-//! in `CPython`; their names come from the editor stubs.
+//! The facts come from `conformance/status.json`, which the suite generates.
+//! `build.rs` embeds it together with the kind of each name, which the suite
+//! keeps in its description of `CPython`. Kipferl's own modules, such as `tui`,
+//! have no counterpart in `CPython`; their names come from the editor stubs.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use ruff_python_ast::{Expr, Parameters, Stmt};
 use serde::Deserialize;
+
+use super::analysis::is_located;
 
 /// The version of `status.json` this program understands.
 const SCHEMA: u64 = 1;
@@ -30,25 +33,59 @@ pub enum Status {
     Native,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Entry {
     pub kind: String,
     pub status: Status,
-    #[serde(default)]
+    /// Differences that any use of the name can meet.
     pub reasons: Vec<String>,
+    /// Differences in what the object is, not in what it does.
+    pub identity: Vec<String>,
     /// Keywords that `CPython` accepts and Kipferl rejects.
-    #[serde(default)]
     pub missing_keywords: Vec<String>,
+    /// Numbers of positional arguments that `CPython` accepts and Kipferl rejects.
+    pub missing_counts: Vec<usize>,
     /// Every accepted keyword. Known only for Kipferl's own functions.
-    #[serde(skip)]
     pub keywords: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
 struct Document {
     schema: u64,
-    cpython: String,
-    symbols: BTreeMap<String, Entry>,
+    python: String,
+    symbols: BTreeMap<String, Symbol>,
+    #[serde(default)]
+    behaviours: BTreeMap<String, Behaviour>,
+    #[serde(default)]
+    cases: BTreeMap<String, Case>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Symbol {
+    /// Added by `build.rs`. A status file read with `--status` may lack it.
+    kind: Option<String>,
+    status: Status,
+    #[serde(default)]
+    reasons: Vec<String>,
+    /// Names of behaviours that a case proves to be different.
+    #[serde(default)]
+    failing: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Behaviour {
+    case: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Case {
+    #[serde(default)]
+    known_failures: BTreeMap<String, KnownFailure>,
+}
+
+#[derive(Debug, Deserialize)]
+struct KnownFailure {
+    reason: String,
 }
 
 #[derive(Debug, Default)]
@@ -56,13 +93,17 @@ pub struct Support {
     symbols: BTreeMap<String, Entry>,
     /// The `CPython` version behind the data. `None` when this build has no data.
     pub cpython: Option<String>,
-    /// Members that are missing wherever they occur: `rglob` to its full name.
-    missing_members: BTreeMap<String, String>,
+    /// Members that are missing wherever they occur: `rglob` to its full names.
+    missing_members: BTreeMap<String, Vec<String>>,
+    /// Behaviours that a case proves to be different, with the reason.
+    failing: BTreeMap<String, String>,
 }
 
 impl Support {
     /// Read `status.json`. Empty input means that this build carries no data.
-    pub fn parse(json: &[u8]) -> io::Result<Self> {
+    ///
+    /// `kinds` fills in what a status file does not say about its names.
+    pub fn parse(json: &[u8], kinds: Option<&Self>) -> io::Result<Self> {
         let mut support = Self::default();
         if !json.is_empty() {
             let document: Document = serde_json::from_slice(json).map_err(invalid)?;
@@ -72,8 +113,26 @@ impl Support {
                     document.schema
                 )));
             }
-            support.cpython = Some(document.cpython);
-            support.symbols = document.symbols;
+            support.symbols = document
+                .symbols
+                .iter()
+                .map(|(name, symbol)| {
+                    let kind = symbol
+                        .kind
+                        .clone()
+                        .or_else(|| Some(kinds?.get(name)?.kind.clone()))
+                        .unwrap_or_else(|| "name".to_owned());
+                    (name.clone(), document.entry(symbol, kind))
+                })
+                .collect();
+            for (name, behaviour) in &document.behaviours {
+                let case = document.cases.get(&behaviour.case);
+                let failure = case.and_then(|case| case.known_failures.values().next());
+                if let Some(failure) = failure {
+                    support.failing.insert(name.clone(), failure.reason.clone());
+                }
+            }
+            support.cpython = Some(document.python);
             support.index_members();
         }
         for (file, source) in crate::project::STUBS {
@@ -90,6 +149,11 @@ impl Support {
         self.symbols.get(name)
     }
 
+    /// Why a behaviour differs from `CPython`.
+    pub fn failing(&self, behaviour: &str) -> Option<&str> {
+        self.failing.get(behaviour).map(String::as_str)
+    }
+
     pub fn is(&self, name: &str, kind: &str) -> bool {
         self.get(name).is_some_and(|entry| entry.kind == kind)
     }
@@ -102,9 +166,9 @@ impl Support {
         })
     }
 
-    /// The full name behind a member that no supported class has.
-    pub fn missing_member(&self, member: &str) -> Option<&str> {
-        self.missing_members.get(member).map(String::as_str)
+    /// The full names behind a member that no supported class has.
+    pub fn missing_members(&self, member: &str) -> &[String] {
+        self.missing_members.get(member).map_or(&[], Vec::as_slice)
     }
 
     fn index_members(&mut self) {
@@ -119,7 +183,8 @@ impl Support {
             if entry.status == Status::Missing {
                 self.missing_members
                     .entry(member.to_owned())
-                    .or_insert_with(|| name.clone());
+                    .or_default()
+                    .push(name.clone());
             } else {
                 present.insert(member.to_owned());
             }
@@ -172,11 +237,81 @@ impl Support {
                 kind: kind.to_owned(),
                 status: Status::Native,
                 reasons: Vec::new(),
+                identity: Vec::new(),
                 missing_keywords: Vec::new(),
+                missing_counts: Vec::new(),
                 keywords,
             },
         );
     }
+}
+
+impl Document {
+    fn entry(&self, symbol: &Symbol, kind: String) -> Entry {
+        let mut entry = Entry {
+            kind,
+            status: symbol.status,
+            reasons: Vec::new(),
+            identity: Vec::new(),
+            missing_keywords: Vec::new(),
+            missing_counts: Vec::new(),
+            keywords: None,
+        };
+        // The suite explains a difference in words. The two kinds that matter
+        // only to some calls have a fixed form.
+        for reason in &symbol.reasons {
+            if let Some(list) = reason.strip_prefix("rejects the keywords ") {
+                entry
+                    .missing_keywords
+                    .extend(list.split(", ").map(str::to_owned));
+            } else if let Some(counts) = counts(reason) {
+                entry.missing_counts.extend(counts);
+            } else if is_identity(reason) {
+                entry.identity.push(reason.clone());
+            } else if !accepts_more(reason) {
+                entry.reasons.push(reason.clone());
+            }
+        }
+        for behaviour in symbol.failing.iter().filter(|name| !is_located(name)) {
+            let failures = self
+                .behaviours
+                .get(behaviour)
+                .and_then(|behaviour| self.cases.get(&behaviour.case))
+                .map(|case| &case.known_failures);
+            for failure in failures.into_iter().flat_map(BTreeMap::values) {
+                if !entry.reasons.contains(&failure.reason) {
+                    entry.reasons.push(failure.reason.clone());
+                }
+            }
+        }
+        entry
+    }
+}
+
+/// Read "rejects calls with 1 or 2 arguments".
+fn counts(reason: &str) -> Option<Vec<usize>> {
+    let list = reason.strip_prefix("rejects calls with ")?;
+    let list = list
+        .strip_suffix(" arguments")
+        .or_else(|| list.strip_suffix(" argument"))?;
+    list.split(" or ").map(|count| count.parse().ok()).collect()
+}
+
+/// `map` may be a function, and an exception another name for its base class.
+fn is_identity(reason: &str) -> bool {
+    [
+        "is a ",
+        "is an alias of ",
+        "does not derive from ",
+        "has type ",
+    ]
+    .iter()
+    .any(|start| reason.starts_with(start))
+}
+
+/// A program written for `CPython` cannot notice that Kipferl accepts more.
+fn accepts_more(reason: &str) -> bool {
+    reason.starts_with("also accepts calls with ") || reason == "accepts keywords that do not exist"
 }
 
 /// Modules that only Kipferl has. The other stubs describe standard modules.

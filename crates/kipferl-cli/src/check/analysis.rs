@@ -1,5 +1,5 @@
 //! Walks one parsed file and compares what it uses with what Kipferl supports.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{
@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::advice;
 use super::names::{Names, Value, defined_members};
-use super::support::{Status, Support};
+use super::support::{Entry, Status, Support};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -49,6 +49,8 @@ pub struct Finding {
     pub suggestion: Option<String>,
     /// The program checks for this itself, for example with `except ImportError`.
     pub guarded: bool,
+    /// Only one example of this syntax was tried, so ask the compiler.
+    pub from_example: bool,
 }
 
 /// How an imported module is found.
@@ -99,6 +101,7 @@ pub fn analyze(source: &str, support: &Support, origin: &dyn Fn(&str) -> Origin)
                 reason,
                 suggestion: None,
                 guarded: false,
+                from_example: false,
             }],
             ..Analysis::default()
         };
@@ -153,6 +156,7 @@ impl<'a> Checker<'a> {
                 .flatten(),
             reason,
             guarded: self.guards > 0,
+            from_example: kind == Kind::Syntax && !name.contains('-'),
         });
     }
 
@@ -162,10 +166,79 @@ impl<'a> Checker<'a> {
         self.guards = self.guards.saturating_sub(1);
     }
 
-    /// Look up a syntax element. Returns whether Kipferl can run it.
+    /// Look up a syntax element. Returns false when Kipferl lacks it.
     fn syntax(&mut self, node: &str, range: TextRange) -> bool {
         let name = format!("syntax.{node}");
-        self.known(&name, Kind::Syntax, range)
+        let Some(entry) = self.support.get(&name) else {
+            return true;
+        };
+        match (entry.status, describe_syntax(node)) {
+            (Status::Missing, Some(what)) => self.report(
+                range,
+                Verdict::Unsupported,
+                Kind::Syntax,
+                &name,
+                format!("Kipferl does not support {what} yet."),
+            ),
+            // The compiler explains the others in its own words, and
+            // `behaviour` finds the differences that show only in a run.
+            (Status::Missing | Status::Different, _) => {}
+            _ => self.used(&name),
+        }
+        entry.status != Status::Missing
+    }
+
+    /// Report differences that matter where a class stands for itself: in
+    /// `isinstance`, in `except` and as a base class. Calling it hides them.
+    fn identity(&mut self, expression: &'a Expr) {
+        if let Expr::Tuple(classes) = expression {
+            for class in &classes.elts {
+                self.identity(class);
+            }
+            return;
+        }
+        let Value::Named(name) = self.names.resolve(expression, self.scope) else {
+            return;
+        };
+        let Some(entry) = self.support.get(&name) else {
+            return;
+        };
+        if !entry.identity.is_empty() {
+            self.report(
+                expression.range(),
+                Verdict::Different,
+                Kind::Name,
+                &name,
+                format!(
+                    "{} differs from Python: {}.",
+                    describe(&name, &entry.kind),
+                    entry.identity.join("; ")
+                ),
+            );
+        }
+    }
+
+    /// Report a use of one behaviour that a case proves to be different.
+    fn behaviour(&mut self, name: &str, what: &str, range: TextRange) {
+        if let Some(reason) = self.support.failing(name) {
+            self.report(
+                range,
+                Verdict::Unsupported,
+                Kind::Syntax,
+                name,
+                format!("Kipferl does not support {what} yet: {reason}."),
+            );
+        }
+    }
+
+    /// Remember a name that no case covers.
+    fn used(&mut self, name: &str) {
+        // Claims are about behaviours, never about a whole module.
+        if self.support.get(name).is_some_and(|entry| {
+            matches!(entry.status, Status::Unknown | Status::Untested) && entry.kind != "module"
+        }) {
+            self.result.untested.insert(name.to_owned());
+        }
     }
 
     /// Report a name that the conformance data describes. Returns false when
@@ -187,17 +260,7 @@ impl<'a> Checker<'a> {
                 return false;
             }
             Status::Different => {
-                // Rejected keywords matter only to calls that pass them.
-                let reasons: Vec<_> = entry
-                    .reasons
-                    .iter()
-                    .filter(|reason| {
-                        entry.missing_keywords.is_empty()
-                            || !reason.starts_with("rejects the keyword")
-                    })
-                    .map(String::as_str)
-                    .collect();
-                if !reasons.is_empty() {
+                if !entry.reasons.is_empty() {
                     self.report(
                         range,
                         Verdict::Different,
@@ -206,16 +269,12 @@ impl<'a> Checker<'a> {
                         format!(
                             "{} differs from Python: {}.",
                             describe(name, &entry.kind),
-                            reasons.join("; ")
+                            entry.reasons.join("; ")
                         ),
                     );
                 }
             }
-            // Claims are about behaviours, never about a whole module.
-            Status::Unknown | Status::Untested if entry.kind != "module" => {
-                self.result.untested.insert(name.to_owned());
-            }
-            _ => {}
+            _ => self.used(name),
         }
         true
     }
@@ -355,6 +414,7 @@ impl<'a> Checker<'a> {
         if entry.status == Status::Missing {
             return;
         }
+        self.positional(call, &name, entry);
         for keyword in &call.arguments.keywords {
             let Some(argument) = &keyword.arg else {
                 if !entry.missing_keywords.is_empty() {
@@ -389,6 +449,30 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Check how many positional arguments a call passes.
+    fn positional(&mut self, call: &'a ExprCall, name: &str, entry: &Entry) {
+        let arguments = &call.arguments.args;
+        // `str.upper(text)` passes the object itself as well.
+        let unbound = entry.kind == "method"
+            && matches!(&*call.func, Expr::Attribute(function)
+                if matches!(self.names.resolve(&function.value, self.scope), Value::Named(_)));
+        if unbound
+            || arguments.iter().any(Expr::is_starred_expr)
+            || !entry.missing_counts.contains(&arguments.len())
+        {
+            return;
+        }
+        let count = arguments.len();
+        let noun = if count == 1 { "argument" } else { "arguments" };
+        self.report(
+            call.func.range(),
+            Verdict::Unsupported,
+            Kind::Argument,
+            name,
+            format!("Kipferl's {name} does not accept a call with {count} positional {noun}."),
+        );
+    }
+
     /// Code and names that exist only while the program runs.
     fn dynamic(&mut self, call: &'a ExprCall, name: &str) {
         let argument = |index: usize| call.arguments.args.get(index);
@@ -406,6 +490,11 @@ impl<'a> Checker<'a> {
             );
         };
         match name {
+            "builtins.isinstance" | "builtins.issubclass" => {
+                if let Some(classes) = argument(1) {
+                    self.identity(classes);
+                }
+            }
             "importlib.import_module" | "builtins.__import__" => match text(argument(0)) {
                 Some(module) if !module.starts_with('.') => {
                     self.module(&module, call.range());
@@ -453,10 +542,22 @@ impl<'a> Checker<'a> {
                 owner
             }
             Value::Instance(class) => class,
-            Value::Named(_) => return,
+            Value::Named(object) => match self.names.object(&object) {
+                Some(class) => class.to_owned(),
+                None => return,
+            },
             Value::Unknown => {
+                let imports = &self.result.imports;
+                let full = self.support.missing_members(member).iter().find(|full| {
+                    let owner = full.rsplit_once('.').map_or("", |(owner, _)| owner);
+                    // A class that the file never names is an unlikely guess.
+                    owner.starts_with("builtins.")
+                        || imports
+                            .iter()
+                            .any(|import| import.split('.').next() == owner.split('.').next())
+                });
                 if !self.members.contains(member)
-                    && let Some(full) = self.support.missing_member(member).map(str::to_owned)
+                    && let Some(full) = full.cloned()
                 {
                     self.report(
                         attribute.attr.range,
@@ -509,9 +610,9 @@ impl<'a> Checker<'a> {
             _ => false,
         };
         if too_large {
-            self.known(
-                "syntax.Constant.int-over-64-bits",
-                Kind::Syntax,
+            self.behaviour(
+                BIG_INTEGERS,
+                "whole numbers over 64 bits",
                 expression.range(),
             );
         }
@@ -680,6 +781,9 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     self.visit_type_params(parameters);
                 }
                 if let Some(arguments) = &class.arguments {
+                    for base in &arguments.args {
+                        self.identity(base);
+                    }
                     self.visit_arguments(arguments);
                 }
                 let outer = std::mem::replace(&mut self.scope, self.names.scope_of(class.range));
@@ -797,11 +901,11 @@ impl<'a> Visitor<'a> for Checker<'a> {
     }
 
     fn visit_interpolated_string_element(&mut self, element: &'a InterpolatedStringElement) {
-        if let InterpolatedStringElement::Interpolation(field) = element
-            && self.syntax("FormattedValue", field.range)
-            && field.debug_text.is_some()
-        {
-            self.syntax("FormattedValue.debug-specifier", field.range);
+        if let InterpolatedStringElement::Interpolation(field) = element {
+            self.syntax("FormattedValue", field.range);
+            if field.debug_text.is_some() {
+                self.behaviour(DEBUG_SPECIFIER, "f\"{name=}\"", field.range);
+            }
         }
         visitor::walk_interpolated_string_element(self, element);
     }
@@ -818,6 +922,18 @@ impl<'a> Visitor<'a> for Checker<'a> {
             Pattern::MatchOr(_) => "MatchOr",
         };
         self.syntax(node, pattern.range());
+        if let Pattern::MatchClass(class) = pattern {
+            self.identity(&class.cls);
+        }
+        if let Pattern::MatchMapping(mapping) = pattern
+            && (mapping.rest.is_some() || mapping.patterns.iter().any(captures))
+        {
+            self.behaviour(
+                MAPPING_CAPTURES,
+                "names in a mapping pattern",
+                pattern.range(),
+            );
+        }
         visitor::walk_pattern(self, pattern);
     }
 
@@ -832,40 +948,61 @@ impl<'a> Visitor<'a> for Checker<'a> {
 
     fn visit_except_handler(&mut self, handler: &'a ExceptHandler) {
         self.syntax("ExceptHandler", handler.range());
+        let ExceptHandler::ExceptHandler(caught) = handler;
+        if let Some(classes) = &caught.type_ {
+            self.identity(classes);
+        }
         visitor::walk_except_handler(self, handler);
+    }
+}
+
+/// Differences that show only in a run and that the source gives away.
+const BIG_INTEGERS: &str = "builtins.int.keeps-values-over-64-bits";
+const DEBUG_SPECIFIER: &str = "syntax.FormattedValue.equals-sign-shows-expression";
+const MAPPING_CAPTURES: &str = "syntax.MatchMapping.captures-values";
+
+/// Behaviours that are reported where they occur, so not for every use of the
+/// name they belong to.
+pub fn is_located(behaviour: &str) -> bool {
+    matches!(behaviour, BIG_INTEGERS | DEBUG_SPECIFIER | MAPPING_CAPTURES)
+}
+
+/// Whether a pattern gives a value a name.
+fn captures(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::MatchAs(pattern) => pattern.name.is_some(),
+        Pattern::MatchStar(pattern) => pattern.name.is_some(),
+        Pattern::MatchMapping(pattern) => pattern.patterns.iter().any(captures),
+        Pattern::MatchSequence(pattern) => pattern.patterns.iter().any(captures),
+        Pattern::MatchOr(pattern) => pattern.patterns.iter().any(captures),
+        _ => false,
     }
 }
 
 /// How a person would say the name.
 fn describe(name: &str, kind: &str) -> String {
-    let Some(node) = name.strip_prefix("syntax.") else {
-        return match kind {
-            "module" => format!("the module {name}"),
-            _ => name.trim_start_matches("builtins.").to_owned(),
-        };
-    };
-    let known = BTreeMap::from([
-        ("AsyncFor", "async for"),
-        ("AsyncFunctionDef", "async def"),
-        ("AsyncWith", "async with"),
-        ("Await", "await"),
-        ("Constant.int-over-64-bits", "whole numbers over 64 bits"),
-        ("FormattedValue.debug-specifier", "f\"{name=}\""),
-        ("MatMult", "the @ operator"),
-        ("Match", "match"),
-        ("MatchClass", "class patterns in match"),
-        ("MatchMapping", "mapping patterns in match"),
-        ("MatchSequence", "sequence patterns in match"),
-        ("NamedExpr", "the := operator"),
-        ("Nonlocal", "nonlocal"),
-        ("ParamSpec", "type parameters"),
-        ("TryStar", "except*"),
-        ("TypeAlias", "the type statement"),
-        ("TypeVar", "type parameters"),
-        ("TypeVarTuple", "type parameters"),
-        ("YieldFrom", "yield from"),
-    ]);
-    known
-        .get(node)
-        .map_or_else(|| format!("the syntax {node}"), |text| (*text).to_owned())
+    match kind {
+        "module" => format!("the module {name}"),
+        _ => name.trim_start_matches("builtins.").to_owned(),
+    }
+}
+
+/// Syntax that is one feature as a whole. A class or an f-string is not: a gap
+/// there concerns one of its parts.
+fn describe_syntax(node: &str) -> Option<&'static str> {
+    Some(match node {
+        "AsyncFor" => "async for",
+        "AsyncFunctionDef" => "async def",
+        "AsyncWith" => "async with",
+        "Await" => "await",
+        "MatMult" => "the @ operator",
+        "Match" => "match",
+        "NamedExpr" => "the := operator",
+        "Nonlocal" => "nonlocal",
+        "ParamSpec" | "TypeVar" | "TypeVarTuple" => "type parameters",
+        "TryStar" => "except*",
+        "TypeAlias" => "the type statement",
+        "YieldFrom" => "yield from",
+        _ => return None,
+    })
 }

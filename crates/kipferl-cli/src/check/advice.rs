@@ -49,12 +49,12 @@ const ADVICE: &[Advice] = &[
         &[],
     ),
     advice(
-        "syntax.FormattedValue.debug-specifier",
+        "syntax.FormattedValue",
         "Write the name yourself: f\"name={name!r}\".",
         &[],
     ),
     advice(
-        "syntax.Constant.int-over-64-bits",
+        "builtins.int.keeps-values-over-64-bits",
         "Use a float, or keep the number below 2**63.",
         &[],
     ),

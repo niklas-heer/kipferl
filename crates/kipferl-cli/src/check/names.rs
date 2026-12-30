@@ -102,9 +102,18 @@ impl<'a> Names<'a> {
                         Value::Named(name)
                     }
                 }
-                _ => Value::Unknown,
+                Value::Named(object) => self.object(&object).map_or(Value::Unknown, |class| {
+                    Value::Named(format!("{class}.{}", attribute.attr))
+                }),
+                Value::Unknown => Value::Unknown,
             },
             Expr::Call(call) => match self.follow(&call.func, scope, trail)? {
+                Value::Named(name) if matches!(name.as_str(), "builtins.open" | "io.open") => {
+                    opened(call.arguments.find_argument_value("mode", 1))
+                }
+                Value::Named(name) if name == "pathlib.Path.open" => {
+                    opened(call.arguments.find_argument_value("mode", 0))
+                }
                 Value::Named(name) if self.support.is(&name, "class") => Value::Instance(name),
                 Value::Named(name) => instance_or_unknown(&name),
                 _ => Value::Unknown,
@@ -128,6 +137,14 @@ impl<'a> Names<'a> {
             Expr::Tuple(_) => builtin("tuple"),
             _ => Value::Unknown,
         })
+    }
+
+    /// The class of an object that a module holds, such as `sys.stdout`.
+    pub fn object(&self, name: &str) -> Option<&'static str> {
+        self.support
+            .is(name, "constant")
+            .then(|| result_of(name))
+            .flatten()
     }
 
     fn lookup(&self, name: &str, start: usize, trail: &mut Trail) -> Option<Value> {
@@ -218,12 +235,37 @@ fn instance_or_unknown(name: &str) -> Value {
     result_of(name).map_or(Value::Unknown, |class| Value::Instance(class.to_owned()))
 }
 
+/// The file object that `open` returns for a mode.
+fn opened(mode: Option<&Expr>) -> Value {
+    let binary = match mode {
+        None => false,
+        Some(Expr::StringLiteral(mode)) => mode.value.to_str().contains('b'),
+        Some(_) => return Value::Unknown,
+    };
+    let class = if binary {
+        "builtins.BinaryFile"
+    } else {
+        "builtins.TextFile"
+    };
+    Value::Instance(class.to_owned())
+}
+
 /// The class of what a function returns or an attribute holds.
 ///
 /// These are facts about Python's standard library, not claims about Kipferl.
+/// Classes without a public name have the names that the conformance suite uses.
 fn result_of(name: &str) -> Option<&'static str> {
     Some(match name {
-        "builtins.open" | "io.open" | "pathlib.Path.open" => "io.TextIOWrapper",
+        "os.environ" => "os.Environ",
+        "sys.stdin" | "sys.stdout" | "sys.stderr" => "sys.TextIO",
+        "argparse.ArgumentParser.parse_args" => "argparse.Namespace",
+        "argparse.ArgumentParser.add_subparsers" => "argparse.SubParsersAction",
+        "argparse.SubParsersAction.add_parser" => "argparse.ArgumentParser",
+        "argparse.ArgumentParser.add_argument_group"
+        | "argparse.ArgumentParser.add_mutually_exclusive_group" => "argparse.ArgumentGroup",
+        "csv.reader" => "csv.Reader",
+        "csv.writer" => "csv.Writer",
+        "tempfile.NamedTemporaryFile" => "tempfile.TemporaryFileWrapper",
         "subprocess.run" => "subprocess.CompletedProcess",
         "re.compile" => "re.Pattern",
         "datetime.datetime.now"
@@ -231,7 +273,7 @@ fn result_of(name: &str) -> Option<&'static str> {
         | "datetime.datetime.fromtimestamp"
         | "datetime.datetime.strptime" => "datetime.datetime",
         "datetime.date.today" => "datetime.date",
-        "hashlib.sha256" | "hashlib.md5" | "hashlib.sha1" | "hashlib.new" => "hashlib._Hash",
+        "hashlib.sha256" | "hashlib.md5" | "hashlib.sha1" | "hashlib.new" => "hashlib.HASH",
         "logging.getLogger" => "logging.Logger",
         "sqlite3.connect" => "sqlite3.Connection",
         "sqlite3.Connection.cursor" => "sqlite3.Cursor",

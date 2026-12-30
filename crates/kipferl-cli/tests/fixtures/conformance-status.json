@@ -1,6 +1,86 @@
 {
  "schema": 1,
- "cpython": "3.12.14",
+ "python": "3.12.14",
+ "cases": {
+  "os/basename": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "os.path.basename.accepts-a-path"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "rejects a Path",
+     "fails_as": "TypeError"
+    }
+   }
+  },
+  "language/big_integers": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "builtins.int.keeps-values-over-64-bits"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "int is limited to 64 bits",
+     "fails_as": "SyntaxError"
+    }
+   }
+  },
+  "language/fstring_debug": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "syntax.FormattedValue.equals-sign-shows-expression"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "the = specifier is unknown",
+     "fails_as": "SyntaxError"
+    }
+   }
+  },
+  "language/match_mapping": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "syntax.MatchMapping.captures-values"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "the names stay unset",
+     "fails_as": "SyntaxError"
+    }
+   }
+  }
+ },
+ "behaviours": {
+  "os.path.basename.accepts-a-path": {
+   "case": "os/basename",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "builtins.int.keeps-values-over-64-bits": {
+   "case": "language/big_integers",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "syntax.FormattedValue.equals-sign-shows-expression": {
+   "case": "language/fstring_debug",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "syntax.MatchMapping.captures-values": {
+   "case": "language/match_mapping",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  }
+ },
  "symbols": {
   "__future__": {
    "kind": "module",
@@ -34,6 +114,14 @@
    "kind": "class",
    "status": "verified"
   },
+  "builtins.BinaryFile.peek": {
+   "kind": "method",
+   "status": "missing"
+  },
+  "builtins.BinaryFile.read": {
+   "kind": "method",
+   "status": "verified"
+  },
   "builtins.Exception": {
    "kind": "class",
    "status": "verified"
@@ -45,6 +133,14 @@
   "builtins.ModuleNotFoundError": {
    "kind": "class",
    "status": "verified"
+  },
+  "builtins.TextFile.read": {
+   "kind": "method",
+   "status": "verified"
+  },
+  "builtins.TextFile.reconfigure": {
+   "kind": "method",
+   "status": "missing"
   },
   "builtins.ValueError": {
    "kind": "class",
@@ -69,6 +165,13 @@
   "builtins.dict.get": {
    "kind": "method",
    "status": "verified"
+  },
+  "builtins.dict.pop": {
+   "kind": "method",
+   "status": "different",
+   "reasons": [
+    "rejects calls with 2 arguments"
+   ]
   },
   "builtins.eval": {
    "kind": "function",
@@ -96,6 +199,13 @@
   },
   "builtins.int": {
    "kind": "class",
+   "status": "different",
+   "failing": [
+    "builtins.int.keeps-values-over-64-bits"
+   ]
+  },
+  "builtins.isinstance": {
+   "kind": "function",
    "status": "verified"
   },
   "builtins.len": {
@@ -106,6 +216,13 @@
    "kind": "class",
    "status": "verified"
   },
+  "builtins.map": {
+   "kind": "class",
+   "status": "different",
+   "reasons": [
+    "is a function, not a class"
+   ]
+  },
   "builtins.memoryview": {
    "kind": "class",
    "status": "missing"
@@ -115,9 +232,6 @@
    "status": "different",
    "reasons": [
     "rejects the keywords encoding"
-   ],
-   "missing_keywords": [
-    "encoding"
    ]
   },
   "builtins.print": {
@@ -259,8 +373,8 @@
   "os.path.basename": {
    "kind": "function",
    "status": "different",
-   "reasons": [
-    "rejects a Path"
+   "failing": [
+    "os.path.basename.accepts-a-path"
    ]
   },
   "os.path.join": {
@@ -327,11 +441,8 @@
    "kind": "function",
    "status": "different",
    "reasons": [
-    "rejects the keywords text, check"
-   ],
-   "missing_keywords": [
-    "check",
-    "text"
+    "rejects the keywords check, text",
+    "also accepts calls with 3 arguments"
    ]
   },
   "syntax.AsyncFor": {
@@ -358,17 +469,12 @@
    "kind": "syntax",
    "status": "verified"
   },
-  "syntax.Constant.int-over-64-bits": {
-   "kind": "syntax",
-   "status": "missing"
-  },
   "syntax.FormattedValue": {
    "kind": "syntax",
-   "status": "verified"
-  },
-  "syntax.FormattedValue.debug-specifier": {
-   "kind": "syntax",
-   "status": "missing"
+   "status": "different",
+   "failing": [
+    "syntax.FormattedValue.equals-sign-shows-expression"
+   ]
   },
   "syntax.FunctionDef": {
    "kind": "syntax",
@@ -384,7 +490,10 @@
   },
   "syntax.MatchMapping": {
    "kind": "syntax",
-   "status": "missing"
+   "status": "different",
+   "failing": [
+    "syntax.MatchMapping.captures-values"
+   ]
   },
   "syntax.Nonlocal": {
    "kind": "syntax",
@@ -402,6 +511,10 @@
    "kind": "module",
    "status": "untested"
   },
+  "sys.TextIO.reconfigure": {
+   "kind": "method",
+   "status": "missing"
+  },
   "sys.argv": {
    "kind": "constant",
    "status": "verified"
@@ -413,6 +526,10 @@
   "sys.platform": {
    "kind": "constant",
    "status": "verified"
+  },
+  "sys.stdout": {
+   "kind": "constant",
+   "status": "untested"
   },
   "sys.version_info": {
    "kind": "constant",

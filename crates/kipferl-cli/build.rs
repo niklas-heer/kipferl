@@ -13,6 +13,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use flate2::{Compression, GzBuilder};
+use serde_json::Value;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let operating_system = env::var("CARGO_CFG_TARGET_OS")?;
@@ -46,17 +47,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         compress(&content, &output_directory.join(format!("{name}.json.gz")))?;
     }
-    // The conformance suite generates this file. A checkout without it gives a
-    // CLI whose `check` command says that it has no data.
-    let status = assets.join("../../../conformance/status.json");
-    println!("cargo:rerun-if-changed={}", status.display());
-    let status = match fs::read(&status) {
-        Ok(content) => content,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(error.into()),
-    };
     compress(
-        &status,
+        &conformance_status(&assets.join("../../../conformance"))?,
         &output_directory.join("conformance-status.json.gz"),
     )?;
     fs::write(
@@ -68,6 +60,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
     )?;
     Ok(())
+}
+
+/// The files that the conformance suite generates, as one document. A checkout
+/// without them gives a CLI whose `check` command says that it has no data.
+fn conformance_status(directory: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let status = directory.join("status.json");
+    let surface = directory.join("surface/cpython-3.12-linux.json");
+    println!("cargo:rerun-if-changed={}", status.display());
+    println!("cargo:rerun-if-changed={}", surface.display());
+    let content = match fs::read(&status) {
+        Ok(content) => content,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut status: Value = serde_json::from_slice(&content)?;
+    let surface: Value = serde_json::from_slice(&fs::read(&surface)?)?;
+    let symbols = status
+        .get_mut("symbols")
+        .and_then(Value::as_object_mut)
+        .ok_or("conformance/status.json has no symbols")?;
+    for (name, symbol) in symbols {
+        let kind = surface.get(name).and_then(|entry| entry.get("kind"));
+        if let (Some(symbol), Some(kind)) = (symbol.as_object_mut(), kind) {
+            symbol.insert("kind".to_owned(), kind.clone());
+        }
+    }
+    Ok(serde_json::to_vec(&status)?)
 }
 
 fn read_asset(path: &Path) -> io::Result<Vec<u8>> {

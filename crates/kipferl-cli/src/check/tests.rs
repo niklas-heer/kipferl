@@ -1,11 +1,12 @@
+use super::Lines;
 use super::analysis::{Kind, Origin, Verdict, analyze};
+use super::compiler::{Rejected, parse_error, rejected};
 use super::support::Support;
-use super::{Lines, compiler_error};
 
 const STATUS: &[u8] = include_bytes!("../../tests/fixtures/conformance-status.json");
 
 fn support() -> Support {
-    Support::parse(STATUS).expect("fixture")
+    Support::parse(STATUS, None).expect("fixture")
 }
 
 /// `line:column verdict name`, with `(guarded)` where it applies.
@@ -164,13 +165,13 @@ fn language_features_are_named() {
     );
     assert_eq!(
         check("x = 1\nprint(f'{x=} {x}')\n"),
-        ["2:9 unsupported syntax.FormattedValue.debug-specifier"]
+        ["2:9 unsupported syntax.FormattedValue.equals-sign-shows-expression"]
     );
     assert_eq!(
         check("match x:\n    case {'a': n}: pass\n"),
-        ["2:10 unsupported syntax.MatchMapping"]
+        ["2:10 unsupported syntax.MatchMapping.captures-values"]
     );
-    let large = "syntax.Constant.int-over-64-bits";
+    let large = "builtins.int.keeps-values-over-64-bits";
     for (source, expected) in [
         ("x = 9223372036854775807\n", 0),
         ("x = 9223372036854775808\n", 1),
@@ -292,6 +293,126 @@ fn suggestions_never_name_something_that_is_missing() {
 }
 
 #[test]
+fn the_number_of_positional_arguments_is_checked() {
+    assert_eq!(
+        check("d = {}\nd.pop('a')\nd.pop('a', None)\n"),
+        ["3:1 unsupported builtins.dict.pop"]
+    );
+    // The object itself is the first argument here, and `*rest` is unknown.
+    assert_eq!(
+        check("d = {}\ndict.pop(d, 'a')\nd.pop(*rest)\n"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn files_and_module_objects_have_known_classes() {
+    assert_eq!(
+        check("import sys\nsys.stdout.reconfigure()\n"),
+        ["2:12 unsupported sys.TextIO.reconfigure"]
+    );
+    assert_eq!(
+        check("from sys import stdout\nstdout.reconfigure()\n"),
+        ["2:8 unsupported sys.TextIO.reconfigure"]
+    );
+    assert_eq!(
+        check("with open('a') as f:\n    f.reconfigure()\n"),
+        ["2:7 unsupported builtins.TextFile.reconfigure"]
+    );
+    assert_eq!(
+        check("open('a', mode='rb').peek()\n"),
+        ["1:22 unsupported builtins.BinaryFile.peek"]
+    );
+}
+
+#[test]
+fn what_a_class_is_matters_only_where_it_stands_for_itself() {
+    assert_eq!(check("print(map(str, [1]))\n"), Vec::<String>::new());
+    assert_eq!(
+        check("isinstance(1, (str, map))\n"),
+        ["1:21 different builtins.map"]
+    );
+    assert_eq!(
+        check("class Mine(map):\n    pass\n"),
+        ["1:12 different builtins.map"]
+    );
+}
+
+/// Stands for a compiler that knows no `BAD` and stops at the first one.
+fn find_bad(source: &str) -> Vec<Rejected> {
+    rejected(source, &|text| {
+        assert_eq!(text.lines().count(), source.lines().count(), "{text}");
+        ruff_python_parser::parse_module(text).expect("replacements are valid Python");
+        let line = text.lines().position(|line| line.contains("BAD"));
+        Ok(line.map(|line| (line.saturating_add(1), "bad".to_owned())))
+    })
+    .expect("compile")
+}
+
+#[test]
+fn every_statement_that_the_compiler_rejects_is_found() {
+    let source = "\
+@wrap(BAD)
+def f(a,
+      b=1):
+    if BAD: return 1
+    for x in y:
+        z = [
+            BAD,
+        ]
+        break
+    else:
+        pass
+    try:
+        ok()
+    # why
+    except BAD:
+        return 2
+    finally:
+        class A(BAD):
+            text = 'BAD'
+    while a: BAD; b
+";
+    let found = find_bad(source);
+    let lines: Vec<_> = found.iter().map(|rejected| rejected.line).collect();
+    assert_eq!(lines, [1, 4, 6, 12, 18, 19, 20]);
+    assert_eq!(
+        found[3].lines.iter().copied().collect::<Vec<_>>(),
+        [12, 14, 15, 17]
+    );
+    assert!(find_bad("x = 1\n").is_empty());
+}
+
+#[test]
+fn a_compile_error_that_stays_is_reported_once() {
+    let found = rejected("x = 1\n", &|_| Ok(Some((1, "no".to_owned())))).expect("compile");
+    assert_eq!(found.len(), 2);
+}
+
+#[test]
+fn statements_that_need_a_coroutine_are_marked() {
+    let found = find_bad("async def f():\n    await BAD\n    BAD\n");
+    let marks: Vec<_> = found.iter().map(|rejected| rejected.is_async).collect();
+    assert_eq!(marks, [true, false]);
+}
+
+#[test]
+fn a_status_file_without_kinds_takes_them_from_the_embedded_data() {
+    let bare = br#"{"schema": 1, "python": "3.12", "symbols": {
+        "os": {"status": "untested"}, "os.getcwd": {"status": "missing"}}}"#;
+    let support = Support::parse(bare, Some(&support())).expect("status");
+    let result = analyze("import os\nos.getcwd()\n", &support, &|_| Origin::Elsewhere);
+    assert_eq!(result.findings.len(), 1);
+}
+
+#[test]
+fn known_failures_explain_a_difference() {
+    let entry = support();
+    let entry = entry.get("os.path.basename").expect("entry");
+    assert_eq!(entry.reasons, ["rejects a Path"]);
+}
+
+#[test]
 fn untested_names_are_counted_but_not_findings() {
     let support = support();
     let result = analyze("import os\nos.walk('.')\n", &support, &|_| {
@@ -303,7 +424,7 @@ fn untested_names_are_counted_but_not_findings() {
 
 #[test]
 fn without_data_an_import_is_unknown_and_kipferl_modules_still_work() {
-    let support = Support::parse(b"").expect("empty data");
+    let support = Support::parse(b"", None).expect("empty data");
     let result = analyze("import os\nimport tui\ntui.nope()\n", &support, &|_| {
         Origin::Elsewhere
     });
@@ -319,7 +440,7 @@ fn without_data_an_import_is_unknown_and_kipferl_modules_still_work() {
             (Verdict::Unsupported, Kind::Name, "tui.nope")
         ]
     );
-    assert!(Support::parse(br#"{"schema": 2, "cpython": "3.12", "symbols": {}}"#).is_err());
+    assert!(Support::parse(br#"{"schema": 2, "python": "3.12", "symbols": {}}"#, None).is_err());
 }
 
 #[test]
@@ -333,6 +454,9 @@ fn columns_count_characters() {
 #[test]
 fn compiler_messages_are_understood() {
     let output = "Python syntax check failed (no application code was executed):\nTraceback (most recent call last):\n  File \"/tmp/x/0/source.py\", line 4\n    nonlocal x\nerror: Python syntax check failed for 'x' (no source was executed)\nSyntaxError: expected statement end\n";
-    assert_eq!(compiler_error(output), Some((4, "expected statement end")));
-    assert_eq!(compiler_error("cannot start runtime"), None);
+    assert_eq!(
+        parse_error(output),
+        Some((4, "expected statement end".to_owned()))
+    );
+    assert_eq!(parse_error("cannot start runtime"), None);
 }

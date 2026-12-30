@@ -3,6 +3,7 @@
 //! The answer comes from reading the source. Nothing of the program runs.
 mod advice;
 mod analysis;
+mod compiler;
 mod names;
 mod support;
 
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use flate2::read::GzDecoder;
 use serde::Serialize;
 
-use crate::{project_config, run_command, syntax_check};
+use crate::{project_config, run_command};
 use analysis::{Finding, Kind, Origin, Verdict};
 use support::Support;
 
@@ -72,6 +73,8 @@ struct Located {
     reason: String,
     suggestion: Option<String>,
     guarded: bool,
+    #[serde(skip)]
+    from_example: bool,
 }
 
 #[derive(Default)]
@@ -148,11 +151,16 @@ fn failure(stderr: &mut dyn Write, message: &str) -> io::Result<u8> {
 fn load_support(options: &Options, current_directory: &Path) -> io::Result<Support> {
     if let Some(path) = &options.status {
         let path = current_directory.join(path);
-        return Support::parse(&fs::read(&path).map_err(|error| named(&error, &path))?);
+        let json = fs::read(&path).map_err(|error| named(&error, &path))?;
+        return Support::parse(&json, Some(&embedded()?));
     }
+    embedded()
+}
+
+fn embedded() -> io::Result<Support> {
     let mut json = Vec::new();
     GzDecoder::new(STATUS).read_to_end(&mut json)?;
-    Support::parse(&json)
+    Support::parse(&json, None)
 }
 
 fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
@@ -257,69 +265,60 @@ fn named(error: &io::Error, path: &Path) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
-/// Ask Kipferl's own compiler as well. It stops at the first error of a file.
-/// Its answer matters only where the analysis has none.
+/// Ask Kipferl's own compiler as well. It decides about syntax: the conformance
+/// data has one example for each element of the language, and a program may use
+/// less of the element, or more.
 fn add_compiler_findings(
     files: &[(String, String)],
     findings: &mut Vec<Located>,
 ) -> io::Result<()> {
-    let compile = |files: &[(String, String)]| {
-        syntax_check::check_sources(
-            files
-                .iter()
-                .map(|(_, source)| (Path::new("source.py"), source.as_str())),
-        )
+    let sources: Vec<_> = files.iter().map(|(_, source)| source.as_str()).collect();
+    let mut rejected: BTreeMap<&str, Vec<compiler::Rejected>> = compiler::check(&sources)?
+        .into_iter()
+        .filter_map(|(index, rejected)| Some((files.get(index)?.0.as_str(), rejected)))
+        .collect();
+    let covers = |rejected: &compiler::Rejected, finding: &Located| {
+        finding.kind == Kind::Syntax && rejected.lines.contains(&finding.line)
     };
-    // One process compiles many files, so split a group only when it fails.
-    let mut groups = vec![files];
-    while let Some(group) = groups.pop() {
-        let Err(error) = compile(group) else {
-            continue;
-        };
-        let [(name, source)] = group else {
-            let (left, right) = group.split_at(group.len() / 2);
-            groups.extend([right, left]);
-            continue;
-        };
-        let message = error.to_string();
-        let Some((line, reason)) = compiler_error(&message) else {
-            return Err(error);
-        };
-        let explained = findings
-            .iter()
-            .any(|known| known.file == *name && known.line == line && known.kind == Kind::Syntax);
-        if explained {
-            continue;
+    findings.retain(|finding| {
+        !finding.from_example
+            || rejected
+                .get(finding.file.as_str())
+                .is_some_and(|all| all.iter().any(|rejected| covers(rejected, finding)))
+    });
+    for (name, source) in files {
+        for rejected in rejected.remove(name.as_str()).unwrap_or_default() {
+            let explained = findings.iter().any(|finding| {
+                finding.file == *name
+                    && (covers(&rejected, finding)
+                        || rejected.is_async && finding.name == "syntax.AsyncFunctionDef")
+            });
+            if explained {
+                continue;
+            }
+            let line = rejected.line;
+            let text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
+            let indent = text.chars().take_while(|c| c.is_whitespace()).count();
+            findings.push(Located {
+                file: name.clone(),
+                line,
+                column: indent.saturating_add(1),
+                end_line: line,
+                end_column: text.trim_end().chars().count().saturating_add(1),
+                status: Verdict::Unsupported,
+                kind: Kind::Syntax,
+                name: "syntax".to_owned(),
+                reason: format!(
+                    "Kipferl's compiler does not accept this valid Python: {}.",
+                    rejected.reason
+                ),
+                suggestion: None,
+                guarded: false,
+                from_example: false,
+            });
         }
-        let text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
-        let indent = text.chars().take_while(|c| c.is_whitespace()).count();
-        findings.push(Located {
-            file: name.clone(),
-            line,
-            column: indent.saturating_add(1),
-            end_line: line,
-            end_column: text.trim_end().chars().count().saturating_add(1),
-            status: Verdict::Unsupported,
-            kind: Kind::Syntax,
-            name: "syntax".to_owned(),
-            reason: format!("Kipferl's compiler does not accept this valid Python: {reason}."),
-            suggestion: None,
-            guarded: false,
-        });
     }
     Ok(())
-}
-
-/// The line and the message of `SyntaxError: message` after `line 4`.
-fn compiler_error(output: &str) -> Option<(usize, &str)> {
-    let line = output
-        .lines()
-        .filter_map(|text| text.trim().strip_prefix("File ")?.rsplit_once(", line "))
-        .find_map(|(_, number)| number.parse().ok())?;
-    let reason = output
-        .lines()
-        .find_map(|text| text.strip_prefix("SyntaxError: "))?;
-    Some((line, reason))
 }
 
 /// The files to check and where their imports are found.
@@ -497,6 +496,7 @@ impl<'a> Lines<'a> {
             reason: finding.reason,
             suggestion: finding.suggestion,
             guarded: finding.guarded,
+            from_example: finding.from_example,
         }
     }
 }
