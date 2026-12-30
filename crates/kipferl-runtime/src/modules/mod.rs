@@ -102,6 +102,8 @@ mod tomllib;
 mod tui;
 mod tui_core;
 mod typing;
+#[cfg(feature = "library")]
+mod unicodedata;
 mod unittest;
 mod urllib_parse;
 mod uuid;
@@ -219,6 +221,8 @@ const MODULES: &[NativeModule] = &[
     subprocess::MODULE,
     unittest::MODULE,
     urllib_parse::MODULE,
+    #[cfg(feature = "library")]
+    unicodedata::MODULE,
     uuid::MODULE,
     xml_etree::MODULE,
     #[cfg(feature = "formats")]

@@ -94,7 +94,7 @@ pub const MODULES: &[(&str, Option<&str>)] = &[
     ("tui", None),
     ("types", None),
     ("typing", None),
-    ("unicodedata", None),
+    ("unicodedata", Some("library")),
     ("unittest", None),
     ("urllib", None),
     ("urllib.parse", None),
