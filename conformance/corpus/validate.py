@@ -42,6 +42,9 @@ CORPUS = Path(__file__).resolve().parent
 REPO = CORPUS.parent.parent
 FIXED_MTIME = 1_704_067_200  # 2024-01-01T00:00:00Z
 RUN_KEYS = {"name", "argv", "stdin", "stdin_file", "env", "files", "setup", "compare", "outputs", "sqlite", "archives"}
+# A run compares stdout, stderr and the exit code, unless case.toml names less. `stderr_last_line` is for a script that ends with an uncaught
+# exception: the lines above it name paths and frames that differ on every machine. Without stderr is for a script whose warnings name its
+# path. The conformance cases for runtime.traceback and runtime.stderr compare both.
 STREAMS = {"stdout", "stderr", "stderr_last_line", "exit_code"}
 CONTENT = ("files", "sqlite", "archives")
 
@@ -117,7 +120,10 @@ def dump_sqlite(path: Path) -> object:
 
 
 def list_archive(path: Path) -> object:
-    """Compare member names and content, because compressed bytes and times may differ."""
+    """Compare member names and content, because compressed bytes and times may differ.
+
+    Sorted, because a script that walks a directory adds the files in the order of the file system. The mode of a member does not count.
+    """
     if not path.is_file():
         return None
     try:
@@ -223,7 +229,7 @@ def first_error(run: Run, expected: dict, actual: dict) -> str:
     if actual["exit_code"] != expected["exit_code"] or {"stderr", "stderr_last_line"} & set(differences(run, expected, actual)):
         expected_lines = set(str(expected["stderr"]).splitlines())
         lines = [line.strip() for line in str(actual["stderr"]).splitlines() if line.strip() and line not in expected_lines]
-        named = [line for line in lines if re.match(r"(error: )?[\w.]*(Error|Exception|Interrupt|Warning)\b", line)]
+        named = [line for line in lines if re.match(r"[\w.]*(Error|Exception|Interrupt|Warning)\b", line)]
         if named or lines:
             return (named or lines)[-1][:300]
     for key in differences(run, expected, actual):
