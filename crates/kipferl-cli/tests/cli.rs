@@ -76,6 +76,49 @@ fn reports_version_help_and_unknown_commands() {
 }
 
 #[test]
+fn no_command_takes_an_option_as_the_value_of_another_one() {
+    let temporary = TestDirectory::new("option-values");
+    fs::write(temporary.path.join("app.py"), "print('x')\n").expect("script");
+    for (command, option) in [
+        (&["build", "app.py"][..], "-o"),
+        (&["build", "app.py"], "--output"),
+        (&["build", "app.py"], "--asset"),
+        (&["build", "app.py"], "-m"),
+        (&["build", "app.py"], "--mode"),
+        (&["build", "app.py"], "-t"),
+        (&["build", "app.py"], "--target"),
+        (&["build"], "--output"),
+        (&["dev"], "-w"),
+        (&["dev"], "--watch"),
+        (&["dev"], "--debounce"),
+        (&["test", "--compat"], "-m"),
+        (&["test", "--compat"], "--module"),
+        (&["check"], "--status"),
+        (&["new", "demo"], "--template"),
+        (&["new", "demo"], "--ai"),
+        (&["init"], "--ai"),
+        (&["deps", "audit"], "--limit"),
+    ] {
+        for following in ["--json", "-y", ""] {
+            let mut arguments = command.to_vec();
+            arguments.extend([option, following, "app.py"]);
+            let output = run(&temporary, &arguments);
+            assert!(!output.status.success(), "{arguments:?}");
+            let message = text(&output.stderr);
+            assert!(
+                message.contains(&format!("{option} requires ")) && message.contains("but"),
+                "{arguments:?}: {message}"
+            );
+        }
+    }
+    let names: Vec<_> = fs::read_dir(&temporary.path)
+        .expect("directory")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(names, ["app.py"]);
+}
+
+#[test]
 fn dev_runs_immediately_and_restarts_after_an_edit() {
     let temporary = TestDirectory::new("dev restart");
     let project = temporary.path.join("project");

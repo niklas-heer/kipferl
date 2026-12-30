@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use flate2::read::GzDecoder;
 use serde::Serialize;
 
-use crate::{project_config, run_command};
+use crate::{arguments, project_config, run_command};
 use analysis::{Finding, Kind, Origin, Verdict};
 use support::Support;
 
@@ -107,12 +107,10 @@ pub fn execute(
             }
             "--json" => options.json = true,
             "--strict" => options.strict = true,
-            "--status" => {
-                let Some(path) = rest.next() else {
-                    return failure(stderr, "--status requires a file");
-                };
-                options.status = Some(path.clone());
-            }
+            "--status" => match arguments::value(argument, "a file", &mut rest) {
+                Ok(path) => options.status = Some(path),
+                Err(message) => return failure(stderr, &message),
+            },
             option if option.starts_with('-') => {
                 return failure(stderr, &format!("unknown option '{option}'"));
             }

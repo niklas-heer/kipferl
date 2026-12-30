@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 
-use crate::run_command;
+use crate::{arguments, run_command};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -241,16 +241,12 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-w" | "--watch" => {
-                let path = arguments
-                    .next()
-                    .ok_or_else(|| format!("{argument} requires a path"))?;
+                let path = arguments::value(argument, "a path", &mut arguments)?;
                 watch_paths.push(PathBuf::from(path));
             }
             "--clear" => clear = true,
             "--debounce" => {
-                let value = arguments
-                    .next()
-                    .ok_or_else(|| "--debounce requires milliseconds".to_owned())?;
+                let value = arguments::value(argument, "milliseconds", &mut arguments)?;
                 let milliseconds = value
                     .parse::<u64>()
                     .map_err(|_| "--debounce must be a non-negative integer".to_owned())?;

@@ -10,6 +10,7 @@
     )
 )]
 
+mod arguments;
 mod build_command;
 mod builtin_modules;
 mod bundle;
@@ -154,22 +155,23 @@ fn run_new(
             }
             "--minimal" => minimal = true,
             "--template" => {
-                let Some(value) = arguments.next() else {
-                    return usage_error(stderr, "--template requires cli, api, or interactive");
-                };
-                let Some(template) = Template::parse(value) else {
+                let value =
+                    match arguments::value(argument, "cli, api, or interactive", &mut arguments) {
+                        Ok(value) => value,
+                        Err(message) => return usage_error(stderr, &message),
+                    };
+                let Some(template) = Template::parse(&value) else {
                     return usage_error(stderr, "invalid --template; use cli, api, or interactive");
                 };
                 options.template = template;
             }
             "--ai" => {
-                let Some(value) = arguments.next() else {
-                    return usage_error(
-                        stderr,
-                        "--ai requires a type (agents, claude, copilot, all)",
-                    );
+                let what = "a type (agents, claude, copilot, all)";
+                let value = match arguments::value(argument, what, &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return usage_error(stderr, &message),
                 };
-                options.ai = match AiInstructions::parse(value) {
+                options.ai = match AiInstructions::parse(&value) {
                     Some(ai) => Some(ai),
                     None => {
                         return usage_error(
@@ -253,13 +255,12 @@ fn run_init(
                 options.ai = Some(AiInstructions::All);
             }
             "--ai" => {
-                let Some(value) = arguments.next() else {
-                    return usage_error(
-                        stderr,
-                        "--ai requires a type (agents, claude, copilot, all)",
-                    );
+                let what = "a type (agents, claude, copilot, all)";
+                let value = match arguments::value(argument, what, &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return usage_error(stderr, &message),
                 };
-                options.ai = match AiInstructions::parse(value) {
+                options.ai = match AiInstructions::parse(&value) {
                     Some(ai) => Some(ai),
                     None => {
                         return usage_error(
@@ -333,8 +334,11 @@ fn run_project_command(
             ProjectCommand::Dev => matches!(value, "-w" | "--watch" | "--debounce"),
             ProjectCommand::Run => false,
         };
-        if takes_value && args.get(index + 1).is_none_or(|v| v.starts_with('-')) {
-            return usage_error(stderr, &format!("{value} requires a value"));
+        if takes_value
+            && let Err(message) =
+                arguments::value(value, "a value", &mut args.iter().skip(index + 1))
+        {
+            return usage_error(stderr, &message);
         }
         if command == ProjectCommand::Run {
             return usage_error(

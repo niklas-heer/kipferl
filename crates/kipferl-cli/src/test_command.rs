@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
-use crate::{project_config, run_command};
+use crate::{arguments, project_config, run_command};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -61,11 +61,9 @@ fn parse(arguments: &[String], stdout: &mut dyn Write) -> io::Result<Option<Opti
             "--report" | "-r" => options.report = true,
             "--verbose" | "-v" => options.verbose = true,
             "--module" | "-m" => {
-                let module = arguments
-                    .next()
-                    .filter(|v| !v.starts_with('-'))
-                    .ok_or_else(|| invalid("--module requires a module name"))?;
-                options.module = Some(module.clone());
+                let module = arguments::value(argument, "a module name", &mut arguments)
+                    .map_err(|message| invalid(&message))?;
+                options.module = Some(module);
             }
             "-h" | "--help" => {
                 write!(stdout, "{}", help())?;

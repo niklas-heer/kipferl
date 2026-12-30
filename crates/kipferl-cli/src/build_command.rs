@@ -11,7 +11,7 @@ use kipferl_format::{V2Bytecode, V2Payload, V2Trailer, find_runtime_bytecode_fin
 use sha2::{Digest, Sha256};
 
 use crate::tree_shake::{self, RuntimeProfile};
-use crate::{bundle, embedded_runtime, run_command};
+use crate::{arguments, bundle, embedded_runtime, run_command};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -121,23 +121,27 @@ pub fn execute(
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-o" | "--output" => {
-                let Some(value) = arguments.next() else {
-                    return error(stderr, " -o requires an argument");
+                let value = match arguments::value(argument, "a file name", &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return error(stderr, &format!(" {message}")),
                 };
-                output = Some(value.clone());
+                output = Some(value);
             }
             "--asset" => {
-                let Some(value) = arguments.next() else {
-                    return error(
-                        stderr,
-                        " --asset requires a project-relative file or directory",
-                    );
+                let value = match arguments::value(
+                    argument,
+                    "a project-relative file or directory",
+                    &mut arguments,
+                ) {
+                    Ok(value) => value,
+                    Err(message) => return error(stderr, &format!(" {message}")),
                 };
                 assets.push(PathBuf::from(value));
             }
             "-m" | "--mode" => {
-                let Some(value) = arguments.next() else {
-                    return error(stderr, " --mode requires an argument");
+                let value = match arguments::value(argument, "a mode", &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return error(stderr, &format!(" {message}")),
                 };
                 mode = match value.as_str() {
                     "single" => Mode::Single,
@@ -154,10 +158,11 @@ pub fn execute(
                 };
             }
             "-t" | "--target" => {
-                let Some(value) = arguments.next() else {
-                    return error(stderr, " --target requires an argument");
+                let value = match arguments::value(argument, "a target", &mut arguments) {
+                    Ok(value) => value,
+                    Err(message) => return error(stderr, &format!(" {message}")),
                 };
-                let Some(parsed) = Target::parse(value) else {
+                let Some(parsed) = Target::parse(&value) else {
                     writeln!(stderr, "{RED}Error:{RESET}  Unknown target '{value}'")?;
                     write!(stderr, "\n{}", targets_text())?;
                     return Ok(1);

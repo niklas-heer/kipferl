@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{invalid, registry::valid_hash};
+use crate::arguments;
 
 const REPORT_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/popularity-audit.json.gz"));
 static REPORT: OnceLock<io::Result<(Audit, Value)>> = OnceLock::new();
@@ -138,9 +139,8 @@ fn options(arguments: &[String]) -> io::Result<Options> {
         match argument.as_str() {
             "--json" if !json => json = true,
             "--limit" if limit.is_none() => {
-                let number = arguments
-                    .next()
-                    .ok_or_else(|| invalid("--limit needs a number from 1 to 1000"))?;
+                let number = arguments::value(argument, "a number from 1 to 1000", &mut arguments)
+                    .map_err(invalid)?;
                 let parsed = number
                     .parse::<usize>()
                     .map_err(|_| invalid("--limit must be a number from 1 to 1000"))?;
