@@ -288,10 +288,12 @@ def get_exec_path(env=None):
 class DirEntry:
     def __init__(self, directory, name, kind, inode):
         self.name = name
-        if directory is None:
-            self.path = name
-        else:
+        # the names in an open folder count from that folder
+        self._folder = directory if isinstance(directory, int) else None
+        if self._folder is None:
             self.path = path.join(directory, name)
+        else:
+            self.path = name
         self._kind = kind
         self._inode = inode
         self._status = None
@@ -309,10 +311,10 @@ class DirEntry:
     def stat(self, follow_symlinks=True):
         if follow_symlinks and self.is_symlink():
             if self._status is None:
-                self._status = _posix.stat(self.path)
+                self._status = _posix.stat(self.path, dir_fd=self._folder)
             return self._status
         if self._link_status is None:
-            self._link_status = lstat(self.path)
+            self._link_status = lstat(self.path, dir_fd=self._folder)
         return self._link_status
 
     def is_symlink(self):
@@ -320,7 +322,7 @@ class DirEntry:
             return self._kind == 10
         try:
             if self._link_status is None:
-                self._link_status = lstat(self.path)
+                self._link_status = lstat(self.path, dir_fd=self._folder)
         except FileNotFoundError:
             return False
         return _stat.S_ISLNK(self._link_status.st_mode)
@@ -349,7 +351,7 @@ class _ScandirIterator:
         if directory is None:
             directory = "."
         self._entries = _posix.scan(directory)
-        self._directory = None if isinstance(directory, int) else fspath(directory)
+        self._directory = directory if isinstance(directory, int) else fspath(directory)
         self._index = 0
 
     def __iter__(self):

@@ -221,11 +221,9 @@ callback!(initialize, |arguments| {
 fn fill(exception: Obj, given: &[Obj]) -> PyResult<()> {
     let structured = (2..=5).contains(&given.len());
     let mut stored = vec![exception.to_py()];
-    let kept = if structured && given.len() > 2 {
-        2
-    } else {
-        given.len()
-    };
+    // `None` as the filename counts as no filename and stays in `args`.
+    let named = structured && given.get(2).is_some_and(|value| !value.is_none());
+    let kept = if named { 2 } else { given.len() };
     stored.extend(given.iter().take(kept).map(|value| value.to_py()));
     if structured {
         let fields = [
@@ -235,7 +233,8 @@ fn fill(exception: Obj, given: &[Obj]) -> PyResult<()> {
             (c"filename2", 4),
         ];
         for (name, index) in fields {
-            if let Some(value) = given.get(index) {
+            let absent = |value: &Obj| index >= 2 && (!named || value.is_none());
+            if let Some(value) = given.get(index).filter(|value| !absent(value)) {
                 exception.set_dict(name, &value.to_py())?;
             }
         }
@@ -247,16 +246,13 @@ fn fill(exception: Obj, given: &[Obj]) -> PyResult<()> {
 callback!(describe, |arguments| {
     let exception = arguments.get(0)?;
     // The stored fields, even when a subclass computes other ones. Their own
-    // `__str__` may replace them, so they need roots.
-    let field = |name| {
-        exception
-            .dict_attribute(name)
-            .filter(|value| !value.is_none())
-            .map(Kept::new)
-    };
+    // `__str__` may replace them, so they need roots. A field that was set to
+    // `None` counts as set, as in `CPython`.
+    let field = |name| exception.dict_attribute(name).map(Kept::new);
     let errno = field(c"errno");
     let reason = field(c"strerror");
-    if errno.is_none() && reason.is_none() {
+    let filename = field(c"filename");
+    if filename.is_none() && (errno.is_none() || reason.is_none()) {
         return Ok(base_method(c"__str__")?.call(&[exception.to_py()])?.to_py());
     }
     let text = |value: Option<&Kept>| {
@@ -278,7 +274,7 @@ callback!(describe, |arguments| {
     message.extend(text(errno.as_ref())?);
     message.extend_from_slice(b"] ");
     message.extend(text(reason.as_ref())?);
-    if let Some(filename) = field(c"filename") {
+    if let Some(filename) = filename {
         message.extend_from_slice(b": ");
         message.extend(quoted(&filename)?);
         if let Some(second) = field(c"filename2") {

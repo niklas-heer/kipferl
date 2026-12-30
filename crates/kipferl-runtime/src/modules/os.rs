@@ -604,13 +604,21 @@ callback!(rename, |arguments| {
     })
 });
 
+// Without a folder and with `follow_symlinks=True`, the default, `CPython` calls
+// `link()`. Whether that follows a symbolic link is up to the system: Linux
+// links the link itself, macOS the file behind it. `AT_SYMLINK_FOLLOW` would
+// follow it everywhere, and `os.link()` could then reach a file that a program
+// never named.
 callback!(link, |arguments| {
     let (from, to) = (directory(arguments, 2)?, directory(arguments, 3)?);
-    let flags = if arguments.get(4)?.truthy()? {
-        libc::AT_SYMLINK_FOLLOW
-    } else {
-        0
-    };
+    let follow = arguments.get(4)?.truthy()?;
+    if follow && from == libc::AT_FDCWD && to == libc::AT_FDCWD {
+        // SAFETY: both paths are NUL-terminated.
+        return on_paths(arguments, |source, target| unsafe {
+            libc::link(source.as_ptr(), target.as_ptr())
+        });
+    }
+    let flags = if follow { libc::AT_SYMLINK_FOLLOW } else { 0 };
     // SAFETY: both paths are NUL-terminated.
     on_paths(arguments, |source, target| unsafe {
         libc::linkat(from, source.as_ptr(), to, target.as_ptr(), flags)

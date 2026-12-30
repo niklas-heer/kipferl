@@ -303,34 +303,58 @@ def copytree(src, dst, symlinks=False, ignore=None, copy_function=None,
                      ignore_dangling_symlinks=ignore_dangling_symlinks,
                      dirs_exist_ok=dirs_exist_ok)
 
-def _walk_and_remove(path, onexc):
+def _rmtree_safe_fd(stack, onexc):
+    # Each stack item has four elements:
+    # * func: The first operation to perform: os.lstat, os.close or os.rmdir.
+    # * dirfd: Open file descriptor, or None for the folder given to rmtree().
+    # * path: The path that is passed to onexc() if an error occurs.
+    # * orig_entry: os.DirEntry, or None for the folder given to rmtree().
+    func, dirfd, path, orig_entry = stack.pop()
+    name = path if orig_entry is None else orig_entry.name
     try:
-        entries = list(os.scandir(path))
+        if func is os.close:
+            os.close(dirfd)
+            return
+        if func is os.rmdir:
+            os.rmdir(name, dir_fd=dirfd)
+            return
+
+        # lstat(), open() and fstat() notice a folder that another process
+        # swaps for a link.
+        if orig_entry is None:
+            orig_st = os.lstat(name, dir_fd=dirfd)
+        else:
+            orig_st = orig_entry.stat(follow_symlinks=False)
+
+        func = os.open  # For error reporting.
+        topfd = os.open(name, os.O_RDONLY | os.O_NONBLOCK, dir_fd=dirfd)
+
+        func = os.path.islink  # For error reporting.
+        try:
+            if not os.path.samestat(orig_st, os.fstat(topfd)):
+                raise OSError("Cannot call rmtree on a symbolic link")
+            stack.append((os.rmdir, dirfd, path, orig_entry))
+        finally:
+            stack.append((os.close, topfd, path, orig_entry))
+
+        func = os.scandir  # For error reporting.
+        with os.scandir(topfd) as scandir_it:
+            entries = list(scandir_it)
+        for entry in entries:
+            fullname = os.path.join(path, entry.name)
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((os.lstat, topfd, fullname, entry))
+                    continue
+            except OSError:
+                pass
+            try:
+                os.unlink(entry.name, dir_fd=topfd)
+            except OSError as err:
+                onexc(os.unlink, fullname, err)
     except OSError as err:
         err.filename = path
-        onexc(os.scandir, path, err)
-        entries = []
-    for entry in entries:
-        fullname = os.path.join(path, entry.name)
-        try:
-            is_dir = entry.is_dir(follow_symlinks=False)
-        except OSError:
-            is_dir = False
-        if is_dir:
-            _walk_and_remove(fullname, onexc)
-            continue
-        try:
-            os.unlink(fullname)
-        except FileNotFoundError:
-            continue
-        except OSError as err:
-            onexc(os.unlink, fullname, err)
-    try:
-        os.rmdir(path)
-    except FileNotFoundError:
-        pass
-    except OSError as err:
-        onexc(os.rmdir, path, err)
+        onexc(func, path, err)
 
 def rmtree(path, ignore_errors=False, onerror=None, *, onexc=None, dir_fd=None):
     """Recursively delete a directory tree.
@@ -369,19 +393,28 @@ def rmtree(path, ignore_errors=False, onerror=None, *, onexc=None, dir_fd=None):
     if isinstance(path, bytes):
         path = os.fsdecode(path)
     try:
-        is_link = stat.S_ISLNK(os.lstat(path).st_mode)
-        if is_link:
-            error = OSError("Cannot call rmtree on a symbolic link")
-            error.filename = path
-            raise error
-    except OSError as err:
-        report(os.path.islink if err.errno is None else os.lstat, path, err)
-        return
+        is_folder = stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        is_folder = False
     # The native function never follows a link, even when another process
     # swaps a directory for one. It cannot say what failed, so walk what is
-    # left to report that.
-    if not _remove_tree(path):
-        _walk_and_remove(path, report)
+    # left to report that. A folder that cannot be opened is left alone.
+    if is_folder and _remove_tree(path):
+        return
+    stack = [(os.lstat, None, path, None)]
+    try:
+        while stack:
+            _rmtree_safe_fd(stack, report)
+    finally:
+        # Close any file descriptors still on the stack.
+        while stack:
+            func, fd, path, _ = stack.pop()
+            if func is not os.close:
+                continue
+            try:
+                os.close(fd)
+            except OSError as err:
+                report(os.close, path, err)
 
 def _basename(path):
     """A basename() variant which first strips the trailing slash, if present.
