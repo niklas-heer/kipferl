@@ -535,9 +535,11 @@ fn run_ratatui_select(
     choices: &[String],
     initial: usize,
 ) -> io::Result<Option<usize>> {
+    // Raw mode comes first: opening the terminal asks for the cursor position and
+    // would otherwise leave a gap in which the terminal turns Enter into Ctrl-J.
+    let _raw = RawModeGuard::enable();
     let mut terminal = selection_tui::open_selection_terminal(choices.len())?;
     terminal.hide_cursor()?;
-    let _raw = RawModeGuard::enable();
     let mut cursor = initial;
     let no_color = tui_core::no_color();
     loop {
@@ -575,9 +577,11 @@ fn run_ratatui_multiselect(
     choices: &[String],
     selected: &mut [bool],
 ) -> io::Result<bool> {
+    // Raw mode comes first: opening the terminal asks for the cursor position and
+    // would otherwise leave a gap in which the terminal turns Enter into Ctrl-J.
+    let _raw = RawModeGuard::enable();
     let mut terminal = selection_tui::open_selection_terminal(choices.len())?;
     terminal.hide_cursor()?;
-    let _raw = RawModeGuard::enable();
     let mut cursor = 0;
     let no_color = tui_core::no_color();
     loop {

@@ -513,8 +513,24 @@ fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[u8]) -> String {
         }
         thread::sleep(Duration::from_millis(5));
     }
-    assert!(completed, "Ratatui interaction timed out");
-    read_available(master.0, &mut output);
+    if !completed {
+        child.kill().expect("stop Ratatui child");
+        let child_output = child.wait_with_output().expect("collect Ratatui child");
+        panic!(
+            "Ratatui interaction timed out, cursor query answered: {answered_cursor_query}, \
+             keys sent: {sent_selection}, output: {:?}, stderr: {}",
+            text(&output),
+            text(&child_output.stderr)
+        );
+    }
+    // The kernel hands terminal output over later, so the end can still be on its way.
+    for _ in 0..400 {
+        read_available(master.0, &mut output);
+        if output.windows(6).any(|window| window == b"\x1b[?25h") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
     let child_output = child.wait_with_output().expect("collect Ratatui child");
     assert!(
         child_output.status.success(),
