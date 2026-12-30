@@ -15,6 +15,7 @@ use super::advice;
 use super::classes::{self, Bases, Classes};
 use super::conditions::{self, Condition};
 use super::names::{Names, Value, defined_members};
+use super::needs::{self, Needs};
 use super::support::{Entry, Status, Support};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -110,10 +111,12 @@ pub fn analyze(source: &str, support: &Support, origin: &dyn Fn(&str) -> Origin)
             ..Analysis::default()
         };
     }
+    let names = Names::collect(&module.body, support);
     let mut checker = Checker {
         support,
         origin,
-        names: Names::collect(&module.body, support),
+        needs: needs::of_body(&module.body, &names),
+        names,
         classes: Classes::collect(&module.body, support),
         members: defined_members(&module.body),
         result: Analysis::default(),
@@ -135,6 +138,8 @@ struct Checker<'a> {
     support: &'a Support,
     origin: &'a dyn Fn(&str) -> Origin,
     names: Names<'a>,
+    /// What it means when an imported module is missing.
+    needs: Needs,
     classes: Classes<'a>,
     members: BTreeSet<String>,
     result: Analysis,
@@ -170,6 +175,16 @@ impl<'a> Checker<'a> {
             guarded: self.guards > 0,
             from_example: kind == Kind::Syntax && !name.contains('-'),
         });
+    }
+
+    /// Look at an import statement. Its place alone decides whether the program
+    /// handles a missing module, because no `try` around a function helps.
+    fn import(&mut self, statement: &Stmt, walk: impl FnOnce(&mut Self)) {
+        let need = self.needs.get(&statement.start().to_usize());
+        let is_optional = need.is_some_and(|need| need.is_optional());
+        let outer = std::mem::replace(&mut self.guards, usize::from(is_optional));
+        walk(self);
+        self.guards = outer;
     }
 
     fn guarded(&mut self, walk: impl FnOnce(&mut Self)) {
@@ -686,30 +701,6 @@ impl<'a> Checker<'a> {
         self.names.resolve(test, self.scope) == Value::Named("typing.TYPE_CHECKING".to_owned())
     }
 
-    fn handles_absence(&self, handlers: &'a [ExceptHandler]) -> bool {
-        handlers.iter().any(|handler| {
-            let ExceptHandler::ExceptHandler(handler) = handler;
-            let caught = |expression: &Expr| {
-                matches!(
-                    self.names.resolve(expression, self.scope),
-                    Value::Named(name) if matches!(
-                        name.as_str(),
-                        "builtins.ImportError"
-                            | "builtins.ModuleNotFoundError"
-                            | "builtins.AttributeError"
-                            | "builtins.Exception"
-                            | "builtins.BaseException"
-                    )
-                )
-            };
-            match handler.type_.as_deref() {
-                None => true,
-                Some(Expr::Tuple(types)) => types.elts.iter().any(caught),
-                Some(expression) => caught(expression),
-            }
-        })
-    }
-
     /// Report base classes and a metaclass that Kipferl refuses.
     fn class_header(&mut self, class: &'a StmtClassDef, arguments: &'a Arguments) {
         let name = "syntax.ClassDef.several-bases";
@@ -840,11 +831,15 @@ impl<'a> Visitor<'a> for Checker<'a> {
         let supported = self.statement_header(statement);
         match statement {
             Stmt::Import(import) => {
-                for alias in &import.names {
-                    self.module(alias.name.as_str(), alias.name.range);
-                }
+                self.import(statement, |checker| {
+                    for alias in &import.names {
+                        checker.module(alias.name.as_str(), alias.name.range);
+                    }
+                });
             }
-            Stmt::ImportFrom(import) => self.import_from(import),
+            Stmt::ImportFrom(import) => {
+                self.import(statement, |checker| checker.import_from(import));
+            }
             Stmt::FunctionDef(function) => {
                 for decorator in &function.decorator_list {
                     self.visit_decorator(decorator);
@@ -898,7 +893,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
             }
             Stmt::If(branch) => self.branches(branch),
             Stmt::Try(attempt) => {
-                if self.handles_absence(&attempt.handlers) {
+                if needs::handles_absence(&attempt.handlers, &self.names, self.scope, true) {
                     self.guarded(|checker| checker.visit_body(&attempt.body));
                 } else {
                     self.visit_body(&attempt.body);

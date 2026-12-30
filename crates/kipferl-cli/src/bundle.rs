@@ -1,6 +1,6 @@
 //! Dependency discovery and portable Python payloads for the universal loader.
 use crate::encoding::base64_encode;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
@@ -9,7 +9,8 @@ use std::path::{Component, Path, PathBuf};
 
 use kipferl_format::{V2AssetFile, V2Module, V2Payload};
 
-use crate::{builtin_modules, dependencies, project_config, run_command, tree_shake};
+use crate::check::needs::{self, Need, Needs};
+use crate::{builtin_modules, check, dependencies, project_config, run_command, tree_shake};
 
 const MAX_FILES: usize = 1024;
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
@@ -25,6 +26,17 @@ pub struct Bundle {
     pub(crate) has_dependencies: bool,
     /// Every file read into this bundle: the entry script, modules and assets.
     pub(crate) inputs: Vec<PathBuf>,
+    /// Imports without a module that do not stop the program at its start.
+    pub(crate) left_out: Vec<LeftOut>,
+}
+
+/// An import whose module is not in the bundle.
+pub struct LeftOut {
+    pub(crate) name: String,
+    /// `file.py:3`.
+    pub(crate) place: String,
+    /// Whether the program works without it.
+    pub(crate) is_optional: bool,
 }
 
 /// The files of a program, found but not packed yet.
@@ -35,7 +47,7 @@ pub struct Contents {
     pub(crate) inputs: Vec<PathBuf>,
     /// Directories that `build` packs with everything in them.
     pub(crate) asset_directories: Vec<PathBuf>,
-    /// Imports that `build` refuses. Only `inspect` collects them.
+    /// Imports that `build` cannot satisfy. Only `inspect` collects them.
     pub(crate) problems: Vec<Problem>,
     pub(crate) resolver: Resolver,
 }
@@ -47,6 +59,8 @@ pub struct Problem {
     /// Counts from one.
     pub(crate) line: usize,
     pub(crate) message: String,
+    /// `build` refuses only what the program needs to start.
+    pub(crate) need: Need,
 }
 
 /// Finds the file of an imported module. Everything that packs, runs or checks
@@ -74,6 +88,17 @@ struct Module {
     source: String,
 }
 
+/// An import that finds no module.
+struct Missing {
+    name: String,
+    /// Why `build` refuses it, if the program needs it.
+    error: io::Error,
+}
+
+/// Where an import statement is: the module with it, or `None` for the entry
+/// script, and the offset in its source.
+type Place = (Option<String>, usize);
+
 struct AssetEntry {
     data: Vec<u8>,
     executable: bool,
@@ -92,7 +117,29 @@ struct Collector {
     development: bool,
     /// Imports that `build` refuses, when they must not stop the collection.
     problems: Option<Vec<Problem>>,
+    /// Modules that an import statement loads.
+    loads: Vec<(Place, String)>,
+    /// What this program lacks may be less important than it looks. The files
+    /// around an import decide that, so all of them come first.
+    missing: Vec<(Place, PathBuf, Missing)>,
+    /// Modules that the finished program must not find anywhere else, with the
+    /// error that Python raises for them.
+    absent: BTreeMap<String, String>,
     analysis_source: String,
+}
+
+/// How the program needs one of its files, and that file its imports.
+struct FileNeed {
+    file: Need,
+    statements: Needs,
+}
+
+impl FileNeed {
+    /// How the program needs the import that starts at `start`.
+    fn of_statement(&self, start: usize) -> Need {
+        let statement = self.statements.get(&start).copied();
+        statement.unwrap_or(Need::Start).within(self.file)
+    }
 }
 
 /// What `build` needs besides the collected files.
@@ -101,6 +148,7 @@ struct Gathered {
     raw_entry_source: String,
     entry_source: String,
     has_dependencies: bool,
+    left_out: Vec<LeftOut>,
 }
 
 pub fn build(script: &Path, assets: &[PathBuf]) -> io::Result<Bundle> {
@@ -157,6 +205,9 @@ fn gather(script: &Path, explicit_assets: &[PathBuf], purpose: Purpose) -> io::R
         read_paths: BTreeSet::new(),
         development: purpose != Purpose::Build,
         problems: (purpose == Purpose::Inspect).then(Vec::new),
+        loads: Vec::new(),
+        missing: Vec::new(),
+        absent: BTreeMap::new(),
         analysis_source: String::new(),
     };
     let project = collector.root.clone();
@@ -175,6 +226,7 @@ fn gather(script: &Path, explicit_assets: &[PathBuf], purpose: Purpose) -> io::R
     let entry_path = collector.entry.clone();
     let raw_entry_source = collector.read_source(&entry_path)?;
     let entry_source = collector.prepare_source(&entry_path, None, &raw_entry_source)?;
+    let left_out = collector.settle_missing(&raw_entry_source)?;
     if purpose != Purpose::Inspect
         && let Some(packages) = &installed
     {
@@ -200,6 +252,7 @@ fn gather(script: &Path, explicit_assets: &[PathBuf], purpose: Purpose) -> io::R
         raw_entry_source,
         entry_source,
         has_dependencies: installed.is_some(),
+        left_out,
     })
 }
 
@@ -214,6 +267,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
         raw_entry_source,
         entry_source,
         has_dependencies,
+        left_out,
     } = gather(script, explicit_assets, purpose)?;
     let mut analysis = tree_shake::analyze(&collector.analysis_source);
     analysis
@@ -241,6 +295,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
         analysis,
         module_count: collector.modules.len(),
         has_dependencies,
+        left_out,
         asset_count: collector
             .assets
             .len()
@@ -476,6 +531,128 @@ impl Collector {
         Ok(true)
     }
 
+    /// Remember that an import statement loads a module, and so its packages.
+    fn record_load(&mut self, place: &Place, name: &str) {
+        for package in packages_of(name).chain([name]) {
+            self.loads.push((place.clone(), package.to_owned()));
+        }
+    }
+
+    /// Add the packages around a module that does not exist. Python loads them
+    /// before it notices.
+    fn add_packages_of(
+        &mut self,
+        name: &str,
+        place: &Place,
+        loads: &mut Vec<(String, bool)>,
+    ) -> io::Result<()> {
+        let mut absent = name;
+        for package in packages_of(name) {
+            if builtin_modules::contains(package) {
+                continue;
+            }
+            if !self.add_module(package)? {
+                absent = package;
+                break;
+            }
+            self.record_load(place, package);
+            loads.push((package.to_owned(), false));
+        }
+        let message = run_command::python_string(&format!("No module named '{absent}'"));
+        let error = format!(
+            "ModuleNotFoundError({message}, name={})",
+            run_command::python_string(absent)
+        );
+        self.absent.insert(absent.to_owned(), error);
+        Ok(())
+    }
+
+    /// Decide what each missing module means. Fails if the program needs one to
+    /// start, and returns the others.
+    fn settle_missing(&mut self, entry_source: &str) -> io::Result<Vec<LeftOut>> {
+        let missing = std::mem::take(&mut self.missing);
+        if missing.is_empty() {
+            return Ok(Vec::new());
+        }
+        let files = self.file_needs(entry_source)?;
+        let mut left_out = Vec::new();
+        for ((module, start), path, Missing { name, error }) in missing {
+            let need = files
+                .get(&module)
+                .map_or(Need::Start, |file| file.of_statement(start));
+            let source = module.as_ref().map_or(entry_source, |module| {
+                self.modules
+                    .get(module)
+                    .map_or("", |module| module.raw_source.as_str())
+            });
+            let line = line_after(source.get(..start).unwrap_or(""));
+            if self.problems.is_some() {
+                self.add_problem(&path, line, &error, need);
+            } else if need == Need::Start {
+                return Err(error);
+            } else {
+                left_out.push(LeftOut {
+                    name,
+                    place: format!("{}:{line}", path.display()),
+                    is_optional: need.is_optional(),
+                });
+            }
+        }
+        Ok(left_out)
+    }
+
+    /// How the program needs each of its files. A file is needed as much as the
+    /// strongest import of it.
+    fn file_needs(&self, entry_source: &str) -> io::Result<HashMap<Option<String>, FileNeed>> {
+        let support = check::embedded()?;
+        let mut files = HashMap::from([(
+            None,
+            FileNeed {
+                file: Need::Start,
+                statements: needs::of_source(entry_source, &support),
+            },
+        )]);
+        for (name, module) in &self.modules {
+            files.insert(
+                Some(name.clone()),
+                FileNeed {
+                    file: Need::Never,
+                    statements: needs::of_source(&module.raw_source, &support),
+                },
+            );
+        }
+        // Needs only grow, so this ends also when files import each other.
+        let mut changed = true;
+        while std::mem::take(&mut changed) {
+            for ((importer, start), imported) in &self.loads {
+                let need = files
+                    .get(importer)
+                    .map_or(Need::Never, |importer| importer.of_statement(*start));
+                if let Some(imported) = files.get_mut(&Some(imported.clone()))
+                    && imported.file < need
+                {
+                    imported.file = need;
+                    changed = true;
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    fn add_problem(&mut self, path: &Path, line: usize, error: &io::Error, need: Need) {
+        let message = error.to_string();
+        let problem = Problem {
+            path: self.root.join(path),
+            line,
+            message: message
+                .strip_prefix(&format!("{}: ", path.display()))
+                .unwrap_or(&message)
+                .to_owned(),
+            need,
+        };
+        self.problems.get_or_insert_default().push(problem);
+    }
+
     /// Add the modules behind one name of an import statement. `loads` gets
     /// each local module, and whether it is a member of another one.
     fn add_import(
@@ -487,16 +664,33 @@ impl Collector {
         source: &str,
         loads: &mut Vec<(String, bool)>,
     ) -> io::Result<()> {
-        let name = resolve_relative(imported, module, path)?;
+        let place = (module.map(str::to_owned), statement.start);
+        let name = match resolve_relative(imported, module, path) {
+            Ok(name) => name,
+            Err(error) => {
+                let name = imported.to_owned();
+                self.missing
+                    .push((place, path.to_owned(), Missing { name, error }));
+                return Ok(());
+            }
+        };
         if builtin_modules::contains(&name) {
             if builtin_modules::is_namespace(&name) {
                 for member in &statement.members {
                     let child = format!("{name}.{member}");
                     if !builtin_modules::contains(&child) {
-                        return Err(invalid(&format!(
+                        let error = invalid(&format!(
                             "{}: unsupported import '{child}'; use a supported Kipferl submodule",
                             path.display()
-                        )));
+                        ));
+                        let message = run_command::python_string(&format!(
+                            "cannot import name '{member}' from '{name}'"
+                        ));
+                        self.absent
+                            .entry(child.clone())
+                            .or_insert_with(|| format!("ImportError({message})"));
+                        let missing = Missing { name: child, error };
+                        self.missing.push((place.clone(), path.to_owned(), missing));
                     }
                 }
             }
@@ -509,19 +703,25 @@ impl Collector {
             return Ok(());
         }
         if !self.add_module(&name)? {
-            if self.development {
+            self.add_packages_of(&name, &place, loads)?;
+            if self.development && self.problems.is_none() {
                 // Let the interpreter report runtime-only/dynamic availability in run/dev.
                 return Ok(());
             }
             let prefix = source
                 .get(..statement.start)
                 .ok_or_else(|| invalid("invalid import source span"))?;
-            return Err(unsupported_import(path, prefix, &name));
+            let error = unsupported_import(path, prefix, &name);
+            self.missing
+                .push((place, path.to_owned(), Missing { name, error }));
+            return Ok(());
         }
+        self.record_load(&place, &name);
         loads.push((name.clone(), false));
         for member in &statement.members {
             let child = format!("{name}.{member}");
             if self.add_module(&child)? {
+                self.record_load(&place, &child);
                 loads.push((child, true));
             }
         }
@@ -543,25 +743,17 @@ impl Collector {
                 else {
                     continue;
                 };
-                let Some(problems) = &mut self.problems else {
+                if self.problems.is_none() {
                     return Err(error);
-                };
-                let message = error.to_string();
-                problems.push(Problem {
-                    path: self.root.join(path),
-                    line: line_after(source.get(..statement.start).unwrap_or("")),
-                    message: message
-                        .strip_prefix(&format!("{}: ", path.display()))
-                        .unwrap_or(&message)
-                        .to_owned(),
-                });
+                }
+                let line = line_after(source.get(..statement.start).unwrap_or(""));
+                self.add_problem(path, line, &error, Need::Start);
             }
             if !statement.is_from && statement.modules.iter().any(|name| name.contains('.')) {
                 let mut replacement = String::new();
                 for (name, alias) in statement.modules.iter().zip(&statement.aliases) {
                     let root = name.split('.').next().unwrap_or(name);
-                    let load =
-                        |module: &str| module_load(module, self.modules.contains_key(module));
+                    let load = |module: &str| self.module_load(module);
                     if let Some(alias) = alias {
                         // Native alias traversal preserves overwritten parent attributes
                         // and falls back to the module cache when attributes are deleted.
@@ -609,6 +801,23 @@ impl Collector {
             transformed.replace_range(start..end, &replacement);
         }
         Ok(transformed)
+    }
+
+    /// The expression that imports a module.
+    fn module_load(&self, module: &str) -> String {
+        let name = run_command::python_string(module);
+        if self.modules.contains_key(module) {
+            return format!("__import__('{HELPER}').load({name})");
+        }
+        let import = format!("__import__({name}, None, None, ['__name__'])");
+        // Python loads the package before it notices that the module is missing.
+        packages_of(module)
+            .rev()
+            .find(|package| self.modules.contains_key(*package))
+            .map_or_else(
+                || import.clone(),
+                |package| format!("({}, {import})[1]", self.module_load(package)),
+            )
     }
 
     fn add_asset(&mut self, relative: &Path, depth: usize) -> io::Result<()> {
@@ -802,6 +1011,17 @@ impl Collector {
         let mut asset_directories = Vec::new();
         let mut asset_files = Vec::new();
         if !self.development {
+            // The runtime would look for these in the directory that somebody
+            // starts the program in, and run a file that happens to be there.
+            for (name, error) in &self.absent {
+                modules.push(V2Module {
+                    name: name.clone(),
+                    // Tracebacks leave out the frames of this file.
+                    filename: format!("{HELPER}.py"),
+                    is_package: false,
+                    source: format!("raise {error}\n"),
+                });
+            }
             asset_directories.reserve(self.asset_directories.len());
             for directory in &self.asset_directories {
                 asset_directories.push(path_text(directory)?);
@@ -826,13 +1046,10 @@ impl Collector {
     }
 }
 
-fn module_load(module: &str, bundled: bool) -> String {
-    let name = run_command::python_string(module);
-    if bundled {
-        format!("__import__('{HELPER}').load({name})")
-    } else {
-        format!("__import__({name}, None, None, ['__name__'])")
-    }
+/// `a` and `a.b` for `a.b.c`.
+fn packages_of(name: &str) -> impl DoubleEndedIterator<Item = &str> {
+    name.match_indices('.')
+        .filter_map(|(dot, _)| name.get(..dot))
 }
 
 fn resolve_relative(name: &str, module: Option<&str>, path: &Path) -> io::Result<String> {

@@ -1,5 +1,6 @@
 use crate::encoding::base64_encode;
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::env;
 use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -285,6 +286,7 @@ fn finish_build(
         "{GREEN}✓{RESET} Bundled {} Python modules and {} assets",
         bundle.module_count, bundle.asset_count
     )?;
+    report_left_out(&bundle.left_out, stdout, stderr)?;
     if bundle.has_dependencies && (mode != Mode::Universal || build_target != Target::host()?) {
         writeln!(
             stdout,
@@ -314,6 +316,48 @@ fn finish_build(
             Ok(1)
         }
     }
+}
+
+/// How many missing modules a build names.
+const NAMED: usize = 5;
+
+/// Say which imports find no module in the finished program.
+fn report_left_out(
+    left_out: &[bundle::LeftOut],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<()> {
+    let (optional, needed): (Vec<_>, Vec<_>) =
+        left_out.iter().partition(|import| import.is_optional);
+    let list = |imports: &[&bundle::LeftOut], separator: &str| {
+        // A module is often imported in many places. The first one is enough.
+        let mut names = BTreeSet::new();
+        let mut list: Vec<_> = imports
+            .iter()
+            .filter(|import| names.insert(&import.name))
+            .map(|import| format!("{} ({})", import.name, import.place))
+            .collect();
+        if list.len() > NAMED {
+            let more = list.split_off(NAMED).len();
+            list.push(format!("and {more} more"));
+        }
+        list.join(separator)
+    };
+    if !optional.is_empty() {
+        writeln!(
+            stdout,
+            "Left out optional modules that are missing here: {}",
+            list(&optional, ", ")
+        )?;
+    }
+    if !needed.is_empty() {
+        writeln!(
+            stderr,
+            "{YELLOW}Warning:{RESET} a module is missing. The app fails if it gets to this import:\n  {}\n  Use 'kipferl add <distribution>' for a PyPI package, or catch ImportError around the import.",
+            list(&needed, "\n  ")
+        )?;
+    }
+    Ok(())
 }
 
 fn error(stderr: &mut dyn Write, message: &str) -> io::Result<u8> {

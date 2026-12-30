@@ -191,6 +191,34 @@ fn offline_dependencies_run_test_and_bundle_resources_without_checkout() -> io::
 }
 
 #[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "I/O setup errors propagate while behavior assertions intentionally fail this integration test"
+)]
+fn an_optional_package_is_packed_when_it_is_installed() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    success(&fixture.cli(&["sync", "--locked", "--offline"])?);
+    fixture.write(
+        "app.py",
+        "try:\n    from demopkg import greet\nexcept ImportError:\n    greet = lambda: 'not installed'\nprint(greet())\n",
+    )?;
+    let build = fixture.cli(&["build", "app.py", "-o", "program"])?;
+    success(&build);
+    assert!(!String::from_utf8_lossy(&build.stdout).contains("Left out"));
+    fs::remove_dir_all(fixture.0.join(".kipferl"))?;
+    fs::remove_file(fixture.0.join("app.py"))?;
+    let output = Command::new(fixture.0.join("program"))
+        .current_dir(&fixture.0)
+        .output()?;
+    success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "hello locked world\n"
+    );
+    Ok(())
+}
+
+#[test]
 fn tampered_installation_is_rejected_and_locked_sync_restores_it() -> io::Result<()> {
     let fixture = Fixture::new()?;
     success(&fixture.cli(&["sync", "--locked", "--offline"])?);

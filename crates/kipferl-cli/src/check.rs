@@ -7,6 +7,7 @@ mod classes;
 mod compiler;
 mod conditions;
 mod names;
+pub mod needs;
 mod support;
 
 use std::borrow::Cow;
@@ -21,7 +22,8 @@ use serde::Serialize;
 use crate::bundle::{self, Problem, Resolver};
 use crate::{arguments, project_config, run_command};
 use analysis::{Finding, Kind, Origin, Verdict};
-use support::Support;
+use needs::Need;
+pub use support::Support;
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -81,6 +83,9 @@ struct Located {
     guarded: bool,
     #[serde(skip)]
     from_example: bool,
+    /// `build` has already said this in its own words.
+    #[serde(skip)]
+    told_by_build: bool,
 }
 
 #[derive(Default)]
@@ -169,7 +174,7 @@ pub fn note_after_build(
     };
     let mut names = BTreeMap::new();
     for finding in &report.findings {
-        if finding.status == Verdict::Unsupported && !finding.guarded {
+        if finding.status == Verdict::Unsupported && !finding.guarded && !finding.told_by_build {
             names
                 .entry((&finding.name, &finding.reason))
                 .or_insert(finding);
@@ -220,7 +225,8 @@ pub fn has_module(name: &str) -> bool {
     embedded().is_ok_and(|support| support.is(name, "module"))
 }
 
-fn embedded() -> io::Result<Support> {
+/// What the conformance suite measured, as this binary carries it.
+pub fn embedded() -> io::Result<Support> {
     let mut json = Vec::new();
     GzDecoder::new(STATUS).read_to_end(&mut json)?;
     Support::parse(&json, None)
@@ -377,22 +383,32 @@ fn add_compiler_findings(
                 suggestion: None,
                 guarded: false,
                 from_example: false,
+                told_by_build: false,
             });
         }
     }
     Ok(())
 }
 
-/// Report an import that `build` refuses, unless the analysis explained it.
+/// Report an import that `build` cannot satisfy, unless the analysis explained
+/// it. Only `build` knows how the program needs the file with the import.
 fn add_import_problem(problem: &Problem, program: &Program, findings: &mut Vec<Located>) {
     let file = program.shown(&problem.path);
-    let explained = findings.iter().any(|finding| {
+    let mut explained = false;
+    for finding in findings.iter_mut().filter(|finding| {
         finding.file == file
             && finding.line == problem.line
             && matches!(finding.kind, Kind::Module | Kind::Name)
             && finding.status == Verdict::Unsupported
-    });
-    if explained {
+    }) {
+        explained = true;
+        if finding.kind == Kind::Module {
+            finding.guarded |= problem.need.is_optional();
+            finding.told_by_build = problem.need == Need::Later;
+        }
+    }
+    // Code that never runs needs no explanation.
+    if explained || problem.need == Need::Never {
         return;
     }
     findings.push(Located {
@@ -406,8 +422,9 @@ fn add_import_problem(problem: &Problem, program: &Program, findings: &mut Vec<L
         name: "import".to_owned(),
         reason: format!("This import cannot be built: {}.", problem.message),
         suggestion: None,
-        guarded: false,
+        guarded: problem.need.is_optional(),
         from_example: false,
+        told_by_build: problem.need == Need::Later,
     });
 }
 
@@ -593,6 +610,7 @@ impl<'a> Lines<'a> {
             suggestion: finding.suggestion,
             guarded: finding.guarded,
             from_example: finding.from_example,
+            told_by_build: false,
         }
     }
 }
