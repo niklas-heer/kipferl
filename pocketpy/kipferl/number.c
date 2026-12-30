@@ -6,6 +6,16 @@
 #include <errno.h>
 #include <math.h>
 
+// NaN
+//
+// A float is a value here, not an object. That is no difference for a program but for a NaN, which
+// is equal to nothing: a list or dict finds only the same object. So each new NaN gets a number in
+// `extra`, which its copies keep. The bits of the NaN stay as they are.
+
+static int k_nan_number(void) { return (int)++pk_current_vm->nan_count; }
+
+static py_i64 k_nan_hash(int number) { return (py_i64)((uint64_t)(uint32_t)number * 0x9E3779B97F4A7C15u >> 1); }
+
 // Operands
 
 typedef enum { K_NO_NUMBERS, K_INTS, K_FLOATS } k_operand_kind;
@@ -714,6 +724,10 @@ static bool float__new__(int argc, py_Ref argv) {
     double result = 0.0;
     if(argc == 2) {
         py_Ref value = &argv[1];
+        if(value->type == tp_float) {
+            *py_retval() = *value;  // the same object, which counts for a NaN
+            return true;
+        }
         k_number_text text;
         int found = k_text_of_number(value, &text);
         if(found < 0) return false;

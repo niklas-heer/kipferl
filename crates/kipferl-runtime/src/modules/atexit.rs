@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::py_api::{Obj, Py, bind, callback, module, run_inline_asset, type_error};
+use super::py_api::{
+    Obj, Py, bind, callback, module, pending_report, run_inline_asset, type_error,
+};
 use super::py_containers;
 use crate::native::{NativeModule, NativeModuleKind, Value};
 use crate::traceback;
@@ -194,18 +196,8 @@ fn report_callback_exception(func: Obj, saved_sp: ffi::py_StackRef) {
 }
 
 fn format_pending_exception() -> String {
-    // SAFETY: an exception is pending in the active VM; `py_formatexc` returns
-    // null or a PocketPy-allocated NUL-terminated string owned by the caller.
-    let raw = unsafe { ffi::py_formatexc() };
-    if raw.is_null() {
-        return String::new();
-    }
-    // SAFETY: `raw` is non-null and NUL-terminated; copy before freeing.
-    let bytes = unsafe { CStr::from_ptr(raw) }.to_bytes();
-    let text = String::from_utf8_lossy(bytes).into_owned();
-    // SAFETY: `raw` came from PocketPy's allocator and is freed once.
-    unsafe { ffi::py_free(raw.cast()) };
-    traceback::hide_bootstrap_frames(&text)
+    let report = pending_report().unwrap_or_default();
+    traceback::hide_bootstrap_frames(&String::from_utf8_lossy(&report))
 }
 
 fn write_to_sys_stderr(message: &str, saved_sp: ffi::py_StackRef) -> bool {

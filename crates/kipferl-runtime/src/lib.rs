@@ -602,24 +602,15 @@ impl Vm {
     /// already written is flushed first, keeping the order intact when both
     /// streams reach the same terminal.
     pub fn print_exception(&self) {
-        // SAFETY: `self` proves the VM is active. py_formatexc returns null
-        // when no exception is pending, or a NUL-terminated string allocated
-        // with PocketPy's allocator that the caller owns.
-        let message = unsafe { ffi::py_formatexc() };
-        if message.is_null() {
+        let Some(report) = modules::pending_report() else {
             // There is no traceback to show, so at least say what happened.
             eprintln!("error: Python execution failed");
             return;
-        }
-        // SAFETY: `message` is non-null and NUL-terminated (see above); the
-        // bytes are copied before the allocation is released.
-        let traceback = unsafe { CStr::from_ptr(message) }.to_bytes();
-        let traceback = std::str::from_utf8(traceback).map_or_else(
-            |_| traceback.to_vec(),
-            |text| traceback::hide_bootstrap_frames(text).into_bytes(),
-        );
-        // SAFETY: `message` came from PocketPy's allocator and is freed once.
-        unsafe { ffi::py_free(message.cast()) };
+        };
+        let traceback = String::from_utf8(report)
+            .map_or_else(std::string::FromUtf8Error::into_bytes, |text| {
+                traceback::hide_bootstrap_frames(&text).into_bytes()
+            });
 
         flush_output_streams();
         let mut stderr = io::stderr().lock();

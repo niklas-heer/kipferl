@@ -95,6 +95,9 @@ static bool k_check_new_name(int argc, py_Ref argv, const char* attribute, bool 
 
 static bool type__name__set(int argc, py_Ref argv) {
     if(!k_check_new_name(argc, argv, "__name__", true)) return false;
+    if(k_has_nul(&argv[1])) {
+        return ValueError("type name must not contain null characters");
+    }
     ((py_TypeInfo*)py_touserdata(argv))->name = py_namev(py_tosv(&argv[1]));
     return true;
 }

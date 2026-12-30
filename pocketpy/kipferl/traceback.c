@@ -455,16 +455,17 @@ static void k_write_syntax_error_place(KReport* self, py_Ref exc) {
 
 // The texts of add_note() follow the message
 static void k_write_note(KReport* self, py_Ref note, bool (*convert)(py_Ref), const char* message) {
-    char* text = k_safe_text(note, convert, message);
-    const char* line = text;
-    for(const char* p = text;; p++) {
-        if(*p != '\n' && *p != '\0') continue;
+    c11_string* text = k_safe_text(note, convert, message);
+    const char* end = text->data + text->size;
+    const char* line = text->data;
+    for(const char* p = line;; p++) {
+        if(p != end && *p != '\n') continue;
         pk_sprintf(&self->text, "%v\n", (c11_sv){line, (int)(p - line)});
         k_report_cut(self);
         line = p + 1;
-        if(*p == '\0') break;
+        if(p == end) break;
     }
-    PK_FREE(text);
+    c11_string__delete(text);
 }
 
 static void k_write_notes(KReport* self, py_Ref exc) {
@@ -484,25 +485,25 @@ static void k_write_notes(KReport* self, py_Ref exc) {
 
 static void k_write_exception_only(KReport* self, py_Ref exc) {
     c11_sbuf* buf = &self->text;
-    char* message = NULL;
+    c11_string* message = NULL;
     if(py_isinstance(exc, py_totype(py_getbuiltin(py_name("SyntaxError"))))) {
         k_write_syntax_error_place(self, exc);
         py_Ref given = k_syntax_detail(exc, K_MSG, tp_str);
-        if(given) message = c11_strdup(py_tostr(given));
+        if(given) message = c11_string__copy(pk_tostr(given));
         else message = safe_stringify_exception(exc);
-        if(!message[0]) {
-            PK_FREE(message);
-            message = c11_strdup("<no detail available>");
+        if(message->size == 0) {
+            c11_string__delete(message);
+            message = c11_string__new("<no detail available>");
         }
     } else {
         message = safe_stringify_exception(exc);
     }
     k_write_type_name(buf, pk_typeinfo(exc->type), true);
-    if(message[0]) {
+    if(message->size > 0) {
         c11_sbuf__write_cstr(buf, ": ");
-        c11_sbuf__write_cstr(buf, message);
+        c11_sbuf__write_sv(buf, c11_string__sv(message));
     }
-    PK_FREE(message);
+    c11_string__delete(message);
     c11_sbuf__write_char(buf, '\n');
     k_report_cut(self);
     k_write_notes(self, exc);
@@ -569,8 +570,8 @@ static void k_write_report(KReport* self, py_Ref exc, py_Ref traceback) {
     py_shrink(count);
 }
 
-// A report without a line break at the end
-static char* k_exception_text(py_Ref exc, bool chain) {
+// A report without a line break at the end. It may contain NUL, so `length` gets its size.
+static char* k_exception_text(py_Ref exc, bool chain, int* length) {
     c11__rtassert(exc != NULL);
     c11__rtassert(py_issubclass(exc->type, tp_BaseException));
     KReport report;
@@ -583,10 +584,17 @@ static char* k_exception_text(py_Ref exc, bool chain) {
     memcpy(copy, text->data, (size_t)size);
     copy[size] = '\0';
     c11_string__delete(text);
+    if(length) *length = size;
     return copy;
 }
 
-char* formatexc_internal(py_Ref exc) { return k_exception_text(exc, true); }
+char* formatexc_internal(py_Ref exc) { return k_exception_text(exc, true, NULL); }
+
+// The report for the current exception, or NULL. The caller frees it.
+PK_API char* pk_formatexc(int* length) {
+    py_Ref exc = &pk_current_vm->unhandled_exc;
+    return py_isnil(exc) ? NULL : k_exception_text(exc, true, length);
+}
 
 // ---------------------------------------------------------------------------
 // The module traceback

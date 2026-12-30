@@ -6331,7 +6331,7 @@ typedef struct FuncDecl {
     int starred_kwarg;  // index in co->varnames, -1 if no **kwarg
     bool nested;        // whether this function is nested
 
-    char* docstring;
+    c11_string* docstring;  // kipferl patch: was char*, but the text may contain NUL
 
     FuncType type;
     c11_smallmap_n2d kw_to_index;
@@ -6591,6 +6591,7 @@ typedef struct VM {
     py_Type tp_frame_code;
     py_Type tp_dict_views[3];  // kipferl patch: dict_keys, dict_values and dict_items
     py_Type tp_method_object;  // kipferl patch: see kipferl/attribute.c
+    unsigned nan_count;        // kipferl patch: see kipferl/number.c
     py_Type tp_callable_iterator;  // kipferl patch: the result of iter(function, stop)
     py_Type tp_list_reverseiterator;  // kipferl patch: the result of reversed(list)
     
@@ -6757,9 +6758,15 @@ typedef struct BaseException {
     bool suppress_context;  // kipferl patch
 } BaseException;
 
-char* safe_stringify_exception(py_Ref exc);
-static char* k_safe_text(py_Ref exc, bool (*convert)(py_Ref), const char* message);
+c11_string* safe_stringify_exception(py_Ref exc);
+static c11_string* k_safe_text(py_Ref exc, bool (*convert)(py_Ref), const char* message);
 static void k_new_traceback(py_OutRef out, py_Ref exc);  // kipferl patch
+// kipferl patch: see kipferl/number.c
+static int k_nan_number(void);
+static py_i64 k_nan_hash(int number);
+// kipferl patch: see kipferl/text.c
+static bool k_is_one_of(char c, const char* characters);
+static bool k_has_nul(py_Ref text);
 static bool k_wrap_builtin_function(py_Ref value, py_OutRef out);  // kipferl patch
 // kipferl patch: see kipferl/attribute.c
 static bool k_has_get(py_Ref attribute);
@@ -6789,7 +6796,7 @@ static bool k_name_error(py_Name name);
 static void k_complex_register(void);  // kipferl patch
 static void k_new_complex(py_OutRef out, double real, double imag);  // kipferl patch
 static c11_vector* k_frames(BaseException* self);  // kipferl patch
-static char* k_exception_text(py_Ref exc, bool chain);  // kipferl patch
+static char* k_exception_text(py_Ref exc, bool chain, int* length);  // kipferl patch
 char* formatexc_internal(py_Ref exc);
 py_Ref k_stop_value(BaseException* self);  // kipferl patch
 // src/bindings\py_array.c
@@ -6820,9 +6827,7 @@ bool pk_wrapper__arrayequal(py_Type type, int argc, py_Ref argv) {
         return true;
     }
     for(int i = 0; i < lhs_length; i++) {
-        // kipferl patch: floats are not objects here, so two NaN could be different ones in CPython
-        bool are_floats = p0[i].type == tp_float && p1[i].type == tp_float;
-        int res = are_floats ? p0[i]._f64 == p1[i]._f64 : py_equal(p0 + i, p1 + i);
+        int res = py_equal(p0 + i, p1 + i);
         if(res == -1) return false;
         // kipferl patch: the comparison may have changed a list
         if(pk_arrayview(py_arg(0), &p0) != lhs_length || pk_arrayview(py_arg(1), &p1) != lhs_length) {
@@ -7207,7 +7212,10 @@ static py_i64 k_float_hash(double val) {
 
 static bool float__hash__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
-    py_newint(py_retval(), k_float_hash(py_tofloat(&argv[0])));
+    double value = py_tofloat(&argv[0]);
+    // kipferl patch: like CPython, which hashes the address of a NaN, so many of them do not collide
+    if(value != value) py_newint(py_retval(), k_nan_hash(argv->extra));
+    else py_newint(py_retval(), k_float_hash(value));
     return true;
 }
 
@@ -7675,7 +7683,7 @@ static bool str__mod__(int argc, py_Ref argv) {
         int n = 0;
         bool left = false, zero = false, alternate = false;
         char sign = 0;
-        while(p < p_end && strchr("-+ #0", *p)) {
+        while(p < p_end && k_is_one_of(*p, "-+ #0")) {
             if(*p == '-') left = true;
             if(*p == '0') zero = true;
             if(*p == '#') alternate = true;
@@ -7720,7 +7728,7 @@ static bool str__mod__(int argc, py_Ref argv) {
                 }
             }
         }
-        while(p < p_end && strchr("hlL", *p))
+        while(p < p_end && k_is_one_of(*p, "hlL"))
             p++;  // length modifiers are accepted and ignored
         if(p >= p_end) PERCENT_FAIL(ValueError("incomplete format"));
         char type = *p++;
@@ -7803,7 +7811,7 @@ static bool str__mod__(int argc, py_Ref argv) {
                 char message[80];
                 snprintf(message, sizeof(message),
                          "unsupported format character '%c' (0x%x) at index %d",
-                         code < 128 ? code : '?', (unsigned)code,
+                         code > 0 && code < 128 ? code : '?', (unsigned)code,
                          c11__byte_index_to_unicode(self->data, (int)(p - self->data)));
                 PERCENT_FAIL(ValueError("%s", message));
             }
@@ -8075,7 +8083,7 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
     const char* p = field.data;
     const char* end = field.data + field.size;
     const char* name_end = p;
-    while(name_end < end && !strchr(".[!:", *name_end))
+    while(name_end < end && !k_is_one_of(*name_end, ".[!:"))
         name_end++;
     c11_sv name = {p, (int)(name_end - p)};
     py_StackRef value = py_pushtmp();
@@ -8123,7 +8131,7 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
     while(p < end && (*p == '.' || *p == '[')) {
         if(*p == '.') {
             const char* attr = ++p;
-            while(p < end && !strchr(".[!:", *p))
+            while(p < end && !k_is_one_of(*p, ".[!:"))
                 p++;
             py_newstrv(key, (c11_sv){attr, (int)(p - attr)});
             if(!py_getattr(value, py_namev(py_tosv(key)))) goto __OUT;
@@ -8149,7 +8157,7 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
     }
     // conversion
     if(p < end && *p == '!') {
-        if(p + 1 >= end || !strchr("rsa", p[1])) {
+        if(p + 1 >= end || !k_is_one_of(p[1], "rsa")) {
             if(p + 1 < end) {
                 ValueError("Unknown conversion specifier %c", p[1]);
             } else {
@@ -11029,7 +11037,7 @@ void pk_vsprintf(c11_sbuf* ss, const char* fmt, va_list args) {
             }
             case 'n': {
                 py_Name n = va_arg(args, void*);
-                c11_sbuf__write_cstr(ss, py_name2str(n));
+                c11_sbuf__write_sv(ss, py_name2sv(n));  // kipferl patch: a name may contain NUL
                 break;
             }
             case '%': c11_sbuf__write_char(ss, '%'); break;
@@ -12585,7 +12593,7 @@ void c11_debugger_exception_on_trace(py_Ref exc) {
     BaseException* ud = py_touserdata(exc);
     c11_vector* stacktrace = k_frames(ud);  // kipferl patch
     const char* name = py_tpname(exc->type);
-    const char* message = safe_stringify_exception(exc);
+    const char* message = safe_stringify_exception(exc)->data;
     debugger.exception_stacktrace = stacktrace;
     debugger.isexceptionmode = true;
     debugger.current_excname = name;
@@ -15004,7 +15012,8 @@ typedef struct FormatSpec {
     int64_t width;      // -1 when not given
     char grouping;      // ',', '_' or 0
     int64_t precision;  // -1 when not given
-    char type;          // 0 when not given
+    int type;           // a character, or 0 when not given
+    bool nul_type;      // the type is the character NUL, which only numbers with a point ignore
 } FormatSpec;
 
 static bool pk_parse_format_digits(const char** p, const char* end, int64_t* out) {
@@ -15024,11 +15033,11 @@ static bool pk_parse_format_spec(c11_sv spec, FormatSpec* out, py_Type type) {
     if(p < end) {
         int n = c11__u8_header((unsigned char)*p, true);
         if(n <= 0) n = 1;
-        if(p + n < end && p[n] != '\0' && strchr("<>^=", p[n])) {
+        if(p + n < end && k_is_one_of(p[n], "<>^=")) {
             out->fill = (c11_sv){p, n};
             out->align = p[n];
             p += n + 1;
-        } else if(*p != '\0' && strchr("<>^=", *p)) {
+        } else if(k_is_one_of(*p, "<>^=")) {
             out->align = *p++;
         }
     }
@@ -15056,11 +15065,24 @@ static bool pk_parse_format_spec(c11_sv spec, FormatSpec* out, py_Type type) {
         }
         if(!pk_parse_format_digits(&p, end, &out->precision)) return false;
     }
-    if(p < end) out->type = *p++;
+    if(p < end) {
+        int n = c11__u8_header((unsigned char)*p, true);
+        if(n <= 0) n = 1;
+        out->type = n == 1 ? (unsigned char)*p : c11__u8_value(n, p);
+        out->nul_type = *p == '\0';
+        p += n;
+    }
     if(p != end) {
         return ValueError("Invalid format specifier '%v' for object of type '%t'", spec, type);
     }
     return true;
+}
+
+static bool k_unknown_format_code(const FormatSpec* spec, py_Type type) {
+    char code[16];
+    bool is_shown = spec->type > 32 && spec->type < 128;
+    snprintf(code, sizeof(code), is_shown ? "%c" : "\\x%x", (unsigned)spec->type);
+    return ValueError("Unknown format code '%s' for object of type '%t'", code, type);
 }
 
 static void pk_write_format_fill(c11_sbuf* buf, c11_sv fill, int64_t count) {
@@ -15152,11 +15174,10 @@ static void pk_write_formatted(c11_sbuf* out,
 static bool pk_format_float(c11_sbuf* out, double x, const FormatSpec* spec, py_Type type);
 
 static bool pk_format_int(c11_sbuf* out, py_i64 value, const FormatSpec* spec, py_Type type) {
-    char kind = spec->type ? spec->type : 'd';
+    if(spec->type >= 128 || spec->nul_type) return k_unknown_format_code(spec, type);
+    char kind = spec->type ? (char)spec->type : 'd';
     if(strchr("eEfFgG%", kind)) return pk_format_float(out, (double)value, spec, type);
-    if(!strchr("bcdoxXn", kind)) {
-        return ValueError("Unknown format code '%c' for object of type '%t'", kind, type);
-    }
+    if(!strchr("bcdoxXn", kind)) return k_unknown_format_code(spec, type);
     if(spec->precision >= 0) return ValueError("Precision not allowed in integer format specifier");
     if(spec->no_minus_zero) {
         return ValueError("Negative zero coercion (z) not allowed in integer format specifier");
@@ -15212,9 +15233,9 @@ static bool pk_format_int(c11_sbuf* out, py_i64 value, const FormatSpec* spec, p
 }
 
 static bool pk_format_float(c11_sbuf* out, double x, const FormatSpec* spec, py_Type type) {
-    char kind = spec->type;
-    if(kind && !strchr("eEfFgGn%", kind)) {
-        return ValueError("Unknown format code '%c' for object of type '%t'", kind, type);
+    char kind = (char)spec->type;
+    if(spec->type >= 128 || (kind && !strchr("eEfFgGn%", kind))) {
+        return k_unknown_format_code(spec, type);
     }
     if(spec->grouping && kind == 'n') {
         return ValueError("Cannot specify '%c' with 'n'.", spec->grouping);
@@ -15314,9 +15335,7 @@ static bool pk_format_float(c11_sbuf* out, double x, const FormatSpec* spec, py_
 }
 
 static bool pk_format_str(c11_sbuf* out, c11_sv text, const FormatSpec* spec, py_Type type) {
-    if(spec->type && spec->type != 's') {
-        return ValueError("Unknown format code '%c' for object of type '%t'", spec->type, type);
-    }
+    if((spec->type || spec->nul_type) && spec->type != 's') return k_unknown_format_code(spec, type);
     if(spec->sign) return ValueError("Sign not allowed in string format specifier");
     if(spec->no_minus_zero) {
         return ValueError("Negative zero coercion (z) not allowed in string format specifier");
@@ -16464,6 +16483,7 @@ static void pk_complete_exceptions(VM* self) {
 
 void VM__ctor(VM* self) {
     self->top_frame = NULL;
+    self->nan_count = 0;  // kipferl patch
 
     const static BinTreeConfig modules_config = {
         .f_cmp = BinTree__cmp_cstr,
@@ -19636,9 +19656,18 @@ static bool builtins_id(int argc, py_Ref argv) {
         case tp_ellipsis: break;
         case tp_bool: bits[0] = argv->_bool; break;
         case tp_nativefunc: bits[0] = (uintptr_t)argv->_cfunc; break;
-        case tp_int:
-        case tp_float: bits[0] = (uint64_t)argv->_i64; break;
-        default: memcpy(bits, argv->_chars, sizeof(argv->_chars));
+        case tp_float:
+            bits[0] = (uint64_t)argv->_i64;
+            if(argv->_f64 != argv->_f64) bits[1] = (uint32_t)argv->extra;
+            break;
+        case tp_int: bits[0] = (uint64_t)argv->_i64; break;
+        case tp_str:
+            memcpy(bits, argv->_chars, (size_t)argv->extra);
+            bits[1] ^= (uint64_t)argv->extra << 56;  // "a" and "a\0" are different
+            break;
+        default:
+            memcpy(bits, argv->_chars, sizeof(argv->_chars));
+            if(argv->type == pk_current_vm->tp_complex) bits[1] ^= (uint64_t)argv->extra << 12;
     }
     uint64_t hash = (bits[0] ^ (uint64_t)argv->type << 48) * 0x9E3779B97F4A7C15u;
     hash = (hash ^ hash >> 29 ^ bits[1]) * 0xBF58476D1CE4E5B9u;
@@ -19722,6 +19751,7 @@ static bool _builtins_execdyn(const char* title, int argc, py_Ref argv, enum py_
     }
 
     if(py_isstr(argv)) {
+        if(!k_check_source(argv)) return false;  // kipferl patch
         bool ok = py_compile(py_tostr(argv), "<string>", mode, true);
         if(!ok) return false;
         py_push(py_retval());
@@ -19774,6 +19804,9 @@ static bool builtins_compile(int argc, py_Ref argv) {
     const char* source = py_tostr(py_arg(0));
     const char* filename = py_tostr(py_arg(1));
     const char* mode = py_tostr(py_arg(2));
+
+    if(!k_check_no_nul(py_arg(1)) || !k_check_no_nul(py_arg(2))) return false;
+    if(!k_check_source(py_arg(0))) return false;
 
     enum py_CompileMode compile_mode;
     if(strcmp(mode, "exec") == 0) {
@@ -25405,7 +25438,7 @@ void FuncDecl__dtor(void* p) {
     c11_vector__dtor(&self->args);
     c11_vector__dtor(&self->kwargs);
     c11_smallmap_n2d__dtor(&self->kw_to_index);
-    if(self->docstring) py_free(self->docstring);
+    if(self->docstring) c11_string__delete(self->docstring);
     if(self->qualname) py_free(self->qualname);
     c11_vector__dtor(&self->freenames);
 }
@@ -25978,7 +26011,10 @@ static void FuncDecl__serialize(c11_serializer* s,
     // docstring
     int has_docstring = decl->docstring != NULL ? 1 : 0;
     c11_serializer__write_i8(s, has_docstring);
-    if(has_docstring) c11_serializer__write_cstr(s, decl->docstring);
+    if(has_docstring) {  // kipferl patch: the text may contain NUL
+        c11_serializer__write_i32(s, decl->docstring->size);
+        c11_serializer__write_bytes(s, decl->docstring->data, decl->docstring->size);
+    }
 
     // type
     c11_serializer__write_i8(s, (int8_t)decl->type);
@@ -26057,8 +26093,8 @@ static FuncDecl_ FuncDecl__deserialize(c11_deserializer* d,
     // docstring
     int has_docstring = c11_deserializer__read_i8(d);
     if(has_docstring) {
-        const char* docstring = c11_deserializer__read_cstr(d);
-        self->docstring = c11_strdup(docstring);
+        int size = c11_deserializer__read_i32(d);
+        self->docstring = c11_string__new2(c11_deserializer__read_bytes(d, size), size);
     } else {
         self->docstring = NULL;
     }
@@ -27306,7 +27342,6 @@ int py_import(const char* path_cstr) {
     } else {
         int res = k_find_source(path, parent, &source);
         if(res != 1) return res;
-        data = source.text;
     }
 
     py_Ref module = pk_newmodule(path_cstr, false, source.folder != NULL);
@@ -27317,7 +27352,8 @@ int py_import(const char* path_cstr) {
         py_list_append(py_getdict(module, py_name("__path__")), py_peek(-1));
         py_pop();
     }
-    bool ok = py_exec(data, source.filename->data, EXEC_MODE, module);
+    bool ok = data ? py_exec(data, source.filename->data, EXEC_MODE, module)
+                   : k_run_source(&source, EXEC_MODE, module);
     if(ok) {
         if(parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), module);
         py_assign(py_retval(), module);
@@ -27378,7 +27414,7 @@ bool py_importlib_reload(py_Ref module) {
     if(res == -1) return false;
     if(res == 0) return ImportError("module '%v' not found", path);
     // py_cleardict(module); BUG: removing old classes will cause RELOAD_MODE to fail
-    bool ok = py_exec(source.text, source.filename->data, RELOAD_MODE, module);
+    bool ok = k_run_source(&source, RELOAD_MODE, module);
     k_source_free(&source);
     py_assign(py_retval(), module);
     return ok;
@@ -28417,13 +28453,14 @@ py_Type pk_StopIteration__register() {
 }
 
 
-char* safe_stringify_exception(py_Ref exc) {
+c11_string* safe_stringify_exception(py_Ref exc) {
     return k_safe_text(exc, py_str, "<exception str() failed>");
 }
 
 // kipferl patch: also for the notes of an exception
-static char* k_safe_text(py_Ref exc, bool (*convert)(py_Ref), const char* message) {
+static c11_string* k_safe_text(py_Ref exc, bool (*convert)(py_Ref), const char* message) {
     VM* vm = pk_current_vm;
+    c11_sv text = {message, (int)strlen(message)};
 
     py_Ref tmp = py_pushtmp();
     py_Ref old_unhandled_exc = py_pushtmp();
@@ -28434,14 +28471,14 @@ static char* k_safe_text(py_Ref exc, bool (*convert)(py_Ref), const char* messag
     py_StackRef p0 = py_peek(0);
     bool ok = convert(tmp);
     if(ok) {
-        if(py_isstr(py_retval())) message = py_tostr(py_retval());
+        if(py_isstr(py_retval())) text = py_tosv(py_retval());
     } else {
         py_clearexc(p0);
     }
 
     vm->unhandled_exc = *old_unhandled_exc;
     py_shrink(2);
-    return c11_strdup(message);
+    return c11_string__new2(text.data, text.size);
 }
 
 //////////////////////////////////////////////////
@@ -29070,8 +29107,11 @@ bool py_isidentical(py_Ref lhs, py_Ref rhs) {
     if(lhs->type != rhs->type) return false;
     switch(lhs->type) {
         case tp_int: return lhs->_i64 == rhs->_i64;
-        // kipferl patch: a list with a NaN contains it, although NaN != NaN
-        case tp_float: return memcmp(&lhs->_f64, &rhs->_f64, sizeof(double)) == 0;
+        // kipferl patch: a list with a NaN contains it, although NaN != NaN. Every new NaN has a
+        // number of its own, see k_nan_number().
+        case tp_float:
+            if(lhs->_i64 != rhs->_i64) return false;
+            return lhs->_f64 == lhs->_f64 || lhs->extra == rhs->extra;
         case tp_bool: return lhs->_bool == rhs->_bool;
         case tp_str: {
             if(lhs->is_ptr && rhs->is_ptr) {
@@ -29079,7 +29119,9 @@ bool py_isidentical(py_Ref lhs, py_Ref rhs) {
             } else {
                 // kipferl patch: a long string and a short one are never the same object
                 if(lhs->is_ptr != rhs->is_ptr) return false;
-                return strcmp(lhs->_chars, rhs->_chars) == 0;
+                // kipferl patch: a string may contain NUL. `extra` is the size of a short one.
+                return lhs->extra == rhs->extra &&
+                       memcmp(lhs->_chars, rhs->_chars, (size_t)lhs->extra) == 0;
             }
         }
         case tp_nativefunc: return lhs->_cfunc == rhs->_cfunc;
@@ -29090,7 +29132,8 @@ bool py_isidentical(py_Ref lhs, py_Ref rhs) {
         default:
             // kipferl patch: a complex number is not on the heap
             if(!lhs->is_ptr && lhs->type == pk_current_vm->tp_complex) {
-                return memcmp(lhs->_chars, rhs->_chars, sizeof(lhs->_chars)) == 0;
+                return lhs->extra == rhs->extra &&
+                       memcmp(lhs->_chars, rhs->_chars, sizeof(lhs->_chars)) == 0;
             }
             return lhs->is_ptr && rhs->is_ptr && lhs->_obj == rhs->_obj;
     }
@@ -29127,6 +29170,12 @@ int py_bool(py_Ref val) {
 
 int py_equal(py_Ref lhs, py_Ref rhs) {
     if(py_isidentical(lhs, rhs)) return 1;
+    // kipferl patch: no method is needed for two plain values of one type
+    if(lhs->type == rhs->type) {
+        if(lhs->type == tp_int) return 0;
+        if(lhs->type == tp_float) return lhs->_f64 == rhs->_f64;
+        if(lhs->type == tp_str) return c11__sveq(py_tosv(lhs), py_tosv(rhs));
+    }
     if(!py_eq(lhs, rhs)) return -1;
     return py_bool(py_retval());
 }
@@ -30034,6 +30083,7 @@ void py_newtrivial(py_OutRef out, py_Type type, void* data, int size) {
 void py_newfloat(py_OutRef out, py_f64 val) {
     out->type = tp_float;
     out->is_ptr = false;
+    if(val != val) out->extra = k_nan_number();  // kipferl patch
     out->_f64 = val;
 }
 
@@ -30336,7 +30386,7 @@ py_Name py_newfunction(py_OutRef out,
                        int slots) {
     FuncDecl_ decl = pk__try_parse_simple_signature(sig);
     if(decl != NULL) {
-        if(docstring) decl->docstring = c11_strdup(docstring);
+        if(docstring) decl->docstring = c11_string__new(docstring);
         Function* ud = py_newobject(out, tp_function, slots, sizeof(Function));
         Function__ctor(ud, decl, NULL, NULL);
         ud->cfunc = f;
@@ -30361,7 +30411,7 @@ py_Name py_newfunction(py_OutRef out,
         c11__abort("py_newfunction(): invalid signature '%s'", sig);
     }
     decl = c11__getitem(FuncDecl_, &code.func_decls, 0);
-    if(docstring) decl->docstring = c11_strdup(docstring);
+    if(docstring) decl->docstring = c11_string__new(docstring);
     // construct the function
     Function* ud = py_newobject(out, tp_function, slots, sizeof(Function));
     Function__ctor(ud, decl, NULL, NULL);

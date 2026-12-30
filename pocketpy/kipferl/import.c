@@ -17,6 +17,7 @@ typedef struct {
     c11_string* filename;
     c11_string* folder;  // of a package, else NULL
     char* text;          // from PK_MALLOC
+    int size;            // of the text
     bool is_packed;
 } k_Source;
 
@@ -27,7 +28,7 @@ static void k_source_free(k_Source* self) {
 }
 
 // The content of a regular file, or NULL. Folders, pipes and devices are not modules.
-static char* k_read_source(const char* path) {
+static char* k_read_source(const char* path, int* length) {
     int file = open(path, O_RDONLY | O_NONBLOCK);
     if(file < 0) return NULL;
     struct stat info;
@@ -46,6 +47,7 @@ static char* k_read_source(const char* path) {
             used += (size_t)count;
         }
         if(text) text[used] = '\0';
+        *length = (int)used;
     }
     close(file);
     return text;
@@ -70,7 +72,7 @@ static bool k_find_in_folder(c11_sv folder, const char* name, k_Source* source) 
 
     c11_string* package = c11_string__new3("%s%s%v/%s", start, middle, folder, name);
     source->filename = c11_string__new3("%s/__init__.py", package->data);
-    source->text = k_read_source(source->filename->data);
+    source->text = k_read_source(source->filename->data, &source->size);
     if(source->text) {
         source->folder = package;
         return true;
@@ -78,7 +80,7 @@ static bool k_find_in_folder(c11_sv folder, const char* name, k_Source* source) 
     c11_string__delete(source->filename);
     source->filename = c11_string__new3("%s.py", package->data);
     c11_string__delete(package);
-    source->text = k_read_source(source->filename->data);
+    source->text = k_read_source(source->filename->data, &source->size);
     if(source->text) return true;
     c11_string__delete(source->filename);
     source->filename = NULL;
@@ -94,7 +96,7 @@ static bool k_find_packed(const char* name, k_Source* source) {
         const char* endings[] = {"/__init__.py", ".py"};
         for(int i = 0; i < 2; i++) {
             source->filename = c11_string__new3("%s%s", name, endings[i]);
-            source->text = vm->callbacks.importfile(source->filename->data, NULL);
+            source->text = vm->callbacks.importfile(source->filename->data, &source->size);
             if(source->text) {
                 if(i == 0) source->folder = c11_string__new(name);
                 return true;
@@ -168,6 +170,14 @@ static int k_find_source(c11_sv path, py_Ref parent, k_Source* source) {
     }
     c11_string__delete(slashed);
     return found;
+}
+
+// Run the source of a module. The compiler reads up to a NUL, so there must be none.
+static bool k_run_source(const k_Source* source, enum py_CompileMode mode, py_Ref module) {
+    if(memchr(source->text, 0, (size_t)source->size)) {
+        return py_exception(tp_SyntaxError, "source code string cannot contain null bytes");
+    }
+    return py_exec(source->text, source->filename->data, mode, module);
 }
 
 // Start `sys.path` with the folder of the program. An empty text is the current folder of a

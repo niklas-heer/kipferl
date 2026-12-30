@@ -259,8 +259,9 @@ static void k_report_ignored(py_StackRef base, c11_string* name) {
     c11_sbuf buf;
     c11_sbuf__ctor(&buf);
     pk_sprintf(&buf, "Exception ignored in: %v\n", c11_string__sv(name));
-    char* report = k_exception_text(&pk_current_vm->unhandled_exc, false);
-    pk_sprintf(&buf, "%s\n", report);
+    int length;
+    char* report = k_exception_text(&pk_current_vm->unhandled_exc, false, &length);
+    pk_sprintf(&buf, "%v\n", (c11_sv){report, length});
     PK_FREE(report);
     py_clearexc(base);
     py_StackRef text = py_pushtmp();
@@ -276,7 +277,8 @@ static void k_report_ignored(py_StackRef base, c11_string* name) {
         }
     }
     if(!ok) {
-        fputs(py_tostr(text), stderr);
+        c11_sv sv = py_tosv(text);
+        fwrite(sv.data, 1, (size_t)sv.size, stderr);
         fflush(stderr);
     }
     py_clearexc(base);

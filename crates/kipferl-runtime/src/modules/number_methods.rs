@@ -150,7 +150,11 @@ callback!(int_from_bytes, |arguments| {
     class.call(&[Py::Int(value)]).map(Obj::to_py)
 });
 
-callback!(float_itself, |a| real(a, "conjugate").map(Py::Float));
+callback!(float_itself, |a| {
+    real(a, "conjugate")?;
+    // A new NaN would not be the same object.
+    a.get(0).map(Obj::to_py)
+});
 callback!(float_zero, |_| Ok(Py::Float(0.0)));
 callback!(float_truth, |a| {
     let value = real(a, "__bool__")?;

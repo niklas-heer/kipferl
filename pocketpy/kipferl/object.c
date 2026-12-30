@@ -215,17 +215,18 @@ static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int 
     py_TValue values[K_NATIVE_ARGUMENTS];
     for(int i = 0; i < count; i++) py_newnil(&values[i]);
     int last = positional;
-    const char* unknown = NULL;
+    py_Name unknown = NULL;
     for(int i = 0; i < kwargc; i++) {
-        const char* keyword = py_name2str((py_Name)py_toint(&p1[i * 2]));
+        py_Name keyword = (py_Name)py_toint(&p1[i * 2]);
+        bool is_empty = py_name2sv(keyword).size == 0;
         int at = 0;
-        while(at < count && (!keyword[0] || strcmp(natives[n].parameters[at], keyword) != 0)) at++;
+        while(at < count && (is_empty || !k_name_is(keyword, natives[n].parameters[at]))) at++;
         if(at == count) {
             unknown = keyword;
             continue;
         }
         if(at < positional) {
-            TypeError("argument for %s() given by name ('%s') and position (%d)", name, keyword, at + 1);
+            TypeError("argument for %s() given by name ('%n') and position (%d)", name, keyword, at + 1);
             return -1;
         }
         values[at] = p1[i * 2 + 1];
@@ -238,14 +239,14 @@ static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int 
         return -1;
     }
     if(unknown) {
-        TypeError("'%s' is an invalid keyword argument for %s()", unknown, name);
+        TypeError("'%n' is an invalid keyword argument for %s()", unknown, name);
         return -1;
     }
     for(int i = positional; i < last; i++) argv[first + i] = values[i];
     return first + last;
 }
 
-static bool k_name_is(py_Name name, const char* text) { return strcmp(py_name2str(name), text) == 0; }
+static bool k_name_is(py_Name name, const char* text) { return c11__sveq2(py_name2sv(name), text); }
 
 // The attributes that every object has through its type. A class can define them itself, so this
 // comes after the usual lookup.

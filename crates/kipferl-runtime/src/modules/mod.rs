@@ -267,6 +267,7 @@ pub fn register_all() {
 }
 
 pub use os_error::strerror;
+pub use py_api::pending_report;
 
 pub fn flush_console() {
     let _ = stream::console::flush();

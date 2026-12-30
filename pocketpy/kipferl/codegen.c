@@ -481,9 +481,7 @@ static void k_gen_function(KUnit* outer, KNode* n, const char* name, KParams* pa
     } else {
         KNode* doc;
         if(k_docstring(u, &n->l, &doc)) {
-            decl->docstring = PK_MALLOC((size_t)doc->len + 1);
-            memcpy(decl->docstring, doc->str, (size_t)doc->len);
-            decl->docstring[doc->len] = 0;
+            decl->docstring = c11_string__new2(doc->str, doc->len);
         }
         k_gen_statements(u, &n->l);
     }

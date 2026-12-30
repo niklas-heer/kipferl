@@ -1202,3 +1202,18 @@ returned it.
 `0085-no-c-pickle.patch` removes the C code of `pickle` and the type `ComputeThread`. `crates/kipferl-runtime/src/modules/pickle.rs`
 has the module `pickle`. `header/0085-no-c-pickle.patch` removes `py_pickle_dumps` and `py_pickle_loads` from
 `pocketpy.h`, and `pocketpy/kipferl/pickle.c` is gone.
+
+## 0086: text with a NUL, and the identity of a NaN
+
+`0086-nul-and-nan.patch` fixes comparisons that gave a wrong result without an error.
+
+- `"a\0b" in ["a\0c"]` was true, because the engine compared short strings up to the first NUL. It compares the size and
+  every character now. The same mistake was in format specs, keyword names, error texts, docstrings and tracebacks.
+- A module with a NUL was cut there and ran without the rest. It raises `SyntaxError` now, as do `compile()`, `eval()`
+  and `exec()`.
+- Two NaNs were one key in a dict and one item in a set. Every new NaN now gets a number, which copies of the value
+  keep in `extra` of `py_TValue`. So `x in [x]` is true for a NaN `x`, and another NaN is another key.
+- `float(x)` gives `x` itself if it is a float.
+- `==` on two integers, floats or strings no longer goes through a method call, and lists use it for their items.
+
+Different from CPython: a NaN from `array.array` or `json.loads` is a new or the same object in other cases.

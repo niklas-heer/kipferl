@@ -21,7 +21,7 @@ static bool function__doc__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     Function* fn = k_self_function(argv);
     if(k_get_extra(fn, KFN_DOC)) return true;
-    if(fn->decl->docstring) py_newstr(py_retval(), fn->decl->docstring);
+    if(fn->decl->docstring) py_newstrv(py_retval(), c11_string__sv(fn->decl->docstring));
     else py_newnone(py_retval());
     return true;
 }

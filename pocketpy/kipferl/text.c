@@ -3,6 +3,25 @@
 
 #include <limits.h>
 
+// Text of a program that C code reads. It may contain the character NUL, which strchr() finds in
+// every set of characters and strcmp() takes for the end.
+
+static bool k_is_one_of(char c, const char* characters) { return c && strchr(characters, c); }
+
+static bool k_has_nul(py_Ref text) {
+    c11_sv sv = py_tosv(text);
+    return memchr(sv.data, 0, (size_t)sv.size) != NULL;
+}
+
+static bool k_check_no_nul(py_Ref text) {
+    return !k_has_nul(text) || ValueError("embedded null character");
+}
+
+static bool k_check_source(py_Ref text) {
+    if(!k_has_nul(text)) return true;
+    return py_exception(tp_SyntaxError, "source code string cannot contain null bytes");
+}
+
 // Numbers that say where: indexes, slice bounds, widths and counts
 
 // The number in `value`, which may be an int, a bool or an object with `__index__`. Gives 1, 0 if

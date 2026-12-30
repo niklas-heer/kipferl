@@ -47,7 +47,26 @@ unsafe extern "C" {
         getter: ffi::py_CFunction,
         setter: ffi::py_CFunction,
     );
+    fn pk_formatexc(length: *mut c_int) -> *mut c_char;
     fn py_sys_settrace(function: Option<TraceFunction>, reset: bool);
+}
+
+/// The report for the pending exception, as `CPython` prints it, without the
+/// line break at the end. It may contain NUL characters.
+pub fn pending_report() -> Option<Vec<u8>> {
+    let mut length = 0;
+    // SAFETY: the VM is active; the engine gives null or `length` bytes that
+    // the caller owns. They are copied before they are released once.
+    unsafe {
+        let text = pk_formatexc(&raw mut length);
+        if text.is_null() {
+            return None;
+        }
+        let size = usize::try_from(length).unwrap_or_default();
+        let report = std::slice::from_raw_parts(text.cast::<u8>(), size).to_vec();
+        ffi::py_free(text.cast());
+        Some(report)
+    }
 }
 
 /// Marks that a Python exception is pending in the VM.
@@ -894,17 +913,8 @@ pub fn run_precompiled_asset(module: Obj, file: &'static CStr, asset_key: &str) 
     reason = "The source is part of this binary, so a failure is a build defect and not an input error."
 )]
 fn panic_embedded_failure(file: &'static CStr) -> ! {
-    // SAFETY: the failed execution left an exception to print, and the
-    // engine returns null or a NUL-terminated description.
-    let description = unsafe {
-        let text = ffi::py_formatexc();
-        if text.is_null() {
-            String::new()
-        } else {
-            CStr::from_ptr(text).to_string_lossy().into_owned()
-        }
-    };
-    eprintln!("{description}");
+    let description = pending_report().unwrap_or_default();
+    eprintln!("{}", String::from_utf8_lossy(&description));
     panic!("embedded module source {file:?} failed");
 }
 

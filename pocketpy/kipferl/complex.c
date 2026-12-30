@@ -21,6 +21,7 @@ static void k_new_complex(py_OutRef out, double real, double imag) {
     KComplex value = {real, imag};
     memset(out, 0, sizeof(*out));  // no byte of the value keeps old memory
     out->type = pk_current_vm->tp_complex;
+    if(real != real || imag != imag) out->extra = k_nan_number();
     memcpy(out->_chars, &value, sizeof(value));
 }
 
@@ -211,6 +212,10 @@ static bool complex__ne__(int argc, py_Ref argv) { return k_complex_compare(argc
 static bool complex__hash__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     KComplex value = k_complex_value(argv);
+    if(value.real != value.real || value.imag != value.imag) {
+        py_newint(py_retval(), k_nan_hash(argv->extra));
+        return true;
+    }
     // an int or float that is equal has the same hash
     uint64_t imag = (uint64_t)k_float_hash(value.imag);
     py_newint(py_retval(), (py_i64)((uint64_t)k_float_hash(value.real) + 1000003 * imag));
@@ -298,8 +303,8 @@ static bool complex__format__(int argc, py_Ref argv) {
     if(text.size == 0) return py_str(argv);
     FormatSpec spec;
     if(!pk_parse_format_spec(text, &spec, argv->type)) return false;
-    if(spec.type && !strchr("eEfFgGn", spec.type)) {
-        return ValueError("Unknown format code '%c' for object of type 'complex'", spec.type);
+    if(spec.type >= 128 || (spec.type && !strchr("eEfFgGn", spec.type))) {
+        return k_unknown_format_code(&spec, argv->type);
     }
     if(spec.fill.size > 0 ? c11__sveq2(spec.fill, "0") : spec.zero) {
         return ValueError("Zero padding is not allowed in complex format specifier");

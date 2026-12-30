@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 80,
+  "patchset_version": 81,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -197,7 +197,6 @@
         "kipferl patch: delete the entry whose number is at `idx` of the index; its value is returned",
         "kipferl patch: a key may no longer be equal to itself, so look for the number",
         "kipferl patch: an attribute of the object itself hides the method of its class",
-        "kipferl patch: floats are not objects here, so two NaN could be different ones in CPython",
         "kipferl patch: the operators, conversions and rounding are in kipferl/number.c",
         "kipferl patch: the arguments can be any object with __index__",
         "kipferl patch: the shortest text, laid out as in CPython",
@@ -278,7 +277,16 @@
         "kipferl patch: a special method can be an object",
         "kipferl patch: both methods are looked up before the block runs",
         "kipferl patch: only a statement such as `Class.name = value` changes the names of a class",
-        "kipferl patch: a setter can return something"
+        "kipferl patch: a setter can return something",
+        "kipferl patch: was char*, but the text may contain NUL",
+        "kipferl patch: see kipferl/number.c",
+        "kipferl patch: see kipferl/text.c",
+        "kipferl patch: like CPython, which hashes the address of a NaN, so many of them do not collide",
+        "kipferl patch: a name may contain NUL",
+        "kipferl patch: the text may contain NUL",
+        "kipferl patch: a list with a NaN contains it, although NaN != NaN. Every new NaN has a",
+        "kipferl patch: a string may contain NUL. `extra` is the size of a short one.",
+        "kipferl patch: no method is needed for two plain values of one type"
       ]
     }
   ],
@@ -622,6 +630,10 @@
     {
       "id": "0085-no-c-pickle",
       "file": "pocketpy/patches/0085-no-c-pickle.patch"
+    },
+    {
+      "id": "0086-nul-and-nan",
+      "file": "pocketpy/patches/0086-nul-and-nan.patch"
     }
   ]
 }

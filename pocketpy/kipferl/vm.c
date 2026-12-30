@@ -411,8 +411,7 @@ static bool k_call_type_of(VM* self, py_StackRef p, int argc, int kwargc) {
                          expected[i].name,
                          args[i].type);
     }
-    c11_sv text = py_tosv(&args[0]);
-    if(memchr(text.data, 0, (size_t)text.size)) {
+    if(k_has_nul(&args[0])) {
         return ValueError("type name must not contain null characters");
     }
     py_StackRef call = self->stack.sp;
@@ -426,7 +425,7 @@ static bool k_call_type_of(VM* self, py_StackRef p, int argc, int kwargc) {
     }
     py_newdict(py_pushtmp());
     if(!py_dict_apply(&args[2], k_copy_entry, &call[3])) return false;
-    py_Name name = py_namev(text);
+    py_Name name = py_namev(py_tosv(&args[0]));
     py_Type base;
     if(!k_check_class(name, call, &base)) return false;
     py_Ref module = self->top_frame ? self->top_frame->module : self->main;
