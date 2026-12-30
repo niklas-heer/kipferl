@@ -50,7 +50,11 @@ def main() -> None:
         probe = Path(temporary) / "compile_only.py"
         probe.write_text("value = 0\ndef update():\n    global value\n    value = 1\nraise RuntimeError('syntax checking must not execute this file')\n")
         for directory in (full_binary, core_binary):
-            subprocess.run([str(directory / "pocketpy-kipferl"), "--check-syntax", "--", str(probe)], cwd=temporary, env={"PATH": os.defpath}, check=True, timeout=10)
+            runtime_bin = str(directory / "pocketpy-kipferl")
+            subprocess.run([runtime_bin, "--check-syntax", "--", str(probe)], cwd=temporary, env={"PATH": os.defpath}, check=True, timeout=10)
+            emitted = subprocess.run([runtime_bin, "--emit-bytecode", "probe.py"], input=b"print('ok')\n", cwd=temporary, env={"PATH": os.defpath}, check=True, capture_output=True, timeout=10)
+            if len(emitted.stdout) <= 32:
+                raise SystemExit(f"{runtime_bin} --emit-bytecode returned empty bytecode")
     assets = ROOT / "crates/kipferl-cli/assets"
     publish(full_binary / "pocketpy-kipferl", assets / f"pocketpy-kipferl-{suffix}")
     publish(core_binary / "pocketpy-kipferl", assets / f"pocketpy-kipferl-core-{suffix}")

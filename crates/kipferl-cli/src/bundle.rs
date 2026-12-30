@@ -611,6 +611,7 @@ impl Collector {
             modules,
             asset_directories,
             asset_files,
+            bytecode: None,
         })
     }
 }

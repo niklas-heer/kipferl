@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use kipferl_format::{V2Trailer, macho};
+use kipferl_format::{V2Bytecode, V2Payload, V2Trailer, find_runtime_bytecode_fingerprint, macho};
 use sha2::{Digest, Sha256};
 
 use crate::tree_shake::{self, RuntimeProfile};
@@ -415,8 +415,13 @@ fn build_universal(
         runtime.len() / 1024
     )?;
 
-    let encoded_payload = bundle
-        .v2_payload
+    let payload = maybe_precompile_v2_payload(
+        &bundle.v2_payload,
+        runtime.as_ref(),
+        analysis.profile,
+        current_directory,
+    );
+    let encoded_payload = payload
         .encode()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 
@@ -485,6 +490,120 @@ fn write_run_hint(stdout: &mut dyn Write, output: &str, leading_blank: bool) -> 
     } else {
         writeln!(stdout, "{DIM}  Run with: {RESET}./{output}\n")
     }
+}
+
+/// Precompile `payload`'s entry script and bundled modules when a runnable host
+/// runtime binary matches the exact `KPFRLBC1` bytecode fingerprint of
+/// `target_runtime`. Falls back cleanly to source-only execution otherwise.
+fn maybe_precompile_v2_payload(
+    payload: &V2Payload,
+    target_runtime: &[u8],
+    profile: RuntimeProfile,
+    current_directory: &Path,
+) -> V2Payload {
+    let mut result = payload.clone();
+    let Some(target_fp) = find_runtime_bytecode_fingerprint(target_runtime) else {
+        return result;
+    };
+    let Some(compiler_bin) = find_matching_host_runtime(&target_fp, profile, current_directory)
+    else {
+        return result;
+    };
+    let Some(entry_bc) = emit_bytecode_with_runtime(
+        &compiler_bin,
+        &target_fp,
+        &payload.entry_filename,
+        &payload.entry_source,
+    ) else {
+        return result;
+    };
+    let mut module_bytecodes = Vec::with_capacity(payload.modules.len());
+    for module in &payload.modules {
+        let bc =
+            emit_bytecode_with_runtime(&compiler_bin, &target_fp, &module.filename, &module.source)
+                .unwrap_or_default();
+        module_bytecodes.push(bc);
+    }
+    result.bytecode = Some(V2Bytecode {
+        runtime_fingerprint: target_fp,
+        entry: entry_bc,
+        modules: module_bytecodes,
+    });
+    result
+}
+
+fn find_matching_host_runtime(
+    target_fp: &[u8; 32],
+    profile: RuntimeProfile,
+    current_directory: &Path,
+) -> Option<PathBuf> {
+    let host = Target::host().ok()?;
+    let primary_name = host.runtime_filename(profile);
+    let fallback_profile = match profile {
+        RuntimeProfile::Core => RuntimeProfile::Full,
+        RuntimeProfile::Full => RuntimeProfile::Core,
+    };
+    let fallback_name = host.runtime_filename(fallback_profile);
+
+    let mut candidates = Vec::new();
+    if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR") {
+        let dir = PathBuf::from(directory);
+        candidates.push(dir.join(primary_name));
+        candidates.push(dir.join(fallback_name));
+        candidates.push(dir.join("pocketpy-kipferl"));
+    }
+    for name in [primary_name, fallback_name] {
+        if let Some(source_path) =
+            source_tree_component(name, current_directory, SOURCE_TREE_COMPONENTS)
+        {
+            candidates.push(source_path);
+        }
+        candidates.push(runtime_cache_directory().join(name));
+    }
+
+    for candidate in candidates {
+        if !candidate.is_file() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&candidate) else {
+            continue;
+        };
+        if find_runtime_bytecode_fingerprint(&bytes) == Some(*target_fp) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn emit_bytecode_with_runtime(
+    runtime_binary: &Path,
+    expected_fp: &[u8; 32],
+    filename: &str,
+    source: &str,
+) -> Option<Vec<u8>> {
+    let mut child = Command::new(runtime_binary)
+        .args(["--emit-bytecode", filename])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take()
+        && stdin.write_all(source.as_bytes()).is_err()
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    let output = child.wait_with_output().ok()?;
+    if !output.status.success() || output.stdout.len() <= 32 {
+        return None;
+    }
+    let (fp, bytecode) = output.stdout.split_at_checked(32)?;
+    if fp != expected_fp || bytecode.is_empty() {
+        return None;
+    }
+    Some(bytecode.to_vec())
 }
 
 fn runtime_for(
