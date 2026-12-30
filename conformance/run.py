@@ -60,8 +60,10 @@ def command_run(arguments: list[str]) -> int:
         found = runner.run_all(cases, runtime, baseline, options.jobs)
         for result in found:
             if options.promote and result.outcome == "unexpected-pass":
-                edit.promote(result.case, options.tags)
-                result.outcome, result.detail = "pass", ""
+                if edit.promote(result.case, options.tags):
+                    result.outcome, result.detail = "pass", ""
+                else:
+                    result.detail = "  the known failure has another tag, so nothing changed. Pass it with --tags."
             elif options.record_known and result.outcome in ("fail", "changed"):
                 edit.record_known(result.case, options.record_known, result.signature, options.tags)
                 result.outcome = "known"

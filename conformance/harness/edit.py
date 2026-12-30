@@ -19,5 +19,8 @@ def record_known(case: Case, reason: str, signature: str, selector: str = "") ->
     _write(case, [f"known-failure{tags}: {' '.join(reason.split())}", f"known-signature{tags}: {signature}"], selector)
 
 
-def promote(case: Case, selector: str = "") -> None:
+def promote(case: Case, selector: str = "") -> bool:
+    """Return False if the header has no known failure with exactly this tag."""
+    before = case.path.read_bytes()
     _write(case, [], selector)
+    return case.path.read_bytes() != before
