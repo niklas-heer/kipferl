@@ -21,7 +21,7 @@ have counts as a difference here.
 ## Summary
 
 - Behaviours that match CPython: 1185. Known to differ: 85.
-- Differences: 38 [give another result](#gives-another-result) without an error, 58 [raise an error](#not-supported-raises-an-error).
+- Differences: 39 [give another result](#gives-another-result) without an error, 60 [raise an error](#not-supported-raises-an-error).
 - Whole scripts that run unchanged with `kipferl run`: 37 of 50.
 - Public names of the listed modules and syntax nodes: 653 verified, 5,382 untested, 399 different, 188 unknown, 3,648 missing.
 - Random expressions with the same result: 2,933 of 3,000.
