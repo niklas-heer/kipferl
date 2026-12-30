@@ -475,91 +475,61 @@ class NewType(_InUnions):
 
 class NamedTuple:
     def __new__(cls, *args, **kwargs):
-        self = object.__new__(cls)
-        fields = self._fields
-        if len(args) > len(fields):
-            raise TypeError(
-                "__new__() takes %d positional arguments but %d were given"
-                % (len(fields) + 1, len(args) + 1)
-            )
-        for index in range(len(fields)):
-            name = fields[index]
-            if index < len(args):
-                if name in kwargs:
-                    raise TypeError("got multiple values for argument '%s'" % name)
-                value = args[index]
-            elif name in kwargs:
-                value = kwargs.pop(name)
-            elif name in self._field_defaults:
-                value = self._field_defaults[name]
-            else:
-                raise TypeError("__new__() missing required argument: '%s'" % name)
-            setattr(self, name, value)
-        for name in kwargs:
-            raise TypeError("__new__() got an unexpected keyword argument '%s'" % name)
-        return self
+        if not args:
+            raise TypeError("NamedTuple() missing 1 required positional argument: 'typename'")
+        if len(args) > 2:
+            raise TypeError("NamedTuple() takes from 1 to 2 positional arguments but %d were given"
+                            % len(args))
+        typename = args[0]
+        fields = args[1] if len(args) > 1 else None
+        if fields is None:
+            fields = kwargs.items()
+        elif kwargs:
+            raise TypeError("Either list of fields or keywords can be provided to NamedTuple, not both")
+        from _kipferl_frames import frame
+        fields = list(fields)
+        namespace = {"__annotations__": dict(fields), "__module__": frame(1)[3]}
+        if len(namespace["__annotations__"]) < len(fields):
+            import collections
+            collections.namedtuple(typename, [name for name, _ in fields])
+        return type(typename, (NamedTuple,), namespace)
 
-    def __reduce_ex__(self, protocol):
-        import copyreg
-        if protocol < 2:
-            return copyreg._reconstructor, (type(self), tuple, self._values())
-        return copyreg.__newobj__, (type(self),) + self._values()
-
-    @property
-    def _fields(self):
-        # the fields are those of the class that names NamedTuple as its base
-        cls = type(self)
-        while cls.__base__ is not NamedTuple:
-            cls = cls.__base__
-        return tuple(cls.__annotations__)
-
-    @property
-    def _field_defaults(self):
-        defaults = {}
-        for name in self._fields:
-            if hasattr(type(self), name):
-                defaults[name] = getattr(type(self), name)
-        return defaults
-
-    def __iter__(self):
-        return iter(self._values())
-
-    def __len__(self):
-        return len(self._fields)
-
-    def __getitem__(self, index):
-        return self._values()[index]
-
-    def __eq__(self, other):
-        if isinstance(other, NamedTuple):
-            other = other._values()
-        return self._values() == other
-
-    def __ne__(self, other):
-        return not self == other
-
-    def __lt__(self, other):
-        return self._values() < tuple(other)
-
-    def __hash__(self):
-        return hash(self._values())
-
-    def __repr__(self):
-        parts = []
-        for name in self._fields:
-            parts.append(name + "=" + repr(getattr(self, name)))
-        return type(self).__name__ + "(" + ", ".join(parts) + ")"
-
-    def _values(self):
-        return tuple(getattr(self, name) for name in self._fields)
-
-    def _asdict(self):
-        return {name: getattr(self, name) for name in self._fields}
-
-    def _replace(self, **changes):
-        values = self._asdict()
-        values.update(changes)
-        return type(self)(**values)
+    def __init_subclass__(cls):
+        # The class gets the content of a class of collections.namedtuple(). A class that extends
+        # it is a normal class.
+        if cls.__base__ is not NamedTuple:
+            return
+        import collections
+        own = cls.__dict__
+        types = {}
+        for name, value in cls.__annotations__.items():
+            if type(value) is tuple:
+                raise TypeError("field %s annotation must be a type Got %.100r." % (name, value))
+            types[name] = ForwardRef(value) if isinstance(value, str) else type(None) if value is None else value
+        seen = []
+        for name in types:
+            if name in own:
+                seen.append(name)
+            elif seen:
+                raise TypeError(
+                    "Non-default namedtuple field %s cannot follow default field%s %s"
+                    % (name, "s" if len(seen) > 1 else "", ", ".join(seen))
+                )
+        made = collections.namedtuple(cls.__name__, types, defaults=[own[name] for name in seen],
+                                      module=cls.__module__)
+        for name in ("__new__", "__init__", "__slots__", "__getnewargs__", "_fields", "_field_defaults",
+                     "_field_types", "_make", "_replace", "_asdict", "_source"):
+            if name in own:
+                raise AttributeError("Cannot overwrite NamedTuple attribute " + name)
+        if "__len__" not in NamedTuple.__dict__:
+            for name, value in made.__base__.__dict__.items():
+                if name not in NamedTuple.__dict__:
+                    setattr(NamedTuple, name, value)
+        for name, value in made.__dict__.items():
+            if name in types or name not in own or name == "__doc__" and cls.__doc__ is None:
+                setattr(cls, name, value)
+        cls.__annotations__ = types
+        cls.__orig_bases__ = (NamedTuple,)
 
 
 _kipferl_holds(NamedTuple, tuple)  # for isinstance() and `match`
