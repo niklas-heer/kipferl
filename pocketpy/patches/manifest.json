@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 34,
+  "patchset_version": 35,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -148,7 +148,11 @@
         "kipferl patch: super().__init__() ends at object, which has nothing to do",
         "kipferl patch: attributes keep their insertion order, see kipferl/namedict.c",
         "kipferl patch: deduplicated per-module name table",
-        "kipferl patch: fast C signature parser for py_newfunction(), avoiding full"
+        "kipferl patch: fast C signature parser for py_newfunction(), avoiding full",
+        "kipferl patch: a length is not a truth value; 2**32 and -1 are lengths too",
+        "kipferl patch: a class can define __hash__ without __eq__",
+        "kipferl patch: an __iter__ written in Python can return anything",
+        "kipferl patch: a missing __len__ is a TypeError"
       ]
     }
   ],
@@ -308,6 +312,10 @@
     {
       "id": "0039-list-sort",
       "file": "pocketpy/patches/0039-list-sort.patch"
+    },
+    {
+      "id": "0040-builtin-protocols",
+      "file": "pocketpy/patches/0040-builtin-protocols.patch"
     }
   ]
 }

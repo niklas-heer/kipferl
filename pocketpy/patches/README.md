@@ -642,3 +642,16 @@ new code sorts the reversed list and reverses the result, like CPython, so
 equal items keep their order. `Counter.most_common` depends on it. The key
 function runs once per item, and a list that changes during its own sort raises
 `ValueError` instead of leaving the sort with freed memory.
+
+### Built-ins and special methods
+
+`0040-builtin-protocols.patch` gives built-ins the errors of CPython when a type lacks the
+method they need. `len(1)`, `abs("a")`, `round("a")`, `divmod("a", 1)`,
+`-"a"` and `~1.5` raised `AttributeError` and now raise `TypeError`.
+
+It also checks what such a method returns. `py_bool()` returned the length
+itself, so a `__len__` that gave -1 looked like an error without an exception
+and crashed the runtime, and a length of `2**32` was false. A class that
+defined `__hash__` without `__eq__` got the hash of `object`. `reversed()` is
+an iterator now, uses `__reversed__` or `__len__` with `__getitem__`, and
+rejects sets and generators. `abs`, `round` and `-` accept a `bool`.

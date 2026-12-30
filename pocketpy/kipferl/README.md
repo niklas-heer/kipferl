@@ -23,7 +23,7 @@ the result:
 | `vm.c` | Cells, class creation, calls with unpacked arguments, f-string and `match` instructions. |
 | `generator.c` | Generators: `send`, `throw`, `close`, `yield from`. |
 | `function.c` | Function attributes and the cell type. |
-| `object.c` | `__qualname__`, `__doc__` and `super()` for types. |
+| `object.c` | `__qualname__`, `__doc__` and `super()` for types. Errors and result checks of `len()`, `bool()`, `abs()` and `divmod()`. |
 | `namedict.c` | The attributes of instances, types and modules, in insertion order. |
 | `sort.c` | `list.sort()`. |
 

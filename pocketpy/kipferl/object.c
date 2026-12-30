@@ -60,6 +60,55 @@ static bool super__getattribute(py_Ref self, py_Name name) {
     return true;
 }
 
+// What len(), bool(), hash() and the other built-ins do when a type has no fitting method, or when
+// the method gives a value of the wrong type.
+
+// Turn the result of `__len__` in py_retval() into a length
+static bool k_check_length(void) {
+    py_TValue value = *py_retval();
+    if(!py_istype(&value, tp_int) && !py_istype(&value, tp_bool)) {
+        py_Ref index = py_tpfindmagic(value.type, py_name("__index__"));
+        if(!index) return TypeError("'%t' object cannot be interpreted as an integer", value.type);
+        py_push(&value);
+        bool ok = py_call(index, 1, py_peek(-1));
+        py_pop();
+        if(!ok || !py_checkint(py_retval())) return false;
+        value = *py_retval();
+    }
+    py_i64 length = py_istype(&value, tp_bool) ? py_tobool(&value) : py_toint(&value);
+    if(length < 0) return ValueError("__len__() should return >= 0");
+    py_newint(py_retval(), length);
+    return true;
+}
+
+static bool k_call_len(py_Ref method, py_Ref value) {
+    if(!py_call(method, 1, value)) return false;
+    if(py_istype(py_retval(), tp_int) && py_toint(py_retval()) >= 0) return true;
+    return k_check_length();
+}
+
+// -value, ~value and abs(value)
+static bool k_unary(py_Name name, const char* operation, py_Ref value) {
+    if(py_istype(value, tp_bool) && name != __invert__) {
+        int number = py_tobool(value);
+        py_newint(py_retval(), name == __neg__ ? -number : number);
+        return true;
+    }
+    py_Ref method = py_tpfindmagic(value->type, name);
+    if(!method) return TypeError("bad operand type for %s: '%t'", operation, value->type);
+    return py_call(method, 1, value);
+}
+
+static bool k_divmod(py_Ref argv) {
+    py_Ref method = py_tpfindmagic(argv[0].type, __divmod__);
+    if(method) {
+        if(!py_call(method, 2, argv)) return false;
+        if(!py_istype(py_retval(), tp_NotImplementedType)) return true;
+    }
+    return TypeError("unsupported operand type(s) for divmod(): '%t' and '%t'",
+                     argv[0].type, argv[1].type);
+}
+
 static void k_type_register(void) {
     py_bindproperty(tp_type, "__qualname__", type__qualname__, NULL);
     py_bindproperty(tp_type, "__doc__", type__doc__, type__doc__set);
