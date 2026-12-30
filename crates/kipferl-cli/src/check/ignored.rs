@@ -57,7 +57,6 @@ pub fn in_operation(operation: &ExprBinOp) -> Option<Ignored> {
 /// The statements of a class body, also those in an `if` or a `try`.
 struct Body<'a> {
     class: &'a StmtClassDef,
-    scope_range: TextRange,
     methods: Vec<&'a ruff_python_ast::StmtFunctionDef>,
     /// Names and what they get.
     values: Vec<(&'a ruff_python_ast::ExprName, &'a Expr)>,
@@ -93,7 +92,6 @@ impl<'a> Body<'a> {
     fn of(class: &'a StmtClassDef) -> Self {
         let mut body = Self {
             class,
-            scope_range: class.range,
             methods: Vec::new(),
             values: Vec::new(),
         };
