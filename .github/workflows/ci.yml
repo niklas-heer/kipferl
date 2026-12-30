@@ -302,37 +302,11 @@ jobs:
           --components release-assets
           --target ${{ matrix.suffix }}
           --output "$RUNNER_TEMP/kipferl-apps"
-      - name: Upload the CLI for the cross-built apps
-        if: matrix.suffix == 'linux-x86_64'
+      - name: Upload the CLI for the cross-built apps and the startup check
         uses: actions/upload-artifact@v4
         with:
-          name: cli-linux-x86_64
+          name: cli-${{ matrix.suffix }}
           path: target/${{ matrix.target }}/release/kipferl
-      - name: Check that the startup gate rejects 0.9.7 itself
-        shell: bash
-        run: |
-          status=0
-          GITHUB_ACTIONS='' GITHUB_STEP_SUMMARY='' python3 benchmarks/startup_gate.py \
-            --baseline-release v0.9.7 --candidate-release v0.9.7 \
-            --download-dir "$RUNNER_TEMP/kipferl-0.9.7" || status=$?
-          test "$status" -eq 1 # 2 means that nothing was measured
-      - name: Compare startup with Kipferl 0.9.7 and with the recorded speed
-        shell: bash
-        run: >-
-          python3 benchmarks/startup_gate.py
-          --baseline-release v0.9.7
-          --download-dir "$RUNNER_TEMP/kipferl-0.9.7"
-          --candidate-kipferl target/${{ matrix.target }}/release/kipferl
-          --rounds 40
-          --warmups 5
-          --json release-assets/startup-gate-${{ matrix.suffix }}.json
-      - name: Upload startup measurements
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: startup-gate-${{ matrix.suffix }}
-          path: release-assets/startup-gate-${{ matrix.suffix }}.json
-          if-no-files-found: warn
       - name: Smoke-test bare loader diagnostics
         shell: bash
         run: |
@@ -348,6 +322,60 @@ jobs:
           --core release-assets/pocketpy-kipferl-core-${{ matrix.suffix }}
           --loader target/${{ matrix.target }}/release/kipferl-loader
           --cli target/${{ matrix.target }}/release/kipferl
+  # In its own job, so that a slow start does not skip the checks that follow a build.
+  startup:
+    name: Startup (${{ matrix.suffix }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            suffix: macos-aarch64
+          - os: macos-15-intel
+            suffix: macos-x86_64
+          - os: ubuntu-24.04
+            suffix: linux-x86_64
+          - os: ubuntu-24.04-arm
+            suffix: linux-aarch64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-${{ matrix.suffix }}
+          path: cli
+      - name: Check that the startup gate rejects 0.9.7 itself
+        shell: bash
+        run: |
+          status=0
+          GITHUB_ACTIONS='' GITHUB_STEP_SUMMARY='' python3 benchmarks/startup_gate.py \
+            --baseline-release v0.9.7 --candidate-release v0.9.7 \
+            --download-dir "$RUNNER_TEMP/kipferl-0.9.7" || status=$?
+          test "$status" -eq 1 # 2 means that nothing was measured
+      - name: Compare startup with Kipferl 0.9.7 and with the recorded speed
+        shell: bash
+        run: >-
+          chmod +x cli/kipferl &&
+          python3 benchmarks/startup_gate.py
+          --baseline-release v0.9.7
+          --download-dir "$RUNNER_TEMP/kipferl-0.9.7"
+          --candidate-kipferl cli/kipferl
+          --rounds 40
+          --warmups 5
+          --json startup-gate-${{ matrix.suffix }}.json
+      - name: Upload startup measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-gate-${{ matrix.suffix }}
+          path: startup-gate-${{ matrix.suffix }}.json
+          if-no-files-found: warn
   cross-build:
     name: Build macOS apps on Linux
     needs: build
