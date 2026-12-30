@@ -7,7 +7,7 @@ use std::ffi::CStr;
 use kipferl_pocketpy_sys as ffi;
 
 use super::py_api::{
-    Args, Error, Obj, Py, PyResult, Raised, bind, builtin, callback, method, property, raise,
+    Args, Error, Kept, Obj, Py, PyResult, Raised, bind, builtin, callback, method, property, raise,
     type_error, type_object, value_error,
 };
 use super::text_methods::{arity, bind_wrapped};
@@ -111,14 +111,27 @@ callback!(int_from_bytes, |arguments| {
     let source = arguments.get(1)?;
     let little = is_little(&arguments.get(2)?, "from_bytes")?;
     let signed = arguments.get(3)?.truthy()?;
-    if source.is_str() || source.lookup(c"__iter__")?.is_none() && !source.is_bytes() {
+    let converts = source.is_bytes()
+        || source.lookup(c"__bytes__")?.is_some()
+        || source.lookup(c"tobytes")?.is_some();
+    if source.is_str() || !converts && source.lookup(c"__iter__")?.is_none() {
         return Err(type_error(&format!(
             "cannot convert '{}' object to bytes",
             source.type_name()
         )));
     }
     let convert = builtin(c"bytes").ok_or(Raised)?;
-    let mut bytes = convert.call(&[source.to_py()])?.bytes().unwrap_or_default();
+    // bytes() would take the `__index__` of an iterable as a size.
+    let items = if converts {
+        None
+    } else {
+        let list = builtin(c"list").ok_or(Raised)?;
+        Some(Kept::new(list.call(&[source.to_py()])?))
+    };
+    let input = items
+        .as_ref()
+        .map_or_else(|| source.to_py(), |list| list.get().to_py());
+    let mut bytes = convert.call(&[input])?.bytes().unwrap_or_default();
     if little {
         bytes.reverse();
     }
