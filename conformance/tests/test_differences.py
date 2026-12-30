@@ -19,12 +19,12 @@ STATUS = {
         "m.b": {"status": "different", "reasons": ["a person wrote this"]},
         "m.c": {"status": "different", "reasons": [differences.NO_CAUSE], "failing": ["m.c.x"]},
         "m.d": {"status": "verified"},
-        "m.e": {"status": "unknown", "reasons": ["nobody could decide"]},
+        "m.e": {"status": "unknown", "reasons": ["nobody could decide"], "passing": ["m.e.x"]},
     },
 }
 CAUSES = {
-    "keys": Cause("some functions refuse their keywords", "", {"builtins.f": ["rejects key"], "m.a": ["rejects key"]}),
-    "types": Cause("some values have another type", "type(a) is | False", {"m.a": ["has another type"]}),
+    "keys": Cause("some functions refuse their keywords", "error", "", {"builtins.f": ["rejects key"], "m.a": ["rejects key"]}),
+    "types": Cause("some values have another type", "result", "type(a) is | False", {"m.a": ["has another type"]}),
 }
 
 
@@ -77,23 +77,15 @@ class Differences(HarnessTest):
             path = Path(folder) / "differences.toml"
             path.write_text(differences.dump(CAUSES))
             self.assertEqual(differences.load(path), CAUSES)
-            path.write_text('[keys]\nabout = "todo"\n')
-            with self.assertRaises(SystemExit):
-                differences.load(path)
+            good = 'about = "some functions refuse their keywords"\n'
+            for wrong in ('about = "todo"\neffect = "error"', good, good + 'effect = "bad"', good + 'effect = "result"', good + 'effect = "error"\nwrong_result = "x"'):
+                path.write_text(f"[keys]\n{wrong}\n")
+                with self.subTest(wrong), self.assertRaises(SystemExit):
+                    differences.load(path)
         self.assertEqual(differences.dump(differences.load()), differences.FILE.read_text())
 
-    def test_the_page_shows_dangerous_causes_first(self):
-        page = differences.render(STATUS, CAUSES)
-        self.assertEqual(page[0], "## Why 4 names are different")
-        self.assertEqual(
-            page[6:9],
-            [
-                "| some values have another type | 1 | type(a) is \\| False | `m.a` |",
-                "| some functions refuse their keywords | 2 | no | `f`, `m.a` |",
-                "| A case shows the difference, see [Known differences](#known-differences) | 2 | see there | `m.b`, `m.c` |",
-            ],
-        )
-        self.assertIn("Without a cause (1): `m.a`.", differences.render(STATUS, {"keys": CAUSES["keys"]}))
+    def test_an_unknown_name_needs_a_cause_unless_a_case_passes(self):
+        self.assertEqual(self.problems(lambda symbols: symbols["m.e"].pop("passing")), ["m.e: nobody could decide. No cause"])
 
 
 if __name__ == "__main__":

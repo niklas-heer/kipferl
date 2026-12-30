@@ -11,6 +11,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from . import differences, effects
 from .case import ROOT
 
 PLACES = ("docs", "website/content", "website/src", "website/public", "stubs", "examples", "crates", "scripts")
@@ -60,7 +61,11 @@ def summary_block(status: dict) -> str:
     )
 
 
-BLOCKS = {"summary": summary_block}
+def differences_block(status: dict) -> str:
+    return effects.block(status, differences.load())
+
+
+BLOCKS = {"summary": summary_block, "differences": differences_block}
 
 
 def files() -> list[Path]:

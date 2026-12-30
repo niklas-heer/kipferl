@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from . import corpus as corpus_module
-from . import differences, forms, fuzz, identity, inventory, matrix_status, runner
+from . import differences, effects, forms, fuzz, hooks, identity, inventory, matrix_status, runner
 from .case import MODES, ROOT, symbol_of
 from .execute import Program, pinned_version, python_program
 
@@ -105,7 +105,8 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
 
     scripts = corpus_module.score([main], jobs=jobs)
     identities = identity.section(identity.measure(python_program(baseline.python), Program([main, "case.py"]), surface))
-    return {
+    hooked = hooks.section(hooks.measure(python_program(baseline.python), Program([main, "case.py"])))
+    built = {
         "schema": SCHEMA,
         "python": pinned_version(),
         "evidence": [
@@ -122,6 +123,7 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
             "symbols": {state: sum(entry["status"] == state for entry in symbols.values()) for state in STATES},
             "forms": forms.total(symbols, surface),
             "identity": identity.total(identities),
+            "hooks": hooks.total(hooked),
             "corpus": {"passing": sum(map(corpus_module.passes, scripts.values())), "scripts": len(scripts)},
         },
         "cases": case_entries,
@@ -131,8 +133,11 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
         "corpus": {name: {"passes": corpus_module.passes(entry), "sha256": entry["sha256"]} for name, entry in scripts.items()},
         "only_in_kipferl": extra,
         "identity": identities,
+        "hooks": hooked,
         "matrix": matrix_status.measure(baseline.python, main, raw["core"].binary if "core" in raw and "full" in raw else None, jobs),
     }
+    built["summary"]["differences"] = effects.total(effects.rows(built, differences.load()))
+    return built
 
 
 def _passes(entry: dict) -> bool:
@@ -183,7 +188,7 @@ def dump(status: dict) -> str:
     """Stable JSON with one line per entry."""
     parts = []
     for key, value in status.items():
-        if key in ("cases", "behaviours", "symbols", "fuzz", "corpus", "only_in_kipferl", "identity"):
+        if key in ("cases", "behaviours", "symbols", "fuzz", "corpus", "only_in_kipferl", "identity", "hooks"):
             lines = [f"    {json.dumps(name)}: {json.dumps(entry, sort_keys=True, ensure_ascii=False)}" for name, entry in sorted(value.items())]
             text = "{\n" + ",\n".join(lines) + "\n  }" if lines else "{}"
         elif key == "matrix":
@@ -239,6 +244,7 @@ def render(status: dict, surface: dict) -> str:
         "## Summary",
         "",
         f"- Behaviours that match CPython: {summary['behaviours']['passing']}. Known to differ: {summary['behaviours']['failing']}.",
+        *([f"- Differences: {summary['differences']['result']} [give another result](#gives-another-result) without an error, {summary['differences']['error']} [raise an error](#not-supported-raises-an-error)."] if "differences" in summary else []),
         f"- Whole scripts that run unchanged: {summary['corpus']['passing']} of {summary['corpus']['scripts']}.",
         "- Public names of the listed modules and syntax nodes: " + ", ".join(f"{summary['symbols'][state]:,} {state}" for state in STATES) + ".",
         f"- Random expressions with the same result: {sum(entry['tried'] - entry['different'] for entry in status['fuzz'].values()):,} of {sum(entry['tried'] for entry in status['fuzz'].values()):,}.",
@@ -246,17 +252,8 @@ def render(status: dict, surface: dict) -> str:
         "A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves",
         "the listed behaviours only. `untested` means that it exists and nobody checked what it does.",
         "",
-        "## Known differences",
-        "",
-        "| Behaviour | Reason | It fails with |",
-        "| --- | --- | --- |",
+        *effects.render(status, differences.load()),
     ]
-    cell = lambda text: text.replace("|", "\\|")
-    for name, entry in sorted(behaviours.items()):
-        for tags, known in cases[entry["case"]].get("known_failures", {}).items():
-            where = "" if tags == "all" else " (only in the Linux release files)" if tags == runner.MUSL else f" (only {tags})"
-            lines.append(f"| [`{name}`](cases/{entry['case']}.py) | {cell(known['reason'])}{where} | `` {cell(known['fails_as'][:110])} `` |")
-    lines += ["", *differences.render(status, differences.load())]
     if "matrix" in status:
         lines += ["", *matrix_status.render(status["matrix"])[:-1]]
     lines += ["", *forms.render(symbols, surface)]

@@ -1,9 +1,11 @@
-# Why names are different, by cause. harness/differences.py explains it. `about` and `wrong_result` are written by people. The names and texts
-# come from: python3 conformance/run.py differences --cause NAME-OF-THE-CAUSE [name ...]
-# `wrong_result` is an example of a wrong result without an error. A cause without it always raises, or only concerns calls that CPython refuses.
+# Why names are different, by cause. harness/differences.py explains it. `about`, `effect` and `wrong_result` are written by people. The
+# names and texts come from: python3 conformance/run.py differences --cause NAME-OF-THE-CAUSE [name ...]
+# `effect` is one of: result (another result without an error, `wrong_result` has an example), error (it raises), accepts-more (only calls that
+# CPython refuses), unknown (nobody could compare the names).
 
 [abstract-class-arguments]
 about = "abstract classes count no arguments. They cannot be made anyway, apart from ABC itself"
+effect = "accepts-more"
 
 [abstract-class-arguments.names]
 "abc.ABC" = ["accepts keywords that do not exist", "also accepts calls with 1 argument"]
@@ -51,7 +53,8 @@ about = "abstract classes count no arguments. They cannot be made anyway, apart 
 
 [constants]
 about = "a constant has another value or type that hardly any script reads"
-wrong_result = "tempfile.TMP_MAX is 10000 instead of 238328"
+effect = "result"
+wrong_result = "`tempfile.TMP_MAX` is 10000 instead of 238328"
 
 [constants.names]
 "csv.__doc__" = ["has the value 'CSV parsing and writing.\\n\\nSee https://docs.python.org/3.1, not 'CSV parsing and writing.\\n\\nThis module provides classes th"]
@@ -62,6 +65,7 @@ wrong_result = "tempfile.TMP_MAX is 10000 instead of 238328"
 
 [dir-fd-by-position]
 about = "functions of os also take keyword-only arguments such as dir_fd by position"
+effect = "accepts-more"
 
 [dir-fd-by-position.names]
 "os.access" = ["also accepts calls with 3 arguments"]
@@ -86,8 +90,9 @@ about = "functions of os also take keyword-only arguments such as dir_fd by posi
 "os.utime" = ["also accepts calls with 3 or 4 or 5 arguments"]
 
 [exception-aliases]
-about = "the exception is another name for a built-in exception, so except catches too much"
-wrong_result = "except binascii.Error also catches the ValueError of int('x')"
+about = "the exception is another name for a built-in exception, so `except` catches too much"
+effect = "result"
+wrong_result = "`except binascii.Error` also catches the ValueError of `int('x')`"
 
 [exception-aliases.names]
 "binascii.Error" = ["is an alias of ValueError"]
@@ -97,6 +102,7 @@ wrong_result = "except binascii.Error also catches the ValueError of int('x')"
 
 [extra-file-arguments]
 about = "methods of files take up to two more arguments and ignore them"
+effect = "accepts-more"
 
 [extra-file-arguments.names]
 "builtins.BinaryFile.close" = ["also accepts calls with 1 or 2 arguments"]
@@ -185,7 +191,8 @@ about = "methods of files take up to two more arguments and ignore them"
 
 [function-for-class]
 about = "a function stands in for the class, so type(x) is something else and isinstance(x, zip) raises TypeError"
-wrong_result = "type(1j) is complex gives False, and type(map(len, [])) is map too"
+effect = "result"
+wrong_result = "`type(1j) is complex` gives False, and so does `type(map(len, [])) is map`"
 
 [function-for-class.names]
 "abc.abstractclassmethod" = ["is a function, not a class"]
@@ -206,7 +213,8 @@ wrong_result = "type(1j) is complex gives False, and type(map(len, [])) is map t
 "typing.Any" = ["is a function, not a class"]
 
 [generic-alias]
-about = "types.GenericAlias is the same object as type"
+about = "`types.GenericAlias` is the same object as `type`"
+effect = "result"
 wrong_result = "isinstance(int, types.GenericAlias) gives True"
 
 [generic-alias.names]
@@ -214,6 +222,7 @@ wrong_result = "isinstance(int, types.GenericAlias) gives True"
 
 [handlers-are-no-numbers]
 about = "signal.Handlers is a class of its own and no IntEnum"
+effect = "result"
 wrong_result = "isinstance(signal.SIG_DFL, int) gives False"
 
 [handlers-are-no-numbers.names]
@@ -221,6 +230,7 @@ wrong_result = "isinstance(signal.SIG_DFL, int) gives False"
 
 [internal-type-arguments]
 about = "types of the interpreter count no arguments. A script hardly ever calls them"
+effect = "accepts-more"
 
 [internal-type-arguments.names]
 "types.CodeType" = ["also accepts calls with 0 or 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 arguments"]
@@ -233,6 +243,7 @@ about = "types of the interpreter count no arguments. A script hardly ever calls
 
 [io-class-names]
 about = "the base classes of io have the names of their private counterparts"
+effect = "result"
 wrong_result = "repr(io.IOBase) gives <class '_io._IOBase'>"
 
 [io-class-names.names]
@@ -243,6 +254,7 @@ wrong_result = "repr(io.IOBase) gives <class '_io._IOBase'>"
 
 [lenient-constructors]
 about = "these constructors accept too few or too many arguments, or fail with another error"
+effect = "accepts-more"
 
 [lenient-constructors.names]
 "builtins.UnicodeDecodeError" = ["also accepts calls with 0 or 1 or 2 or 3 or 4 arguments"]
@@ -258,6 +270,7 @@ about = "these constructors accept too few or too many arguments, or fail with a
 
 [lenient-functions]
 about = "these functions accept too few or too many arguments, such as {}.get() and sorted(values, None)"
+effect = "accepts-more"
 
 [lenient-functions.names]
 "builtins.dict.get" = ["also accepts calls with 0 arguments"]
@@ -270,6 +283,7 @@ about = "these functions accept too few or too many arguments, such as {}.get() 
 
 [mapping-proxy]
 about = "types.MappingProxyType is a class of its own with another name"
+effect = "result"
 wrong_result = "isinstance(int.__dict__, types.MappingProxyType) gives False"
 
 [mapping-proxy.names]
@@ -277,6 +291,7 @@ wrong_result = "isinstance(int.__dict__, types.MappingProxyType) gives False"
 
 [missing-abstract-base]
 about = "the class works, but an abstract or a private base of CPython is missing"
+effect = "result"
 wrong_result = "isinstance({}.keys(), collections.abc.MappingView) gives False"
 
 [missing-abstract-base.names]
@@ -297,7 +312,8 @@ wrong_result = "isinstance({}.keys(), collections.abc.MappingView) gives False"
 
 [one-base-only]
 about = "a class has only one base, so the second base of CPython is missing"
-wrong_result = "except IndexError does not catch calendar.IllegalMonthError, and the error goes on"
+effect = "result"
+wrong_result = "`except IndexError` does not catch `calendar.IllegalMonthError`"
 
 [one-base-only.names]
 "calendar.IllegalMonthError" = ["does not derive from IndexError", "does not derive from LookupError"]
@@ -305,7 +321,8 @@ wrong_result = "except IndexError does not catch calendar.IllegalMonthError, and
 
 [plain-regex-flags]
 about = "the flags of re are int and not members of re.RegexFlag"
-wrong_result = "str(re.I) gives '2' instead of 're.IGNORECASE'"
+effect = "result"
+wrong_result = "`str(re.I)` gives `2` instead of `re.IGNORECASE`"
 
 [plain-regex-flags.names]
 "re.A" = ["has type int, not RegexFlag"]
@@ -327,7 +344,8 @@ wrong_result = "str(re.I) gives '2' instead of 're.IGNORECASE'"
 
 [plain-signal-numbers]
 about = "the numbers of signals are int and not members of signal.Signals"
-wrong_result = "repr(signal.SIGINT) gives '2' instead of '<Signals.SIGINT: 2>'"
+effect = "result"
+wrong_result = "`repr(signal.SIGINT)` gives `2` instead of `<Signals.SIGINT: 2>`"
 
 [plain-signal-numbers.names]
 "signal.SIGABRT" = ["has type int, not Signals"]
@@ -363,7 +381,8 @@ wrong_result = "repr(signal.SIGINT) gives '2' instead of '<Signals.SIGINT: 2>'"
 
 [random-expressions]
 about = "the fuzzer found an expression with another result. The reason of each name has the shortest one"
-wrong_result = "'%.2x' % (0,) gives '0' instead of '00'"
+effect = "result"
+wrong_result = "`'%.2x' % (0,)` gives `0` instead of `00`"
 
 [random-expressions.names]
 "builtins.format" = ["fuzzing: format('', ' ') gives another result"]
@@ -373,6 +392,7 @@ wrong_result = "'%.2x' % (0,) gives '0' instead of '00'"
 
 [records-are-no-tuples]
 about = "results with named fields behave like a tuple, but their class does not extend tuple"
+effect = "result"
 wrong_result = "isinstance(os.stat('/'), tuple) gives False"
 
 [records-are-no-tuples.names]
@@ -386,7 +406,8 @@ wrong_result = "isinstance(os.stat('/'), tuple) gives False"
 "time.struct_time" = ["does not derive from tuple"]
 
 [refused-forms]
-about = "Kipferl refuses a form of the call and raises TypeError. The section about the forms of a call lists them"
+about = "Kipferl refuses a form of the call and raises TypeError. [Forms of a call](#forms-of-a-call) lists them"
+effect = "error"
 
 [refused-forms.names]
 "builtins.AttributeError" = ["rejects the keywords name, obj"]
@@ -451,6 +472,7 @@ about = "Kipferl refuses a form of the call and raises TypeError. The section ab
 
 [sys-records]
 about = "the records of sys have a class of their own with another name, and it does not extend tuple"
+effect = "result"
 wrong_result = "isinstance(sys.version_info, tuple) gives False"
 
 [sys-records.names]

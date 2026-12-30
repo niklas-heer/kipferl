@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import claims, corpus, differences, edit, forms, fuzz, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
+from harness import claims, corpus, differences, edit, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 from harness.surface_config import EXCEPTIONS  # noqa: E402
 
@@ -359,8 +359,30 @@ def command_identity(arguments: list[str]) -> int:
     return 1 if problems else 0
 
 
+def command_hooks(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py hooks", description="Does a build call every special method that a class can define? Fail for one that differs without a reason, and for one that no program tries.")
+    parser.add_argument("names", nargs="*", help="show every way to reach these hooks, such as __setattr__")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    runtime = make_runtime(options, "raw")
+    print(f"Kipferl {runtime.version} {runtime.profile} {runtime.digest[:12]} {runtime.source}")
+    python = find_python()
+    found = hooks.measure(python_program(python), Program([runtime.binary, "case.py"]))
+    if unknown := set(options.names) - {item.check.hook for item in found}:
+        parser.error(f"no program tries {', '.join(sorted(unknown))}")
+    for item in found:
+        if item.check.hook in options.names:
+            print(f"{item.check.hook}: {item.check.way}: {item.state}. CPython: {item.python}" + (f". Kipferl: {item.kipferl}" if item.state != hooks.CALLED else ""))
+    entries = hooks.section(found)
+    problems = hooks.problems(entries, hooks.documented(python))
+    print(*problems, ", ".join(f"{count} {state}" for state, count in hooks.total(entries).items()) + f", {len(problems)} problems", sep="\n")
+    if problems:
+        print("Fix them, or change KNOWN in conformance/harness/hook_checks.py")
+    return 1 if problems else 0
+
+
 def command_differences(arguments: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="run.py differences", description="Check that every name that is different in status.json has a cause in differences.toml. Needs no build.")
+    parser = argparse.ArgumentParser(prog="run.py differences", description="Check that every name that is different or unknown in status.json has a cause in differences.toml. Needs no build.")
     parser.add_argument("names", nargs="*", help="with --cause: only these names (default: every name without a cause)")
     parser.add_argument("--cause", help="write the names without a cause under this one. Add its [name] and `about` to differences.toml first")
     parser.add_argument("--prune", action="store_true", help="remove the lines that are no longer true")
@@ -371,7 +393,7 @@ def command_differences(arguments: list[str]) -> int:
     measured = json.loads(options.status.read_text())
     found, causes = differences.from_status(measured), differences.load()
     if unknown := [name for name in options.names if name not in found and f"builtins.{name}" not in found]:
-        parser.error(f"not different: {', '.join(unknown)}")
+        parser.error(f"neither different nor unknown: {', '.join(unknown)}")
     if options.prune:
         causes = differences.prune(found, causes)
     if options.cause:
@@ -381,7 +403,7 @@ def command_differences(arguments: list[str]) -> int:
         if options.status == status.STATUS:
             status.PAGE.write_text(status.render(measured, json.loads(inventory.surface_path(runner.target_os()).read_text())))
     problems = differences.problems(found, causes)
-    print(*problems, f"{len(found)} names are different, {len(causes)} causes, {len(problems)} problems", sep="\n")
+    print(*problems, f"{len(found)} names are different or unknown, {len(causes)} causes, {len(problems)} problems", sep="\n")
     if problems:
         print("Fix them, or write down the cause: python3 conformance/run.py differences --cause NAME-OF-THE-CAUSE [name ...]. Remove old lines with --prune")
     return 1 if problems else 0
@@ -402,7 +424,8 @@ def command_gate(arguments: list[str]) -> int:
         "Nothing was lost": ["ratchet", *(part for base in options.base for part in ("--base", base)), *programs, *shared],
         "Every refused form of a call has a reason": ["forms", "--refused", "--runtime", options.runtime, "--jobs", str(options.jobs)],
         "Every exception class is the right one, or has a reason": ["identity", "--runtime", options.runtime],
-        "Every different name has a cause": ["differences"],
+        "Every special method is called, or has a reason": ["hooks", "--runtime", options.runtime],
+        "Every name that is different or unknown has a cause": ["differences"],
         "Claims come from the data": ["claims"],
     }
     rows = []
@@ -451,7 +474,7 @@ def command_control(arguments: list[str]) -> int:
     return int(bool(alarms))
 
 
-COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences}
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences, "hooks": command_hooks}
 
 
 def use_pinned_python() -> None:

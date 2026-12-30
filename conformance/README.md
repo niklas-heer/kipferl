@@ -56,7 +56,8 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `python3 conformance/run.py matrix [construct ...]` | Compare operators, built-in functions and methods for every combination of values |
 | `python3 conformance/run.py forms [name ...]` | List the forms of a call that no case checks, for a module, a class or a function |
 | `python3 conformance/run.py identity [name ...] --runtime PATH` | Compare the names, bases and identity of public classes and functions. It fails for an exception class without a reason |
-| `python3 conformance/run.py differences` | Check that every name that is `different` has a written cause. Needs no build |
+| `python3 conformance/run.py differences` | Check that every name that is `different` or `unknown` has a written cause. Needs no build |
+| `python3 conformance/run.py hooks [name ...] --runtime PATH` | Check that a build calls the special methods of a class, such as `__setattr__`. Takes about a second |
 | `python3 conformance/run.py forms --refused [name ...] --runtime PATH` | List the forms that a build refuses and CPython accepts, in about 5 seconds |
 | `python3 conformance/run.py control` | Test the harness: CPython plays the runtime, so every difference is a false alarm |
 | `mise run conformance-gate` | Build everything and run all checks of a pull request |
@@ -204,6 +205,7 @@ What each mode proves:
 | `corpus` | Per script: `passes` and `sha256` |
 | `only_in_kipferl` | Public names that CPython does not have |
 | `identity` | Per class or function: how its names, bases or object differ. See [Identity and bases of classes](#identity-and-bases-of-classes) |
+| `hooks` | Per special method: its `state`, how many `ways` lead to it, and each way that `differs`. See [Special methods](#special-methods) |
 | `matrix` | Every combination of the [matrix](#matrix) that differs, by construct and by cause. See below |
 
 The section `matrix` has these parts:
@@ -270,16 +272,36 @@ asks both runtimes for each public class and function: its names, the names in i
 An exception class with another base or identity than in CPython fails the gate, unless `EXCEPTIONS` in `harness/surface_config.py` gives a
 reason. The line has to go when the class is right. STATUS.md lists the other differences, and `status.json` has them in `identity`.
 
+### Special methods
+
+If a class defines `__setattr__` and nothing calls it, its checks do not run and no error says so. The inventory cannot see that, because it lists
+what the public classes of CPython have. So `harness/hook_checks.py` has a small program for each special method and each way to reach it, and
+both runtimes run them all. The list comes from the data model of the pinned CPython, which has the text of its reference inside, and from the
+library documentation. If the data model names a method that no program tries, the gate fails.
+
+A hook is `called` as in CPython, `refused` with an error, or `different`. The last two need an entry in `KNOWN` in `harness/hook_checks.py` with
+the state, the reason and the cases that show it. The entry has to go when the hook is right.
+
 ### Causes of differences
 
-A dangerous difference can hide among hundreds of harmless ones. So every name that is `different` needs a cause that a person has written down.
-[differences.toml](differences.toml) groups the names by cause and holds the exact text of each reason. A name that is new there, or whose
-reason text changes, fails the gate. So does a line that is no longer true. A name that is different only because of a known failure needs no
-line, because the case gives the reason.
+A dangerous difference can hide among hundreds of harmless ones. So every name that is `different` or `unknown` needs a cause that a person has
+written down. [differences.toml](differences.toml) groups the names by cause and holds the exact text of each reason. A name that is new there,
+or whose reason text changes, fails the gate. So does a line that is no longer true. A name that is different only because of a known failure
+needs no line, because the case gives the reason. An unknown name with a passing case needs none either.
 
-A cause has `about`, and `wrong_result` if it can give a wrong result without an error. Look for that before you write a cause: try the name in
-both runtimes. STATUS.md shows these causes first. To record a new one, write its `[name]` and `about` into the file, then let the command add
-the names:
+A cause has `about` and an `effect`:
+
+| Effect | Meaning |
+| --- | --- |
+| `result` | A program goes on with another value and no error says so. `wrong_result` has an example |
+| `error` | The program stops with an error |
+| `accepts-more` | Only calls that CPython refuses |
+| `unknown` | Nobody could compare the names, and `about` says why |
+
+Try the name in both runtimes before you choose. STATUS.md shows everything that gives another result first, in a part of its own, and then what
+raises an error. It sorts the known failures of cases by their recorded signature, and the matrix by the results of the example.
+
+To record a new cause, write its `[name]`, `about` and `effect` into the file, then let the command add the names:
 
 ```sh
 python3 conformance/run.py differences                                     # what has no cause, and which lines are old
@@ -303,11 +325,13 @@ The command reads `status.json`, so run `status` first. It also updates STATUS.m
    not change together with the runtime.
 3. **Refused forms.** Kipferl refuses no [form of a call](#forms-of-a-call) without a reason in `REFUSED`.
 4. **Exception classes.** Each one has the bases and the identity of CPython, or a reason in `EXCEPTIONS`.
-5. **Causes.** Every name that is `different` has a [cause](#causes-of-differences).
-6. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
+5. **Special methods.** Each one is [called](#special-methods), or has a reason in `KNOWN`.
+6. **Causes.** Every name that is `different` or `unknown` has a [cause](#causes-of-differences).
+7. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
    the examples, the package descriptions and every Markdown file outside `conformance/` and `pocketpy/`. The release workflow checks its
    generated notes with `run.py claims --file`. Numbers belong between `<!-- conformance:summary -->` and
    `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.
+   The block `conformance:differences` has the list of what gives another result and what raises an error.
 
 The release workflow runs the same gate on the files that it is about to publish, which are static musl builds. Nothing is published if it
 fails. It does so for linux-x86_64 only.
