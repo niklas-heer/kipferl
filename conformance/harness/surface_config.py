@@ -384,7 +384,6 @@ REFUSED = {
     "json.JSONDecoder.decode": ("2 _w=", "a private argument for the pattern that skips spaces"),
     "os.mkfifo": ("dir_fd=", "paths relative to an open folder are rare for a pipe"),
     "os.mknod": ("dir_fd=", "paths relative to an open folder are rare for a device file"),
-    "signal.Handlers": ("1", "nobody makes one by its number, signal.SIG_DFL and signal.SIG_IGN are the only two"),
     "signal.Signals": ("2", "the second argument would make a new enum out of Signals, and CPython refuses that too"),
     "typing.ForwardRef": ("2 3 is_argument= is_class= module=", "typing makes these objects itself, and a script hardly ever does"),
     "typing.ParamSpec": ("contravariant= covariant= infer_variance=", "only a type checker reads them"),
