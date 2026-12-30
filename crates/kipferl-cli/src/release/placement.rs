@@ -5,9 +5,11 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::Plan;
+use super::record::{self, Record};
 use crate::{bundle, run_command};
 
-/// Refuse a release that would replace a file it is made from.
+/// Refuse a release that would replace a file it is made from, or any other
+/// file that no release created.
 pub fn check(plan: &Plan, license: Option<&Path>) -> io::Result<()> {
     let contents = bundle::contents(&plan.script, &plan.options.assets)?;
     let output = resolved(&plan.output)?;
@@ -32,7 +34,8 @@ pub fn check(plan: &Plan, license: Option<&Path>) -> io::Result<()> {
     let inputs: Vec<_> = inputs
         .filter_map(|path| Some((identity(path).ok()?, path)))
         .collect();
-    for (name, _) in plan.files() {
+    let names = plan.files().into_iter().map(|(name, _)| name);
+    for name in names.chain(std::iter::once(record::NAME.to_owned())) {
         let target = output.join(&name);
         let existing = match identity(&target) {
             Ok(existing) => existing,
@@ -52,7 +55,7 @@ pub fn check(plan: &Plan, license: Option<&Path>) -> io::Result<()> {
             )));
         }
     }
-    Ok(())
+    record::verify(plan).map(|_| ())
 }
 
 fn refused(message: &str) -> io::Error {
@@ -127,19 +130,25 @@ impl Staging {
         run_command::write_atomically(&self.files.join(name), &[content], mode)
     }
 
-    /// Move the finished release into the output directory.
-    pub fn publish(self, output: &Path) -> io::Result<()> {
+    /// Move the finished release into the output directory. `earlier` lists
+    /// what may be replaced there.
+    pub fn publish(self, output: &Path, earlier: &Record) -> io::Result<()> {
+        let created = Record::of(&self.files)?;
         if let Some(parent) = output.parent() {
             fs::create_dir_all(parent)?;
         }
         if !output.try_exists()? {
+            created.save(&self.files)?;
             return fs::rename(&self.files, output);
         }
+        // An interruption from here on leaves old and new files. The next
+        // release must recognise both.
+        earlier.with(&created).save(output)?;
         for entry in fs::read_dir(&self.files)? {
             let entry = entry?;
             fs::rename(entry.path(), output.join(entry.file_name()))?;
         }
-        Ok(())
+        earlier.replaced_by(&created).save(output)
     }
 }
 

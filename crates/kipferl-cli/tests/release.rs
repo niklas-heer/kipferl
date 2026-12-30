@@ -383,6 +383,7 @@ fn every_platform_is_packed_and_the_same_input_gives_the_same_files() {
     assert_eq!(
         releases[0].keys().collect::<Vec<_>>(),
         [
+            ".kipferl-release",
             "RELEASE_NOTES.md",
             "SHA256SUMS",
             "hello-1.2.0-linux-aarch64.tar.gz",
@@ -664,6 +665,102 @@ fn a_release_never_replaces_what_it_is_made_from() {
     fs::create_dir_all(fixture.0.join("other/hello.rb")).unwrap();
     assert!(failure(&release(&["-o", "other"])).contains("is a directory"));
     assert_eq!(fs::read_dir(fixture.0.join("other")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_release_never_replaces_a_file_it_did_not_create() {
+    let fixture = Fixture::new();
+    project(&fixture);
+    let release = |rest: &[&str]| {
+        let mut arguments = vec!["release", "-t", host(), "-o", "."];
+        arguments.extend(rest);
+        fixture.kipferl(&arguments)
+    };
+    let refused = |rest: &[&str], expected: &[&str]| {
+        let before = files_below(&fixture.0);
+        for dry_run in [&[][..], &["--dry-run"]] {
+            let message = failure(&release(&[rest, dry_run].concat()));
+            for expected in [expected, &["Rename or delete", "--output"]].concat() {
+                assert!(message.contains(expected), "no {expected}: {message}");
+            }
+            assert_eq!(files_below(&fixture.0), before);
+        }
+    };
+
+    // Written by hand, and in the way of the first release.
+    fixture.write("RELEASE_NOTES.md", "my notes\n");
+    std::os::unix::fs::symlink("nowhere", fixture.0.join("hello.rb")).unwrap();
+    refused(
+        &[],
+        &[
+            "./RELEASE_NOTES.md (not from a release)",
+            "./hello.rb (not from a release)",
+        ],
+    );
+    fs::rename(
+        fixture.0.join("RELEASE_NOTES.md"),
+        fixture.0.join("my-notes.md"),
+    )
+    .unwrap();
+    fs::remove_file(fixture.0.join("hello.rb")).unwrap();
+
+    // A repeat needs no option, also with new content or another version.
+    success(&release(&[]));
+    fixture.write("hello.py", "print('changed')\n");
+    success(&release(&["--version", "1.3.0"]));
+    // The list still knows the archive from before the other version.
+    let archive = fixture.0.join(format!("hello-1.2.0-{}.tar.gz", host()));
+    let first = fs::read(&archive).unwrap();
+    success(&release(&[]));
+    assert_ne!(fs::read(&archive).unwrap(), first);
+    assert_eq!(fixture.read("my-notes.md"), "my notes\n");
+
+    // Edited since then, so it is not ours any more.
+    let notes = fixture.read("RELEASE_NOTES.md");
+    fixture.write("RELEASE_NOTES.md", format!("{notes}Thanks to Ada!\n"));
+    refused(
+        &[],
+        &["./RELEASE_NOTES.md (changed since the last release)"],
+    );
+    fixture.write("RELEASE_NOTES.md", notes);
+    success(&release(&["--dry-run"]));
+
+    // The list itself is a file like the others.
+    let list = fixture.read(".kipferl-release");
+    fixture.write(".kipferl-release", format!("{list}# mine\n"));
+    refused(&[], &["./.kipferl-release (changed by hand"]);
+    fs::remove_file(fixture.0.join(".kipferl-release")).unwrap();
+    refused(&[], &["./install.sh (not from a release)"]);
+}
+
+#[test]
+fn a_file_that_appears_during_the_build_is_kept() {
+    let fixture = Fixture::new();
+    project(&fixture);
+    let output = fixture.0.join("out");
+    fs::create_dir(&output).unwrap();
+    // This stand-in runs after the first look at the directory.
+    fixture.tool(
+        "gh",
+        "echo \"$*\" >> \"$HOME/gh.log\"\necho 'my notes' > \"$HOME/out/RELEASE_NOTES.md\"\necho 'release not found' >&2\nexit 1",
+    );
+    let message = failure(&fixture.kipferl_with_gh(&[
+        "release",
+        "-t",
+        host(),
+        "-o",
+        "out",
+        "--github",
+        "--confirm",
+        "v1.2.0",
+    ]));
+    assert!(
+        message.contains("out/RELEASE_NOTES.md (not from a release)"),
+        "{message}"
+    );
+    assert_eq!(fixture.read("out/RELEASE_NOTES.md"), "my notes\n");
+    assert_eq!(contents(&output).len(), 1);
+    assert_eq!(fixture.gh_calls().lines().count(), 1);
 }
 
 #[test]

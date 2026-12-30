@@ -3,6 +3,7 @@ mod archive;
 mod github;
 mod metadata;
 mod placement;
+mod record;
 mod text;
 
 use std::fmt::Write as _;
@@ -372,7 +373,9 @@ fn run(plan: &Plan, stdout: &mut dyn Write, stderr: &mut dyn Write) -> io::Resul
         packages.push(package);
     }
     let files = write_extras(plan, &packages, &staging, stdout)?;
-    staging.publish(&plan.output)?;
+    // The build took a while, so look again.
+    let earlier = record::verify(plan)?;
+    staging.publish(&plan.output, &earlier)?;
 
     writeln!(stdout, "\n{HEADER_LINE}")?;
     writeln!(
@@ -603,7 +606,7 @@ impl Write for Quiet<'_> {
 
 pub fn help() -> String {
     format!(
-        "{BOLD}Kipferl release{RESET} - Build everything needed to share an app\n\n{DIM}USAGE:{RESET}\n    kipferl release [script.py] [OPTIONS]\n\n{DIM}DESCRIPTION:{RESET}\n    Builds the app for every platform and writes an archive for each one,\n    SHA-256 checksums, an install script and a Homebrew formula.\n    The same input always gives the same files.\n    Without a script, it releases the project in kipferl.json.\n\n{DIM}OPTIONS:{RESET}\n    -o, --output <dir>     Output directory (default: dist/release/<version>)\n    -t, --target <target>  Build only this platform (repeatable)\n    --asset <path>         Bundle a project-relative file/directory (repeatable)\n    --full-runtime         Disable tree shaking\n    -y, --yes              Download missing target components without asking\n    --dry-run              Show the plan and stop\n    --github               Create a GitHub release with your gh login. It needs\n                           --confirm and never replaces an existing release\n    --confirm <tag>        Publish this tag, such as v1.4.0\n    -h, --help             Show this help\n\n{DIM}ABOUT THE APP (kipferl.json has the same names):{RESET}\n    --name <name>          Command name (default: name of the output or script)\n    --version <version>    Version, such as 1.4.0 (required)\n    --description <text>   One line for Homebrew and the release page\n    --homepage <url>       Website (default: the GitHub repository)\n    --license <id>         SPDX identifier, such as MIT\n    --repository <repo>    GitHub repository, as owner/name\n    --download-url <url>   Where the files will be, if not on GitHub (flag only)\n\n{DIM}EXAMPLES:{RESET}\n    kipferl release --dry-run\n    kipferl release hello.py --version 1.0.0 --repository ada/hello\n    kipferl release --github --dry-run\n    kipferl release --github --confirm v1.0.0\n\n{DIM}MACOS:{RESET}\n    The macOS binaries are not notarised by Apple. macOS blocks them after\n    a download with a browser. The install script and Homebrew still work.\n"
+        "{BOLD}Kipferl release{RESET} - Build everything needed to share an app\n\n{DIM}USAGE:{RESET}\n    kipferl release [script.py] [OPTIONS]\n\n{DIM}DESCRIPTION:{RESET}\n    Builds the app for every platform and writes an archive for each one,\n    SHA-256 checksums, an install script and a Homebrew formula.\n    The same input always gives the same files.\n    It replaces only files that an earlier release created.\n    Without a script, it releases the project in kipferl.json.\n\n{DIM}OPTIONS:{RESET}\n    -o, --output <dir>     Output directory (default: dist/release/<version>)\n    -t, --target <target>  Build only this platform (repeatable)\n    --asset <path>         Bundle a project-relative file/directory (repeatable)\n    --full-runtime         Disable tree shaking\n    -y, --yes              Download missing target components without asking\n    --dry-run              Show the plan and stop\n    --github               Create a GitHub release with your gh login. It needs\n                           --confirm and never replaces an existing release\n    --confirm <tag>        Publish this tag, such as v1.4.0\n    -h, --help             Show this help\n\n{DIM}ABOUT THE APP (kipferl.json has the same names):{RESET}\n    --name <name>          Command name (default: name of the output or script)\n    --version <version>    Version, such as 1.4.0 (required)\n    --description <text>   One line for Homebrew and the release page\n    --homepage <url>       Website (default: the GitHub repository)\n    --license <id>         SPDX identifier, such as MIT\n    --repository <repo>    GitHub repository, as owner/name\n    --download-url <url>   Where the files will be, if not on GitHub (flag only)\n\n{DIM}EXAMPLES:{RESET}\n    kipferl release --dry-run\n    kipferl release hello.py --version 1.0.0 --repository ada/hello\n    kipferl release --github --dry-run\n    kipferl release --github --confirm v1.0.0\n\n{DIM}MACOS:{RESET}\n    The macOS binaries are not notarised by Apple. macOS blocks them after\n    a download with a browser. The install script and Homebrew still work.\n"
     )
 }
 
