@@ -213,6 +213,8 @@ pub fn register_all() {
     register_modules(MODULES);
 }
 
+pub use os_error::strerror;
+
 pub fn flush_console() {
     let _ = stream::console::flush();
 }

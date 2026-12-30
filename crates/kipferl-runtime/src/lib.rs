@@ -640,6 +640,18 @@ pub fn registered_modules() -> Vec<&'static CStr> {
     modules::names().collect()
 }
 
+/// The text of an operating system error, for messages outside Python.
+///
+/// Rust asks the C library, and musl describes most errors differently from
+/// glibc. This uses the texts that Python programs see.
+#[must_use]
+pub fn error_text(error: &io::Error) -> String {
+    error.raw_os_error().map_or_else(
+        || error.to_string(),
+        |code| format!("{} (os error {code})", modules::strerror(code)),
+    )
+}
+
 /// Flush Rust stdout/stderr and C stdio streams so buffered output is never
 /// lost before exiting or writing diagnostics.
 pub fn flush_output_streams() {
@@ -735,8 +747,19 @@ impl Drop for Vm {
 #[cfg(test)]
 mod tests {
     use std::ffi::CString;
+    use std::io;
 
     use super::{ContextError, InitializeError, Vm, context_length, precompiled};
+
+    #[test]
+    fn error_texts_do_not_depend_on_the_c_library() {
+        let system = io::Error::from_raw_os_error(libc::EIO);
+        assert_eq!(
+            super::error_text(&system),
+            "Input/output error (os error 5)"
+        );
+        assert_eq!(super::error_text(&io::Error::other("own text")), "own text");
+    }
 
     #[test]
     fn rejects_metadata_lengths_outside_the_c_abi_without_allocating() {

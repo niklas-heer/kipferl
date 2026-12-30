@@ -50,7 +50,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kipferl_format::{
     V2_PAYLOAD_MAGIC, V2_TRAILER_SIZE, V2Payload, V2Trailer, V2TrailerError, elf64_image_end,
 };
-use kipferl_runtime::{CompileError, ExceptionOutcome, ExecuteError, Vm, flush_output_streams};
+use kipferl_runtime::{
+    CompileError, ExceptionOutcome, ExecuteError, Vm, error_text, flush_output_streams,
+};
 
 const MAX_SYNTAX_FILES: usize = 1024;
 const MAX_SYNTAX_BYTES: u64 = 128 * 1024 * 1024;
@@ -91,32 +93,50 @@ struct TempAssetDir {
 impl TempAssetDir {
     fn extract(payload: &V2Payload) -> Result<Self, String> {
         let base = env::temp_dir();
-        let root = create_private_temp_dir(&base)
-            .map_err(|error| format!("cannot create temporary asset directory: {error}"))?;
+        let root = create_private_temp_dir(&base).map_err(|error| {
+            format!(
+                "cannot create temporary asset directory: {}",
+                error_text(&error)
+            )
+        })?;
         let guard = Self { root };
         if let Some(entry_parent) = Path::new(&payload.entry_filename).parent()
             && !entry_parent.as_os_str().is_empty()
         {
             validate_relative_path(entry_parent)?;
-            fs::create_dir_all(guard.root.join(entry_parent))
-                .map_err(|error| format!("cannot prepare entry asset directory: {error}"))?;
+            fs::create_dir_all(guard.root.join(entry_parent)).map_err(|error| {
+                format!(
+                    "cannot prepare entry asset directory: {}",
+                    error_text(&error)
+                )
+            })?;
         }
         for directory in &payload.asset_directories {
             let relative = Path::new(directory);
             validate_relative_path(relative)?;
-            fs::create_dir_all(guard.root.join(relative))
-                .map_err(|error| format!("cannot create asset directory '{directory}': {error}"))?;
+            fs::create_dir_all(guard.root.join(relative)).map_err(|error| {
+                format!(
+                    "cannot create asset directory '{directory}': {}",
+                    error_text(&error)
+                )
+            })?;
         }
         for asset in &payload.asset_files {
             let relative = Path::new(&asset.path);
             validate_relative_path(relative)?;
             let destination = guard.root.join(relative);
             if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|error| format!("cannot create asset parent: {error}"))?;
+                fs::create_dir_all(parent).map_err(|error| {
+                    format!("cannot create asset parent: {}", error_text(&error))
+                })?;
             }
-            fs::write(&destination, &asset.data)
-                .map_err(|error| format!("cannot write asset '{}': {error}", asset.path))?;
+            fs::write(&destination, &asset.data).map_err(|error| {
+                format!(
+                    "cannot write asset '{}': {}",
+                    asset.path,
+                    error_text(&error)
+                )
+            })?;
         }
         Ok(guard)
     }
@@ -324,7 +344,7 @@ fn parse_interpreter_invocation(arguments: &[String]) -> Result<InterpreterInvoc
         [_, flag] if flag == "-c" => Err("-c requires an argument".to_owned()),
         [_, script, rest @ ..] => {
             let source = fs::read_to_string(script)
-                .map_err(|error| format!("cannot read '{script}': {error}"))?;
+                .map_err(|error| format!("cannot read '{script}': {}", error_text(&error)))?;
             let argv = std::iter::once(script.clone())
                 .chain(rest.iter().cloned())
                 .collect();
@@ -349,7 +369,7 @@ fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
             "Kipferl runtime {}",
             env!("CARGO_PKG_VERSION")
         )
-        .map_err(|error| format!("cannot write runtime version: {error}"))?;
+        .map_err(|error| format!("cannot write runtime version: {}", error_text(&error)))?;
         return Ok(ProcessOutcome::Exit(ExitCode::SUCCESS));
     }
     let vm = Vm::initialize().map_err(|error| error.to_string())?;
@@ -576,17 +596,17 @@ fn open_fallback_candidate(path: &Path, privileged: bool) -> Result<Option<File>
 fn read_embedded_elf_app<R: Read + Seek>(reader: &mut R) -> Result<EmbeddedApp, String> {
     let file_size = reader
         .seek(SeekFrom::End(0))
-        .map_err(|error| format!("cannot inspect executable size: {error}"))?;
+        .map_err(|error| format!("cannot inspect executable size: {}", error_text(&error)))?;
     let trailer_size = u64::try_from(V2_TRAILER_SIZE).unwrap_or(32);
     if file_size >= trailer_size {
         let trailer_offset = file_size.saturating_sub(trailer_size);
         reader
             .seek(SeekFrom::Start(trailer_offset))
-            .map_err(|error| format!("cannot seek executable trailer: {error}"))?;
+            .map_err(|error| format!("cannot seek executable trailer: {}", error_text(&error)))?;
         let mut trailer_bytes = [0_u8; V2_TRAILER_SIZE];
         reader
             .read_exact(&mut trailer_bytes)
-            .map_err(|error| format!("cannot read executable trailer: {error}"))?;
+            .map_err(|error| format!("cannot read executable trailer: {}", error_text(&error)))?;
 
         match V2Trailer::decode(&trailer_bytes) {
             Ok(trailer) => {
@@ -600,11 +620,13 @@ fn read_embedded_elf_app<R: Read + Seek>(reader: &mut R) -> Result<EmbeddedApp, 
                     .map_err(|_| "embedded Kipferl v2 payload size overflow".to_owned())?;
                 reader
                     .seek(SeekFrom::Start(trailer.payload_offset))
-                    .map_err(|error| format!("cannot seek embedded payload: {error}"))?;
+                    .map_err(|error| {
+                        format!("cannot seek embedded payload: {}", error_text(&error))
+                    })?;
                 let mut payload_bytes = vec![0_u8; payload_len];
-                reader
-                    .read_exact(&mut payload_bytes)
-                    .map_err(|error| format!("cannot read embedded payload: {error}"))?;
+                reader.read_exact(&mut payload_bytes).map_err(|error| {
+                    format!("cannot read embedded payload: {}", error_text(&error))
+                })?;
                 let payload = V2Payload::decode(&payload_bytes)
                     .map_err(|error| format!("corrupted embedded Kipferl v2 payload: {error}"))?;
                 return Ok(EmbeddedApp::Found(payload));
@@ -632,14 +654,14 @@ fn has_truncated_v2_payload<R: Read + Seek>(
 ) -> Result<bool, String> {
     reader
         .seek(SeekFrom::Start(0))
-        .map_err(|error| format!("cannot seek executable header: {error}"))?;
+        .map_err(|error| format!("cannot seek executable header: {}", error_text(&error)))?;
     let probe_len =
         usize::try_from(file_size.min(u64::try_from(ELF_PREFIX_PROBE_BYTES).unwrap_or(4096)))
             .unwrap_or(0);
     let mut prefix = vec![0_u8; probe_len];
     reader
         .read_exact(&mut prefix)
-        .map_err(|error| format!("cannot read executable header: {error}"))?;
+        .map_err(|error| format!("cannot read executable header: {}", error_text(&error)))?;
     let Some(image_end) = elf64_image_end(&prefix) else {
         return Ok(false);
     };
@@ -647,13 +669,19 @@ fn has_truncated_v2_payload<R: Read + Seek>(
     if file_size <= image_end || file_size.saturating_sub(image_end) < magic_len {
         return Ok(false);
     }
-    reader
-        .seek(SeekFrom::Start(image_end))
-        .map_err(|error| format!("cannot seek appended payload header: {error}"))?;
+    reader.seek(SeekFrom::Start(image_end)).map_err(|error| {
+        format!(
+            "cannot seek appended payload header: {}",
+            error_text(&error)
+        )
+    })?;
     let mut magic = [0_u8; 8];
-    reader
-        .read_exact(&mut magic)
-        .map_err(|error| format!("cannot read appended payload header: {error}"))?;
+    reader.read_exact(&mut magic).map_err(|error| {
+        format!(
+            "cannot read appended payload header: {}",
+            error_text(&error)
+        )
+    })?;
     Ok(magic == V2_PAYLOAD_MAGIC)
 }
 
@@ -664,7 +692,12 @@ fn emit_bytecode_from_stdin(vm: &Vm, filename: &str) -> Result<(), String> {
     io::stdin()
         .take(MAX_SYNTAX_BYTES.saturating_add(1))
         .read_to_string(&mut source)
-        .map_err(|error| format!("cannot read UTF-8 source from stdin: {error}"))?;
+        .map_err(|error| {
+            format!(
+                "cannot read UTF-8 source from stdin: {}",
+                error_text(&error)
+            )
+        })?;
     if u64::try_from(source.len()).is_ok_and(|length| length > MAX_SYNTAX_BYTES) {
         return Err("source for --emit-bytecode exceeds 128 MiB".to_owned());
     }
@@ -680,7 +713,7 @@ fn emit_bytecode_from_stdin(vm: &Vm, filename: &str) -> Result<(), String> {
     stdout
         .write_all(&kipferl_runtime::precompiled::RUNTIME_BYTECODE_FINGERPRINT)
         .and_then(|()| stdout.write_all(&bytecode))
-        .map_err(|error| format!("cannot write bytecode to stdout: {error}"))
+        .map_err(|error| format!("cannot write bytecode to stdout: {}", error_text(&error)))
 }
 
 /// Read bounded regular UTF-8 files and compile them as modules, without execution.
@@ -695,10 +728,10 @@ fn check_syntax(vm: &Vm, paths: &[String]) -> Result<(), String> {
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
             .open(path)
-            .map_err(|error| format!("cannot read '{path}': {error}"))?;
+            .map_err(|error| format!("cannot read '{path}': {}", error_text(&error)))?;
         let metadata = file
             .metadata()
-            .map_err(|error| format!("cannot inspect '{path}': {error}"))?;
+            .map_err(|error| format!("cannot inspect '{path}': {}", error_text(&error)))?;
         if !metadata.is_file() || metadata.len() > MAX_SYNTAX_BYTES {
             return Err(format!(
                 "'{path}': syntax checking requires a regular file of at most 128 MiB"
@@ -707,7 +740,9 @@ fn check_syntax(vm: &Vm, paths: &[String]) -> Result<(), String> {
         let mut source = String::new();
         file.take(MAX_SYNTAX_BYTES.saturating_add(1))
             .read_to_string(&mut source)
-            .map_err(|error| format!("cannot read UTF-8 source '{path}': {error}"))?;
+            .map_err(|error| {
+                format!("cannot read UTF-8 source '{path}': {}", error_text(&error))
+            })?;
         if u64::try_from(source.len()).map_or(true, |length| length > MAX_SYNTAX_BYTES) {
             return Err(format!("'{path}': syntax source exceeds 128 MiB"));
         }
