@@ -67,10 +67,6 @@ except BrokenPipeError as error:
 
 #[cfg(target_os = "linux")]
 #[test]
-#[expect(
-    clippy::expect_used,
-    reason = "The test needs the device that is always full."
-)]
 fn a_full_disk_gives_status_120() {
     let full = OpenOptions::new()
         .write(true)
