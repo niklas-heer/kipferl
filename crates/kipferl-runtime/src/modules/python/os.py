@@ -14,7 +14,8 @@ from posix import (
     fsync, ftruncate, get_blocking, get_inheritable, get_terminal_size,
     getcwd, getcwdb, getegid, geteuid, getgid, getgroups, getloadavg,
     getlogin, getpgid, getpgrp, getpid, getppid, getsid, getuid, isatty,
-    kill, killpg, lchown, link, listdir, lseek, lstat, mkdir, mkfifo, nice,
+    kill, killpg, lchown, link, listdir, lseek, lstat, major,
+    makedev, minor, mkdir, mkfifo, mknod, nice,
     open, pipe, putenv, read, readlink, remove, rename, replace, rmdir,
     set_blocking, set_inheritable, setpgid, setsid, stat, statvfs, strerror,
     symlink, sync, system, times, truncate, ttyname, umask, uname, unlink,
@@ -23,7 +24,7 @@ from posix import (
 for _name in ("pread", "pwrite", "lockf", "fchown", "chroot", "setuid", "seteuid",
               "setreuid", "setgid", "setegid", "setregid", "getpriority",
               "setpriority", "sched_yield", "tcgetpgrp", "tcsetpgrp",
-              "openpty", "sysconf", "major", "minor", "listxattr",
+              "openpty", "sysconf", "listxattr",
               "getxattr", "setxattr", "removexattr"):
     if hasattr(_posix, _name):
         globals()[_name] = getattr(_posix, _name)

@@ -98,6 +98,10 @@ const FUNCTIONS: &[(&CStr, Callback)] = &[
     (c"truncate(path, length)", truncate),
     (c"ftruncate(fd, length)", truncate_descriptor),
     (c"mkfifo(path, mode=438)", make_fifo),
+    (c"mknod(path, mode=384, device=0)", make_node),
+    (c"makedev(major, minor, /)", make_device),
+    (c"major(device, /)", device_major),
+    (c"minor(device, /)", device_minor),
     (c"open(path, flags, mode=511, dir_fd=None)", open),
     (c"close(fd)", close),
     (c"closerange(fd_low, fd_high)", close_range),
@@ -814,6 +818,40 @@ callback!(make_fifo, |arguments| {
         libc::mkfifo(path.as_ptr(), mode)
     })
 });
+
+callback!(make_node, |arguments| {
+    // The mode has the kind of the file too
+    let mode = converted(arguments.get(1)?)?;
+    let device = converted(arguments.get(2)?)?;
+    let path = path_argument(arguments.get(0)?)?.c_string()?;
+    // SAFETY: the path is NUL-terminated.
+    match retry(|| unsafe { libc::mknod(path.as_ptr(), mode, device) })? {
+        Ok(_) => Ok(Py::None),
+        Err(errno) => Err(raise_errno(errno, None, None)),
+    }
+});
+
+/// An integer argument in the C type that it is for.
+fn converted<T: TryFrom<i64>>(value: Obj) -> PyResult<T> {
+    T::try_from(value.index()?).map_err(|_| {
+        raise(
+            Error::Overflow,
+            "Python int too large to convert to C unsigned int",
+        )
+    })
+}
+
+callback!(make_device, |arguments| {
+    let major = converted(arguments.get(0)?)?;
+    let minor = converted(arguments.get(1)?)?;
+    Ok(number(libc::makedev(major, minor)))
+});
+callback!(device_major, |arguments| Ok(number(libc::major(
+    converted(arguments.get(0)?)?
+))));
+callback!(device_minor, |arguments| Ok(number(libc::minor(
+    converted(arguments.get(0)?)?
+))));
 
 // ---------------------------------------------------------------------------
 // Descriptors

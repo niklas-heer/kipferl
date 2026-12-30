@@ -2,14 +2,14 @@
 //!
 //! They work on the bytes of a `str` or `bytes` path, so both types behave the
 //! same and lone surrogates from undecodable names survive.
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ffi::{CString, c_int};
 
 use super::codec::{self, Encoding, Errors};
 use super::filesystem_core::{encode_name, fspath, path_argument, settle, status};
 use super::os_error::raise_errno;
 use super::py_api::{
-    Args, Obj, Py, PyResult, bind, callback, module, raise_named, type_error, value_error,
+    Args, Obj, Py, PyResult, bind, builtin, callback, module, raise_named, type_error, value_error,
 };
 use super::stream::{file_status, last_error};
 use crate::native::{Callback, NativeModule, NativeModuleKind, NativeSignature, Value};
@@ -26,7 +26,7 @@ const SIGNATURES: &[NativeSignature] = &[
     signature(c"normcase(path)", normal_case),
     signature(c"isabs(path)", is_absolute),
     signature(c"abspath(path)", absolute_path),
-    signature(c"realpath(filename, strict=False)", real_path),
+    signature(c"realpath(filename, *, strict=False)", real_path),
     signature(c"relpath(path, start=None)", relative_path),
     signature(c"commonprefix(paths)", common_prefix),
     signature(c"commonpath(paths)", common_path),
@@ -85,7 +85,10 @@ fn initialize(_: Value) {
         c"supports_unicode_filenames",
         &Py::Bool(cfg!(target_os = "macos")),
     );
-    let _ = path.set_dict(c"ALLOW_MISSING", &Py::from("ALLOW_MISSING"));
+    // `realpath()` compares its argument `strict` with this object
+    if let Some(Ok(mark)) = builtin(c"object").map(|class| class.call(&[])) {
+        let _ = path.set_dict(c"ALLOW_MISSING", &mark.to_py());
+    }
     // `genericpath` functions live in the same module here.
     bind(path, c"_kipferl_fspath(path)", file_system_path);
     bind(path, c"_kipferl_parse(paths)", parse);
@@ -353,52 +356,115 @@ fn read_link(path: &[u8]) -> Result<Vec<u8>, c_int> {
     super::os::read_link(&path, libc::AT_FDCWD)
 }
 
-/// Resolve every link. Missing parts stay as they are unless `strict`.
-pub fn resolve(path: &[u8], strict: bool) -> Result<Vec<u8>, (c_int, Vec<u8>)> {
-    let mut pending: Vec<Vec<u8>> = path
-        .split(|byte| *byte == SEPARATOR)
-        .rev()
-        .map(<[u8]>::to_vec)
-        .collect();
-    let mut output: Vec<u8> = Vec::new();
-    // Links that are being followed; seeing one again means a loop.
-    let mut active: HashSet<Vec<u8>> = HashSet::new();
-    let mut follows = 0_usize;
-    while let Some(part) = pending.pop() {
-        match part.as_slice() {
-            b"" | b"." => continue,
-            b".." => {
-                let start = tail_start(&output);
-                output.truncate(start.saturating_sub(1));
-                continue;
-            }
-            _ => {}
-        }
-        let mut candidate = output.clone();
-        candidate.push(SEPARATOR);
-        candidate.extend_from_slice(&part);
-        match read_link(&candidate) {
-            Ok(target) if !active.contains(&candidate) || follows < 40 => {
-                follows = follows.saturating_add(1);
-                active.insert(candidate);
-                if target.first() == Some(&SEPARATOR) {
-                    output.clear();
-                }
-                pending.extend(
-                    target
-                        .split(|byte| *byte == SEPARATOR)
-                        .rev()
-                        .map(<[u8]>::to_vec),
-                );
-            }
-            Ok(_) if strict => return Err((libc::ELOOP, candidate)),
-            // EINVAL: the path exists and is not a link.
-            Err(errno) if strict && errno != libc::EINVAL => return Err((errno, candidate)),
-            _ => output = candidate,
+/// Which errors `realpath()` raises.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Strict {
+    No,
+    /// All but a missing file.
+    AllowMissing,
+    Yes,
+}
+
+impl Strict {
+    const fn raises(self, errno: c_int) -> bool {
+        match self {
+            Self::No => false,
+            Self::AllowMissing => errno != libc::ENOENT,
+            Self::Yes => true,
         }
     }
-    if output.is_empty() {
-        output.push(SEPARATOR);
+}
+
+enum Step {
+    Name(Vec<u8>),
+    /// The path so far is the target of this link.
+    Resolved(Vec<u8>),
+}
+
+fn append(path: &mut Vec<u8>, name: &[u8]) {
+    if !path.is_empty() && path.last() != Some(&SEPARATOR) {
+        path.push(SEPARATOR);
+    }
+    path.extend_from_slice(name);
+}
+
+fn go_up(path: &mut Vec<u8>) {
+    if path.is_empty() {
+        path.extend_from_slice(b"..");
+        return;
+    }
+    let (head, name) = parts(path);
+    if name == b".." {
+        append(path, b"..");
+    } else {
+        *path = head.to_vec();
+    }
+}
+
+fn steps(path: &[u8]) -> impl Iterator<Item = Step> {
+    path.split(|byte| *byte == SEPARATOR)
+        .rev()
+        .filter(|name| !matches!(*name, b"" | b"."))
+        .map(|name| Step::Name(name.to_vec()))
+}
+
+/// Follow every link in `path`. The result can be relative and still contain `..`. An error has
+/// the path that it is about.
+fn resolve(path: &[u8], strict: Strict) -> Result<Vec<u8>, (c_int, Vec<u8>)> {
+    let start = |path: &[u8], output: &mut Vec<u8>| {
+        if path.first() == Some(&SEPARATOR) {
+            *output = vec![SEPARATOR];
+        }
+    };
+    let mut output = Vec::new();
+    start(path, &mut output);
+    let mut pending: Vec<Step> = steps(path).collect();
+    // The target of every link so far, or None while it is being followed
+    let mut links: HashMap<Vec<u8>, Option<Vec<u8>>> = HashMap::new();
+    while let Some(step) = pending.pop() {
+        let name = match step {
+            Step::Resolved(link) => {
+                links.insert(link, Some(output.clone()));
+                continue;
+            }
+            Step::Name(name) if name == b".." => {
+                go_up(&mut output);
+                continue;
+            }
+            Step::Name(name) => name,
+        };
+        let mut candidate = output.clone();
+        append(&mut candidate, &name);
+        let target = match read_link(&candidate) {
+            Ok(target) => target,
+            // EINVAL: the path exists and is not a link.
+            Err(errno) if errno != libc::EINVAL && strict.raises(errno) => {
+                return Err((errno, candidate));
+            }
+            Err(_) => {
+                output = candidate;
+                continue;
+            }
+        };
+        match links.get(&candidate) {
+            Some(Some(resolved)) => output.clone_from(resolved),
+            Some(None) if strict == Strict::No => {
+                // A loop: the rest stays as it is.
+                output = candidate;
+                while let Some(step) = pending.pop() {
+                    if let Step::Name(name) = step {
+                        append(&mut output, &name);
+                    }
+                }
+            }
+            Some(None) => return Err((libc::ELOOP, candidate)),
+            None => {
+                links.insert(candidate.clone(), None);
+                pending.push(Step::Resolved(candidate));
+                start(&target, &mut output);
+                pending.extend(steps(&target));
+            }
+        }
     }
     Ok(output)
 }
@@ -406,17 +472,18 @@ pub fn resolve(path: &[u8], strict: bool) -> Result<Vec<u8>, (c_int, Vec<u8>)> {
 callback!(real_path, |arguments| {
     let path = path_argument(arguments.get(0)?)?;
     let strict = arguments.get(1)?;
-    let strict = !strict.is_str() && strict.truthy()?;
-    let mut full = path.bytes.clone();
-    if full.first() != Some(&SEPARATOR) {
-        let mut base =
-            super::os::working_directory().map_err(|errno| raise_errno(errno, None, None))?;
-        base.push(SEPARATOR);
-        base.extend_from_slice(&full);
-        full = base;
-    }
-    match resolve(&full, strict) {
-        Ok(resolved) => Ok(path.result(&resolved)),
+    let allow_missing = module(c"posixpath")
+        .and_then(|path| path.dict_attribute(c"ALLOW_MISSING"))
+        .is_some_and(|mark| strict.value().is_identical(mark.value()));
+    let strict = if allow_missing {
+        Strict::AllowMissing
+    } else if strict.truthy()? {
+        Strict::Yes
+    } else {
+        Strict::No
+    };
+    match resolve(&path.bytes, strict) {
+        Ok(resolved) => Ok(path.result(&absolute(&resolved, path.is_bytes())?)),
         Err((errno, at)) => Err(raise_errno(errno, Some(path.result(&at)), None)),
     }
 });
