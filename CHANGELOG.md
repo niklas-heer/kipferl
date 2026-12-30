@@ -228,6 +228,10 @@ edits. The entries marked "Breaking" name them.
   all methods that depend on it.
 - `operator.length_hint()` knows the length of iterators of lists, tuples, text,
   bytes, ranges and dicts.
+- `types.ModuleType("name")` makes an empty module, so you can put a stand-in into
+  `sys.modules`.
+- `slice.indices()` exists, and `collections.deque.index()` accepts a start and a
+  stop. `io.BytesIO` and `tempfile.SpooledTemporaryFile` have `readinto1()`.
 - `BlockingIOError` has `characters_written`, and `dict.get.__name__` is `get`
   after you give the method another name.
 - `typing.NamedTuple("Point", [...])` works, and the class form has `_make()`,
