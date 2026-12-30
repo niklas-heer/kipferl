@@ -6,14 +6,14 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Profile | Kipferl | Runtime SHA-256 |
 | --- | --- | --- | --- |
-| linux-x86_64 | core | 0.9.7 | `96505e96753217c0` |
-| linux-x86_64 | full | 0.9.7 | `21e017552f2ab9d8` |
+| linux-x86_64 | core | 0.9.7 | `ec50bc87dc93edfb` |
+| linux-x86_64 | full | 0.9.7 | `eb6057ee43fa1cf2` |
 
 ## Summary
 
-- Behaviours that match CPython: 143. Known to differ: 39.
-- Whole scripts that run unchanged: 1 of 50.
-- Public names of the listed modules and syntax nodes: 89 verified, 2,259 untested, 471 different, 429 unknown, 6,168 missing.
+- Behaviours that match CPython: 179. Known to differ: 34.
+- Whole scripts that run unchanged: 3 of 50.
+- Public names of the listed modules and syntax nodes: 110 verified, 2,502 untested, 466 different, 439 unknown, 5,899 missing.
 - Random expressions with the same result: 2,760 of 3,000.
 
 A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves
@@ -23,62 +23,88 @@ the listed behaviours only. `untested` means that it exists and nobody checked w
 
 | Behaviour | Reason | It fails with |
 | --- | --- | --- |
-| [`argparse.Action.subclass-with-call`](cases/argparse/custom_action.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
-| [`argparse.ArgumentParser.add_argument.built-in-actions`](cases/argparse/actions.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
-| [`argparse.ArgumentParser.add_argument.nargs-in-every-form`](cases/argparse/nargs_forms.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
-| [`argparse.ArgumentParser.add_argument_group.help-and-mutual-exclusion`](cases/argparse/groups.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
-| [`argparse.ArgumentParser.add_subparsers.runs-commands`](cases/argparse/subparsers.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
-| [`argparse.ArgumentParser.error.text-and-exit-status`](cases/argparse/errors.py) | vars() lists attributes in an order of its own, so Namespace prints them in another order | `` stdout line 16: expected "['x', '--path', 'p', '-c4', '2'] Namespace(name='x', extra=2, count=4, color=None, c `` |
-| [`argparse.ArgumentParser.fromfile-prefix-and-file-type`](cases/argparse/file_type_and_prefix.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
-| [`argparse.ArgumentParser.parents-defaults-and-abbreviations`](cases/argparse/parents_defaults.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
-| [`argparse.ArgumentParser.parse_known_args.and-intermixed`](cases/argparse/known_args.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
-| [`argparse.Namespace.repr-equality-and-membership`](cases/argparse/namespace.py) | vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted | `` gives another result from run to run `` |
+| [`__future__.annotations.defers-evaluation`](cases/language/future_annotations.py) | kipferl build refuses to import __future__, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:2: unsupported import '__future__'. Add a local __future__/ `` |
 | [`builtins.int.keeps-values-over-64-bits`](cases/language/big_integers.py) | int is limited to 64 bits | `` OverflowError: integer overflow: the result does not fit in a 64-bit int `` |
 | [`builtins.open.encoding-decodes-text`](cases/io/open_encoding.py) | str.encode() takes no encoding argument | `` TypeError: expected 1 arguments, got 2 `` |
-| [`collections.Counter.most_common.ties-keep-first-seen-order`](cases/collections/most_common_ties.py) | most_common() orders equal counts by value, not by first appearance | `` stdout line 1: expected "[('b', 1)] [('b', 1), ('a', 1)] [('b', 2), ('c', 2)]", got "[('a', 1)] [('a', 1), ('b `` |
 | [`concurrent.futures.ThreadPoolExecutor.map.keeps-the-order`](cases/threading/pool_map.py) | the concurrent package does not exist | `` ModuleNotFoundError: No module named 'concurrent' `` |
 | [`copy.deepcopy.memo-is-shared-between-calls`](cases/copy/shared_memo.py) | deepcopy() ignores a memo that the caller passes | `` stdout line 2: expected "{'key': [1]} True", got "{'key': [1]} False" `` |
 | [`dataclasses.dataclass.generates-init-repr-and-eq`](cases/dataclasses/basics.py) | != does not use __eq__ of a dataclass, so equal objects count as different | `` stdout line 2: expected 'True False False False', got 'True False False True' `` |
-| [`datetime.datetime.takes-year-month-day`](cases/datetime/construct.py) | datetime() needs hour, minute and second | `` TypeError: __init__() missing 3 required positional arguments: 'hour', 'minute', and 'second' `` |
+| [`datetime.date.subclasses-keep-their-type`](cases/datetime/subclasses.py) | str() and timestamp() ask a tzinfo in another order: utcoffset() again where CPython calls dst() | `` the output matches, but Kipferl takes another path: step 9 is line 15, function dst in CPython and line 12, fu `` |
 | [`json.JSONDecodeError.is-its-own-class`](cases/json/decode_error.py) | JSONDecodeError is an alias of ValueError without a position | `` AttributeError: 'type' object has no attribute '__mro__' `` |
 | [`json.dump.writes-to-a-file`](cases/json/files.py) | bytes() cannot convert a str or bytes-like value, so json.load() rejects a binary file | `` TypeError: bytes() argument must be a list or tuple `` |
 | [`json.load.reads-from-a-file`](cases/json/files.py) | bytes() cannot convert a str or bytes-like value, so json.load() rejects a binary file | `` TypeError: bytes() argument must be a list or tuple `` |
 | [`json.loads.reads-every-value`](cases/json/loads_values.py) | large floats print without an exponent, and bytes() cannot convert a str | `` TypeError: bytes() argument must be a list or tuple `` |
+| [`os.stat.reports-size-mode-and-times`](cases/os/stat.py) | kipferl build refuses to import stat, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:4: unsupported import 'stat'. Add a local stat/__init__.py  `` |
 | [`pathlib.Path.read_text.returns-decoded-content`](cases/pathlib/read_text.py) | str.encode() takes no encoding argument | `` TypeError: expected 1 arguments, got 2 `` |
 | [`pathlib.Path.stat.reports-size-and-mode`](cases/pathlib/stat.py) | there is no oct() | `` NameError: name 'oct' is not defined `` |
 | [`re.Pattern.flags.combines-inline-and-argument-flags`](cases/re/pattern_object.py) | Pattern.groupindex is a dict that the program can change, not a read-only mapping | `` the output matches, but the claimed symbol gives object in CPython and dict in Kipferl `` |
 | [`re.Pattern.fullmatch.needs-the-whole-string`](cases/re/pattern_object.py) | Pattern.groupindex is a dict that the program can change, not a read-only mapping | `` the output matches, but the claimed symbol gives object in CPython and dict in Kipferl `` |
 | [`re.Pattern.groupindex.maps-names-to-numbers`](cases/re/pattern_object.py) | Pattern.groupindex is a dict that the program can change, not a read-only mapping | `` the output matches, but the claimed symbol gives object in CPython and dict in Kipferl `` |
 | [`re.VERBOSE.ignores-whitespace-and-comments`](cases/re/syntax.py) | flags are plain numbers instead of re.RegexFlag | `` the output matches, but the claimed symbol gives object in CPython and int in Kipferl `` |
+| [`re.compile.warns-about-nested-sets`](cases/re/nested_set_warning.py) | kipferl build refuses to import warnings, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:3: unsupported import 'warnings'. Add a local warnings/__in `` |
 | [`re.search.supports-backreferences`](cases/re/syntax.py) | flags are plain numbers instead of re.RegexFlag | `` the output matches, but the claimed symbol gives object in CPython and int in Kipferl `` |
 | [`re.search.supports-conditionals-and-atomic-groups`](cases/re/syntax.py) | flags are plain numbers instead of re.RegexFlag | `` the output matches, but the claimed symbol gives object in CPython and int in Kipferl `` |
 | [`re.search.supports-lookaround`](cases/re/syntax.py) | flags are plain numbers instead of re.RegexFlag | `` the output matches, but the claimed symbol gives object in CPython and int in Kipferl `` |
 | [`syntax.AsyncFunctionDef.runs-until-it-returns`](cases/language/async_function.py) | async def is not supported | `` SyntaxError: 'async def' is not supported by Kipferl yet `` |
 | [`syntax.Constant.unicode-escapes-in-text`](cases/language/unicode_escapes.py) | \N{NAME} escapes are not supported | `` SyntaxError: \N{...} escapes are not supported by Kipferl yet; use \u or \U instead `` |
 | [`threading.Thread.join.waits-for-the-result`](cases/threading/join_waits.py) | the threading module does not exist | `` ModuleNotFoundError: No module named 'threading' `` |
+| [`time.asctime.formats-like-c`](cases/time/strftime.py) | the core runtime has only a small part of the time module (only core) | `` AttributeError: 'module' object has no attribute 'gmtime' `` |
+| [`time.gmtime.returns-named-fields`](cases/time/struct_time.py) | the core runtime has only a small part of the time module (only core) | `` AttributeError: 'module' object has no attribute 'gmtime' `` |
+| [`time.localtime.uses-the-time-zone`](cases/time/struct_time.py) | the core runtime has only a small part of the time module (only core) | `` AttributeError: 'module' object has no attribute 'gmtime' `` |
+| [`time.sleep.waits-without-using-the-processor`](cases/time/sleep.py) | the core runtime keeps the processor busy while it sleeps, and accepts a negative length (only core) | `` stdout line 1: expected 'None True True', got 'None True False' `` |
+| [`time.strftime.formats-a-time-tuple`](cases/time/strftime.py) | the core runtime has only a small part of the time module (only core) | `` AttributeError: 'module' object has no attribute 'gmtime' `` |
+| [`time.strptime.parses-text`](cases/time/strptime.py) | the core runtime has only a small part of the time module (only core) | `` AttributeError: 'module' object has no attribute 'strptime' `` |
 | [`urllib.request.Request.get_method.follows-the-body`](cases/urllib/open_data_url.py) | the urllib.request module does not exist | `` ModuleNotFoundError: No module named 'urllib.request' `` |
 | [`urllib.request.urlopen.reads-a-data-url`](cases/urllib/open_data_url.py) | the urllib.request module does not exist | `` ModuleNotFoundError: No module named 'urllib.request' `` |
-| [`warnings.catch_warnings.records-messages`](cases/warnings/warn.py) | warnings show the file name as it was typed instead of the full path | `` stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful' `` |
-| [`warnings.simplefilter.changes-the-action`](cases/warnings/warn.py) | warnings show the file name as it was typed instead of the full path | `` stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful' `` |
-| [`warnings.warn.shows-a-location-once`](cases/warnings/warn.py) | warnings show the file name as it was typed instead of the full path | `` stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful' `` |
-| [`warnings.warn.writes-location-and-source-line`](cases/warnings/warn.py) | warnings show the file name as it was typed instead of the full path | `` stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful' `` |
+| [`warnings.catch_warnings.records-messages`](cases/warnings/warn.py) | kipferl build refuses to import warnings, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:7: unsupported import 'warnings'. Add a local warnings/__in `` |
+| [`warnings.catch_warnings.records-messages`](cases/warnings/warn.py) | warnings show the file name as it was typed instead of the full path (only raw) | `` stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful' `` |
+| [`warnings.simplefilter.changes-the-action`](cases/warnings/warn.py) | kipferl build refuses to import warnings, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:7: unsupported import 'warnings'. Add a local warnings/__in `` |
+| [`warnings.simplefilter.changes-the-action`](cases/warnings/warn.py) | warnings show the file name as it was typed instead of the full path (only raw) | `` stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful' `` |
+| [`warnings.warn.shows-a-location-once`](cases/warnings/warn.py) | kipferl build refuses to import warnings, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:7: unsupported import 'warnings'. Add a local warnings/__in `` |
+| [`warnings.warn.shows-a-location-once`](cases/warnings/warn.py) | warnings show the file name as it was typed instead of the full path (only raw) | `` stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful' `` |
+| [`warnings.warn.writes-location-and-source-line`](cases/warnings/warn.py) | kipferl build refuses to import warnings, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:7: unsupported import 'warnings'. Add a local warnings/__in `` |
+| [`warnings.warn.writes-location-and-source-line`](cases/warnings/warn.py) | warnings show the file name as it was typed instead of the full path (only raw) | `` stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful' `` |
+| [`zoneinfo.ZoneInfo.follows-daylight-saving-rules`](cases/zoneinfo/convert.py) | kipferl build refuses to import zoneinfo, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:3: unsupported import 'zoneinfo'. Add a local zoneinfo/__in `` |
+| [`zoneinfo.ZoneInfo.marks-the-repeated-hour-with-fold`](cases/zoneinfo/repeated_hour.py) | kipferl build refuses to import zoneinfo, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:3: unsupported import 'zoneinfo'. Add a local zoneinfo/__in `` |
+| [`zoneinfo.ZoneInfo.rejects-unknown-and-unsafe-keys`](cases/zoneinfo/missing_key.py) | kipferl build refuses to import zoneinfo, although kipferl run knows it (only built) | `` kipferl build failed: Error: Build failed: case.py:2: unsupported import 'zoneinfo'. Add a local zoneinfo/__in `` |
 
 ## Behaviours that match CPython
 
-- `__future__.annotations` (missing): [defers-evaluation](cases/language/future_annotations.py).
-- `argparse.ArgumentParser.add_argument` (different): [nargs-question-mark-is-optional](cases/argparse/optional_positional.py), [rejects-bad-definitions](cases/argparse/invalid_definitions.py).
-- `argparse.ArgumentParser` (different): [exit-on-error-false](cases/argparse/exit_on_error.py). Parameters without a test: add_help, allow_abbrev, argument_default, conflict_handler, description, epilog, formatter_class, fromfile_prefix_chars, parents, prefix_chars, usage.
+- `argparse.Action` (verified): [subclass-with-call](cases/argparse/custom_action.py). Parameters without a test: choices, const, default, dest, help, metavar, nargs, option_strings, required, type.
+- `argparse.ArgumentParser.add_argument` (verified): [built-in-actions](cases/argparse/actions.py), [nargs-in-every-form](cases/argparse/nargs_forms.py), [nargs-question-mark-is-optional](cases/argparse/optional_positional.py), [rejects-bad-definitions](cases/argparse/invalid_definitions.py).
+- `argparse.ArgumentParser.add_argument_group` (verified): [help-and-mutual-exclusion](cases/argparse/groups.py).
+- `argparse.ArgumentParser.add_subparsers` (verified): [runs-commands](cases/argparse/subparsers.py).
+- `argparse.ArgumentParser.error` (verified): [text-and-exit-status](cases/argparse/errors.py).
+- `argparse.ArgumentParser` (verified): [exit-on-error-false](cases/argparse/exit_on_error.py), [fromfile-prefix-and-file-type](cases/argparse/file_type_and_prefix.py), [parents-defaults-and-abbreviations](cases/argparse/parents_defaults.py). Parameters without a test: description, epilog, formatter_class, usage.
 - `argparse.ArgumentParser.format_usage` (verified): [wraps-long-usage](cases/argparse/usage_wrapping.py).
+- `argparse.ArgumentParser.parse_known_args` (verified): [and-intermixed](cases/argparse/known_args.py). Parameters without a test: namespace.
 - `argparse.ArgumentParser.print_help` (verified): [layout-and-wrapping](cases/argparse/help_output.py). Parameters without a test: file.
 - `argparse.HelpFormatter` (verified): [every-formatter-class](cases/argparse/formatters.py). Parameters without a test: indent_increment.
+- `argparse.Namespace` (verified): [repr-equality-and-membership](cases/argparse/namespace.py).
 - `builtins.TextFile.__iter__` (verified): [yields-lines-with-endings](cases/io/iterate_file.py).
+- `builtins.list.sort` (different): [calls-key-once-and-detects-changes](cases/builtins/sort_calls_key_once.py).
 - `builtins.open` (different): [is-kept-by-later-imports](cases/io/open_survives_imports.py), [keywords-work-after-importing-io](cases/io/open_after_import.py), [mode-defaults-to-reading-text](cases/io/open_default_mode.py), [mode-x-refuses-existing-files](cases/io/exclusive_mode.py), [newline-controls-line-ends](cases/io/newlines.py). Parameters without a test: buffering, closefd, errors, opener.
+- `builtins.sorted` (different): [reverse-keeps-the-order-of-ties](cases/builtins/stable_reverse_sort.py).
+- `collections.Counter.most_common` (different): [ties-keep-first-seen-order](cases/collections/most_common_ties.py).
 - `copy.copy` (verified): [uses-the-copy-hook](cases/copy/copy_returning_self.py).
 - `dataclasses.asdict` (verified): [converts-nested-values](cases/dataclasses/convert.py).
 - `dataclasses.astuple` (verified): [converts-nested-values](cases/dataclasses/convert.py).
 - `dataclasses.dataclass` (different): [calls-post-init-with-initvars](cases/dataclasses/post_init.py), [frozen-instances-refuse-changes](cases/dataclasses/frozen.py), [inherits-fields](cases/dataclasses/inheritance.py), [orders-and-hashes-instances](cases/dataclasses/order_and_hash.py), [prints-recursive-instances](cases/dataclasses/recursive_repr.py), [rejects-wrong-definitions](cases/dataclasses/definition_errors.py). Parameters without a test: cls, init, kw_only, match_args, repr, slots, weakref_slot.
 - `dataclasses.field` (verified): [default_factory-makes-a-new-value](cases/dataclasses/field_factory.py), [supports-every-option](cases/dataclasses/field_options.py). Parameters without a test: hash, init, kw_only.
 - `dataclasses.replace` (verified): [copies-with-changes](cases/dataclasses/convert.py).
+- `datetime.date` (different): [adds-days-and-compares-by-calendar-order](cases/datetime/date_arithmetic.py), [validates-prints-and-names-days](cases/datetime/date_basics.py).
+- `datetime.date.isocalendar` (verified): [numbers-weeks-like-iso-8601](cases/datetime/date_iso_calendar.py).
+- `datetime.datetime` (verified): [adds-subtracts-and-orders](cases/datetime/datetime_arithmetic.py), [takes-year-month-day](cases/datetime/construct.py).
+- `datetime.datetime.fromisoformat` (verified): [reads-iso-8601-variants](cases/datetime/fromisoformat.py).
+- `datetime.datetime.fromtimestamp` (verified): [converts-both-ways-in-utc](cases/datetime/timestamps.py).
+- `datetime.datetime.isoformat` (verified): [honours-separator-and-timespec](cases/datetime/isoformat.py).
+- `datetime.datetime.now` (verified): [returns-the-current-moment](cases/datetime/current_time.py).
+- `datetime.datetime.strftime` (verified): [fills-every-directive](cases/datetime/strftime.py).
+- `datetime.datetime.strptime` (verified): [explains-what-does-not-match](cases/datetime/strptime_errors.py), [parses-common-log-and-date-formats](cases/datetime/strptime.py).
+- `datetime.time` (verified): [holds-a-time-of-day](cases/datetime/time_values.py).
+- `datetime.timedelta` (verified): [normalizes-and-calculates-exactly](cases/datetime/timedelta_arithmetic.py), [str-shows-days-and-clock](cases/datetime/timedelta_text.py).
+- `datetime.timezone` (verified): [converts-between-fixed-offsets](cases/datetime/timezones.py).
+- `errno.errorcode` (verified): [names-every-common-error](cases/errno/names.py).
 - `fnmatch.filter` (verified): [keeps-matching-names](cases/fnmatch/match.py).
 - `fnmatch.fnmatch` (verified): [follows-shell-patterns](cases/fnmatch/match.py).
 - `glob.glob` (verified): [expands-patterns](cases/glob/patterns.py). Parameters without a test: dir_fd, include_hidden.
@@ -99,11 +125,12 @@ the listed behaviours only. `untested` means that it exists and nobody checked w
 - `os.path.relpath` (verified): [walks-up](cases/os/path_functions.py).
 - `os.path.splitext` (different): [keeps-leading-dots](cases/os/path_functions.py).
 - `os.pipe` (verified): [connects-two-descriptors](cases/os/pipe.py).
+- `os.pread` (verified): [reads-without-moving](cases/os/positional_io.py).
+- `os.pwrite` (verified): [writes-without-moving](cases/os/positional_io.py).
 - `os.readlink` (different): [returns-the-target](cases/os/symlink.py). Parameters without a test: dir_fd.
 - `os.remove` (different): [reports-missing-files](cases/os/remove.py). Parameters without a test: dir_fd.
 - `os.replace` (different): [overwrites-the-target](cases/os/replace.py). Parameters without a test: dst_dir_fd, src_dir_fd.
 - `os.scandir` (verified): [yields-entries-with-types](cases/os/scandir.py).
-- `os.stat` (different): [reports-size-mode-and-times](cases/os/stat.py). Parameters without a test: dir_fd, follow_symlinks.
 - `os.symlink` (different): [creates-a-link](cases/os/symlink.py). Parameters without a test: dir_fd, target_is_directory.
 - `os.walk` (verified): [skips-removed-directories](cases/os/walk_prune.py), [yields-directories-and-files](cases/os/walk_top_down.py). Parameters without a test: followlinks, onerror.
 - `pathlib.Path.glob` (verified): [matches-patterns](cases/pathlib/glob.py). Parameters without a test: case_sensitive.
@@ -134,7 +161,7 @@ the listed behaviours only. `untested` means that it exists and nobody checked w
 - `re.Match.groupdict` (verified): [returns-named-groups](cases/re/named_groups.py).
 - `re.Match.groups` (verified): [reports-every-group](cases/re/match_object.py).
 - `re.Match.span` (verified): [reports-character-positions](cases/re/match_object.py).
-- `re.compile` (verified): [rejects-invalid-patterns](cases/re/errors.py), [warns-about-nested-sets](cases/re/nested_set_warning.py). Parameters without a test: flags.
+- `re.compile` (different): [rejects-invalid-patterns](cases/re/errors.py). Parameters without a test: flags.
 - `re.error` (verified): [describes-the-problem](cases/re/errors.py).
 - `re.escape` (verified): [quotes-special-characters](cases/re/escape.py).
 - `re.findall` (verified): [returns-groups-or-text](cases/re/split.py). Parameters without a test: flags.
@@ -170,7 +197,7 @@ the listed behaviours only. `untested` means that it exists and nobody checked w
 - `syntax.Nonlocal` (verified): [rebinds-enclosing-name](cases/language/nonlocal_rebinds.py).
 - `sys.exit` (unknown): [message-goes-to-stderr](cases/sys/exit.py).
 - `sys.stdin` (verified): [buffer-reads-bytes](cases/sys/stdin_bytes.py), [yields-lines](cases/sys/streams.py).
-- `sys.stdout` (verified): [buffer-shares-the-stream](cases/sys/streams.py).
+- `sys.stdout` (verified): [buffer-shares-the-stream](cases/sys/streams.py), [reports-lost-output-at-exit](cases/sys/lost_output.py).
 - `tempfile.NamedTemporaryFile` (verified): [exists-until-closed](cases/tempfile/named_file.py). Parameters without a test: buffering, delete_on_close, encoding, errors, newline, prefix.
 - `tempfile.TemporaryDirectory` (verified): [is-removed-at-exit](cases/tempfile/exit_cleanup.py), [removes-itself](cases/tempfile/directory.py). Parameters without a test: delete, ignore_cleanup_errors, suffix.
 - `tempfile.mkstemp` (verified): [returns-descriptor-and-path](cases/tempfile/mkstemp.py). Parameters without a test: text.
@@ -180,23 +207,23 @@ the listed behaviours only. `untested` means that it exists and nobody checked w
 | Module | Verified | Untested | Different | Unknown | Missing |
 | --- | --- | --- | --- | --- | --- |
 | `syntax` | 3 | 58 | 1 | 1 | 5 |
-| `argparse` | 3 | 74 | 9 | 37 | 0 |
+| `argparse` | 11 | 74 | 1 | 37 | 0 |
 | `array` | 0 | 15 | 0 | 10 | 15 |
 | `base64` | 0 | 0 | 4 | 0 | 16 |
 | `binascii` | 0 | 3 | 6 | 0 | 5 |
 | `bisect` | 0 | 0 | 6 | 0 | 0 |
 | `builtins` | 1 | 463 | 98 | 16 | 446 |
-| `cmath` | 0 | 27 | 3 | 0 | 0 |
+| `cmath` | 0 | 29 | 1 | 0 | 0 |
 | `collections` | 0 | 86 | 8 | 0 | 193 |
 | `configparser` | 0 | 4 | 8 | 0 | 163 |
 | `contextlib` | 0 | 13 | 0 | 0 | 46 |
 | `copy` | 1 | 0 | 2 | 0 | 0 |
 | `csv` | 0 | 7 | 4 | 2 | 58 |
 | `dataclasses` | 4 | 10 | 2 | 0 | 13 |
-| `datetime` | 0 | 40 | 5 | 0 | 131 |
+| `datetime` | 11 | 149 | 5 | 4 | 7 |
 | `dis` | 0 | 0 | 1 | 0 | 56 |
 | `enum` | 0 | 1 | 1 | 0 | 371 |
-| `errno` | 0 | 88 | 0 | 0 | 46 |
+| `errno` | 1 | 133 | 0 | 0 | 0 |
 | `fnmatch` | 2 | 2 | 0 | 0 | 0 |
 | `functools` | 0 | 12 | 2 | 0 | 11 |
 | `gc` | 0 | 4 | 1 | 0 | 20 |
@@ -214,28 +241,28 @@ the listed behaviours only. `untested` means that it exists and nobody checked w
 | `json` | 2 | 25 | 5 | 0 | 4 |
 | `linecache` | 0 | 4 | 0 | 0 | 0 |
 | `logging` | 0 | 37 | 8 | 2 | 149 |
-| `math` | 0 | 40 | 6 | 0 | 15 |
+| `math` | 0 | 42 | 4 | 0 | 15 |
 | `operator` | 0 | 60 | 0 | 0 | 1 |
-| `os` | 7 | 233 | 24 | 25 | 297 |
+| `os` | 9 | 281 | 28 | 25 | 243 |
 | `os.path` | 3 | 25 | 13 | 0 | 0 |
 | `pathlib` | 23 | 198 | 3 | 112 | 0 |
 | `pickle` | 0 | 0 | 2 | 0 | 93 |
 | `posixpath` | 0 | 28 | 13 | 0 | 0 |
 | `random` | 0 | 4 | 14 | 0 | 59 |
-| `re` | 13 | 29 | 19 | 0 | 70 |
+| `re` | 12 | 29 | 20 | 0 | 70 |
 | `secrets` | 0 | 4 | 1 | 0 | 3 |
 | `shutil` | 8 | 38 | 0 | 0 | 4 |
-| `signal` | 2 | 69 | 35 | 2 | 197 |
+| `signal` | 2 | 71 | 33 | 2 | 197 |
 | `sqlite3` | 0 | 9 | 3 | 0 | 278 |
 | `stat` | 0 | 52 | 0 | 0 | 29 |
 | `statistics` | 0 | 0 | 9 | 0 | 36 |
 | `struct` | 0 | 9 | 2 | 0 | 4 |
 | `subprocess` | 8 | 44 | 0 | 0 | 0 |
-| `sys` | 2 | 50 | 18 | 3 | 34 |
+| `sys` | 2 | 53 | 18 | 3 | 31 |
 | `tarfile` | 0 | 3 | 3 | 3 | 96 |
-| `tempfile` | 3 | 29 | 2 | 20 | 0 |
+| `tempfile` | 3 | 30 | 1 | 20 | 0 |
 | `textwrap` | 0 | 24 | 0 | 0 | 0 |
-| `time` | 0 | 24 | 3 | 0 | 41 |
+| `time` | 0 | 42 | 7 | 2 | 17 |
 | `tomllib` | 0 | 0 | 2 | 0 | 1 |
 | `traceback` | 0 | 0 | 2 | 0 | 69 |
 | `typing` | 0 | 42 | 34 | 0 | 132 |
@@ -246,7 +273,8 @@ the listed behaviours only. `untested` means that it exists and nobody checked w
 | `warnings` | 0 | 7 | 3 | 1 | 0 |
 | `xml.etree.ElementTree` | 0 | 12 | 2 | 0 | 86 |
 | `zipfile` | 0 | 6 | 2 | 3 | 87 |
+| `zoneinfo` | 0 | 12 | 1 | 4 | 0 |
 
-Standard modules that Kipferl does not have (138): `__future__`, `abc`, `aifc`, `ast`, `asyncio`, `atexit`, `audioop`, `bdb`, `bz2`, `cProfile`, `calendar`, `cgi`, `cgitb`, `chunk`, `cmd`, `code`, `codecs`, `codeop`, `collections.abc`, `colorsys`, `compileall`, `concurrent`, `concurrent.futures`, `contextvars`, `copyreg`, `crypt`, `ctypes`, `curses`, `dbm`, `decimal`, `difflib`, `doctest`, `email`, `encodings`, `ensurepip`, `faulthandler`, `fcntl`, `filecmp`, `fileinput`, `fractions`, `ftplib`, `genericpath`, `getopt`, `getpass`, `gettext`, `graphlib`, `grp`, `html`, `imaplib`, `imghdr`, `ipaddress`, `keyword`, `locale`, `lzma`, `mailbox`, `mailcap`, `marshal`, `mimetypes`, `mmap`, `modulefinder`, `multiprocessing`, `netrc`, `nntplib`, `nturl2path`, `numbers`, `opcode`, `optparse`, `ossaudiodev`, `pdb`, `pickletools`, `pipes`, `pkgutil`, `platform`, `plistlib`, `poplib`, `pprint`, `profile`, `pstats`, `pty`, `pwd`, `py_compile`, `pyclbr`, `pydoc`, `pyexpat`, `queue`, `quopri`, `readline`, `reprlib`, `resource`, `rlcompleter`, `runpy`, `sched`, `select`, `selectors`, `shelve`, `shlex`, `site`, `smtplib`, `sndhdr`, `socket`, `socketserver`, `spwd`, `sre_compile`, `sre_constants`, `sre_parse`, `ssl`, `string`, `stringprep`, `sunau`, `symtable`, `sysconfig`, `syslog`, `tabnanny`, `telnetlib`, `termios`, `threading`, `timeit`, `tkinter`, `token`, `tokenize`, `trace`, `tracemalloc`, `tty`, `types`, `urllib.error`, `urllib.request`, `uu`, `venv`, `wave`, `weakref`, `webbrowser`, `wsgiref`, `xdrlib`, `xmlrpc`, `zipapp`, `zipimport`, `zlib`, `zoneinfo`.
+Standard modules that Kipferl does not have (137): `__future__`, `abc`, `aifc`, `ast`, `asyncio`, `atexit`, `audioop`, `bdb`, `bz2`, `cProfile`, `calendar`, `cgi`, `cgitb`, `chunk`, `cmd`, `code`, `codecs`, `codeop`, `collections.abc`, `colorsys`, `compileall`, `concurrent`, `concurrent.futures`, `contextvars`, `copyreg`, `crypt`, `ctypes`, `curses`, `dbm`, `decimal`, `difflib`, `doctest`, `email`, `encodings`, `ensurepip`, `faulthandler`, `fcntl`, `filecmp`, `fileinput`, `fractions`, `ftplib`, `genericpath`, `getopt`, `getpass`, `gettext`, `graphlib`, `grp`, `html`, `imaplib`, `imghdr`, `ipaddress`, `keyword`, `locale`, `lzma`, `mailbox`, `mailcap`, `marshal`, `mimetypes`, `mmap`, `modulefinder`, `multiprocessing`, `netrc`, `nntplib`, `nturl2path`, `numbers`, `opcode`, `optparse`, `ossaudiodev`, `pdb`, `pickletools`, `pipes`, `pkgutil`, `platform`, `plistlib`, `poplib`, `pprint`, `profile`, `pstats`, `pty`, `pwd`, `py_compile`, `pyclbr`, `pydoc`, `pyexpat`, `queue`, `quopri`, `readline`, `reprlib`, `resource`, `rlcompleter`, `runpy`, `sched`, `select`, `selectors`, `shelve`, `shlex`, `site`, `smtplib`, `sndhdr`, `socket`, `socketserver`, `spwd`, `sre_compile`, `sre_constants`, `sre_parse`, `ssl`, `string`, `stringprep`, `sunau`, `symtable`, `sysconfig`, `syslog`, `tabnanny`, `telnetlib`, `termios`, `threading`, `timeit`, `tkinter`, `token`, `tokenize`, `trace`, `tracemalloc`, `tty`, `types`, `urllib.error`, `urllib.request`, `uu`, `venv`, `wave`, `weakref`, `webbrowser`, `wsgiref`, `xdrlib`, `xmlrpc`, `zipapp`, `zipimport`, `zlib`.
 
 Every name with its status and reasons is in [status.json](status.json).
