@@ -1,0 +1,13 @@
+# behaviour: syntax.Attribute.dict-of-an-instance-is-a-dict
+# known-failure: __dict__ gives a namedict, which is no dict and never equals one
+# known-signature: stdout line 1: expected 'dict True', got 'namedict False'
+class Point:
+    def __init__(self):
+        self.x = 1
+
+
+point = Point()
+names = point.__dict__
+print(type(names).__name__, names == {"x": 1})
+names["y"] = 2
+print(point.y)
