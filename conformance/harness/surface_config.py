@@ -17,6 +17,7 @@ NOT_COMPARED = {
     **dict.fromkeys(("ansi", "args", "input", "kdl", "term", "toml", "tui", "yaml"), "a module of Kipferl itself. CPython has none with that name"),
     **dict.fromkeys(("array2d", "conio", "easing", "pkpy", "vmath"), "PocketPy, the engine, brings it. CPython has none with that name"),
     **dict.fromkeys(("json.decoder", "json.encoder"), "the documentation of CPython names no such module. Its classes are compared as names of json"),
+    "xml.etree.ElementPath": "the documentation of CPython names no such module. Scripts reach it through find() and its relatives in xml.etree.ElementTree",
 }
 
 # Not useful in a command-line program, or only for CPython's own tests. The names of posix are listed under os, as its documentation says.
@@ -385,6 +386,8 @@ REFUSED = {
     "os.mkfifo": ("dir_fd=", "paths relative to an open folder are rare for a pipe"),
     "os.mknod": ("dir_fd=", "paths relative to an open folder are rare for a device file"),
     "signal.Signals": ("2", "the second argument would make a new enum out of Signals, and CPython refuses that too"),
+    **dict.fromkeys(("types.FunctionType", "types.LambdaType"), ("2 3 4 5", "a function made from a code object, which Kipferl does not have")),
+    **{f"types.{name}": ("0", f"it gives {value}, which has a name of its own") for name, value in (("EllipsisType", "..."), ("NoneType", "None"), ("NotImplementedType", "NotImplemented"))},
     "typing.ParamSpec": ("contravariant= covariant= infer_variance=", "only a type checker reads them"),
     "unittest.TestLoader.loadTestsFromTestCase": ("testCaseClass=", "the class works by position"),
     "unittest.TestResult": ("1 2 3 descriptions= stream= verbosity=", "CPython ignores them too. They are there for subclasses"),

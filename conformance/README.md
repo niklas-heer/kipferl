@@ -231,6 +231,8 @@ A symbol has one of five states:
 - `unknown`: the inventory could not decide, for example because it has no instance to look at.
 - `missing`: it is not there. For an attribute, that means neither on the class nor on an instance.
 
+An error that names a limit of Kipferl, such as "Kipferl can shuffle only a list", is a difference too, and it needs a cause.
+
 The inventory compares arguments by calling, because Kipferl has no `inspect`. It does not compare default values. `not_compared` lists the
 keywords that got no clear answer. CPython has no signature for some functions, such as `min` and `itertools.product`. Their keywords are in
 `KEYWORDS` in `harness/surface_config.py`, and a test looks in CPython's documentation for forgotten ones. Every module that Kipferl ships has to be in
@@ -324,6 +326,7 @@ A cause has `about`, an `effect` and an `example`:
 example no longer differs, if it shows another effect than the file says, or if a result is another one now. Write no more into `about` than
 the example shows, because nothing checks the rest of the sentence. The text of a reason also says how bad the difference is at least:
 "is an alias of" can never stand under `accepts-more`. `cases` names known failures that show the same difference, so that the list has it once.
+`common = true` puts the difference at the start of the list, because an ordinary script can meet it.
 
 A function that takes too few arguments is never harmless, because it reads something that nobody passed. If such a call gives a value, the gate
 fails and no cause can excuse it. If it raises another error than the one about the number of arguments, the cause has to say why.

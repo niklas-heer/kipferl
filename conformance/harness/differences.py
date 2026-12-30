@@ -18,7 +18,7 @@ from typing import NamedTuple
 from .case import ROOT
 from .compare import ACCEPTS, EFFECTS, ERROR, MESSAGE, RESULT, UNKNOWN
 from .fuzz import GIVES_ANOTHER, RAISES, RAISES_ANOTHER
-from .inventory import A_VALUE, ALSO_ACCEPTS, ANY_KEYWORD, TOO_FEW
+from .inventory import A_VALUE, ALSO_ACCEPTS, ANY_KEYWORD, LACKS, TOO_FEW
 
 FILE = ROOT / "conformance" / "differences.toml"
 HEAD = """# Why names are different, by cause. harness/differences.py explains it. The names and their texts come from:
@@ -29,6 +29,7 @@ HEAD = """# Why names are different, by cause. harness/differences.py explains i
 #            of an error differs), unknown (nobody could compare the names)
 # `example`  a line of Python, its result in CPython and its result in Kipferl. `run.py examples` runs it in both and checks the effect.
 #            Lines with an import may stand before it. Only the effect `unknown` needs none
+# `common`   true if an ordinary script can meet it. The list of differences then has it first
 # `cases`    known failures that show the same, so that the list of differences has it only once
 """
 NO_CAUSE = "no inventory entry; the behaviours are the only evidence"
@@ -40,17 +41,18 @@ class Cause(NamedTuple):
     names: dict[str, list[str]]
     example: tuple[str, ...] = ()  # code, CPython's result, Kipferl's result
     cases: tuple[str, ...] = ()
+    common: bool = False
 
 
 def load(path: Path = FILE) -> dict[str, Cause]:
     causes = {}
     for key, entry in tomllib.loads(path.read_text()).items():
-        if not set(entry) <= {"about", "effect", "example", "cases", "names"} or len(entry.get("about", "").split()) < 5 or entry.get("effect") not in EFFECTS:
-            raise SystemExit(f"{path.name}: {key} needs `about` in words and an `effect` of {', '.join(EFFECTS)}, and may have `example`, `cases` and `names`")
+        if not set(entry) <= {"about", "effect", "example", "cases", "common", "names"} or len(entry.get("about", "").split()) < 5 or entry.get("effect") not in EFFECTS:
+            raise SystemExit(f"{path.name}: {key} needs `about` in words and an `effect` of {', '.join(EFFECTS)}, and may have `example`, `cases`, `common` and `names`")
         example = entry.get("example", [])
         if entry["effect"] == UNKNOWN and example or entry["effect"] != UNKNOWN and (len(example) != 3 or not all(isinstance(part, str) and part for part in example)):
             raise SystemExit(f"{path.name}: {key} needs `example` with three texts, the code, the result in CPython and the result in Kipferl, unless its effect is {UNKNOWN}")
-        causes[key] = Cause(entry["about"], entry["effect"], entry.get("names", {}), tuple(example), tuple(entry.get("cases", [])))
+        causes[key] = Cause(entry["about"], entry["effect"], entry.get("names", {}), tuple(example), tuple(entry.get("cases", [])), entry.get("common") is True)
     return causes
 
 
@@ -58,7 +60,7 @@ def dump(causes: dict[str, Cause]) -> str:
     text = lambda value: json.dumps(value, ensure_ascii=False)
     parts = [HEAD]
     for key, cause in sorted(causes.items()):
-        more = "".join(f"{name} = {text(value)}\n" for name, value in (("example", cause.example), ("cases", cause.cases)) if value)
+        more = "".join(f"{name} = {text(value)}\n" for name, value in (("example", cause.example), ("cases", cause.cases), ("common", cause.common)) if value)
         parts.append(f"[{key}]\nabout = {text(cause.about)}\neffect = {text(cause.effect)}\n{more}")
         if cause.names:
             parts.append(f"[{key}.names]\n" + "".join(f"{text(name)} = {text(sorted(reasons))}\n" for name, reasons in sorted(cause.names.items())))
@@ -68,7 +70,7 @@ def dump(causes: dict[str, Cause]) -> str:
 # What a reason says about the name. The harness writes these texts, so they show how bad the difference is at least.
 SAYS = (
     (("is a ", "is an alias of ", "does not derive from ", "has type ", "has the value "), RESULT),
-    (("rejects ",), ERROR),
+    (("rejects ", LACKS), ERROR),
     ((TOO_FEW,), MESSAGE),  # CPython raises an error too. A call that gives a value is a problem of its own, see problems()
     ((ALSO_ACCEPTS, ANY_KEYWORD), ACCEPTS),
 )

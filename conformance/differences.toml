@@ -6,6 +6,7 @@
 #            of an error differs), unknown (nobody could compare the names)
 # `example`  a line of Python, its result in CPython and its result in Kipferl. `run.py examples` runs it in both and checks the effect.
 #            Lines with an import may stand before it. Only the effect `unknown` needs none
+# `common`   true if an ordinary script can meet it. The list of differences then has it first
 # `cases`    known failures that show the same, so that the list of differences has it only once
 
 [abstract-class-arguments]
@@ -179,6 +180,12 @@ effect = "unknown"
 "collections.abc.AsyncGenerator.aclose" = ["the class does not show it, and there is no instance to look at"]
 "collections.abc.AsyncGenerator.asend" = ["the class does not show it, and there is no instance to look at"]
 "collections.abc.AsyncGenerator.athrow" = ["the class does not show it, and there is no instance to look at"]
+
+[buffered-over-files]
+about = "io.BufferedReader, io.BufferedWriter and io.BufferedRandom work only over a file that io.FileIO opened, not over io.BytesIO or a stream class of your own"
+effect = "error"
+example = ["import io\nio.BufferedReader(io.BytesIO(b'abc')).read()", "b'abc'", "NotImplementedError: Kipferl supports buffered classes only over io.FileIO, not over 'BytesIO'"]
+common = true
 
 [constants]
 about = "a constant has another value or type that hardly any script reads"
@@ -422,6 +429,11 @@ example = ["import io\nio.BytesIO(b'a').getvalue(1)", "TypeError: BytesIO.getval
 "tempfile.SpooledTemporaryFile.readline" = ["also accepts calls with 2 arguments"]
 "tempfile.SpooledTemporaryFile.readlines" = ["also accepts calls with 2 arguments"]
 
+[folders-by-number]
+about = "glob and shutil.rmtree take no dir_fd=, so a path cannot start at an open folder"
+effect = "error"
+example = ["import glob, os\nlen(glob.glob('no-such-name', dir_fd=os.open('.', os.O_RDONLY)))", "0", "NotImplementedError: Kipferl's glob does not support dir_fd"]
+
 [format-error-text]
 about = "for a format with a space, the error of a text speaks of a sign"
 effect = "message"
@@ -457,6 +469,12 @@ example = ["import signal\nisinstance(signal.SIG_DFL, int)", "True", "False"]
 
 [handlers-are-no-numbers.names]
 "signal.Handlers" = ["does not derive from enum.Enum", "does not derive from enum.IntEnum", "does not derive from enum.ReprEnum", "does not derive from int"]
+
+[http-over-own-streams]
+about = "http.client reads a response only from its own connection and takes no SSL context"
+effect = "error"
+example = ["import http.client\nhttp.client.HTTPResponse(type('S', (), {'makefile': lambda self, mode: None})()).status", "'UNKNOWN'", "NotImplementedError: Kipferl does not read a response from a socket: HTTPConnection.getresponse() gives one"]
+cases = ["http/own_context"]
 
 [internal-type-arguments]
 about = "with a wrong number of arguments these types of the interpreter raise an error that does not say so"
@@ -511,6 +529,7 @@ about = "an int has at most 64 bits. A larger one raises OverflowError, also in 
 effect = "error"
 example = ["int('9007199254740992', 16)", "10378291982571407762", "OverflowError: integer overflow: the result does not fit in a 64-bit int"]
 cases = ["language/big_integers", "struct/unsigned_beyond_64_bits", "uuid/int"]
+common = true
 
 [long-int-text.names]
 "builtins.int" = ["fuzzing: int('9007199254740992', 16) raises an error"]
@@ -555,6 +574,11 @@ example = ["import pathlib\npathlib.PureWindowsPath('a').name", "'a'", "NotImple
 "pathlib.PureWindowsPath.with_segments" = ["no object to call it on: NotImplementedError: Kipferl does not support Windows paths"]
 "pathlib.PureWindowsPath.with_stem" = ["no object to call it on: NotImplementedError: Kipferl does not support Windows paths"]
 "pathlib.PureWindowsPath.with_suffix" = ["no object to call it on: NotImplementedError: Kipferl does not support Windows paths"]
+
+[old-random-seeds]
+about = "random.seed() has no version=1, which gives the numbers of Python 3.1 and older"
+effect = "error"
+example = ["import random\nrandom.seed('a', version=1)", "None", "ValueError: Kipferl supports only version 2 of random.seed()"]
 
 [one-base-only]
 about = "a class has only one base, so the second base of CPython is missing"
@@ -671,6 +695,16 @@ example = ["import copy\ncopy.deepcopy(1, None, [])", "1", "TypeError: deepcopy(
 "unittest.TestLoader.loadTestsFromTestCase" = ["rejects the keywords testCaseClass"]
 "unittest.TestResult" = ["rejects calls with 1 or 2 or 3 arguments", "rejects the keywords descriptions, stream, verbosity"]
 "unittest.TestSuite.run" = ["rejects calls with 2 arguments", "rejects the keywords debug"]
+
+[shuffle-only-lists]
+about = "random.shuffle() takes only a list"
+effect = "error"
+example = ["import collections, random\nrandom.shuffle(collections.deque([1, 2]))", "None", "TypeError: Kipferl can shuffle only a list"]
+
+[subprocess-users]
+about = "subprocess cannot start a program as another user or group"
+effect = "error"
+example = ["import os, subprocess\nsubprocess.run(['true'], user=os.getuid()).returncode", "0", "NotImplementedError: Kipferl's subprocess does not support user="]
 
 [sys-records]
 about = "sys.implementation has a class of its own and is no types.SimpleNamespace"

@@ -193,6 +193,18 @@ class Signatures(HarnessTest):
                 self.assertTrue(reasons[0].startswith(first), reasons)
                 self.assertTrue(any(reason.startswith("rejects ") for reason in reasons), reasons)
 
+    def test_a_type_that_nobody_can_make_accepts_no_call(self):
+        """types.ModuleType("name") raised this TypeError, and it counted as accepted, because the text speaks of no arguments."""
+        reasons = self.judge_name("types.ModuleType", "class ModuleType:\n    def __init__(self, *a, **b): raise TypeError('object.__new__(module) is not safe, use module.__new__() instead')\ntypes.ModuleType = ModuleType")
+        self.assertTrue(any(reason == "rejects calls with 1 or 2 arguments" for reason in reasons), reasons)
+
+    def test_an_error_that_names_a_limit_of_kipferl_is_a_difference(self):
+        """io.BufferedReader worked only over real files, said so, and no page did."""
+        for error in ("NotImplementedError('Kipferl supports only files')", "ValueError('Kipferl takes no seed')"):
+            reasons = self.judge_name("random.shuffle", f"def f(x): raise {error}\nrandom.shuffle = f")
+            self.assertTrue(any(reason.startswith(inventory.LACKS) for reason in reasons), reasons)
+            self.assertEqual(differences.least(reasons[0]), ERROR)
+
 
 SYMBOLS = {"json": {"kind": "module", "status": "verified"}, "asyncio": {"kind": "module", "status": "missing"}, "threading": {"kind": "module", "status": "missing"}, "urllib.request": {"kind": "module", "status": "missing"}}
 
@@ -277,7 +289,14 @@ class Sentences(unittest.TestCase):
 
 
 class Page(unittest.TestCase):
-    """Two sources can know the same difference. The page has it once."""
+    """Two sources can know the same difference. The page has it once, and first what many scripts meet."""
+
+    def test_what_an_ordinary_script_can_meet_stands_first(self):
+        reason = "rejects the keywords b"
+        causes = {key: Cause(about, ERROR, {name: [reason]}, ("a", "1", "TypeError: no"), common=common) for key, about, name, common in (("a", "a rare thing", "m.a", False), ("z", "a thing for everybody", "m.z", True))}
+        text = effects.block({"cases": {}, "symbols": {name: {"status": "different", "reasons": [reason]} for name in ("m.a", "m.z")}}, causes)
+        self.assertLess(text.index("What an ordinary script can meet"), text.index("a thing for everybody"))
+        self.assertLess(text.index("a thing for everybody"), text.index("a rare thing"))
 
     def test_once(self):
         case = lambda effect: {"known_failures": {"all": {"reason": "hash(-1) is -2", "fails_as": "x", "about": ["m.b"], "effect": effect}}}

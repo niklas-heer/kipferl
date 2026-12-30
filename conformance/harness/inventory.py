@@ -95,7 +95,9 @@ def probe(name, get, counts, keywords, bases):
         for count in before:
             out(name, "keyword " + keyword + " " + str(count), attempt(lambda: get()(*([z] * count), **{keyword: z})))
 '''
-WRONG_COUNT = re.compile(r"^TypeError: (?!.*Zq)(?!.* requires an? (?!single )\w+ argument)(?=.*argument).*(takes|expected|missing|require|too few|too many|at least|at most|given|no arguments|not found)", re.S)
+# The first two texts come from a type that nobody can make by calling it, the first in Kipferl and the second in CPython. So it refuses every
+# number of arguments. types.ModuleType("name") did that, and for a long time it counted as accepted, because the text speaks of no arguments.
+WRONG_COUNT = re.compile(r"^TypeError: (?:object\.__new__\([\w.]+\) is not safe, use |cannot create '[\w.]+' instances|(?!.*Zq)(?!.* requires an? (?!single )\w+ argument)(?=.*argument).*(takes|expected|missing|require|too few|too many|at least|at most|given|no arguments|not found))", re.S)
 WRONG_KEYWORD = re.compile(r"^TypeError: .*((invalid|unexpected) keyword argument|(no|not accept|not support) keyword arguments?|positional-only arguments? passed|unexpected keyword)", re.S)
 NAMED_TWICE = re.compile(r"^TypeError: .*(given by name|multiple values for)", re.S)  # so the callable knows the name
 BOGUS = "kf_no_such_parameter"
@@ -310,6 +312,9 @@ def dump_lines(entries: dict[str, dict]) -> str:
 
 
 TOO_FEW, A_VALUE = "takes too few arguments: ", "gives a value"  # never harmless: the function reads something that nobody passed
+LACKS = "says itself that something is missing: "
+# Kipferl raises such an error on purpose, whatever the arguments are. So the call is no evidence that this form works.
+OWN_LIMIT = re.compile(r"\bKipferl\b|unavailable on this platform")
 ALSO_ACCEPTS, ANY_KEYWORD = "also accepts calls with ", "accepts keywords that do not exist"
 
 
@@ -366,6 +371,8 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
             reasons.append(ALSO_ACCEPTS + _numbers(more))
         if actual["any_keyword"] and expected["any_keyword"] is False:
             reasons.append(ANY_KEYWORD)
+        limits = [message for what, message in result.items() if what.startswith(("count ", "keyword ")) and OWN_LIMIT.search(message)]
+        reasons += [LACKS + text for text in dict.fromkeys(" ".join(re.sub(r",? not over 'Zq'", "", text).split())[:150] for text in limits)]
         undecided = [name for name in actual["undecided"] if name in expected["keywords"]]
         if actual["any_keyword"] is None and expected["any_keyword"] is False:
             undecided.append("keywords that do not exist")

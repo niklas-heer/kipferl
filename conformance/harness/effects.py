@@ -10,6 +10,7 @@ from typing import NamedTuple
 from . import hooks
 from .compare import ACCEPTS, ERROR, MESSAGE, RESULT, UNKNOWN
 from .differences import Cause, by_case, from_status, open_reasons
+from .matrix_causes import COMMON
 
 # Code inside a sentence. Without backticks, Markdown reads __del__ as bold text and MDX reads {} as a program.
 CODE = re.compile(r"(?<![\w`])(?:(?:'[^' ]+'|\{\}|\w[\w.]*(?:\[\w*\])?)(?:\.\w+)*\((?:[^()]|\([^()]*\))*\)(?:\(\)|\.\w+)*|[\w.]*__\w+__(?:\.py)?|[\w.]*\w_\w+|\\N\{\w*\}|\{\}[\w.]*|<[^<>]+>|[\w.]*\w\.[a-zA-Z]\w+|\w+\[\w*\]|\w+=\w*|\*args|except\*|:=)")
@@ -21,6 +22,7 @@ class Row(NamedTuple):
     about: str
     detail: str
     links: list[str] = []
+    common: bool = False  # an ordinary script can meet it
 
 
 def prose(text: str) -> str:
@@ -57,6 +59,8 @@ def rows(status: dict, causes: dict[str, Cause]) -> list[Row]:
     found, told_by = [], set()
     failures = {name: entry.get("known_failures", {}) for name, entry in status["cases"].items()}
     hooked = set()
+    matrix = status.get("matrix", {}).get("causes", {}).values()
+    met = {name for cause in matrix if cause["likely"] == COMMON for name in cause["cases"]}
     for effect in (RESULT, ERROR):
         for about, names, cases in hooks.by_reason(status.get("hooks", {}), hooks.DIFFERENT if effect == RESULT else hooks.REFUSED):
             told_by |= set(cases)
@@ -70,23 +74,23 @@ def rows(status: dict, causes: dict[str, Cause]) -> list[Row]:
             # A case that shows the same needs no line of its own, unless it is worse.
             cases = [name for name in cause.cases if {of_case(known) for known in failures.get(name, {}).values()} == {cause.effect}]
             told_by |= set(cases)
-            found.append(Row(cause.effect, "names", cause.about, f"{shown}. {told(cause.example)}" if cause.example else shown, cases))
+            found.append(Row(cause.effect, "names", cause.about, f"{shown}. {told(cause.example)}" if cause.example else shown, cases, cause.common))
     for name, entry in sorted(failures.items()):
         for tags, known in entry.items():
             where = "" if tags == "all" else " (only in the Linux release files)" if tags == "musl" else f" (only {tags})"
             if name not in told_by:
-                found.append(Row(of_case(known), "cases", known["reason"] + where, _shown(known), [name]))
-    for cause in status.get("matrix", {}).get("causes", {}).values():
+                found.append(Row(of_case(known), "cases", known["reason"] + where, _shown(known), [name], name in met))
+    for cause in matrix:
         effect = cause["example"].get("effect", RESULT)
         # Often a case or a special method says the same. It may stand for this cause only if it is as bad.
         cases = {of_case(known) for name in cause["cases"] for known in failures.get(name, {}).values()}
         if effect not in cases and (cause.get("hook", ""), effect) not in hooked:
             lines = [line for line in cause["example"]["code"].split("\n") if line]
-            found.append(Row(effect, "matrix", cause["about"], "<br>".join(f"`` {line} ``" for line in lines)))
+            found.append(Row(effect, "matrix", cause["about"], "<br>".join(f"`` {line} ``" for line in lines), common=cause["likely"] == COMMON))
     merged: dict[tuple, Row] = {}  # several cases can have one reason
     for row in found:
         first = merged.setdefault(row[:3], row)
-        merged[row[:3]] = first._replace(links=list(dict.fromkeys([*first.links, *row.links])))
+        merged[row[:3]] = first._replace(links=list(dict.fromkeys([*first.links, *row.links])), common=first.common or row.common)
     return list(merged.values())
 
 
@@ -141,6 +145,7 @@ def for_mdx(text: str) -> str:
 
 
 AREAS = "Special methods", "The language and its built-in types", "Modules"
+FIRST = "What an ordinary script can meet"
 
 
 def _line(row: Row) -> tuple[str, str]:
@@ -161,8 +166,8 @@ def block(status: dict, causes: dict[str, Cause]) -> str:
     everything, lines = rows(status, causes), []
     for effect in (RESULT, ERROR):
         lines += [f"**{TITLES[effect][0]}.** {TITLES[effect][1][0]}", ""]
-        found = [_line(row) for row in everything if row.effect == effect]
-        for area in AREAS:
+        found = [(FIRST if row.common else _line(row)[0], _line(row)[1]) for row in everything if row.effect == effect]
+        for area in (FIRST, *AREAS):
             if here := sorted((line for place, line in found if place == area), key=lambda line: line.replace("`", "").lower()):
                 lines += [f"{area}:", "", *here, ""]
     return "\n".join(lines).strip()

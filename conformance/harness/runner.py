@@ -226,7 +226,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
         program = runtime.program(case)
     except (BuildError, subprocess.TimeoutExpired) as error:
         text = " ".join(str(error).split())
-        result.signature, result.effect = f"{BUILD_FAILED}{text}"[:200], ERROR
+        result.signature, result.effect = f"{BUILD_FAILED}{text}"[:200].rstrip(), ERROR  # an editor removes a space at the end of a line
         result.detail = f"  {result.signature}"
     else:
         times = 20 if known and known.signature == UNSTABLE else REPEATS[runtime.mode]
