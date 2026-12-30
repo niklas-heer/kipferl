@@ -362,18 +362,97 @@ callback!(get_timer, |arguments| {
     Ok(timer_result(&timer))
 });
 
+/// The text of glibc for each signal of Linux, which `CPython` shows. Release
+/// builds link musl, whose texts differ. The numbers are those of
+/// `asm-generic/signal.h`, which x86-64 and ARM64 use.
+#[cfg(target_os = "linux")]
+const LINUX_SIGNALS: [&str; 31] = [
+    "Hangup",
+    "Interrupt",
+    "Quit",
+    "Illegal instruction",
+    "Trace/breakpoint trap",
+    "Aborted",
+    "Bus error",
+    "Floating point exception",
+    "Killed",
+    "User defined signal 1",
+    "Segmentation fault",
+    "User defined signal 2",
+    "Broken pipe",
+    "Alarm clock",
+    "Terminated",
+    "Stack fault",
+    "Child exited",
+    "Continued",
+    "Stopped (signal)",
+    "Stopped",
+    "Stopped (tty input)",
+    "Stopped (tty output)",
+    "Urgent I/O condition",
+    "CPU time limit exceeded",
+    "File size limit exceeded",
+    "Virtual timer expired",
+    "Profiling timer expired",
+    "Window changed",
+    "I/O possible",
+    "Power failure",
+    "Bad system call",
+];
+
+/// The system's description of a signal. The C library keeps 32 and 33 for
+/// itself, so they have none.
+#[cfg(target_os = "linux")]
+fn signal_text(signal: c_int) -> Option<String> {
+    /// The first real-time signal of glibc. musl keeps this one for itself too.
+    const FIRST_REAL_TIME: c_int = 34;
+    if let Some(number) = signal.checked_sub(FIRST_REAL_TIME)
+        && (0..=30).contains(&number)
+    {
+        return Some(format!("Real-time signal {number}"));
+    }
+    let index = usize::try_from(signal).ok()?.checked_sub(1)?;
+    LINUX_SIGNALS.get(index).map(|text| (*text).to_owned())
+}
+
+/// The system's description of a signal.
+#[cfg(any(
+    not(target_os = "linux"),
+    all(test, target_os = "linux", target_env = "gnu")
+))]
+fn system_signal_text(signal: c_int) -> Option<String> {
+    // SAFETY: the C library returns a NUL-terminated string or null for any
+    // number, and the text is copied before the next call.
+    let text = unsafe {
+        let text = libc::strsignal(signal);
+        if text.is_null() {
+            return None;
+        }
+        CStr::from_ptr(text).to_string_lossy().into_owned()
+    };
+    (!text.contains("Unknown signal")).then_some(text)
+}
+
+#[cfg(not(target_os = "linux"))]
+use system_signal_text as signal_text;
+
 callback!(describe, |arguments| {
     let signal = signal_number(arguments)?;
-    // SAFETY: the number was checked; the C library returns a static string
-    // or null.
-    let text = unsafe { libc::strsignal(signal) };
-    if text.is_null() {
-        return Ok(Py::None);
-    }
-    // SAFETY: non-null results are NUL-terminated.
-    let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
-    if text.starts_with("Unknown signal") {
-        return Ok(Py::None);
-    }
-    Ok(Py::from(text.into_owned()))
+    Ok(signal_text(signal).map_or(Py::None, Py::from))
 });
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod tests {
+    use super::{COUNT, signal_text, system_signal_text};
+
+    #[test]
+    fn texts_are_those_of_glibc() {
+        for signal in (0..=COUNT).filter_map(|signal| i32::try_from(signal).ok()) {
+            assert_eq!(
+                signal_text(signal),
+                system_signal_text(signal),
+                "signal {signal}"
+            );
+        }
+    }
+}
