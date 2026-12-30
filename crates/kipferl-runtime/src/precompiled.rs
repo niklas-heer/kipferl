@@ -36,6 +36,13 @@ unsafe extern "C" {
         out_size: *mut c_int,
     ) -> bool;
     fn py_free_bytecode(data: *mut c_void);
+    fn py_execo_trusted_lz4(
+        comp_data: *const c_void,
+        comp_size: c_int,
+        raw_size: c_int,
+        filename: *const c_char,
+        module: ffi::py_Ref,
+    ) -> bool;
     fn py_execo_with_source(
         data: *const c_void,
         size: c_int,
@@ -241,18 +248,22 @@ unsafe extern "C" fn precompiled_exec_callback(
                 let Some(bytecode) = PRECOMPILED_BLOB.get(entry.blob_offset..end) else {
                     return false;
                 };
-                let Ok(bc_len) = c_int::try_from(bytecode.len()) else {
+                let Ok(comp_len) = c_int::try_from(bytecode.len()) else {
+                    return false;
+                };
+                let Ok(raw_len) = c_int::try_from(entry.raw_len) else {
                     return false;
                 };
                 PRECOMPILED_HITS.fetch_add(1, Ordering::Relaxed);
                 // SAFETY: `bytecode` lives in static `.rodata` for the entire
-                // process lifetime; `filename_ptr` and `module` come from `py_exec`.
+                // process lifetime, `raw_len` is its build-time uncompressed size,
+                // and `filename_ptr`/`module` come directly from `py_exec`.
                 let ok = unsafe {
-                    py_execo_with_source(
+                    py_execo_trusted_lz4(
                         bytecode.as_ptr().cast(),
-                        bc_len,
+                        comp_len,
+                        raw_len,
                         filename_ptr,
-                        ptr::null(),
                         module,
                     )
                 };
@@ -354,6 +365,18 @@ mod tests {
             PRECOMPILED_ENTRIES.len() >= 15,
             "expected build.rs to precompile stdlib modules, got {}",
             PRECOMPILED_ENTRIES.len()
+        );
+        let mut total_compressed = 0_usize;
+        let mut total_raw = 0_usize;
+        for entry in PRECOMPILED_ENTRIES {
+            assert!(entry.raw_len > 0);
+            assert!(entry.blob_len > 0);
+            total_compressed = total_compressed.saturating_add(entry.blob_len);
+            total_raw = total_raw.saturating_add(entry.raw_len);
+        }
+        assert!(
+            total_compressed < total_raw,
+            "expected LZ4-compressed bytecode ({total_compressed} B) to shrink raw bytecode ({total_raw} B)"
         );
         assert_ne!(
             hash_source_128(b"print(1)\n"),

@@ -52,7 +52,7 @@ static int compile_and_write(const char* source, const char* filename, const cha
     if(!py_compile_to_bytecode(source, filename, EXEC_MODE, &data, &size)) {
         char* msg = py_formatexc();
         fprintf(stderr, "pk_precompile: failed to compile %s: %s\n", filename, msg ? msg : "unknown");
-        if(msg) free(msg);
+        if(msg) py_free(msg);
         py_clearexc(NULL);
         return 0;
     }
@@ -166,6 +166,13 @@ fn run() -> Result<(), String> {
     let pocketpy_c = vendor_dir.join("pocketpy.c");
 
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo::rustc-check-cfg=cfg(kipferl_sanitizer)");
+    println!("cargo:rerun-if-env-changed=CFLAGS");
+    println!("cargo:rerun-if-env-changed=RUSTFLAGS");
+    println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
+    if sanitizer_enabled() {
+        println!("cargo::rustc-cfg=kipferl_sanitizer");
+    }
     println!("cargo:rerun-if-changed={}", pocketpy_h.display());
     println!("cargo:rerun-if-changed={}", pocketpy_c.display());
 
@@ -225,20 +232,92 @@ struct GeneratedEntry {
     source_len: usize,
     hash_lo: u64,
     hash_hi: u64,
+    raw_len: usize,
     bytecode: Vec<u8>,
 }
 
-fn feature_enabled_for_module(stem: &str) -> bool {
-    let required = match stem {
-        "gzip" | "tarfile" | "zipfile" => Some("CARGO_FEATURE_ARCHIVES"),
-        "hashlib" | "hmac" => Some("CARGO_FEATURE_CRYPTO"),
-        "kdl" | "toml" | "tomllib" | "yaml" => Some("CARGO_FEATURE_FORMATS"),
-        "http_client" => Some("CARGO_FEATURE_HTTP"),
-        "input" => Some("CARGO_FEATURE_INTERACTIVE"),
-        "sqlite3" => Some("CARGO_FEATURE_SQLITE"),
-        _ => None,
-    };
-    required.is_none_or(|var| env::var_os(var).is_some())
+fn sanitizer_enabled() -> bool {
+    env::var("CFLAGS").is_ok_and(|value| value.contains("-fsanitize"))
+        || env::var("RUSTFLAGS").is_ok_and(|value| value.contains("sanitize"))
+        || env::var("CARGO_ENCODED_RUSTFLAGS").is_ok_and(|value| value.contains("sanitize"))
+}
+
+fn parse_module_feature_gates(mod_rs_text: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut gates = BTreeMap::new();
+    let mut pending_feature: Option<String> = None;
+    for raw_line in mod_rs_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#[cfg(feature = \"") {
+            let Some((feature, _)) = rest.split_once("\")]") else {
+                return Err(format!(
+                    "cannot parse #[cfg(feature = ...)] gate in src/modules/mod.rs: {line}"
+                ));
+            };
+            pending_feature = Some(feature.to_owned());
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("mod ")
+            && let Some(stem) = rest.strip_suffix(';')
+        {
+            if let Some(feature) = pending_feature.take() {
+                gates.insert(stem.trim().to_owned(), feature);
+            }
+            continue;
+        }
+        if line.starts_with("const MODULES:") {
+            break;
+        }
+        pending_feature = None;
+    }
+    Ok(gates)
+}
+
+fn feature_env_enabled(feature: &str) -> bool {
+    let mut env_name = String::from("CARGO_FEATURE_");
+    for ch in feature.chars() {
+        if ch == '-' {
+            env_name.push('_');
+        } else {
+            for upper in ch.to_uppercase() {
+                env_name.push(upper);
+            }
+        }
+    }
+    env::var_os(env_name).is_some()
+}
+
+fn stem_enabled(stem: &str, feature_gates: &BTreeMap<String, String>) -> bool {
+    feature_gates
+        .get(stem)
+        .is_none_or(|feature| feature_env_enabled(feature))
+}
+
+fn extract_referenced_python_files(rust_source: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    let needle = "\"python/";
+    let mut cursor = 0_usize;
+    while let Some(rest) = rust_source.get(cursor..) {
+        let Some(found) = rest.find(needle) else {
+            break;
+        };
+        let name_start = cursor.saturating_add(found).saturating_add(needle.len());
+        let Some(tail) = rust_source.get(name_start..) else {
+            break;
+        };
+        if let Some(end) = tail.find('"')
+            && let Some(filename) = tail.get(..end)
+            && Path::new(filename)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("py"))
+        {
+            refs.push(filename.to_owned());
+        }
+        cursor = name_start;
+    }
+    refs
 }
 
 fn precompile_all(
@@ -252,12 +331,26 @@ fn precompile_all(
     fs::create_dir_all(&work_dir)
         .map_err(|error| format!("failed to create {}: {error}", work_dir.display()))?;
 
+    let mod_rs_path = manifest_dir.join("src/modules/mod.rs");
+    println!("cargo:rerun-if-changed={}", mod_rs_path.display());
+    let mod_rs_text = fs::read_to_string(&mod_rs_path)
+        .map_err(|error| format!("failed to read {}: {error}", mod_rs_path.display()))?;
+    let feature_gates = parse_module_feature_gates(&mod_rs_text)?;
+
     let mut manifest = String::new();
     let mut klib_jobs: Vec<(String, PathBuf, PathBuf)> = Vec::new();
     let mut file_jobs: Vec<(String, Vec<u8>, PathBuf)> = Vec::new();
     let mut next_id = 0_usize;
 
+    let python_dir = manifest_dir.join("src/modules/python");
     for &lib_name in KPYTHON_LIBS {
+        // Skip dead upstream libs and kPythonLibs shadowed by Kipferl's own
+        // `src/modules/python/<name>.py` overrides so we do not ship unused bytecode.
+        if matches!(lib_name, "ntpath" | "long_v1")
+            || python_dir.join(format!("{lib_name}.py")).is_file()
+        {
+            continue;
+        }
         let src_out = work_dir.join(format!("klib_{next_id}.src"));
         let bc_out = work_dir.join(format!("klib_{next_id}.bc"));
         let _ = fs::remove_file(&src_out);
@@ -272,16 +365,20 @@ fn precompile_all(
         next_id = next_id.saturating_add(1);
     }
 
-    collect_python_dir_jobs(
-        &manifest_dir.join("src/modules/python"),
+    let (enabled_py_refs, disabled_py_refs) = collect_inline_rust_jobs(
+        &manifest_dir.join("src/modules"),
+        &feature_gates,
         &work_dir,
         &mut manifest,
         &mut file_jobs,
         &mut next_id,
     )?;
 
-    collect_inline_rust_jobs(
-        &manifest_dir.join("src/modules"),
+    collect_python_dir_jobs(
+        &python_dir,
+        &feature_gates,
+        &enabled_py_refs,
+        &disabled_py_refs,
         &work_dir,
         &mut manifest,
         &mut file_jobs,
@@ -315,21 +412,28 @@ fn precompile_all(
         let (Ok(src), Ok(bc)) = (fs::read(&src_path), fs::read(&bc_path)) else {
             continue;
         };
-        insert_entry(&mut by_key, &src, bc);
+        insert_entry(&mut by_key, &src, &bc);
     }
     for (label, src, bc_path) in file_jobs {
         let Ok(bc) = fs::read(&bc_path) else {
             println!("cargo:warning=skipping precompiled bytecode for {label}");
             continue;
         };
-        insert_entry(&mut by_key, &src, bc);
+        insert_entry(&mut by_key, &src, &bc);
     }
 
     Ok(by_key.into_values().collect())
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Internal build-script job collector passing feature maps and mutable accumulators"
+)]
 fn collect_python_dir_jobs(
     python_dir: &Path,
+    feature_gates: &BTreeMap<String, String>,
+    enabled_py_refs: &std::collections::BTreeSet<String>,
+    disabled_py_refs: &std::collections::BTreeSet<String>,
     work_dir: &Path,
     manifest: &mut String,
     file_jobs: &mut Vec<(String, Vec<u8>, PathBuf)>,
@@ -352,8 +456,20 @@ fn collect_python_dir_jobs(
     py_files.sort();
     for path in py_files {
         println!("cargo:rerun-if-changed={}", path.display());
+        let filename = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("<module>")
+            .to_owned();
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if !feature_enabled_for_module(stem) {
+        let enabled = if enabled_py_refs.contains(&filename) {
+            true
+        } else if disabled_py_refs.contains(&filename) {
+            false
+        } else {
+            stem_enabled(stem, feature_gates)
+        };
+        if !enabled {
             continue;
         }
         let Ok(bytes) = fs::read(&path) else {
@@ -362,11 +478,6 @@ fn collect_python_dir_jobs(
         if bytes.contains(&0) {
             continue;
         }
-        let filename = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("<module>")
-            .to_owned();
         let bc_out = work_dir.join(format!("py_{}.bc", *next_id));
         let _ = fs::remove_file(&bc_out);
         let _ = writeln!(
@@ -383,13 +494,16 @@ fn collect_python_dir_jobs(
 
 fn collect_inline_rust_jobs(
     modules_dir: &Path,
+    feature_gates: &BTreeMap<String, String>,
     work_dir: &Path,
     manifest: &mut String,
     file_jobs: &mut Vec<(String, Vec<u8>, PathBuf)>,
     next_id: &mut usize,
-) -> Result<(), String> {
+) -> Result<(std::collections::BTreeSet<String>, std::collections::BTreeSet<String>), String> {
+    let mut enabled_py_refs = std::collections::BTreeSet::new();
+    let mut disabled_py_refs = std::collections::BTreeSet::new();
     if !modules_dir.is_dir() {
-        return Ok(());
+        return Ok((enabled_py_refs, disabled_py_refs));
     }
     let mut rs_files = Vec::new();
     for entry in fs::read_dir(modules_dir)
@@ -404,12 +518,22 @@ fn collect_inline_rust_jobs(
     rs_files.sort();
     for path in rs_files {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if !feature_enabled_for_module(stem) {
-            continue;
-        }
+        let enabled = stem_enabled(stem, feature_gates);
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
+        let py_refs = extract_referenced_python_files(&text);
+        if !py_refs.is_empty() {
+            println!("cargo:rerun-if-changed={}", path.display());
+            if enabled {
+                enabled_py_refs.extend(py_refs);
+            } else {
+                disabled_py_refs.extend(py_refs);
+            }
+        }
+        if !enabled {
+            continue;
+        }
         let extracted = extract_inline_python_consts(&text);
         if extracted.is_empty() {
             continue;
@@ -439,25 +563,177 @@ fn collect_inline_rust_jobs(
             *next_id = next_id.saturating_add(1);
         }
     }
-    Ok(())
+    Ok((enabled_py_refs, disabled_py_refs))
 }
 
 fn insert_entry(
     by_key: &mut BTreeMap<(usize, u64, u64), GeneratedEntry>,
     src: &[u8],
-    bytecode: Vec<u8>,
+    bytecode: &[u8],
 ) {
     if bytecode.is_empty() {
         return;
     }
     let (hash_lo, hash_hi) = hash_source_128(src);
+    let raw_len = bytecode.len();
+    let compressed = compress_lz4_hc(bytecode);
     let key = (src.len(), hash_lo, hash_hi);
     by_key.entry(key).or_insert(GeneratedEntry {
         source_len: src.len(),
         hash_lo,
         hash_hi,
-        bytecode,
+        raw_len,
+        bytecode: compressed,
     });
+}
+
+fn lz4_hash4(src: &[u8], pos: usize) -> Option<usize> {
+    let slice = src.get(pos..pos.saturating_add(4))?;
+    let bytes = <[u8; 4]>::try_from(slice).ok()?;
+    let value = u32::from_le_bytes(bytes);
+    let shifted = value.wrapping_mul(2_654_435_761_u32) >> (32_u32 - 15_u32);
+    usize::try_from(shifted).ok()
+}
+
+fn lz4_insert(src: &[u8], pos: usize, head: &mut [u32], prev: &mut [u32]) {
+    let Some(bucket) = lz4_hash4(src, pos) else {
+        return;
+    };
+    let Ok(pos_u32) = u32::try_from(pos) else {
+        return;
+    };
+    if let Some(head_slot) = head.get_mut(bucket)
+        && let Some(prev_slot) = prev.get_mut(pos)
+    {
+        *prev_slot = *head_slot;
+        *head_slot = pos_u32;
+    }
+}
+
+fn lz4_find_best(
+    src: &[u8],
+    pos: usize,
+    matchlimit: usize,
+    head: &[u32],
+    prev: &[u32],
+) -> (usize, usize) {
+    let Some(bucket) = lz4_hash4(src, pos) else {
+        return (0, 0);
+    };
+    let Some(key) = src.get(pos..pos.saturating_add(4)) else {
+        return (0, 0);
+    };
+    let mut ref_idx = head.get(bucket).copied().unwrap_or(u32::MAX);
+    let mut best_len = 3_usize;
+    let mut best_ref = 0_usize;
+    let mut steps = 0_usize;
+    while ref_idx != u32::MAX && steps < 64 {
+        let Ok(candidate) = usize::try_from(ref_idx) else {
+            break;
+        };
+        let dist = pos.saturating_sub(candidate);
+        if dist == 0 || dist >= 65_536 {
+            break;
+        }
+        if src.get(candidate..candidate.saturating_add(4)) == Some(key) {
+            let mut match_len = 4_usize;
+            while pos.saturating_add(match_len) < matchlimit
+                && src.get(candidate.saturating_add(match_len))
+                    == src.get(pos.saturating_add(match_len))
+            {
+                match_len = match_len.saturating_add(1);
+            }
+            if match_len > best_len {
+                best_len = match_len;
+                best_ref = candidate;
+                if match_len >= 128 {
+                    break;
+                }
+            }
+        }
+        ref_idx = prev.get(candidate).copied().unwrap_or(u32::MAX);
+        steps = steps.saturating_add(1);
+    }
+    (best_len, best_ref)
+}
+
+fn push_lz4_extra_len(out: &mut Vec<u8>, extra: usize) {
+    if extra < 15 {
+        return;
+    }
+    let mut rem = extra.saturating_sub(15);
+    while rem >= 255 {
+        out.push(255);
+        rem = rem.saturating_sub(255);
+    }
+    if let Ok(tail) = u8::try_from(rem) {
+        out.push(tail);
+    }
+}
+
+fn write_lz4_literals(out: &mut Vec<u8>, literals: &[u8]) {
+    let lit_len = literals.len();
+    let high = u8::try_from(lit_len.min(15)).unwrap_or(15);
+    out.push(high << 4);
+    push_lz4_extra_len(out, lit_len);
+    out.extend_from_slice(literals);
+}
+
+/// Compress serialized bytecode into a standard raw LZ4 block using a small
+/// hash-chain greedy matcher with 1-byte lazy lookahead.
+fn compress_lz4_hc(src: &[u8]) -> Vec<u8> {
+    let len = src.len();
+    let mut out = Vec::with_capacity((len / 2).saturating_add(16));
+    if len < 13 {
+        write_lz4_literals(&mut out, src);
+        return out;
+    }
+    let mut head = vec![u32::MAX; 1_usize << 15];
+    let mut prev = vec![u32::MAX; len];
+    let mflimit = len.saturating_sub(12);
+    let matchlimit = len.saturating_sub(5);
+
+    let mut anchor = 0_usize;
+    let mut ip = 0_usize;
+    while ip < mflimit {
+        let (match_len, match_ref) = lz4_find_best(src, ip, matchlimit, &head, &prev);
+        lz4_insert(src, ip, &mut head, &mut prev);
+        if match_len >= 4 {
+            let next_ip = ip.saturating_add(1);
+            if next_ip < mflimit {
+                let (next_len, _) = lz4_find_best(src, next_ip, matchlimit, &head, &prev);
+                if next_len > match_len.saturating_add(1) {
+                    ip = next_ip;
+                    continue;
+                }
+            }
+            let lit_len = ip.saturating_sub(anchor);
+            let match_extra = match_len.saturating_sub(4);
+            let hi = u8::try_from(lit_len.min(15)).unwrap_or(15);
+            let lo = u8::try_from(match_extra.min(15)).unwrap_or(15);
+            out.push((hi << 4) | lo);
+            push_lz4_extra_len(&mut out, lit_len);
+            if let Some(literals) = src.get(anchor..ip) {
+                out.extend_from_slice(literals);
+            }
+            let offset = u16::try_from(ip.saturating_sub(match_ref)).unwrap_or(1);
+            out.extend_from_slice(&offset.to_le_bytes());
+            push_lz4_extra_len(&mut out, match_extra);
+
+            let end = ip.saturating_add(match_len).min(mflimit);
+            for pos in next_ip..end {
+                lz4_insert(src, pos, &mut head, &mut prev);
+            }
+            ip = ip.saturating_add(match_len);
+            anchor = ip;
+        } else {
+            ip = ip.saturating_add(1);
+        }
+    }
+    if let Some(tail) = src.get(anchor..) {
+        write_lz4_literals(&mut out, tail);
+    }
+    out
 }
 
 fn ensure_host_precompiler(
@@ -605,6 +881,7 @@ fn emit_generated_files(
          \x20   pub hash_hi: u64,\n\
          \x20   pub blob_offset: usize,\n\
          \x20   pub blob_len: usize,\n\
+         \x20   pub raw_len: usize,\n\
          }\n\n",
     );
     code.push_str(
@@ -616,12 +893,13 @@ fn emit_generated_files(
         blob.extend_from_slice(&entry.bytecode);
         let _ = writeln!(
             code,
-            "    PrecompiledEntry {{ source_len: {}, hash_lo: {:#018x}_u64, hash_hi: {:#018x}_u64, blob_offset: {}, blob_len: {} }},",
-            entry.source_len,
-            entry.hash_lo,
-            entry.hash_hi,
-            offset,
-            entry.bytecode.len(),
+            "    PrecompiledEntry {{ source_len: {}, hash_lo: {}, hash_hi: {}, blob_offset: {}, blob_len: {}, raw_len: {} }},",
+            format_dec_usize(entry.source_len),
+            format_hex_u64(entry.hash_lo),
+            format_hex_u64(entry.hash_hi),
+            format_dec_usize(offset),
+            format_dec_usize(entry.bytecode.len()),
+            format_dec_usize(entry.raw_len),
         );
     }
     code.push_str("];\n");
@@ -633,6 +911,32 @@ fn emit_generated_files(
     fs::write(&rs_path, code.as_bytes())
         .map_err(|error| format!("failed to write {}: {error}", rs_path.display()))?;
     Ok(())
+}
+
+fn format_hex_u64(value: u64) -> String {
+    format!(
+        "0x{:04x}_{:04x}_{:04x}_{:04x}_u64",
+        (value >> 48) & 0xffff,
+        (value >> 32) & 0xffff,
+        (value >> 16) & 0xffff,
+        value & 0xffff,
+    )
+}
+
+fn format_dec_usize(value: usize) -> String {
+    let raw = value.to_string();
+    if raw.len() <= 4 {
+        return raw;
+    }
+    let len = raw.len();
+    let mut formatted = String::with_capacity(len.saturating_add(len / 3));
+    for (index, ch) in raw.chars().enumerate() {
+        if index > 0 && len.saturating_sub(index).is_multiple_of(3) {
+            formatted.push('_');
+        }
+        formatted.push(ch);
+    }
+    formatted
 }
 
 /// Fast 128-bit word-at-a-time source hash for zero-copy static table lookup.

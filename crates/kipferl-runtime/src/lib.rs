@@ -45,6 +45,38 @@ unsafe extern "C" {
     fn py_malloc(size: usize) -> *mut c_void;
 }
 
+#[cfg(all(target_env = "musl", not(kipferl_sanitizer)))]
+unsafe extern "C" {
+    fn py_set_allocator(
+        malloc_fn: unsafe extern "C" fn(usize) -> *mut c_void,
+        realloc_fn: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
+        free_fn: unsafe extern "C" fn(*mut c_void),
+    );
+}
+
+/// Whether this runtime build uses `mimalloc` instead of the system allocator.
+///
+/// Always `false` on non-musl targets and whenever sanitizers are enabled.
+#[doc(hidden)]
+pub const USING_CUSTOM_ALLOCATOR: bool = cfg!(all(target_env = "musl", not(kipferl_sanitizer)));
+
+#[cfg(all(target_env = "musl", not(kipferl_sanitizer)))]
+fn install_musl_allocator() {
+    // SAFETY: Called once before `py_initialize()` so every PocketPy allocation
+    // uses Microsoft mimalloc (`libmimalloc-sys`) on non-sanitizer static musl
+    // builds. Sanitizer builds disable this hook in both Rust and C.
+    unsafe {
+        py_set_allocator(
+            libmimalloc_sys::mi_malloc,
+            libmimalloc_sys::mi_realloc,
+            libmimalloc_sys::mi_free,
+        );
+    }
+}
+
+#[cfg(not(all(target_env = "musl", not(kipferl_sanitizer))))]
+const fn install_musl_allocator() {}
+
 struct BundledModulesState {
     files: BTreeMap<String, String>,
     previous_importfile: Option<unsafe extern "C" fn(*const c_char, *mut c_int) -> *mut c_char>,
@@ -204,6 +236,7 @@ impl Vm {
             Ordering::Acquire,
         ) {
             Ok(_) => {
+                install_musl_allocator();
                 precompiled::install_hook();
                 // SAFETY: the state transition above grants this value unique,
                 // process-wide ownership of PocketPy initialization.

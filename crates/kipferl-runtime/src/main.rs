@@ -2,6 +2,42 @@
 // errors; implicit unwraps and process exits bypass that boundary.
 #![deny(clippy::unwrap_used, clippy::exit, clippy::panic_in_result_fn)]
 
+#[cfg(all(target_env = "musl", not(kipferl_sanitizer)))]
+mod mimalloc_allocator {
+    use std::alloc::{GlobalAlloc, Layout};
+
+    struct MiMalloc;
+
+    // SAFETY: Each method delegates directly to Microsoft mimalloc's aligned
+    // allocation functions (`libmimalloc-sys`), which honor arbitrary power-of-two
+    // alignments and return null on OOM without unwinding across FFI.
+    unsafe impl GlobalAlloc for MiMalloc {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: `layout` guarantees a valid non-zero alignment.
+            unsafe { libmimalloc_sys::mi_malloc_aligned(layout.size(), layout.align()) }.cast()
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: `layout` guarantees a valid non-zero alignment.
+            unsafe { libmimalloc_sys::mi_zalloc_aligned(layout.size(), layout.align()) }.cast()
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
+            // SAFETY: `ptr` was allocated by `MiMalloc` above.
+            unsafe { libmimalloc_sys::mi_free(ptr.cast()) };
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            // SAFETY: `ptr` was allocated by `MiMalloc` with `layout.align()`.
+            unsafe { libmimalloc_sys::mi_realloc_aligned(ptr.cast(), new_size, layout.align()) }
+                .cast()
+        }
+    }
+
+    #[global_allocator]
+    static GLOBAL: MiMalloc = MiMalloc;
+}
+
 use std::env;
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
@@ -216,10 +252,10 @@ fn run_embedded_app(payload: &V2Payload, arguments: &[String]) -> Result<Process
     vm.set_argv(&python_arguments)
         .map_err(|error| error.to_string())?;
 
-    let main_file = match asset_root {
-        Some(root) => format!("{root}/{}", payload.entry_filename),
-        None => payload.entry_filename.clone(),
-    };
+    let main_file = asset_root.map_or_else(
+        || payload.entry_filename.clone(),
+        |root| format!("{root}/{}", payload.entry_filename),
+    );
     vm.set_file(&main_file).map_err(|error| error.to_string())?;
 
     let result = if let Some(bytecode) = &payload.bytecode {
@@ -271,6 +307,36 @@ fn execute_bytecode_and_classify(
     Ok(ProcessOutcome::Exit(ExitCode::SUCCESS))
 }
 
+type InterpreterInvocation = (String, String, Vec<String>, Option<String>);
+
+fn parse_interpreter_invocation(arguments: &[String]) -> Result<InterpreterInvocation, String> {
+    match arguments {
+        [program] => Err(format!(
+            "usage: {program} [-c code | script.py] [args...] | --check-syntax [--] file.py [...] | --version"
+        )),
+        [_, flag, code, rest @ ..] if flag == "-c" => {
+            let argv: Vec<String> = std::iter::once("-c")
+                .chain(rest.iter().map(String::as_str))
+                .map(str::to_owned)
+                .collect();
+            Ok((code.clone(), "<string>".to_owned(), argv, None))
+        }
+        [_, flag] if flag == "-c" => Err("-c requires an argument".to_owned()),
+        [_, script, rest @ ..] => {
+            let source = fs::read_to_string(script)
+                .map_err(|error| format!("cannot read '{script}': {error}"))?;
+            let argv = std::iter::once(script.clone())
+                .chain(rest.iter().cloned())
+                .collect();
+            Ok((source, script.clone(), argv, Some(script.clone())))
+        }
+        [] => Err(
+            "usage: pocketpy-kipferl [-c code | script.py] [args...] | --check-syntax [--] file.py [...] | --version"
+                .to_owned(),
+        ),
+    }
+}
+
 fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
     if let [_, flag, rest @ ..] = arguments
         && flag == "--version"
@@ -314,56 +380,22 @@ fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
         return result;
     }
 
-    let (source, filename, python_arguments, script_file) = match arguments {
-        [program] => {
-            vm.shutdown_for_exit();
-            return Err(format!(
-                "usage: {program} [-c code | script.py] [args...] | --check-syntax [--] file.py [...] | --version"
-            ));
-        }
-        [_, flag, code, rest @ ..] if flag == "-c" => {
-            let argv: Vec<String> = std::iter::once("-c")
-                .chain(rest.iter().map(String::as_str))
-                .map(str::to_owned)
-                .collect();
-            (code.clone(), "<string>".to_owned(), argv, None)
-        }
-        [_, flag] if flag == "-c" => {
-            vm.shutdown_for_exit();
-            return Err("-c requires an argument".to_owned());
-        }
-        [_, script, rest @ ..] => {
-            let source = match fs::read_to_string(script) {
-                Ok(source) => source,
-                Err(error) => {
-                    vm.shutdown_for_exit();
-                    return Err(format!("cannot read '{script}': {error}"));
-                }
-            };
-            let argv = std::iter::once(script.clone())
-                .chain(rest.iter().cloned())
-                .collect();
-            (source, script.clone(), argv, Some(script.clone()))
-        }
-        [] => {
-            vm.shutdown_for_exit();
-            return Err(
-                "usage: pocketpy-kipferl [-c code | script.py] [args...] | --check-syntax [--] file.py [...] | --version"
-                    .to_owned(),
-            );
-        }
-    };
+    let (source, filename, python_arguments, script_file) =
+        match parse_interpreter_invocation(arguments) {
+            Ok(invocation) => invocation,
+            Err(error) => {
+                vm.shutdown_for_exit();
+                return Err(error);
+            }
+        };
 
-    let python_arguments: Vec<CString> = match python_arguments
+    let Ok(python_arguments) = python_arguments
         .iter()
         .map(|argument| CString::new(argument.as_str()))
-        .collect::<Result<_, _>>()
-    {
-        Ok(arguments) => arguments,
-        Err(_) => {
-            vm.shutdown_for_exit();
-            return Err("an argument contains a NUL byte".to_owned());
-        }
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        vm.shutdown_for_exit();
+        return Err("an argument contains a NUL byte".to_owned());
     };
     if let Err(error) = vm.set_argv(&python_arguments) {
         vm.shutdown_for_exit();
@@ -474,7 +506,7 @@ fn auxval_execfn() -> Option<PathBuf> {
     }
     // SAFETY: `ptr` is non-null and guaranteed by the Linux kernel to point to
     // a NUL-terminated pathname string in the process's initial stack.
-    let cstr = unsafe { std::ffi::CStr::from_ptr(ptr as *const libc::c_char) };
+    let cstr = unsafe { std::ffi::CStr::from_ptr(std::ptr::with_exposed_provenance(ptr)) };
     let bytes = cstr.to_bytes();
     if bytes.is_empty() {
         return None;

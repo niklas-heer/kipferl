@@ -41,6 +41,9 @@ ureq = { version = "3.3.0", default-features = false, features = ["rustls"], opt
 yaml_serde = { version = "0.10.4", optional = true }
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"], optional = true }
 
+[target.'cfg(target_env = "musl")'.dependencies]
+libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["v2", "local_dynamic_tls"] }
+
 [lints]
 workspace = true
 
