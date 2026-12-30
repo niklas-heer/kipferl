@@ -2,10 +2,11 @@ use std::ffi::c_int;
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::py_api::{Error, raise};
 use crate::native::{
     Arguments, NativeModule, NativeModuleKind, NativeSignature, NativeTypeAlias, Value,
     execute_module, global_integer, global_number, global_tuple, return_bytes, return_value,
-    runtime_error, type_error, value_error,
+    runtime_error, type_error, value_error, value_error_message,
 };
 
 #[derive(Clone, Copy)]
@@ -35,6 +36,9 @@ enum Code {
 struct Item {
     code: Code,
     count: usize,
+    size: usize,
+    /// Zero bytes before the first value, which native alignment asks for.
+    padding: usize,
 }
 
 struct Format {
@@ -171,8 +175,9 @@ unsafe extern "C" fn pack(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let mut offset = 0;
     let mut argument_index = 0;
     for item in &format.items {
+        offset += item.padding;
         for _ in 0..item.count {
-            let size = code_size(item.code);
+            let size = item.size;
             if matches!(item.code, Code::Padding) {
                 offset += size;
                 continue;
@@ -222,14 +227,20 @@ unsafe extern "C" fn unpack(argc: c_int, stack: ffi::py_StackRef) -> bool {
     }
     let mut offset = 0;
     for item in &format.items {
+        offset += item.padding;
         for _ in 0..item.count {
-            let size = code_size(item.code);
+            let size = item.size;
             if !matches!(item.code, Code::Padding) {
-                values.push(unpack_value(
-                    item.code,
-                    format.endian,
-                    &input[offset..offset + size],
-                ));
+                let Some(value) =
+                    unpack_value(item.code, format.endian, &input[offset..offset + size])
+                else {
+                    raise(
+                        Error::Overflow,
+                        "integer overflow: the result does not fit in a 64-bit int",
+                    );
+                    return false;
+                };
+                values.push(value);
             }
             offset += size;
         }
@@ -269,6 +280,8 @@ fn format_argument(arguments: &Arguments) -> Option<Format> {
 )]
 fn parse_format(source: &[u8]) -> Option<Format> {
     let mut index = 0;
+    // Without a prefix or with "@", sizes and alignment are those of C.
+    let native = !matches!(source.first(), Some(b'<' | b'>' | b'!' | b'='));
     let endian = source
         .first()
         .map_or_else(native_endian, |prefix| match prefix {
@@ -292,22 +305,36 @@ fn parse_format(source: &[u8]) -> Option<Format> {
     let mut size = 0_usize;
     while index < source.len() {
         let mut count = 0_usize;
+        let first_digit = index;
         while index < source.len() && source[index].is_ascii_digit() {
             count = count
                 .checked_mul(10)?
                 .checked_add(usize::from(source[index] - b'0'))?;
             index += 1;
         }
-        if count == 0 {
+        if index == first_digit {
             count = 1;
         }
         let code = parse_code(*source.get(index)?)?;
         index += 1;
-        size = size.checked_add(code_size(code).checked_mul(count)?)?;
+        let item_size = code_size(code, native);
+        let padding = if native {
+            size.checked_next_multiple_of(item_size)? - size
+        } else {
+            0
+        };
+        size = size
+            .checked_add(padding)?
+            .checked_add(item_size.checked_mul(count)?)?;
         if !matches!(code, Code::Padding) {
             value_count = value_count.checked_add(count)?;
         }
-        items.push(Item { code, count });
+        items.push(Item {
+            code,
+            count,
+            size: item_size,
+            padding,
+        });
     }
     Some(Format {
         endian,
@@ -344,8 +371,9 @@ const fn native_endian() -> Endian {
     }
 }
 
-const fn code_size(code: Code) -> usize {
+const fn code_size(code: Code, native: bool) -> usize {
     match code {
+        Code::SignedLong | Code::UnsignedLong if !native => 4,
         Code::SignedByte | Code::UnsignedByte | Code::Padding => 1,
         Code::SignedShort | Code::UnsignedShort => 2,
         Code::SignedInt | Code::UnsignedInt | Code::Float => 4,
@@ -364,14 +392,17 @@ const fn code_size(code: Code) -> usize {
 )]
 fn pack_value(code: Code, endian: Endian, output: &mut [u8], value: Value) -> bool {
     match code {
-        Code::SignedByte => integer_bytes::<i8>(value, output, endian),
-        Code::UnsignedByte => integer_bytes::<u8>(value, output, endian),
-        Code::SignedShort => integer_bytes::<i16>(value, output, endian),
-        Code::UnsignedShort => integer_bytes::<u16>(value, output, endian),
-        Code::SignedInt => integer_bytes::<i32>(value, output, endian),
-        Code::UnsignedInt => integer_bytes::<u32>(value, output, endian),
-        Code::SignedLong | Code::SignedLongLong => integer_bytes::<i64>(value, output, endian),
-        Code::UnsignedLong | Code::UnsignedLongLong => integer_bytes::<u64>(value, output, endian),
+        Code::SignedByte => integer_bytes::<i8>('b', value, output, endian),
+        Code::UnsignedByte => integer_bytes::<u8>('B', value, output, endian),
+        Code::SignedShort => integer_bytes::<i16>('h', value, output, endian),
+        Code::UnsignedShort => integer_bytes::<u16>('H', value, output, endian),
+        Code::SignedInt => integer_bytes::<i32>('i', value, output, endian),
+        Code::UnsignedInt => integer_bytes::<u32>('I', value, output, endian),
+        Code::SignedLong if output.len() == 4 => integer_bytes::<i32>('l', value, output, endian),
+        Code::UnsignedLong if output.len() == 4 => integer_bytes::<u32>('L', value, output, endian),
+        Code::SignedLong | Code::SignedLongLong => integer_bytes::<i64>('q', value, output, endian),
+        Code::UnsignedLong => integer_bytes::<u64>('L', value, output, endian),
+        Code::UnsignedLongLong => integer_bytes::<u64>('Q', value, output, endian),
         Code::Float => {
             let Ok(value) = value.cast_number() else {
                 return false;
@@ -394,13 +425,16 @@ fn pack_value(code: Code, endian: Endian, output: &mut [u8], value: Value) -> bo
     }
 }
 
-trait PackedInteger: TryFrom<i64> + Copy {
+trait PackedInteger: TryFrom<i64> + Copy + std::fmt::Display {
+    const LIMITS: (Self, Self);
     fn write(self, output: &mut [u8], endian: Endian);
 }
 
 macro_rules! packed_integer {
     ($($type:ty),* $(,)?) => {$(
         impl PackedInteger for $type {
+            const LIMITS: (Self, Self) = (<$type>::MIN, <$type>::MAX);
+
             fn write(self, output: &mut [u8], endian: Endian) {
                 match endian {
                     Endian::Little => output.copy_from_slice(&self.to_le_bytes()),
@@ -413,12 +447,20 @@ macro_rules! packed_integer {
 
 packed_integer!(i8, u8, i16, u16, i32, u32, i64, u64);
 
-fn integer_bytes<T: PackedInteger>(value: Value, output: &mut [u8], endian: Endian) -> bool {
+fn integer_bytes<T: PackedInteger>(
+    letter: char,
+    value: Value,
+    output: &mut [u8],
+    endian: Endian,
+) -> bool {
     let Ok(value) = value.cast_integer() else {
         return false;
     };
     let Ok(value) = T::try_from(value) else {
-        return value_error(c"argument out of range");
+        let (low, high) = T::LIMITS;
+        return value_error_message(&format!(
+            "'{letter}' format requires {low} <= number <= {high}"
+        ));
     };
     value.write(output, endian);
     true
@@ -460,22 +502,28 @@ impl IntoBytes<8> for u64 {
     clippy::unreachable,
     reason = "The caller passes exactly code_size bytes and skips padding codes, so first-byte access is valid and the padding arm is impossible."
 )]
-fn unpack_value(code: Code, endian: Endian, input: &[u8]) -> Decoded {
-    match code {
+fn unpack_value(code: Code, endian: Endian, input: &[u8]) -> Option<Decoded> {
+    Some(match code {
         Code::SignedByte => Decoded::Integer(i64::from(i8::from_ne_bytes([input[0]]))),
         Code::UnsignedByte => Decoded::Integer(i64::from(input[0])),
         Code::SignedShort => Decoded::Integer(i64::from(read_i16(input, endian))),
         Code::UnsignedShort => Decoded::Integer(i64::from(read_u16(input, endian))),
         Code::SignedInt => Decoded::Integer(i64::from(read_i32(input, endian))),
         Code::UnsignedInt => Decoded::Integer(i64::from(read_u32(input, endian))),
+        Code::SignedLong if input.len() == 4 => {
+            Decoded::Integer(i64::from(read_i32(input, endian)))
+        }
+        Code::UnsignedLong if input.len() == 4 => {
+            Decoded::Integer(i64::from(read_u32(input, endian)))
+        }
         Code::SignedLong | Code::SignedLongLong => Decoded::Integer(read_i64(input, endian)),
         Code::UnsignedLong | Code::UnsignedLongLong => {
-            Decoded::Integer(i64::from_ne_bytes(read_u64(input, endian).to_ne_bytes()))
+            Decoded::Integer(i64::try_from(read_u64(input, endian)).ok()?)
         }
         Code::Float => Decoded::Number(f64::from(f32::from_bits(read_u32(input, endian)))),
         Code::Double => Decoded::Number(f64::from_bits(read_u64(input, endian))),
         Code::Padding => unreachable!("padding produces no value"),
-    }
+    })
 }
 
 macro_rules! read_integer {
