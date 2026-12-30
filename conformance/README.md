@@ -53,6 +53,7 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `python3 conformance/run.py ratchet --base origin/main` | Refuse to lose what an earlier commit had |
 | `python3 conformance/run.py claims` | Refuse hand-written compatibility claims in public text |
 | `python3 conformance/run.py fuzz [domain ...]` | Compare random small expressions |
+| `python3 conformance/run.py matrix [construct ...]` | Compare operators, built-in functions and methods for every combination of values |
 | `python3 conformance/run.py control` | Test the harness: CPython plays the runtime, so every difference is a false alarm |
 | `mise run conformance-gate` | Build everything and run all checks of a pull request |
 | `python3 conformance/run.py lint [filter ...]` | Check the cases themselves, without Kipferl |
@@ -231,6 +232,37 @@ on the full and the core runtime, and runs `control`.
 The domains are `format`, `str`, `number`, `re`, `json` and `path`. A seed always gives the same expressions. Each difference shrinks to a
 small expression first. `--write-cases DIR` writes cases to start from, and `--new` reports only symbols that `status.json` does not list as
 different yet.
+
+## Matrix
+
+The matrix combines every operator, built-in function, method and special method with values of all built-in types, and compares each
+combination with CPython: the result, its type and the type of the exception. The text of an error is not compared. Nobody writes these
+combinations by hand. The values and constructs are in `harness/matrix_values.py`, the calls come from the inventory of CPython.
+
+Use it before and after a fix, to find the neighbours of the gap:
+
+```bash
+python3 conformance/run.py matrix                          # everything, about 15 seconds
+python3 conformance/run.py matrix 'x + y' 'x += y'         # operators
+python3 conformance/run.py matrix 'enumerate('             # a built-in function
+python3 conformance/run.py matrix '.split('                # a method, for every type that has it
+python3 conformance/run.py matrix 'x + y' --show 50         # more examples per cause
+python3 conformance/run.py matrix 'x | y' --value 'range(' # one value with every partner
+python3 conformance/run.py matrix --cause dict-views       # one cause, wherever it appears
+python3 conformance/run.py matrix --cause new              # differences that no known cause explains
+```
+
+It tests the newest `pocketpy-kipferl` in `target/`. Pass another one with `--runtime`. The exit status is 1 if something differs.
+
+A filter is part of a construct as the output shows it. The letters `x`, `y`, `z` and `w` stand for the values. Look at the output without
+a filter to find the names.
+
+Thousands of differences often have one cause, such as a missing type. `harness/matrix_causes.py` has a rule for each known cause, with a
+sentence for people and the cases that record it. A difference that no rule knows appears as `new`. The number of combinations says how many
+places a cause reaches. It does not say how important it is.
+
+A combination counts as not comparable if Kipferl cannot make one of the values, for example an `int` beyond 64 bits. Nothing is known about
+such a combination until the value exists.
 
 ## Another engine
 

@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import claims, corpus, edit, fuzz, inventory, ratchet, runner, status  # noqa: E402
+from harness import claims, corpus, edit, fuzz, inventory, matrix, matrix_causes, matrix_compare, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 
 SYMBOLS = {"pass": "ok", "known": "known", "fail": "FAIL", "changed": "CHANGED", "unexpected-pass": "PROMOTE", "invalid": "INVALID"}
@@ -249,6 +249,30 @@ def command_fuzz(arguments: list[str]) -> int:
     return 1 if failing else 0
 
 
+def command_matrix(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py matrix", description="Compare operators, built-in functions, methods and special methods for every combination of values.")
+    parser.add_argument("forms", nargs="*", help="part of a construct, such as 'x + y', 'enumerate(' or '.split('")
+    parser.add_argument("--value", help="only combinations with a value that contains this text, such as 'range' or '.keys()'")
+    parser.add_argument("--cause", choices=[matrix_causes.NEW, *(cause.key for cause in matrix_causes.CAUSES)], metavar="NAME", help="only differences with this cause, as named in the output")
+    parser.add_argument("--show", type=int, metavar="N", help="examples per cause (default: 1, with a filter 8)")
+    parser.add_argument("--runtime", help="pocketpy-kipferl to test (default: the newest build in target/)")
+    parser.add_argument("--jobs", "-j", type=int, default=4)
+    options = parser.parse_args(arguments)
+    tables = matrix_compare.select(matrix.tables(json.loads((inventory.SURFACE / "cpython-3.12-linux.json").read_text())), options.forms, options.value)
+    if not tables:
+        print("no construct matches", *options.forms, options.value or "")
+        return 2
+    started = time.monotonic()
+    binary = options.runtime or runner.default_binary("pocketpy-kipferl")
+    answers = [matrix.answers(host, tables, options.jobs) for host in (python_program(find_python()), Program([str(Path(binary).resolve()), "case.py"]))]
+    found = matrix_compare.compare(tables, *answers)
+    filtered = bool(options.forms or options.value or options.cause)
+    print("\n".join(matrix_compare.report(found, options.show if options.show is not None else 8 if filtered else 1, options.cause)))
+    shown = [item for item in found if options.cause in (None, item.cause)]
+    print(f"\n{sum(len(row) for row in answers[0].values())} combinations, {len(shown)} differ. {time.monotonic() - started:.1f} s with {binary}")
+    return 1 if shown else 0
+
+
 def command_gate(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py gate", description="Run every check that a pull request must pass, and go on after a failure.")
     parser.add_argument("--core-runtime", required=True, help="the core runtime of the same commit")
@@ -309,7 +333,7 @@ def command_control(arguments: list[str]) -> int:
     return int(bool(alarms))
 
 
-COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz}
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix}
 
 
 def use_pinned_python() -> None:
