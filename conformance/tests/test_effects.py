@@ -61,6 +61,9 @@ class Effects(HarnessTest):
         self.assertIn("[finalizer](cases/language/finalizer.py)", text)
         self.assertIn("Without a cause (1): `m.a`.", "\n".join(effects.render(self.status(), {"keys": CAUSES["keys"]})))
 
+    def test_text_outside_of_code_is_no_tag_in_mdx(self):
+        self.assertEqual(effects.for_mdx("ordered with <. `x < {}` and {a}"), "ordered with \\<. `x < {}` and \\{a}")
+
     def test_the_short_list_for_the_website(self):
         text = effects.block(self.status(), CAUSES)
         self.assertLess(text.index("`__del__`"), text.index("some values have another type"))

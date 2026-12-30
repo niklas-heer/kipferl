@@ -110,6 +110,12 @@ def render(status: dict, causes: dict[str, Cause]) -> list[str]:
 PAGE_URL = "https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md"
 
 
+def for_mdx(text: str) -> str:
+    """Outside of code, `<` starts a tag in MDX and `{` starts an expression."""
+    parts = re.split(r"(`+[^`]*`+)", text)
+    return "".join(part if place % 2 else re.sub(r"[<{]", r"\\\g<0>", part) for place, part in enumerate(parts))
+
+
 def block(status: dict, causes: dict[str, Cause]) -> str:
     """The same two groups in short, for the website. See claims.py."""
     everything, lines = rows(status, causes), []
@@ -118,6 +124,6 @@ def block(status: dict, causes: dict[str, Cause]) -> str:
         for row in everything:
             if row.effect == effect:
                 area = {"hooks": row.detail, "names": row.detail.partition(". ")[0], "matrix": "language"}.get(row.place) or row.links[0].partition("/")[0].replace("builtins", "language")
-                lines.append(f"- {area}: {prose(row.about).replace('](#', f']({PAGE_URL}#')}.")
+                lines.append(f"- {area}: {for_mdx(prose(row.about)).replace('](#', f']({PAGE_URL}#')}.")
         lines.append("")
     return "\n".join(lines).strip()
