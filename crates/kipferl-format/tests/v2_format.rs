@@ -104,10 +104,18 @@ fn v2_payload_round_trips_marker_bytes_modules_assets_and_large_scripts()
             },
         ],
         asset_directories: vec!["assets/empty".to_owned()],
-        asset_files: vec![V2AssetFile {
-            path: "assets/data.bin".to_owned(),
-            data: vec![0, 1, 2, 255, b'K', b'P'],
-        }],
+        asset_files: vec![
+            V2AssetFile {
+                path: "assets/data.bin".to_owned(),
+                data: vec![0, 1, 2, 255, b'K', b'P'],
+                executable: false,
+            },
+            V2AssetFile {
+                path: "assets/tool.sh".to_owned(),
+                data: b"#!/bin/sh\necho ok\n".to_vec(),
+                executable: true,
+            },
+        ],
         bytecode: Some(kipferl_format::V2Bytecode {
             runtime_fingerprint: [0x42; 32],
             entry: vec![0x4f, 0x43, 1, 3, 9, 8, 7],

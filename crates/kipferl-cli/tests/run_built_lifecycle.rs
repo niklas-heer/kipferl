@@ -121,6 +121,10 @@ fn assert_dir_empty(dir: &Path, label: &str) {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Integration test exercises run, built without assets, and built with assets side by side"
+)]
 #[test]
 fn finding_4_atexit_keeps_bundled_modules_assets_and_cwd_in_run_and_built() {
     let temp = TempDir::new("finding4");
@@ -356,15 +360,15 @@ fn finding_5_system_exit_uses_code_attribute_in_raw_run_and_built() {
             "build {name} failed: {}",
             String::from_utf8_lossy(&build_out.stderr)
         );
-        let built_out = run_bin(&temp.path.join(&bin_name), &temp.path, None, &[]);
+        let app_out = run_bin(&temp.path.join(&bin_name), &temp.path, None, &[]);
         assert_eq!(
-            built_out.status.code(),
+            app_out.status.code(),
             Some(expected_rc),
             "built {name}: stderr={}",
-            String::from_utf8_lossy(&built_out.stderr)
+            String::from_utf8_lossy(&app_out.stderr)
         );
         assert_eq!(
-            String::from_utf8_lossy(&built_out.stderr),
+            String::from_utf8_lossy(&app_out.stderr),
             expected_stderr,
             "built {name} stderr"
         );
@@ -457,6 +461,10 @@ if "--exit" in sys.argv:
     assert_dir_empty(&rel_tmp, "kipferl run with relative TMPDIR");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Integration test verifies __file__, __path__, and tracebacks across run, built without assets, and built with assets"
+)]
 #[test]
 fn finding_13_subfolder_bundled_module_keeps_folder_in_file_and_traceback() {
     let temp = TempDir::new("finding13");

@@ -101,6 +101,10 @@ fn run_cli(cwd: &Path, cache_dir: &Path, rt_dir: &Path, args: &[&str]) -> Output
         .expect("spawn kipferl CLI")
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Integration test exercises every row of the sealed-app safety matrix in one fixture"
+)]
 #[test]
 fn sealed_app_never_falls_back_to_interpreter_on_unreadable_stripped_truncated_or_no_proc() {
     let temp = TempDir::new("sealed-app");
@@ -356,4 +360,332 @@ fn macos_build_seals_app_marker_before_signing() {
         format_macho::verify_ad_hoc_signature(&artifact, |chunk| Sha256::digest(chunk).into())
             .expect("Mach-O signature must cover the sealed marker");
     }
+}
+
+#[test]
+fn forked_child_does_not_delete_parent_asset_directory() {
+    let temp = TempDir::new("fork-assets");
+    let (_, rt_dir) = stage_current_runtime(&temp.path);
+    let cache_dir = temp.path.join(".cache");
+    let proj = temp.path.join("proj");
+    let assets_dir = proj.join("assets");
+    let run_tmp = temp.path.join("tmp");
+    let _ = fs::create_dir_all(&assets_dir);
+    let _ = fs::create_dir_all(&run_tmp);
+
+    let _ = fs::write(assets_dir.join("f.txt"), "still-here\n");
+    let _ = fs::write(
+        proj.join("app.py"),
+        r#"
+import os, sys
+from pathlib import Path
+asset_file = Path(__file__).parent / "assets" / "f.txt"
+pid = os.fork()
+if pid == 0:
+    sys.exit(0)
+os.waitpid(pid, 0)
+print("PARENT_OK", asset_file.exists(), asset_file.read_text().strip() if asset_file.exists() else "GONE")
+"#,
+    );
+
+    let built_bin = temp.path.join("fork-app");
+    let build = run_cli(
+        &proj,
+        &cache_dir,
+        &rt_dir,
+        &[
+            "build",
+            "app.py",
+            "--asset",
+            "assets",
+            "-o",
+            &built_bin.to_string_lossy(),
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let out = Command::new(&built_bin)
+        .current_dir(&temp.path)
+        .env("TMPDIR", &run_tmp)
+        .env_remove("PYTHONUNBUFFERED")
+        .output()
+        .expect("run fork-app");
+    assert!(
+        out.status.success(),
+        "fork-app failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "PARENT_OK True still-here\n"
+    );
+
+    // After the parent exits, the asset folder must be cleaned up.
+    let leftover: Vec<_> = fs::read_dir(&run_tmp)
+        .expect("read tmp")
+        .filter_map(Result::ok)
+        .collect();
+    assert!(
+        leftover.is_empty(),
+        "parent exit left temp dirs behind: {leftover:?}"
+    );
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Integration test exercises os._exit, os.execv, SIGTERM, SIGHUP, live-lock protection, and foreign directory preservation together"
+)]
+#[test]
+fn stale_asset_dirs_after_signals_and_exit_are_reaped_without_touching_live_or_foreign_dirs() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let temp = TempDir::new("stale-reap");
+    let (_, rt_dir) = stage_current_runtime(&temp.path);
+    let cache_dir = temp.path.join(".cache");
+    let proj = temp.path.join("proj");
+    let run_tmp = temp.path.join("tmp");
+    let _ = fs::create_dir_all(&proj);
+    let _ = fs::create_dir_all(&run_tmp);
+
+    let _ = fs::write(proj.join("data.txt"), "payload-data\n");
+    let _ = fs::write(
+        proj.join("app.py"),
+        r#"
+import os, signal, sys, time
+from pathlib import Path
+
+mode = sys.argv[1] if len(sys.argv) > 1 else "ok"
+data_path = Path(__file__).with_name("data.txt")
+if mode == "os_exit":
+    os._exit(0)
+elif mode == "execv":
+    os.execv("/bin/true", ["true"])
+elif mode == "sleep":
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    print("READY", flush=True)
+    time.sleep(30)
+elif mode == "live":
+    print("READY", flush=True)
+    sys.stdin.readline()
+    print("LIVE_DATA", data_path.read_text().strip(), flush=True)
+else:
+    print("OK", data_path.read_text().strip())
+"#,
+    );
+
+    let built_bin = temp.path.join("reap-app");
+    let build = run_cli(
+        &proj,
+        &cache_dir,
+        &rt_dir,
+        &[
+            "build",
+            "app.py",
+            "--asset",
+            "data.txt",
+            "-o",
+            &built_bin.to_string_lossy(),
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    // Foreign unmarked directory with matching prefix must NEVER be deleted.
+    let foreign = run_tmp.join("kipferl-app-foreign-keep");
+    let _ = fs::create_dir_all(&foreign);
+    let _ = fs::write(foreign.join("sentinel.txt"), "do-not-delete");
+
+    // 1. Leave stale directories via os._exit, os.execv, SIGTERM, and SIGHUP.
+    for mode in ["os_exit", "execv"] {
+        let status = Command::new(&built_bin)
+            .arg(mode)
+            .env("TMPDIR", &run_tmp)
+            .status()
+            .expect("run stale creator");
+        assert!(status.success(), "mode {mode} failed");
+    }
+
+    for sig in [libc::SIGTERM, libc::SIGHUP] {
+        let mut child = Command::new(&built_bin)
+            .arg("sleep")
+            .env("TMPDIR", &run_tmp)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn sleeping app");
+        let stdout = child.stdout.take().expect("stdout");
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let _ = reader.read_line(&mut line);
+        assert_eq!(line.trim(), "READY");
+        let pid = i32::try_from(child.id()).expect("pid fits i32");
+        // SAFETY: `pid` is our own live child process.
+        unsafe { libc::kill(pid, sig) };
+        let status = child.wait().expect("wait signaled child");
+        assert!(
+            !status.success(),
+            "child should have been terminated by signal {sig}"
+        );
+    }
+
+    // 2. Start a LIVE asset-bearing app that stays open while another app runs and reaps.
+    let mut live_child = Command::new(&built_bin)
+        .arg("live")
+        .env("TMPDIR", &run_tmp)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn live app");
+    let live_stdout = live_child.stdout.take().expect("live stdout");
+    let mut live_reader = BufReader::new(live_stdout);
+    let mut ready = String::new();
+    let _ = live_reader.read_line(&mut ready);
+    assert_eq!(ready.trim(), "READY");
+
+    // 3. Run a normal app — this must reap all 4 stale dirs, leave the live app's dir AND foreign dir intact.
+    let cleaner = Command::new(&built_bin)
+        .arg("ok")
+        .env("TMPDIR", &run_tmp)
+        .output()
+        .expect("run cleaner app");
+    assert!(cleaner.status.success());
+    assert_eq!(String::from_utf8_lossy(&cleaner.stdout), "OK payload-data\n");
+
+    // Live child must still read its asset file after the cleaner ran!
+    drop(live_child.stdin.take());
+    let mut live_line = String::new();
+    let _ = live_reader.read_line(&mut live_line);
+    let live_status = live_child.wait().expect("wait live child");
+    assert!(live_status.success());
+    assert_eq!(live_line.trim(), "LIVE_DATA payload-data");
+
+    // Now ONLY `foreign` should remain in `run_tmp`!
+    let remaining: Vec<String> = fs::read_dir(&run_tmp)
+        .expect("read tmp")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        remaining,
+        vec!["kipferl-app-foreign-keep".to_owned()],
+        "stale dirs were not reaped cleanly: {remaining:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(foreign.join("sentinel.txt")).expect("foreign intact"),
+        "do-not-delete"
+    );
+}
+
+#[test]
+fn asset_dir_is_private_unpredictable_and_preserves_asset_executable_bit() {
+    let temp = TempDir::new("asset-perms");
+    let (_, rt_dir) = stage_current_runtime(&temp.path);
+    let cache_dir = temp.path.join(".cache");
+    let proj = temp.path.join("proj");
+    let run_tmp = temp.path.join("tmp");
+    let _ = fs::create_dir_all(&proj);
+    let _ = fs::create_dir_all(&run_tmp);
+
+    let tool = proj.join("tool.sh");
+    let _ = fs::write(&tool, "#!/bin/sh\necho EXEC_ASSET_OK\n");
+    let _ = fs::set_permissions(&tool, fs::Permissions::from_mode(0o755));
+    let _ = fs::write(proj.join("plain.txt"), "plain-data\n");
+    let _ = fs::set_permissions(proj.join("plain.txt"), fs::Permissions::from_mode(0o644));
+
+    let _ = fs::write(
+        proj.join("app.py"),
+        r#"
+import os, subprocess
+from pathlib import Path
+
+root = Path(__file__).parent
+tool = root / "tool.sh"
+plain = root / "plain.txt"
+# Container dir is either `root` or `root.parent` if nested under `kipferl-app-*`
+container = root.parent if root.name == "root" else root
+print("CONTAINER_NAME", container.name)
+print("CONTAINER_MODE", os.stat(container).st_mode & 0o777)
+print("TOOL_EXEC", bool(os.stat(tool).st_mode & 0o100))
+print("PLAIN_EXEC", bool(os.stat(plain).st_mode & 0o111))
+out = subprocess.check_output([str(tool)]).decode().strip()
+print("TOOL_OUT", out)
+"#,
+    );
+
+    let built_bin = temp.path.join("perms-app");
+    let build = run_cli(
+        &proj,
+        &cache_dir,
+        &rt_dir,
+        &[
+            "build",
+            "app.py",
+            "--asset",
+            "tool.sh",
+            "--asset",
+            "plain.txt",
+            "-o",
+            &built_bin.to_string_lossy(),
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        let out = Command::new(&built_bin)
+            .env("TMPDIR", &run_tmp)
+            .env_remove("PYTHONUNBUFFERED")
+            .output()
+            .expect("run perms-app");
+        assert!(
+            out.status.success(),
+            "perms-app failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        let name = text
+            .lines()
+            .find_map(|line| line.strip_prefix("CONTAINER_NAME "))
+            .expect("CONTAINER_NAME line")
+            .to_owned();
+        assert!(
+            name.starts_with("kipferl-app-"),
+            "unexpected container name: {name}"
+        );
+        let suffix = name.strip_prefix("kipferl-app-").unwrap_or("");
+        assert!(
+            suffix.len() >= 32 && suffix.bytes().all(|b| b.is_ascii_hexdigit()),
+            "asset dir name must use unpredictable hex randomness, got {name}"
+        );
+        assert!(
+            text.contains(&format!("CONTAINER_MODE {}\n", 0o700)),
+            "container mode must be 0700: {text}"
+        );
+        assert!(
+            text.contains("TOOL_EXEC True\n"),
+            "executable asset lost +x bit: {text}"
+        );
+        assert!(
+            text.contains("PLAIN_EXEC False\n"),
+            "non-executable asset became executable: {text}"
+        );
+        assert!(
+            text.contains("TOOL_OUT EXEC_ASSET_OK\n"),
+            "executable asset failed to run: {text}"
+        );
+        names.push(name);
+    }
+    assert_ne!(names[0], names[1], "two runs reused the same temp dir name");
 }

@@ -388,6 +388,76 @@ unsafe fn set_module_file_and_path(
     }
 }
 
+unsafe fn try_exec_bundled_module(
+    source_ptr: *const c_char,
+    filename_ptr: *const c_char,
+    source_bytes: &[u8],
+    module: ffi::py_Ref,
+    out_ok: *mut bool,
+) -> bool {
+    if module.is_null() || !HAS_BUNDLED_MODULES.load(Ordering::Acquire) {
+        return false;
+    }
+    let source_len = source_bytes.len();
+    // SAFETY: `filename_ptr` is non-null and NUL-terminated per `py_exec`.
+    let filename_bytes = unsafe { CStr::from_ptr(filename_ptr) }.to_bytes();
+    let (hash_lo, hash_hi) = hash_source_128(source_bytes);
+    let matched = BUNDLED_MODULES_META.lock().ok().and_then(|guard| {
+        guard.as_ref().and_then(|entries| {
+            entries
+                .iter()
+                .find(|entry| {
+                    entry.lookup_key.as_bytes() == filename_bytes
+                        && entry.source_len == source_len
+                        && entry.hash_lo == hash_lo
+                        && entry.hash_hi == hash_hi
+                })
+                .cloned()
+        })
+    });
+    let Some(entry) = matched else {
+        return false;
+    };
+    // SAFETY: `module` is a live module object passed by `py_import`.
+    unsafe {
+        set_module_file_and_path(module, &entry.file_path, entry.package_dir.as_deref());
+    }
+    let ok = if let Some(bytecode) = &entry.bytecode
+        && let Ok(bc_len) = c_int::try_from(bytecode.len())
+    {
+        PRECOMPILED_HITS.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: `entry` owns `bytecode` and `display_filename` for the
+        // duration of the call; `source_ptr` and `module` come from `py_exec`.
+        unsafe {
+            py_execo_with_source(
+                bytecode.as_ptr().cast(),
+                bc_len,
+                entry.display_filename.as_ptr(),
+                source_ptr,
+                module,
+            )
+        }
+    } else {
+        ACTIVE_PASSTHROUGH_SOURCE.store(source_ptr.addr(), Ordering::Relaxed);
+        let _guard = PassthroughGuard;
+        // SAFETY: `source_ptr` and `module` come directly from `py_exec`,
+        // `display_filename` is NUL-terminated for the call, and
+        // `ACTIVE_PASSTHROUGH_SOURCE` lets the immediate re-entry fall through
+        // to PocketPy's compiler with the stored filename.
+        unsafe {
+            ffi::py_exec(
+                source_ptr,
+                entry.display_filename.as_ptr(),
+                ffi::py_CompileMode_EXEC_MODE,
+                module,
+            )
+        }
+    };
+    // SAFETY: `out_ok` is non-null and writable per `py_exec` contract.
+    unsafe { *out_ok = ok };
+    true
+}
+
 unsafe extern "C" fn precompiled_exec_callback(
     source_ptr: *const c_char,
     filename_ptr: *const c_char,
@@ -415,64 +485,9 @@ unsafe extern "C" fn precompiled_exec_callback(
     // 1. Check bundled v2 module metadata (and optional bytecode) first so
     //    `__file__`, `__path__`, and traceback filenames always reflect the
     //    stored module path, even for tiny/empty modules or apps with assets.
-    if !module.is_null() && HAS_BUNDLED_MODULES.load(Ordering::Acquire) {
-        // SAFETY: `filename_ptr` is non-null and NUL-terminated per `py_exec`.
-        let filename_bytes = unsafe { CStr::from_ptr(filename_ptr) }.to_bytes();
-        let (hash_lo, hash_hi) = hash_source_128(source_bytes);
-        let matched = BUNDLED_MODULES_META.lock().ok().and_then(|guard| {
-            guard.as_ref().and_then(|entries| {
-                entries
-                    .iter()
-                    .find(|entry| {
-                        entry.lookup_key.as_bytes() == filename_bytes
-                            && entry.source_len == source_len
-                            && entry.hash_lo == hash_lo
-                            && entry.hash_hi == hash_hi
-                    })
-                    .cloned()
-            })
-        });
-        if let Some(entry) = matched {
-            // SAFETY: `module` is a live module object passed by `py_import`.
-            unsafe {
-                set_module_file_and_path(module, &entry.file_path, entry.package_dir.as_deref());
-            }
-            let ok = if let Some(bytecode) = &entry.bytecode
-                && let Ok(bc_len) = c_int::try_from(bytecode.len())
-            {
-                PRECOMPILED_HITS.fetch_add(1, Ordering::Relaxed);
-                // SAFETY: `entry` owns `bytecode` and `display_filename` for
-                // the duration of the call; `source_ptr` and `module` come
-                // directly from `py_exec`.
-                unsafe {
-                    py_execo_with_source(
-                        bytecode.as_ptr().cast(),
-                        bc_len,
-                        entry.display_filename.as_ptr(),
-                        source_ptr,
-                        module,
-                    )
-                }
-            } else {
-                ACTIVE_PASSTHROUGH_SOURCE.store(source_ptr.addr(), Ordering::Relaxed);
-                let _guard = PassthroughGuard;
-                // SAFETY: `source_ptr` and `module` come directly from `py_exec`,
-                // `display_filename` is NUL-terminated for the call, and
-                // `ACTIVE_PASSTHROUGH_SOURCE` lets the immediate re-entry fall
-                // through to PocketPy's compiler with the stored filename.
-                unsafe {
-                    ffi::py_exec(
-                        source_ptr,
-                        entry.display_filename.as_ptr(),
-                        ffi::py_CompileMode_EXEC_MODE,
-                        module,
-                    )
-                }
-            };
-            // SAFETY: `out_ok` is non-null and writable per `py_exec` contract.
-            unsafe { *out_ok = ok };
-            return true;
-        }
+    // SAFETY: pointers and `out_ok` were validated above.
+    if unsafe { try_exec_bundled_module(source_ptr, filename_ptr, source_bytes, module, out_ok) } {
+        return true;
     }
 
     // 2. Check build-time precompiled stdlib modules (zero-copy directly from `.rodata`).

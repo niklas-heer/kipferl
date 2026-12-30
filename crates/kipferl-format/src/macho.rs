@@ -867,6 +867,10 @@ fn parse_macho(binary: &[u8]) -> Result<ParsedMacho, MachoError> {
     }
 
     let ncmds_usize = usize::try_from(ncmds).map_err(|_| MachoError::SizeOverflow)?;
+    let max_cmds = usize::try_from(sizeofcmds).map_err(|_| MachoError::SizeOverflow)? / 8;
+    if ncmds_usize > max_cmds {
+        return Err(MachoError::InvalidLoadCommand);
+    }
     let mut commands = Vec::with_capacity(ncmds_usize);
     let mut cursor = HEADER_SIZE;
     let mut text = None;
@@ -1167,4 +1171,19 @@ fn write_u64(bytes: &mut [u8], offset: usize, value: u64) -> Result<(), MachoErr
     let dest = bytes.get_mut(offset..end).ok_or(MachoError::Truncated)?;
     dest.copy_from_slice(&value.to_le_bytes());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MH_EXECUTE, MH_MAGIC_64, MachoError, inspect};
+
+    #[test]
+    fn rejects_excessive_ncmds_without_large_allocation() {
+        let mut header = [0_u8; 64];
+        header[0..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
+        header[12..16].copy_from_slice(&MH_EXECUTE.to_le_bytes());
+        header[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        header[20..24].copy_from_slice(&16_u32.to_le_bytes());
+        assert_eq!(inspect(&header), Err(MachoError::InvalidLoadCommand));
+    }
 }

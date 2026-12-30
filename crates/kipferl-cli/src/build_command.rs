@@ -1,9 +1,9 @@
 use crate::encoding::base64_encode;
 use std::borrow::Cow;
 use std::env;
-use std::fs;
+use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -732,9 +732,14 @@ fn component_for(
     }
 
     let cache_directory = runtime_cache_directory();
+    let expected_uid = kipferl_loader::cache_dir::effective_user();
     let component_path = cache_directory.join(filename);
     let version_path = cache_directory.join(format!("{filename}.version"));
-    if component_path.is_file()
+    if cache_directory.exists() {
+        validate_runtime_cache_directory(&cache_directory, expected_uid)?;
+    }
+    if is_owned_regular_file(&component_path, expected_uid)?
+        && is_owned_regular_file(&version_path, expected_uid)?
         && fs::read_to_string(&version_path).is_ok_and(|cached| cached.trim() == crate::version())
     {
         return fs::read(component_path).map(Cow::Owned);
@@ -777,9 +782,68 @@ fn runtime_cache_directory() -> PathBuf {
         return PathBuf::from(directory);
     }
     env::var_os("HOME").map_or_else(
-        || env::temp_dir().join("kipferl-runtimes"),
+        || {
+            env::temp_dir().join(format!(
+                "kipferl-runtimes-{}",
+                kipferl_loader::cache_dir::effective_user()
+            ))
+        },
         |home_directory| PathBuf::from(home_directory).join(".kipferl/runtimes"),
     )
+}
+
+fn validate_runtime_cache_directory(directory: &Path, expected_uid: u32) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(directory)?;
+    if !metadata.file_type().is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing runtime cache '{}': path is not a real directory",
+                directory.display()
+            ),
+        ));
+    }
+    if metadata.uid() != expected_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing runtime cache '{}': directory is owned by uid {}, expected {expected_uid}",
+                directory.display(),
+                metadata.uid()
+            ),
+        ));
+    }
+    if (metadata.mode() & 0o022) != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing runtime cache '{}': directory is writable by group or others",
+                directory.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn is_owned_regular_file(path: &Path, expected_uid: u32) -> io::Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !metadata.file_type().is_file()
+        || metadata.uid() != expected_uid
+        || (metadata.mode() & 0o022) != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing untrusted cached runtime file '{}'",
+                path.display()
+            ),
+        ));
+    }
+    Ok(true)
 }
 
 #[expect(
@@ -957,13 +1021,18 @@ fn parse_sha256(output: &[u8]) -> io::Result<[u8; 32]> {
 }
 
 fn ensure_private_directory(directory: &Path) -> io::Result<()> {
-    fs::create_dir_all(directory)?;
-    if !fs::symlink_metadata(directory)?.file_type().is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "runtime cache path is not a directory",
-        ));
+    let expected_uid = kipferl_loader::cache_dir::effective_user();
+    if let Some(parent) = directory.parent() {
+        fs::create_dir_all(parent)?;
     }
+    let mut builder = DirBuilder::new();
+    builder.mode(0o700);
+    match builder.create(directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    validate_runtime_cache_directory(directory, expected_uid)?;
     fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
 }
 
@@ -1203,6 +1272,42 @@ mod tests {
                 && !generated.contains("__kipferl_shutil"),
             "class methods must not reference double-underscore globals"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runtime_cache_validation_rejects_foreign_symlink_and_writable_directories() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = std::env::temp_dir().join(format!(
+            "kipferl-rt-cache-validation-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let private = dir.join("private");
+        let writable = dir.join("writable");
+        let link = dir.join("link");
+        fs::create_dir_all(&private).expect("create private dir");
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+        fs::create_dir_all(&writable).expect("create writable dir");
+        fs::set_permissions(&writable, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+        symlink(&private, &link).expect("create symlink");
+
+        let me = kipferl_loader::cache_dir::effective_user();
+        assert!(super::validate_runtime_cache_directory(&private, me).is_ok());
+
+        let foreign_err = super::validate_runtime_cache_directory(&private, me.wrapping_add(1))
+            .expect_err("foreign owner must be rejected");
+        assert_eq!(foreign_err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let writable_err = super::validate_runtime_cache_directory(&writable, me)
+            .expect_err("world-writable cache dir must be rejected");
+        assert_eq!(writable_err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let link_err = super::validate_runtime_cache_directory(&link, me)
+            .expect_err("symlink cache dir must be rejected");
+        assert_eq!(link_err.kind(), std::io::ErrorKind::PermissionDenied);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

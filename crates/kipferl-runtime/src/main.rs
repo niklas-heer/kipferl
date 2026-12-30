@@ -40,9 +40,11 @@ mod mimalloc_allocator {
 
 use std::env;
 use std::ffi::CString;
-use std::fs::{self, File, OpenOptions};
+use std::fmt::Write as _;
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -59,6 +61,10 @@ const MAX_SYNTAX_BYTES: u64 = 128 * 1024 * 1024;
 const ELF_PREFIX_PROBE_BYTES: usize = 4096;
 const MAX_EMBEDDED_PAYLOAD_BYTES: u64 = 256 * 1024 * 1024;
 const RUN_PAYLOAD_FLAG: &str = "--run-payload";
+const TEMP_DIR_PREFIX: &str = "kipferl-app-";
+const TEMP_LOCK_NAME: &str = ".lock";
+const TEMP_LOCK_MAGIC: &[u8; 10] = b"KPFRLTMP1\n";
+const MAX_STALE_SCAN_ENTRIES: usize = 512;
 #[used]
 static RUN_PAYLOAD_CAPABILITY: &[u8; 22] = b"KIPFERL_RUN_PAYLOAD_V2";
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -112,20 +118,46 @@ enum ProcessOutcome {
 }
 
 struct TempAssetDir {
+    container: PathBuf,
     root: PathBuf,
+    /// Only the owning process removes the extracted directory on exit; a
+    /// forked child must never delete its parent's assets.
+    owner_pid: u32,
+    /// Exclusive advisory `flock` held on `container/.lock` with `O_CLOEXEC`.
+    /// Released automatically by the kernel on signals, `os._exit`, or `execv`
+    /// so later launches can safely reap stale directories without relying on
+    /// PID checks (which are unsafe under PID reuse or shared `/tmp` across
+    /// containers).
+    _lock: Option<File>,
 }
 
 impl TempAssetDir {
     fn extract(payload: &V2Payload) -> Result<Self, String> {
         let base = resolve_temp_base()?;
-        let root = create_private_temp_dir(&base).map_err(|error| {
+        reap_stale_asset_dirs(&base);
+        let (container, lock_file) = create_private_temp_dir(&base).map_err(|error| {
             format!(
                 "cannot create temporary asset directory: {}",
                 error_text(&error)
             )
         })?;
-        let root = fs::canonicalize(&root).unwrap_or(root);
-        let guard = Self { root };
+        let container = fs::canonicalize(&container).unwrap_or(container);
+        let root = container.join("root");
+        let mut dir_builder = DirBuilder::new();
+        dir_builder.mode(0o700);
+        if let Err(error) = dir_builder.create(&root) {
+            remove_tree_unlocking(&container);
+            return Err(format!(
+                "cannot create temporary asset root: {}",
+                error_text(&error)
+            ));
+        }
+        let guard = Self {
+            container,
+            root,
+            owner_pid: std::process::id(),
+            _lock: lock_file,
+        };
         if let Some(entry_parent) = Path::new(&payload.entry_filename).parent()
             && !entry_parent.as_os_str().is_empty()
         {
@@ -156,13 +188,36 @@ impl TempAssetDir {
                     format!("cannot create asset parent: {}", error_text(&error))
                 })?;
             }
-            fs::write(&destination, &asset.data).map_err(|error| {
+            let mode = if asset.executable { 0o700 } else { 0o600 };
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .open(&destination)
+                .map_err(|error| {
+                    format!(
+                        "cannot write asset '{}': {}",
+                        asset.path,
+                        error_text(&error)
+                    )
+                })?;
+            file.write_all(&asset.data).map_err(|error| {
                 format!(
                     "cannot write asset '{}': {}",
                     asset.path,
                     error_text(&error)
                 )
             })?;
+            if asset.executable {
+                file.set_permissions(fs::Permissions::from_mode(0o700))
+                    .map_err(|error| {
+                        format!(
+                            "cannot mark asset '{}' executable: {}",
+                            asset.path,
+                            error_text(&error)
+                        )
+                    })?;
+            }
         }
         Ok(guard)
     }
@@ -176,7 +231,9 @@ impl TempAssetDir {
 
 impl Drop for TempAssetDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        if std::process::id() == self.owner_pid {
+            remove_tree_unlocking(&self.container);
+        }
     }
 }
 
@@ -197,15 +254,66 @@ fn resolve_temp_base() -> Result<PathBuf, String> {
     Ok(fs::canonicalize(&absolute).unwrap_or(absolute))
 }
 
-fn create_private_temp_dir(parent: &Path) -> io::Result<PathBuf> {
-    let pid = std::process::id();
-    for _ in 0..256 {
-        let counter = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!("kipferl-app-{pid}-{counter}"));
-        match fs::create_dir(&candidate) {
+fn random_asset_dir_name() -> String {
+    let mut bytes = [0_u8; 16];
+    let got_random = File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .is_ok();
+    if !got_random {
+        let pid = u64::from(std::process::id());
+        let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let addr = u64::try_from((&raw const TEMP_DIR_COUNTER).addr()).unwrap_or(0);
+        let lo = pid.rotate_left(17) ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let hi = addr ^ seq.rotate_left(29);
+        bytes[..8].copy_from_slice(&lo.to_le_bytes());
+        bytes[8..].copy_from_slice(&hi.to_le_bytes());
+    }
+    let mut name = String::with_capacity(TEMP_DIR_PREFIX.len().saturating_add(32));
+    name.push_str(TEMP_DIR_PREFIX);
+    for byte in bytes {
+        let _ = write!(&mut name, "{byte:02x}");
+    }
+    name
+}
+
+fn create_and_lock_marker(container: &Path) -> io::Result<Option<File>> {
+    let lock_path = container.join(TEMP_LOCK_NAME);
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&lock_path)?;
+    // Acquire LOCK_EX *before* writing TEMP_LOCK_MAGIC so a concurrent sweeper
+    // can never observe a marked file without the creator's lock already held.
+    // SAFETY: `file` is a valid open file descriptor owned by this process.
+    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 };
+    if !locked {
+        // If the filesystem does not support `flock`, leave the lock file empty
+        // (unmarked) so no sweeper will ever delete this live directory.
+        return Ok(None);
+    }
+    file.write_all(TEMP_LOCK_MAGIC)?;
+    file.flush()?;
+    Ok(Some(file))
+}
+
+fn create_private_temp_dir(parent: &Path) -> io::Result<(PathBuf, Option<File>)> {
+    for _ in 0..64 {
+        let candidate = parent.join(random_asset_dir_name());
+        let mut builder = DirBuilder::new();
+        builder.mode(0o700);
+        match builder.create(&candidate) {
             Ok(()) => {
-                fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700))?;
-                return Ok(candidate);
+                let lock_file = match create_and_lock_marker(&candidate) {
+                    Ok(lock_file) => lock_file,
+                    Err(error) => {
+                        let _ = fs::remove_dir_all(&candidate);
+                        return Err(error);
+                    }
+                };
+                return Ok((candidate, lock_file));
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
@@ -215,6 +323,99 @@ fn create_private_temp_dir(parent: &Path) -> io::Result<PathBuf> {
         io::ErrorKind::AlreadyExists,
         "unable to allocate unique temporary asset directory",
     ))
+}
+
+/// Remove stale temporary asset directories left behind by abrupt exits
+/// (`SIGTERM`, `SIGHUP`, `os._exit`, `os.execv`).
+///
+/// Safety guarantees:
+/// - Only inspects directories directly under `parent` starting with `kipferl-app-`.
+/// - Never follows symlinks (`symlink_metadata` + `O_NOFOLLOW`).
+/// - Requires exact owner UID match and private `0o700` directory mode.
+/// - Requires a regular `.lock` file carrying `TEMP_LOCK_MAGIC` (`KPFRLTMP1\n`)
+///   and an uncontended `flock(LOCK_EX | LOCK_NB)`. Because `flock` tracks open
+///   file descriptions in the kernel rather than PIDs, neither PID reuse nor
+///   another container sharing `/tmp` can cause a live app's directory to be
+///   removed.
+fn reap_stale_asset_dirs(parent: &Path) {
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    let current_uid = unsafe { libc::geteuid() };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.take(MAX_STALE_SCAN_ENTRIES).flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with(TEMP_DIR_PREFIX) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(dir_meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !dir_meta.file_type().is_dir()
+            || dir_meta.uid() != current_uid
+            || (dir_meta.mode() & 0o777) != 0o700
+        {
+            continue;
+        }
+        let lock_path = path.join(TEMP_LOCK_NAME);
+        let Ok(mut lock_file) = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(&lock_path)
+        else {
+            continue;
+        };
+        let Ok(lock_meta) = lock_file.metadata() else {
+            continue;
+        };
+        if !lock_meta.file_type().is_file()
+            || lock_meta.uid() != current_uid
+            || usize::try_from(lock_meta.len()).ok() != Some(TEMP_LOCK_MAGIC.len())
+        {
+            continue;
+        }
+        let mut magic = [0_u8; 10];
+        if lock_file.read_exact(&mut magic).is_err() || &magic != TEMP_LOCK_MAGIC {
+            continue;
+        }
+        // SAFETY: `lock_file` is a valid open descriptor owned by this function.
+        let acquired =
+            unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 };
+        if !acquired {
+            continue;
+        }
+        // Confirm the lock file still names the exact inode we locked before removing.
+        let Ok(path_meta) = fs::symlink_metadata(&lock_path) else {
+            continue;
+        };
+        if path_meta.dev() != lock_meta.dev() || path_meta.ino() != lock_meta.ino() {
+            continue;
+        }
+        remove_tree_unlocking(&path);
+        drop(lock_file);
+    }
+}
+
+fn remove_tree_unlocking(path: &Path) {
+    if fs::remove_dir_all(path).is_ok() {
+        return;
+    }
+    unlock_directories(path);
+    let _ = fs::remove_dir_all(path);
+}
+
+fn unlock_directories(directory: &Path) {
+    let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            unlock_directories(&entry.path());
+        }
+    }
 }
 
 fn validate_relative_path(path: &Path) -> Result<(), String> {
@@ -1260,6 +1461,7 @@ mod tests {
             asset_files: vec![kipferl_format::V2AssetFile {
                 path: "data.txt".to_owned(),
                 data: b"asset-ok".to_vec(),
+                executable: false,
             }],
             bytecode: None,
         };

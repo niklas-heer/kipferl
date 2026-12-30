@@ -43,6 +43,7 @@ pub const V2_APP_MODE_INTERPRETER: u8 = 0;
 /// Mode byte patched by `kipferl build` into a standalone application binary.
 pub const V2_APP_MODE_SEALED: u8 = 1;
 const V2_FLAG_HAS_BYTECODE: u32 = 1 << 0;
+const V2_FLAG_ASSET_MODES: u32 = 1 << 1;
 
 const MAX_MODULES: usize = 4_096;
 const MAX_ASSET_DIRS: usize = 4_096;
@@ -249,6 +250,8 @@ pub struct V2AssetFile {
     pub path: String,
     /// Raw file contents.
     pub data: Vec<u8>,
+    /// Whether the original asset file had any Unix execute bit set.
+    pub executable: bool,
 }
 
 /// Error returned when locating or patching the loaded v2 app-mode marker.
@@ -330,9 +333,10 @@ pub fn read_v2_app_marker(binary: &[u8]) -> Result<Option<u8>, V2AppMarkerError>
     Ok(binary.get(mode_offset).copied())
 }
 
-/// Patch the unique loaded v2 app-mode marker in `binary` to
-/// [`V2_APP_MODE_SEALED`], returning `Ok(true)` if a marker was patched or
-/// `Ok(false)` if the binary carries no marker (for example, a pre-0.10 runtime).
+/// Patch the unique loaded v2 app-mode marker in `binary` to [`V2_APP_MODE_SEALED`].
+///
+/// Returns `Ok(true)` if a marker was patched or `Ok(false)` if the binary
+/// carries no marker (for example, a pre-0.10 runtime).
 ///
 /// # Errors
 /// Returns [`V2AppMarkerError`] if multiple markers exist or the mode byte is
@@ -341,12 +345,10 @@ pub fn seal_v2_app_marker(binary: &mut [u8]) -> Result<bool, V2AppMarkerError> {
     let Some(mode_offset) = find_v2_app_marker_offset(binary)? else {
         return Ok(false);
     };
-    if let Some(slot) = binary.get_mut(mode_offset) {
+    binary.get_mut(mode_offset).map_or(Ok(false), |slot| {
         *slot = V2_APP_MODE_SEALED;
         Ok(true)
-    } else {
-        Ok(false)
-    }
+    })
 }
 
 /// Locate the unique 32-byte runtime bytecode fingerprint embedded inside a
@@ -500,7 +502,7 @@ impl V2Payload {
             body.extend_from_slice(&asset.data);
         }
 
-        let flags = if let Some(bytecode) = &self.bytecode {
+        let mut flags = if let Some(bytecode) = &self.bytecode {
             if bytecode.modules.len() != self.modules.len() {
                 return Err(V2PayloadError::LimitExceeded);
             }
@@ -515,6 +517,13 @@ impl V2Payload {
         } else {
             0_u32
         };
+
+        if self.asset_files.iter().any(|asset| asset.executable) {
+            flags |= V2_FLAG_ASSET_MODES;
+            for asset in &self.asset_files {
+                body.push(u8::from(asset.executable));
+            }
+        }
 
         let total_len = body
             .len()
@@ -554,7 +563,7 @@ impl V2Payload {
             return Err(V2PayloadError::UnsupportedVersion { version });
         }
         let flags = read_u32_le(bytes, 12).ok_or(V2PayloadError::TooShort)?;
-        if flags & !V2_FLAG_HAS_BYTECODE != 0 {
+        if flags & !(V2_FLAG_HAS_BYTECODE | V2_FLAG_ASSET_MODES) != 0 {
             return Err(V2PayloadError::UnsupportedFlags { flags });
         }
         let expected_crc = read_u32_le(bytes, 16).ok_or(V2PayloadError::TooShort)?;
@@ -613,7 +622,11 @@ impl V2Payload {
             let data_len = cursor.read_usize_u32()?;
             let path = cursor.read_string(path_len)?;
             let data = cursor.read_bytes(data_len)?.to_vec();
-            asset_files.push(V2AssetFile { path, data });
+            asset_files.push(V2AssetFile {
+                path,
+                data,
+                executable: false,
+            });
         }
 
         let bytecode = if flags & V2_FLAG_HAS_BYTECODE != 0 {
@@ -621,6 +634,10 @@ impl V2Payload {
         } else {
             None
         };
+
+        if flags & V2_FLAG_ASSET_MODES != 0 {
+            decode_asset_modes(&mut cursor, &mut asset_files)?;
+        }
 
         if !cursor.is_empty() {
             return Err(V2PayloadError::TrailingBytes);
@@ -640,6 +657,22 @@ impl V2Payload {
     pub const fn has_assets(&self) -> bool {
         !self.asset_directories.is_empty() || !self.asset_files.is_empty()
     }
+}
+
+fn decode_asset_modes(
+    cursor: &mut Cursor<'_>,
+    asset_files: &mut [V2AssetFile],
+) -> Result<(), V2PayloadError> {
+    for asset in asset_files {
+        let mode_flag = cursor.read_u8()?;
+        if mode_flag > 1 {
+            return Err(V2PayloadError::UnsupportedFlags {
+                flags: u32::from(mode_flag),
+            });
+        }
+        asset.executable = mode_flag == 1;
+    }
+    Ok(())
 }
 
 fn decode_bytecode(
