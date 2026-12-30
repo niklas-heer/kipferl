@@ -16,7 +16,15 @@ fn run(source: &str) -> Output {
 // Classes have 16-bit numbers and are never freed. The error leaves room for native modules.
 #[test]
 fn too_many_classes_are_an_error() {
-    let output = run(r"
+    // The small runtime has no sqlite3.
+    let native = if cfg!(feature = "sqlite") {
+        "import sqlite3"
+    } else {
+        "import json"
+    };
+    let output = run(&format!(
+        "{}{native}\n{}",
+        r"
 from collections import namedtuple
 from enum import Enum
 from typing import NamedTuple, TypedDict
@@ -37,9 +45,12 @@ for make in (lambda: namedtuple('Pair', 'a b'), lambda: Enum('Color', 'RED'),
              lambda: exec('class A(TypedDict): x: int'), lambda: exec('class B(NamedTuple): x: int')):
     fill(make)
 print(len(kept) > 50_000, kept[-1]() is not None)
-import sqlite3, random, itertools, io, re
+",
+        r"
+import random, itertools, io, re
 print(next(itertools.count(5)), re.sub('a', 'b', 'aa'), random.Random(1).random() < 1)
-");
+"
+    ));
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
