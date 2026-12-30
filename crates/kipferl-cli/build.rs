@@ -19,8 +19,11 @@ use serde_json::Value;
 const DELTA_MAGIC: &[u8; 8] = b"KPFRLD1\0";
 const DELTA_MODE_RAW: u8 = 0;
 const DELTA_MODE_COPY: u8 = 1;
+const DELTA_MODE_DIFF: u8 = 2;
 const DELTA_WINDOW: usize = 12;
 const DELTA_STRIDE: usize = 4;
+const DELTA_MAX_BRIDGE_GAP: usize = 8;
+const DELTA_BRIDGE_MATCH: usize = 6;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let operating_system = env::var("CARGO_CFG_TARGET_OS")?;
@@ -227,11 +230,33 @@ fn extend_match_bounds(
     let adjusted_i = index_in_target.saturating_sub(back);
     let start = match_pos.saturating_sub(back);
     let mut mlen = DELTA_WINDOW.saturating_add(back);
-    while adjusted_i.saturating_add(mlen) < target.len()
-        && start.saturating_add(mlen) < base.len()
-        && target.get(adjusted_i.saturating_add(mlen)) == base.get(start.saturating_add(mlen))
-    {
-        mlen = mlen.saturating_add(1);
+    loop {
+        while adjusted_i.saturating_add(mlen) < target.len()
+            && start.saturating_add(mlen) < base.len()
+            && target.get(adjusted_i.saturating_add(mlen)) == base.get(start.saturating_add(mlen))
+        {
+            mlen = mlen.saturating_add(1);
+        }
+        // Bridge short displacement differences (e.g. 4-byte PC-relative call/lea
+        // targets inside otherwise identical functions) so one copy op covers the
+        // whole function and the sparse diff stream compresses away in gzip.
+        let mut bridged = false;
+        for gap in 1..=DELTA_MAX_BRIDGE_GAP {
+            let t_after = adjusted_i.saturating_add(mlen).saturating_add(gap);
+            let b_after = start.saturating_add(mlen).saturating_add(gap);
+            let t_end = t_after.saturating_add(DELTA_BRIDGE_MATCH);
+            let b_end = b_after.saturating_add(DELTA_BRIDGE_MATCH);
+            if let (Some(t_slice), Some(b_slice)) = (target.get(t_after..t_end), base.get(b_after..b_end))
+                && t_slice == b_slice
+            {
+                mlen = mlen.saturating_add(gap).saturating_add(DELTA_BRIDGE_MATCH);
+                bridged = true;
+                break;
+            }
+        }
+        if !bridged {
+            break;
+        }
     }
     (adjusted_i, start, mlen)
 }
@@ -252,6 +277,7 @@ fn encode_copy_delta(base: &[u8], target: &[u8]) -> Result<Vec<u8>, Box<dyn std:
     let mut lens = Vec::new();
     let mut offs = Vec::new();
     let mut lits = Vec::new();
+    let mut diffs = Vec::new();
     let mut cur_lit = Vec::new();
     let mut copy_count = 0_u32;
     let mut prev_end = 0_i64;
@@ -274,6 +300,14 @@ fn encode_copy_delta(base: &[u8], target: &[u8]) -> Result<Vec<u8>, Box<dyn std:
                 .checked_sub(prev_end)
                 .ok_or("copy delta offset underflow")?;
             encode_zigzag_i64(&mut offs, delta);
+            if let (Some(t_chunk), Some(b_chunk)) = (
+                target.get(adjusted_pos..adjusted_pos.saturating_add(mlen)),
+                base.get(start..start.saturating_add(mlen)),
+            ) {
+                for (&tb, &bb) in t_chunk.iter().zip(b_chunk) {
+                    diffs.push(tb.wrapping_sub(bb));
+                }
+            }
             prev_end = i64::try_from(start.saturating_add(mlen))?;
             copy_count = copy_count
                 .checked_add(1)
@@ -304,10 +338,11 @@ fn encode_copy_delta(base: &[u8], target: &[u8]) -> Result<Vec<u8>, Box<dyn std:
         .saturating_add(kinds.len())
         .saturating_add(lens.len())
         .saturating_add(offs.len())
-        .saturating_add(lits.len());
+        .saturating_add(lits.len())
+        .saturating_add(diffs.len());
     let mut out = Vec::with_capacity(capacity);
     out.extend_from_slice(DELTA_MAGIC);
-    out.push(DELTA_MODE_COPY);
+    out.push(DELTA_MODE_DIFF);
     out.extend_from_slice(&target_len.to_le_bytes());
     out.extend_from_slice(&op_count.to_le_bytes());
     out.extend_from_slice(&copy_count.to_le_bytes());
@@ -316,6 +351,7 @@ fn encode_copy_delta(base: &[u8], target: &[u8]) -> Result<Vec<u8>, Box<dyn std:
     out.extend_from_slice(&lens);
     out.extend_from_slice(&offs);
     out.extend_from_slice(&lits);
+    out.extend_from_slice(&diffs);
     Ok(out)
 }
 
@@ -357,9 +393,13 @@ fn verify_copy_delta(
     payload: &[u8],
     expected: &[u8],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if payload.get(..8) != Some(DELTA_MAGIC.as_slice()) || payload.get(8) != Some(&DELTA_MODE_COPY) {
+    let mode = *payload.get(8).ok_or("missing core delta mode")?;
+    if payload.get(..8) != Some(DELTA_MAGIC.as_slice())
+        || (mode != DELTA_MODE_COPY && mode != DELTA_MODE_DIFF)
+    {
         return Err("invalid core delta header".into());
     }
+    let has_diffs = mode == DELTA_MODE_DIFF;
     let target_len = read_u32_le(payload, 9)?;
     let op_count = read_u32_le(payload, 13)?;
     let copy_count = read_u32_le(payload, 17)?;
@@ -387,12 +427,14 @@ fn verify_copy_delta(
     let lits = payload
         .get(cursor..lits_end)
         .ok_or("truncated core delta literals")?;
-    if lits_end != payload.len() {
+    let diffs = payload.get(lits_end..).unwrap_or_default();
+    if !has_diffs && !diffs.is_empty() {
         return Err("trailing bytes in core delta".into());
     }
 
     let mut out = Vec::with_capacity(target_len);
     let mut lit_cursor = 0_usize;
+    let mut diff_cursor = 0_usize;
     let mut copy_cursor = 0_usize;
     let mut prev_end = 0_i64;
     for (&kind, &len) in kinds.iter().zip(&lengths) {
@@ -420,13 +462,30 @@ fn verify_copy_delta(
             let chunk = base
                 .get(start..end)
                 .ok_or("core delta copy out of bounds")?;
-            out.extend_from_slice(chunk);
+            if has_diffs {
+                let d_end = diff_cursor
+                    .checked_add(len)
+                    .ok_or("core delta diff cursor overflow")?;
+                let d_chunk = diffs
+                    .get(diff_cursor..d_end)
+                    .ok_or("core delta diff slice out of bounds")?;
+                for (&bb, &db) in chunk.iter().zip(d_chunk) {
+                    out.push(bb.wrapping_add(db));
+                }
+                diff_cursor = d_end;
+            } else {
+                out.extend_from_slice(chunk);
+            }
             prev_end = i64::try_from(end)?;
         } else {
             return Err("invalid core delta op kind".into());
         }
     }
-    if copy_cursor != copy_count || lit_cursor != lits_len || out != expected {
+    if copy_cursor != copy_count
+        || lit_cursor != lits_len
+        || (has_diffs && diff_cursor != diffs.len())
+        || out != expected
+    {
         return Err("core delta verification mismatch".into());
     }
     Ok(())

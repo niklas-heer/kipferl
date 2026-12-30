@@ -10,6 +10,7 @@ const CORE_RUNTIME_PATCH_GZIP: &[u8] =
 const DELTA_MAGIC: &[u8; 8] = b"KPFRLD1\0";
 const DELTA_MODE_RAW: u8 = 0;
 const DELTA_MODE_COPY: u8 = 1;
+const DELTA_MODE_DIFF: u8 = 2;
 const MAX_RUNTIME_BYTES: usize = 32 * 1024 * 1024;
 
 include!(concat!(env!("OUT_DIR"), "/embedded_runtime_keys.rs"));
@@ -112,23 +113,18 @@ fn decode_zigzag_i64(data: &[u8], cursor: &mut usize) -> io::Result<i64> {
     }
 }
 
-fn apply_core_patch(base: &[u8], patch: &[u8]) -> io::Result<Vec<u8>> {
-    if patch.get(..DELTA_MAGIC.len()) != Some(DELTA_MAGIC.as_slice()) {
-        return Err(corrupt_core("missing delta magic"));
-    }
-    let mode = *patch
-        .get(DELTA_MAGIC.len())
-        .ok_or_else(|| corrupt_core("missing delta mode"))?;
-    if mode == DELTA_MODE_RAW {
-        return Ok(patch
-            .get(DELTA_MAGIC.len().saturating_add(1)..)
-            .unwrap_or_default()
-            .to_vec());
-    }
-    if mode != DELTA_MODE_COPY {
-        return Err(corrupt_core("unsupported delta mode"));
-    }
+struct ParsedDelta<'a> {
+    has_diffs: bool,
+    target_len: usize,
+    copy_count: usize,
+    kinds: &'a [u8],
+    lengths: Vec<usize>,
+    copy_deltas: Vec<i64>,
+    lits: &'a [u8],
+    diffs: &'a [u8],
+}
 
+fn parse_delta_sections(patch: &[u8], has_diffs: bool) -> io::Result<ParsedDelta<'_>> {
     let header_start = DELTA_MAGIC.len().saturating_add(1);
     let target_len = read_u32_le(patch, header_start)?;
     let op_count = read_u32_le(patch, header_start.saturating_add(4))?;
@@ -165,28 +161,62 @@ fn apply_core_patch(base: &[u8], patch: &[u8]) -> io::Result<Vec<u8>> {
     let lits = patch
         .get(cursor..lits_end)
         .ok_or_else(|| corrupt_core("truncated literals"))?;
-    if lits_end != patch.len() {
+    let diffs = patch.get(lits_end..).unwrap_or_default();
+    if !has_diffs && !diffs.is_empty() {
         return Err(corrupt_core("trailing delta bytes"));
     }
 
-    let mut output = Vec::with_capacity(target_len);
+    Ok(ParsedDelta {
+        has_diffs,
+        target_len,
+        copy_count,
+        kinds,
+        lengths,
+        copy_deltas,
+        lits,
+        diffs,
+    })
+}
+
+fn apply_core_patch(base: &[u8], patch: &[u8]) -> io::Result<Vec<u8>> {
+    if patch.get(..DELTA_MAGIC.len()) != Some(DELTA_MAGIC.as_slice()) {
+        return Err(corrupt_core("missing delta magic"));
+    }
+    let mode = *patch
+        .get(DELTA_MAGIC.len())
+        .ok_or_else(|| corrupt_core("missing delta mode"))?;
+    if mode == DELTA_MODE_RAW {
+        return Ok(patch
+            .get(DELTA_MAGIC.len().saturating_add(1)..)
+            .unwrap_or_default()
+            .to_vec());
+    }
+    if mode != DELTA_MODE_COPY && mode != DELTA_MODE_DIFF {
+        return Err(corrupt_core("unsupported delta mode"));
+    }
+    let parsed = parse_delta_sections(patch, mode == DELTA_MODE_DIFF)?;
+
+    let mut output = Vec::with_capacity(parsed.target_len);
     let mut lit_cursor = 0_usize;
+    let mut diff_cursor = 0_usize;
     let mut copy_cursor = 0_usize;
     let mut prev_end = 0_i64;
-    for (&kind, &len) in kinds.iter().zip(&lengths) {
+    for (&kind, &len) in parsed.kinds.iter().zip(&parsed.lengths) {
         match kind {
             0 => {
                 let end = lit_cursor
                     .checked_add(len)
                     .ok_or_else(|| corrupt_core("literal cursor overflow"))?;
-                let chunk = lits
+                let chunk = parsed
+                    .lits
                     .get(lit_cursor..end)
                     .ok_or_else(|| corrupt_core("literal slice out of bounds"))?;
                 output.extend_from_slice(chunk);
                 lit_cursor = end;
             }
             1 => {
-                let delta = *copy_deltas
+                let delta = *parsed
+                    .copy_deltas
                     .get(copy_cursor)
                     .ok_or_else(|| corrupt_core("copy count underflow"))?;
                 copy_cursor = copy_cursor.saturating_add(1);
@@ -201,7 +231,21 @@ fn apply_core_patch(base: &[u8], patch: &[u8]) -> io::Result<Vec<u8>> {
                 let chunk = base
                     .get(start..end)
                     .ok_or_else(|| corrupt_core("copy slice out of bounds"))?;
-                output.extend_from_slice(chunk);
+                if parsed.has_diffs {
+                    let d_end = diff_cursor
+                        .checked_add(len)
+                        .ok_or_else(|| corrupt_core("diff cursor overflow"))?;
+                    let d_chunk = parsed
+                        .diffs
+                        .get(diff_cursor..d_end)
+                        .ok_or_else(|| corrupt_core("diff slice out of bounds"))?;
+                    for (&bb, &db) in chunk.iter().zip(d_chunk) {
+                        output.push(bb.wrapping_add(db));
+                    }
+                    diff_cursor = d_end;
+                } else {
+                    output.extend_from_slice(chunk);
+                }
                 prev_end =
                     i64::try_from(end).map_err(|_| corrupt_core("copy end exceeds i64"))?;
             }
@@ -209,7 +253,11 @@ fn apply_core_patch(base: &[u8], patch: &[u8]) -> io::Result<Vec<u8>> {
         }
     }
 
-    if copy_cursor != copy_count || lit_cursor != lits_len || output.len() != target_len {
+    if copy_cursor != parsed.copy_count
+        || lit_cursor != parsed.lits.len()
+        || (parsed.has_diffs && diff_cursor != parsed.diffs.len())
+        || output.len() != parsed.target_len
+    {
         return Err(corrupt_core("reconstructed size mismatch"));
     }
     Ok(output)
