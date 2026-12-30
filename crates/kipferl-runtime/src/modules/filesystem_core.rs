@@ -83,10 +83,6 @@ impl PathArgument {
         raise_errno(errno, Some(self.shown.to_py()), None)
     }
 
-    pub fn io_error(&self, error: &std::io::Error) -> Raised {
-        self.error(error.raw_os_error().unwrap_or(libc::EIO))
-    }
-
     /// Return `name` in the type of this argument.
     pub fn result(&self, name: &[u8]) -> Py {
         name_result(name, self.is_bytes)

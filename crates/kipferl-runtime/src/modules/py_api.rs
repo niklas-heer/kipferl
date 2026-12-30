@@ -37,7 +37,6 @@ unsafe extern "C" {
     fn py_next(value: ffi::py_Ref) -> c_int;
     fn py_raise(value: ffi::py_Ref) -> bool;
     fn py_vectorcall(argc: u16, kwargc: u16) -> bool;
-    fn py_setattr(object: ffi::py_Ref, name: ffi::py_Name, value: ffi::py_Ref) -> bool;
     fn py_totype(value: ffi::py_Ref) -> ffi::py_Type;
     fn py_tpname(value_type: ffi::py_Type) -> *const c_char;
     fn py_issubclass(derived: ffi::py_Type, base: ffi::py_Type) -> bool;
@@ -205,18 +204,6 @@ impl Args {
     /// Argument `index`, or `None` when it is absent or Python's `None`.
     pub fn some(&self, index: usize) -> Option<Obj> {
         self.optional(index).filter(|value| !value.is_none())
-    }
-
-    pub fn arity(&self, name: &str, minimum: usize, maximum: usize) -> PyResult<()> {
-        if self.count < minimum || self.count > maximum {
-            let given = self.count.saturating_sub(1);
-            let allowed = maximum.saturating_sub(1);
-            return Err(raise(
-                Error::Type,
-                &format!("{name}() takes at most {allowed} arguments ({given} given)"),
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -562,16 +549,6 @@ impl Obj {
         // SAFETY: the object has a dictionary, and both values are initialized.
         unsafe { ffi::py_setdict(self.raw(), ffi::py_name(name.as_ptr()), kept.get().raw()) };
         Ok(())
-    }
-
-    pub fn set_attribute(&self, name: &CStr, value: &Py) -> PyResult<()> {
-        let kept = Kept::build(value)?;
-        // SAFETY: both values are initialized and the name is NUL-terminated.
-        if unsafe { py_setattr(self.raw(), ffi::py_name(name.as_ptr()), kept.get().raw()) } {
-            Ok(())
-        } else {
-            Err(Raised)
-        }
     }
 
     pub fn call(&self, arguments: &[Py]) -> PyResult<Self> {

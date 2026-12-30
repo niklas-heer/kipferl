@@ -420,8 +420,7 @@ class PurePath(os.PathLike):
     def is_reserved(self):
         return False
 
-    # TODO: name this `match` once the engine accepts that name after `def`.
-    def _matches(self, path_pattern, *, case_sensitive=None):
+    def match(self, path_pattern, *, case_sensitive=None):
         """Return True if this path matches the given pattern."""
         if not isinstance(path_pattern, PurePath):
             path_pattern = self.with_segments(path_pattern)
@@ -433,9 +432,6 @@ class PurePath(os.PathLike):
             return False
         return _match_parts(self._tail, path_pattern._tail,
                             case_sensitive is False)
-
-
-setattr(PurePath, "match", PurePath._matches)
 
 
 class PurePosixPath(PurePath):

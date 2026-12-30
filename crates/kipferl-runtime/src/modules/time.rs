@@ -85,7 +85,7 @@ fn initialize(_: Value) {
 // Clocks
 // ---------------------------------------------------------------------------
 
-fn total(time: &libc::timespec) -> i64 {
+const fn total(time: &libc::timespec) -> i64 {
     time.tv_sec
         .saturating_mul(NANOSECONDS)
         .saturating_add(time.tv_nsec)
