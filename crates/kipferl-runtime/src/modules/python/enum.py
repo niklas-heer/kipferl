@@ -15,6 +15,7 @@ and `str` either, so members of IntEnum and StrEnum hold their value in
 import abc
 import builtins as bltns
 import operator
+import sys
 from types import MappingProxyType
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     'auto', 'unique', 'property', 'verify', 'member', 'nonmember',
     'FlagBoundary', 'STRICT', 'CONFORM', 'EJECT', 'KEEP',
     'EnumCheck', 'CONTINUOUS', 'NAMED_FLAGS', 'UNIQUE',
+    'global_flag_repr', 'global_enum_repr', 'global_str', 'global_enum',
 ]
 
 property = bltns.property
@@ -965,3 +967,34 @@ class verify:
                     raise ValueError('invalid Flag %r: %s %s [use enum.show_flag_values(value) '
                                      'for details]' % (cls_name, alias, value))
         return enumeration
+
+
+def global_enum_repr(self):
+    return f'{self.__class__.__module__.split(".")[-1]}.{self._name_}'
+
+
+def global_flag_repr(self):
+    module = self.__class__.__module__.split('.')[-1]
+    if self._name_ is None:
+        return f'{module}.{self.__class__.__name__}({self._value_!r})'
+    if _is_single_bit(self._value_):
+        return f'{module}.{self._name_}'
+    keep = self._boundary_ is FlagBoundary.KEEP
+    return '|'.join([name if keep and name[0].isdigit() else f'{module}.{name}'
+                     for name in self._name_.split('|')])
+
+
+def global_str(self):
+    if self._name_ is None:
+        return f'{self.__class__.__name__}({self._value_!r})'
+    return self._name_
+
+
+def global_enum(cls, update_str=False):
+    cls.__repr__ = global_flag_repr if issubclass(cls, Flag) else global_enum_repr
+    if not issubclass(cls, ReprEnum) or update_str:
+        cls.__str__ = global_str
+    module = sys.modules[cls.__module__]
+    for name, member in cls.__members__.items():
+        setattr(module, name, member)
+    return cls

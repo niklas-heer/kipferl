@@ -50,6 +50,8 @@ mod json_encode;
 mod json_scan;
 #[cfg(feature = "formats")]
 mod kdl;
+#[cfg(feature = "library")]
+mod library;
 mod math;
 mod operator;
 mod os;
@@ -178,6 +180,16 @@ const MODULES: &[NativeModule] = &[
     itertools::MODULE,
     #[cfg(feature = "formats")]
     kdl::MODULE,
+    #[cfg(feature = "library")]
+    library::CALENDAR,
+    #[cfg(feature = "library")]
+    library::FILEINPUT,
+    #[cfg(feature = "library")]
+    library::GETOPT,
+    #[cfg(feature = "library")]
+    library::OPTPARSE,
+    #[cfg(feature = "library")]
+    library::PPRINT,
     math::MODULE,
     operator::MODULE,
     random::MODULE,

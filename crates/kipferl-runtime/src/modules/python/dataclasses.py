@@ -438,6 +438,8 @@ def _process_class(cls, options):
         exec(source, {} if module is None else module.__dict__, namespace)
         for name, function in zip(names, namespace['_create'](**defaults)):
             function.__qualname__ = f'{_qualname(cls)}.{name}'
+            if name == '__repr__':
+                function.__wrapped__ = function
             setattr(cls, name, function)
     if set_none:
         cls.__hash__ = None
