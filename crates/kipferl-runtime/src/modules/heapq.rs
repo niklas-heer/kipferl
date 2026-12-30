@@ -3,8 +3,8 @@ use std::ffi::c_int;
 use kipferl_pocketpy_sys as ffi;
 
 use crate::native::{
-    Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value, index_error,
-    return_value, type_error, value_error,
+    Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value,
+    execute_inline_module, index_error, return_value, type_error,
 };
 
 const FUNCTIONS: &[NativeFunction] = &[
@@ -28,14 +28,6 @@ const FUNCTIONS: &[NativeFunction] = &[
         name: c"heappushpop",
         callback: heappushpop,
     },
-    NativeFunction {
-        name: c"nlargest",
-        callback: nlargest,
-    },
-    NativeFunction {
-        name: c"nsmallest",
-        callback: nsmallest,
-    },
 ];
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -45,8 +37,42 @@ pub(super) const MODULE: NativeModule = NativeModule {
     signatures: &[],
     int_constants: &[],
     type_aliases: &[],
-    initializer: None,
+    initializer: Some(initialize),
 };
+
+#[cfg(not(kipferl_precompiled_stdlib))]
+const COMPATIBILITY_SOURCE: &str = r#"
+def nsmallest(n, iterable, key=None):
+    """Find the n smallest elements in a dataset."""
+    return _select(n, iterable, key, False)
+
+
+def nlargest(n, iterable, key=None):
+    """Find the n largest elements in a dataset."""
+    return _select(n, iterable, key, True)
+
+
+def _select(n, iterable, key, largest):
+    items = iter(iterable)
+    if n < 1:
+        return []
+    if n == 1:
+        missing = object()
+        found = (max if largest else min)(items, default=missing, key=key)
+        return [] if found is missing else [found]
+    return sorted(items, key=key, reverse=largest)[:n]
+"#;
+
+fn initialize(module: Value) {
+    assert!(
+        execute_inline_module!(
+            module,
+            "inline/heapq.rs#COMPATIBILITY_SOURCE",
+            COMPATIBILITY_SOURCE
+        ),
+        "embedded heapq functions failed"
+    );
+}
 
 unsafe extern "C" fn heapify(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some(list) = list_argument(argc, stack, 1) else {
@@ -161,96 +187,6 @@ unsafe extern "C" fn heappushpop(argc: c_int, stack: ffi::py_StackRef) -> bool {
     return_value(minimum)
 }
 
-unsafe extern "C" fn nlargest(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    select_extreme(argc, stack, true)
-}
-
-unsafe extern "C" fn nsmallest(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    select_extreme(argc, stack, false)
-}
-
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "The selection path rejects lists above 256 items, so advancing the outer index by one cannot overflow."
-)]
-fn select_extreme(argc: c_int, stack: ffi::py_StackRef, largest: bool) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(2, 2) {
-        return false;
-    }
-    let Some(count) = arguments.get(0).and_then(Value::integer) else {
-        return type_error(c"expected int for n");
-    };
-    if count < 0 {
-        return value_error(c"n must be non-negative");
-    }
-    if count == 0 {
-        return empty_list();
-    }
-    let Some(values) = arguments.get(1) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
-    };
-    let Some(length) = values.list_len() else {
-        return type_error(c"expected list");
-    };
-    if length == 0 {
-        return empty_list();
-    }
-    if length > 256 {
-        return value_error(c"data too large");
-    }
-
-    let mut indices: Vec<usize> = (0..length).collect();
-    for start in 0..length {
-        let mut extreme = start;
-        for candidate in (start + 1)..length {
-            let mut operands = RootFrame::new();
-            let Some(candidate_value) = indices
-                .get(candidate)
-                .and_then(|index| values.list_item(*index))
-            else {
-                return crate::native::runtime_error(c"heap changed during comparison");
-            };
-            let candidate_value = operands.copy(candidate_value);
-            let Some(extreme_value) = indices
-                .get(extreme)
-                .and_then(|index| values.list_item(*index))
-            else {
-                return crate::native::runtime_error(c"heap changed during comparison");
-            };
-            let extreme_value = operands.copy(extreme_value);
-            let comparison = if largest {
-                extreme_value.less_than(candidate_value)
-            } else {
-                candidate_value.less_than(extreme_value)
-            };
-            let Ok(smaller) = comparison else {
-                return false;
-            };
-            if require_heap_size(values, length).is_err() {
-                return false;
-            }
-            if smaller {
-                extreme = candidate;
-            }
-        }
-        indices.swap(start, extreme);
-    }
-
-    let result_count = usize::try_from(count).unwrap_or(usize::MAX).min(length);
-    let mut roots = RootFrame::new();
-    let result = roots.list();
-    for index in indices.into_iter().take(result_count) {
-        let Some(item) = values.list_item(index) else {
-            return crate::native::runtime_error(c"heap changed during comparison");
-        };
-        result.list_append(item);
-    }
-    return_value(result)
-}
-
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "PocketPy list lengths fit a signed C int; twice a valid index plus two fits usize on all supported targets."
@@ -353,12 +289,6 @@ fn list_and_item(argc: c_int, stack: ffi::py_StackRef) -> Option<(Value, Value)>
 fn return_none() -> bool {
     let mut roots = RootFrame::new();
     let value = roots.none();
-    return_value(value)
-}
-
-fn empty_list() -> bool {
-    let mut roots = RootFrame::new();
-    let value = roots.list();
     return_value(value)
 }
 

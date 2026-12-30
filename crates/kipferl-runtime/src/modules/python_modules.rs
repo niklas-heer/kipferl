@@ -70,6 +70,7 @@ macro_rules! python_module {
 pub(super) use python_module;
 
 python_module!(LINECACHE, c"linecache", "python/linecache.py");
+python_module!(BISECT, c"bisect", "python/bisect.py");
 python_module!(WARNINGS, c"warnings", "python/warnings.py");
 python_module!(TEXTWRAP, c"textwrap", "python/textwrap.py");
 python_module!(ARGPARSE, c"argparse", "python/argparse.py");

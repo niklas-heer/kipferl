@@ -31,6 +31,7 @@ mod float_text;
 mod fnmatch;
 mod fnmatch_core;
 mod frames;
+mod gc;
 mod glob;
 #[cfg(feature = "archives")]
 mod gzip;
@@ -62,6 +63,7 @@ mod os_calls;
 mod os_error;
 mod os_path;
 mod pathlib;
+mod pickle;
 mod py_api;
 mod py_containers;
 mod python_modules;
@@ -126,6 +128,7 @@ const MODULES: &[NativeModule] = &[
     sys::MODULE,
     frames::MODULE,
     python_modules::LINECACHE,
+    python_modules::BISECT,
     python_modules::WARNINGS,
     re::MODULE,
     python_modules::TEXTWRAP,
@@ -169,7 +172,9 @@ const MODULES: &[NativeModule] = &[
     os::STAT,
     os_path::MODULE,
     pathlib::MODULE,
+    pickle::MODULE,
     glob::MODULE,
+    gc::MODULE,
     #[cfg(feature = "archives")]
     deflate::MODULE,
     #[cfg(feature = "archives")]
