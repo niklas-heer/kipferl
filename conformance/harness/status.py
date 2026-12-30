@@ -105,7 +105,9 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
             judged[name] = before._replace(state="different", reasons=[*before.reasons, f"fuzzing: {entry['example']['source'][:80]} gives another result"])
     symbols = {name: _symbol(name, judged.get(name), surface.get(name, {}), sorted(by_symbol.get(name, [])), behaviours, case_entries, evidence) for name in judged.keys() | by_symbol.keys()}
 
-    scripts = corpus_module.score([main], jobs=jobs)
+    # Through the CLI if there is one, because people type `kipferl run`.
+    cli = next((runtime.binary for runtime in runtimes if runtime.mode == "run"), None)
+    scripts = corpus_module.score([cli, "run"] if cli else [main], jobs=jobs)
     identities = identity.section(identity.measure(python_program(baseline.python), Program([main, "case.py"]), surface))
     hooked = hooks.section(hooks.measure(python_program(baseline.python), Program([main, "case.py"])))
     built = {
@@ -247,7 +249,7 @@ def render(status: dict, surface: dict) -> str:
         "",
         f"- Behaviours that match CPython: {summary['behaviours']['passing']}. Known to differ: {summary['behaviours']['failing']}.",
         *([f"- Differences: {summary['differences']['result']} [give another result](#gives-another-result) without an error, {summary['differences']['error']} [raise an error](#not-supported-raises-an-error)."] if "differences" in summary else []),
-        f"- Whole scripts that run unchanged: {summary['corpus']['passing']} of {summary['corpus']['scripts']}.",
+        f"- Whole scripts that run unchanged with `kipferl run`: {summary['corpus']['passing']} of {summary['corpus']['scripts']}.",
         "- Public names of the listed modules and syntax nodes: " + ", ".join(f"{summary['symbols'][state]:,} {state}" for state in STATES) + ".",
         f"- Random expressions with the same result: {sum(entry['tried'] - entry['different'] for entry in status['fuzz'].values()):,} of {sum(entry['tried'] for entry in status['fuzz'].values()):,}.",
         "",

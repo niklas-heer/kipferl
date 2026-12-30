@@ -204,7 +204,7 @@ What each mode proves:
 | `behaviours` | Per behaviour: `case`, `results` of the raw mode for each profile, `modes` with the results of `run` and `built` (each `pass`, `fail` or `not-applicable`), and `proof`, how the harness showed that the case tests the symbol |
 | `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `passing`, `failing`, `parameters_untested`, `forms` and `forms_unchecked` (see [Forms of a call](#forms-of-a-call)) |
 | `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
-| `corpus` | Per script: `passes` and `sha256` |
+| `corpus` | Per script, started with `kipferl run`: `passes` and `sha256` |
 | `only_in_kipferl` | Public names that CPython does not have |
 | `identity` | Per class or function: how its names, bases or object differ. See [Identity and bases of classes](#identity-and-bases-of-classes) |
 | `hooks` | Per special method: its `state`, how many `ways` lead to it, and each way that `differs`. See [Special methods](#special-methods) |
