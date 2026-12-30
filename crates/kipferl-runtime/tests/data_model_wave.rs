@@ -2,19 +2,6 @@ use std::process::{Command, Output};
 
 #[test]
 fn passes_all_data_model_wave_compatibility_fixtures() {
-    // The number of a full UUID needs 128 bits. Integers have 64, so reading
-    // it raises OverflowError; conformance/cases/uuid/int records that gap.
-    let mut uuid_source = include_str!("../../../tests/cpython/test_uuid.py").to_owned();
-    for line in [
-        "    test(\"UUID has int\", hasattr(u, \"int\"))\n",
-        "    test(\"UUID int is int\", isinstance(u.int, int))\n",
-    ] {
-        assert!(
-            uuid_source.contains(line),
-            "missing in test_uuid.py: {line}"
-        );
-        uuid_source = uuid_source.replace(line, "");
-    }
     for (module, source, summary) in [
         (
             "collections",
@@ -48,7 +35,7 @@ fn passes_all_data_model_wave_compatibility_fixtures() {
         ),
         (
             "uuid",
-            uuid_source.as_str(),
+            include_str!("../../../tests/cpython/test_uuid.py"),
             "Results: 16 passed, 0 failed, 0 skipped",
         ),
     ] {
