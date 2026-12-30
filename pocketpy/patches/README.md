@@ -1181,3 +1181,8 @@ just before 10,000 nested dicts. The margin there is about 100 KB, so watch the 
 `k_call_checked`.
 
 Different from CPython: `reversed(x)` does not take a descriptor object as `__reversed__`.
+
+## 0082: `with` finds both methods first
+
+`0082-with-finds-both.patch` looks up `__enter__` and `__exit__` before it runs the block. A block ran even if the class had no
+`__exit__`, and the error came after it.

@@ -493,6 +493,21 @@ static void k_bind_special(py_Ref method, py_Ref self, py_StackRef out) {
     out[1] = receiver;
 }
 
+// Find the special method of the object at the top: [object] -> [method, receiver or NULL].
+// Gives -1 for an error and 0 if there is no such method.
+static int k_push_special(py_Name name) {
+    py_StackRef self = py_peek(-1);
+    py_Ref method = py_tpfindmagic(self->type, name);
+    if(method == NULL) return 0;
+    py_TValue object = *self;
+    k_bind_special(method, &object, self);
+    pk_current_vm->stack.sp++;
+    if(self->type != pk_current_vm->tp_method_object) return 1;
+    if(!k_bind_method_object(self, &self[1])) return -1;
+    py_newnil(&self[1]);
+    return 1;
+}
+
 // [object, NULL] -> [object.__call__, receiver or NULL]
 static bool k_load_call(py_StackRef p) {
     py_Ref method = py_tpfindmagic(p->type, __call__);

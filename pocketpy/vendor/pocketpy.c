@@ -14553,22 +14553,35 @@ __NEXT_STEP:
         }
         ///////////
         case OP_WITH_ENTER: {
-            // [expr]
+            // [expr] -> [bound __exit__], and call __enter__
+            // kipferl patch: both methods are looked up before the block runs
             py_push(TOP());
-            if(!py_pushmethod(__enter__)) {
+            int entering = k_push_special(__enter__);
+            if(entering < 0) goto __ERROR;
+            if(entering == 0) {
                 TypeError("'%t' object does not support the context manager protocol", TOP()->type);
                 goto __ERROR;
             }
+            py_push(THIRD());
+            int leaving = k_push_special(__exit__);
+            if(leaving < 0) goto __ERROR;
+            if(leaving == 0) {
+                TypeError("'%t' object does not support the context manager protocol"
+                          " (missed __exit__ method)",
+                          TOP()->type);
+                goto __ERROR;
+            }
+            py_StackRef exit = SECOND();
+            if(py_isnil(TOP())) exit[-3] = *exit;
+            else py_newboundmethod(&exit[-3], TOP(), exit);
+            STACK_SHRINK(2);
             vectorcall_opcall(0, 0);
             DISPATCH();
         }
         case OP_WITH_EXIT: {
-            // [expr]
+            // [bound __exit__]
             py_push(TOP());
-            if(!py_pushmethod(__exit__)) {
-                TypeError("'%t' object does not support the context manager protocol", TOP()->type);
-                goto __ERROR;
-            }
+            py_pushnil();
             // kipferl patch: __exit__ receives (exc_type, exc_value, traceback) as in CPython
             py_newnone(SP()++);
             py_newnone(SP()++);
@@ -14579,14 +14592,11 @@ __NEXT_STEP:
         }
         // kipferl patch: ensure __exit__ runs on exceptions and can suppress
         case OP_WITH_EXIT_EXC: {
-            // [expr] -> [suppress]
+            // [bound __exit__] -> [suppress]
             FrameExcInfo* info = Frame__top_exc_info(frame);
             assert(info != NULL && !py_isnil(&info->exc));
             py_push(TOP());
-            if(!py_pushmethod(__exit__)) {
-                TypeError("'%t' object does not support the context manager protocol", TOP()->type);
-                goto __ERROR;
-            }
+            py_pushnil();
             // kipferl patch: __exit__ receives (exc_type, exc_value, traceback) as in CPython
             py_push(py_tpobject(info->exc.type));
             py_push(&info->exc);

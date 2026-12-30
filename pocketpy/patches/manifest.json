@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 76,
+  "patchset_version": 77,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -285,7 +285,8 @@
         "kipferl patch: what object.__setattr__() does",
         "kipferl patch: what object.__delattr__() does",
         "kipferl patch: a debug build needs the stack for nested calls",
-        "kipferl patch: a special method can be an object"
+        "kipferl patch: a special method can be an object",
+        "kipferl patch: both methods are looked up before the block runs"
       ]
     }
   ],
@@ -613,6 +614,10 @@
     {
       "id": "0081-attribute-hooks",
       "file": "pocketpy/patches/0081-attribute-hooks.patch"
+    },
+    {
+      "id": "0082-with-finds-both",
+      "file": "pocketpy/patches/0082-with-finds-both.patch"
     }
   ]
 }
