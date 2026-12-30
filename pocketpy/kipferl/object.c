@@ -99,6 +99,24 @@ static bool k_unary(py_Name name, const char* operation, py_Ref value) {
     return py_call(method, 1, value);
 }
 
+// bool is a subclass of int for programs. The runtime stores the two differently, so
+// py_issubclass() keeps them apart.
+static bool k_issubclass(py_Type derived, py_Type base) {
+    return py_issubclass(derived, base) || (derived == tp_bool && base == tp_int);
+}
+
+// The reflected method of the operators that PocketPy never reflected. They are looked up only
+// after the left operand has declined, so they cost nothing at startup.
+static py_Name k_reflected(py_Name op) {
+    if(op == __and__) return py_name("__rand__");
+    if(op == __or__) return py_name("__ror__");
+    if(op == __xor__) return py_name("__rxor__");
+    if(op == __lshift__) return py_name("__rlshift__");
+    if(op == __rshift__) return py_name("__rrshift__");
+    if(op == __matmul__) return py_name("__rmatmul__");
+    return NULL;
+}
+
 static bool k_divmod(py_Ref argv) {
     py_Ref method = py_tpfindmagic(argv[0].type, __divmod__);
     if(method) {

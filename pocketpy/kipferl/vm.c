@@ -676,7 +676,7 @@ static bool k_match_class(VM* self, int positional, int keywords) {
     py_Ref cls = &names[-1];
     if(cls->type != tp_type) return TypeError("called match pattern must be a class");
     py_Type type = py_totype(cls);
-    bool ok = py_isinstance(value, type);
+    bool ok = k_issubclass(value->type, type);
     py_StackRef attributes = self->stack.sp++;
     py_newnone(attributes);
     if(ok) {

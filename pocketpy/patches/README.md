@@ -655,3 +655,27 @@ and crashed the runtime, and a length of `2**32` was false. A class that
 defined `__hash__` without `__eq__` got the hash of `object`. `reversed()` is
 an iterator now, uses `__reversed__` or `__len__` with `__getitem__`, and
 rejects sets and generators. `abs`, `round` and `-` accept a `bool`.
+
+### Wrong results without an error
+
+`0041-silent-wrong-results.patch` fixes operations that gave a wrong result and no error:
+
+- `long is short` compared a pointer with text and could be true for two
+  different strings.
+- `a != b` ignored an `__eq__` that was added after the class was created, such
+  as the one of a dataclass. `object.__eq__` now returns `NotImplemented` for
+  different objects, so the other operand gets its turn.
+- `&`, `|`, `^`, `<<`, `>>` and `@` never tried the reflected method. Its name
+  is looked up only after the left operand has declined.
+- `dict.pop(key)` returned `None` for a missing key instead of raising
+  `KeyError`.
+- `True == 1` was false, so `{1: "a", True: "b"}` kept two keys. A `bool` now
+  compares, hashes and passes `isinstance(value, int)` like the number.
+  `~True` is -2. `py_issubclass()` still keeps both types apart, because the
+  runtime stores them differently.
+- `hash(1.0)` differed from `hash(1)`, and an object that equals a string and
+  has its hash did not find it in a dict.
+- `Table(a=1) == Table(a=1)` was false for a subclass of `dict`.
+- `set.intersection(iterator)` and `difference` tested each item against an
+  iterator that the first test used up. The set operators now decline operands
+  that are not sets, as in CPython.
