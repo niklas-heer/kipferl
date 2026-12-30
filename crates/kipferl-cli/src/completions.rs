@@ -99,7 +99,7 @@ _kipferl() {
         add) _arguments '--allow-unverified[Accept packages without matching compatibility tests]' '--help[Show help]' '*:requirement:' ;;
         sync) _arguments '--locked[Restore exact locked packages]' '--offline[Use cached wheels only]' '--help[Show help]' ;;
         deps) _arguments '--limit[Maximum audit rows]:rows:' '--json[Machine-readable evidence]' '--help[Show help]' ;;
-        test) _arguments '--compat[Compatibility suite]' '--report[Write compatibility report]' '--verbose[Verbose compatibility results]' '--module[Compatibility module]:module:' '--help[Show help]' '*:test:_files' ;;
+        test) _arguments '--compat[Regression check of Kipferl itself]' '--report[Write the result to a file]' '--verbose[Show the details of a failure]' '--module[Check only this module]:module:' '--help[Show help]' '*:test:_files' ;;
         *) _files ;;
     esac
 }

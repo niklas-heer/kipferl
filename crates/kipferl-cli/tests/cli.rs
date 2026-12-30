@@ -42,7 +42,7 @@ fn reports_version_help_and_unknown_commands() {
 
     let test_help = run(&temporary, &["test", "--help"]);
     assert!(test_help.status.success());
-    assert!(text(&test_help.stdout).contains("CPython Compatibility Testing"));
+    assert!(text(&test_help.stdout).contains("It does not measure compatibility"));
 
     let run_help = run(&temporary, &["run", "--help"]);
     assert!(run_help.status.success());
@@ -153,7 +153,7 @@ fn test_runs_the_compatibility_runner_with_the_resolved_runtime() {
 
     assert!(tested.status.success(), "{}", text(&tested.stderr));
     assert!(text(&tested.stdout).contains("errno"));
-    assert!(text(&tested.stdout).contains("38/38"));
+    assert!(text(&tested.stdout).contains("No regression in 1 test files"));
     assert_eq!(text(&tested.stderr), "");
 }
 

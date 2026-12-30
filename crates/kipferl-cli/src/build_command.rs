@@ -402,7 +402,7 @@ fn build_universal(
         if analysis.profile == RuntimeProfile::Core {
             "tree-shaken"
         } else {
-            "complete compatibility"
+            "all built-in modules"
         }
     )?;
     for reason in &analysis.reasons {
