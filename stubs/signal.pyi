@@ -1,37 +1,60 @@
-"""Limited signal compatibility.
+"""Signal handlers and timers, as in CPython.
 
-signal/getsignal only store Python handlers; they do not install OS handlers.
-alarm returns zero without scheduling anything and pause returns immediately.
-raise_signal sends a real process signal through libc; stored Python handlers
-are not invoked by that operation. Signal constants retain legacy numeric values.
+Handlers run between two steps of the program, with the signal number and the
+current frame. Signal numbers are plain integers.
 """
 
-from typing import Any
+from collections.abc import Callable
+from types import FrameType
+from typing import Any, Optional, Union
+
+_Handler = Union[Callable[[int, Optional[FrameType]], Any], int, None]
+
+ItimerError = OSError
 
 SIG_DFL: int
 SIG_IGN: int
-SIGHUP: int
-SIGINT: int
-SIGQUIT: int
-SIGILL: int
-SIGTRAP: int
+NSIG: int
+ITIMER_REAL: int
+ITIMER_VIRTUAL: int
+ITIMER_PROF: int
 SIGABRT: int
-SIGBUS: int
-SIGFPE: int
-SIGKILL: int
-SIGUSR1: int
-SIGSEGV: int
-SIGUSR2: int
-SIGPIPE: int
 SIGALRM: int
-SIGTERM: int
+SIGBUS: int
 SIGCHLD: int
 SIGCONT: int
+SIGFPE: int
+SIGHUP: int
+SIGILL: int
+SIGINT: int
+SIGIO: int
+SIGKILL: int
+SIGPIPE: int
+SIGPROF: int
+SIGQUIT: int
+SIGSEGV: int
 SIGSTOP: int
+SIGSYS: int
+SIGTERM: int
+SIGTRAP: int
 SIGTSTP: int
+SIGTTIN: int
+SIGTTOU: int
+SIGURG: int
+SIGUSR1: int
+SIGUSR2: int
+SIGVTALRM: int
+SIGWINCH: int
+SIGXCPU: int
+SIGXFSZ: int
 
-def signal(signum: int, handler: Any) -> Any: ...
-def getsignal(signum: int) -> Any: ...
-def alarm(seconds: int) -> int: ...
+def signal(signalnum: int, handler: _Handler, /) -> _Handler: ...
+def getsignal(signalnum: int, /) -> _Handler: ...
+def default_int_handler(signalnum: int, frame: Optional[FrameType], /) -> None: ...
+def raise_signal(signalnum: int, /) -> None: ...
+def alarm(seconds: int, /) -> int: ...
 def pause() -> None: ...
-def raise_signal(signum: int) -> None: ...
+def setitimer(which: int, seconds: float, interval: float = 0.0, /) -> tuple[float, float]: ...
+def getitimer(which: int, /) -> tuple[float, float]: ...
+def strsignal(signalnum: int, /) -> Optional[str]: ...
+def valid_signals() -> set[int]: ...
