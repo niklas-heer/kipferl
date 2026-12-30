@@ -1,6 +1,6 @@
 # behaviour: enum.StrEnum.finds-text-keys-in-a-dict
-# known-failure: the engine hashes str keys differently, and native functions want a real str
-# known-signature: KeyError: <Status.OK: 'ok'>
+# known-failure: native functions want a real str
+# known-signature: TypeError: expected 'str', got 'Status'
 from enum import StrEnum
 
 

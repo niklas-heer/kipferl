@@ -1,6 +1,4 @@
 # behaviour: dataclasses.dataclass.generates-init-repr-and-eq
-# known-failure: != does not use __eq__ of a dataclass, so equal objects count as different
-# known-signature: stdout line 2: expected 'True False False False', got 'True False False True'
 from dataclasses import dataclass
 
 

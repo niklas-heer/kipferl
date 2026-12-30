@@ -1,6 +1,4 @@
 # behaviour: enum.IntFlag.combines-with-a-number-on-the-left
-# known-failure: the operators | & ^ never ask the right operand
-# known-signature: TypeError: unsupported operand type(s) for '&': 'int' and 'Mode'
 from enum import IntFlag
 
 
