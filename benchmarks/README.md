@@ -51,6 +51,26 @@ They are not cold-start measurements or a promise about other machines. The
 10 ms startup objective used in earlier reports is a product goal, not a hard
 timing gate in CI.
 
+## Startup regression gate
+
+`benchmarks/startup_gate.py` compares built `startup_hi.py` (hello-world) and
+`startup_cli.py` (`argparse`, `json`, `subprocess`, `pathlib`) executables
+against the 0.9.7 baseline in randomized interleaved rounds on the same host.
+It exits non-zero when either candidate median exceeds one third of the
+baseline median (`--max-ratio 0.3333`).
+
+```console
+python3 benchmarks/startup_gate.py \
+  --baseline-release v0.9.7 \
+  --candidate-kipferl target/release/kipferl \
+  --candidate-runtime-dir path/to/runtimes \
+  --rounds 40 --warmups 5
+```
+
+Pass `--baseline-hi` and `--baseline-cli` to reuse prebuilt 0.9.7 binaries
+offline, and `--json path.json` to emit machine-readable median, p10, minimum,
+size, ratio, and speedup figures.
+
 ## Standalone applications and release sizes
 
 The CLI embeds checked-in runtime assets; a newly built raw runtime is not
