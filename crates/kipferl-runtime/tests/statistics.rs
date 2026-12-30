@@ -10,11 +10,12 @@ fn passes_the_zig_statistics_compatibility_suite() {
 }
 
 #[test]
-fn preserves_tuples_float_results_and_mode_identity() {
+fn preserves_tuples_integer_results_and_mode_identity() {
     let output = run("import statistics\n\
 assert statistics.mean((1, 2, 3)) == 2.0\n\
-assert type(statistics.mean((1, 2, 3))) is float\n\
+assert type(statistics.mean((1, 2, 3))) is int\n\
 assert statistics.median((3, 1, 2)) == 2.0\n\
+assert statistics.median([i for i in range(1001)]) == 500\n\
 assert statistics.mode([1, 2, 1, 2]) == 1\n\
 assert statistics.mode(['a', 'b', 'a']) == 'a'\n\
 marker = []\n\
@@ -44,19 +45,15 @@ fn preserves_statistics_errors_and_legacy_bounds() {
         ),
         (
             "import statistics; statistics.median([1, 'x'])",
-            "TypeError: data must be numeric",
+            "TypeError: expected 'int' or 'float', got 'str'",
         ),
         (
             "import statistics; statistics.median_low([])",
-            "TypeError: median_low requires numeric data",
+            "TypeError: no median for empty data",
         ),
         (
             "import statistics; statistics.variance([1])",
             "TypeError: variance requires at least two data points",
-        ),
-        (
-            "import statistics; statistics.median([0] * 257)",
-            "ValueError: data too large",
         ),
         (
             "import statistics; statistics.mode([i for i in range(257)])",

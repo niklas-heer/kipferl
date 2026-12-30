@@ -2,7 +2,7 @@ use std::ffi::c_int;
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::statistics_core;
+use super::statistics_core::{self, Number};
 use crate::native::{
     Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value, return_number,
     return_value, type_error, value_error,
@@ -89,66 +89,49 @@ impl Sequence {
     }
 }
 
-unsafe extern "C" fn mean(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Some(sequence) = sequence_argument(argc, stack) else {
-        return false;
-    };
+fn return_result(value: Number) -> bool {
+    match value {
+        Number::Integer(value) => {
+            let mut roots = RootFrame::new();
+            let value = roots.integer(value);
+            return_value(value)
+        }
+        Number::Float(value) => return_number(value),
+    }
+}
+
+/// The numbers of the first argument. Raises when there are none.
+fn sample_argument(
+    argc: c_int,
+    stack: ffi::py_StackRef,
+    empty: &'static std::ffi::CStr,
+) -> Option<Vec<Number>> {
+    let sequence = sequence_argument(argc, stack)?;
     if sequence.len() == 0 {
-        return type_error(c"mean requires at least one data point");
+        type_error(empty);
+        return None;
     }
-    let mut values = Vec::with_capacity(sequence.len());
-    for index in 0..sequence.len() {
-        let Some(item) = sequence.item(index) else {
-            return type_error(c"mean requires at least one data point");
-        };
-        let Ok(value) = item.cast_number() else {
-            return false;
-        };
-        values.push(value);
-    }
-    return_number(statistics_core::mean(&values))
+    numeric_values(sequence)
+}
+
+unsafe extern "C" fn mean(argc: c_int, stack: ffi::py_StackRef) -> bool {
+    sample_argument(argc, stack, c"mean requires at least one data point")
+        .is_some_and(|values| return_result(statistics_core::mean(&values)))
 }
 
 unsafe extern "C" fn median(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Some(sequence) = sequence_argument(argc, stack) else {
-        return false;
-    };
-    if sequence.len() == 0 {
-        return type_error(c"median requires at least one data point");
-    }
-    if sequence.len() > 256 {
-        return value_error(c"data too large");
-    }
-    let Some(mut values) = numeric_values(sequence) else {
-        return type_error(c"data must be numeric");
-    };
-    return_number(statistics_core::median(&mut values))
+    sample_argument(argc, stack, c"no median for empty data")
+        .is_some_and(|mut values| return_result(statistics_core::median(&mut values)))
 }
 
 unsafe extern "C" fn median_low(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Some(sequence) = sequence_argument(argc, stack) else {
-        return false;
-    };
-    if sequence.len() == 0 || sequence.len() > 256 {
-        return type_error(c"median_low requires numeric data");
-    }
-    let Some(mut values) = numeric_values(sequence) else {
-        return type_error(c"median_low requires numeric data");
-    };
-    return_number(statistics_core::median_low(&mut values))
+    sample_argument(argc, stack, c"no median for empty data")
+        .is_some_and(|mut values| return_result(statistics_core::median_low(&mut values)))
 }
 
 unsafe extern "C" fn median_high(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    let Some(sequence) = sequence_argument(argc, stack) else {
-        return false;
-    };
-    if sequence.len() == 0 || sequence.len() > 256 {
-        return type_error(c"median_high requires numeric data");
-    }
-    let Some(mut values) = numeric_values(sequence) else {
-        return type_error(c"median_high requires numeric data");
-    };
-    return_number(statistics_core::median_high(&mut values))
+    sample_argument(argc, stack, c"no median for empty data")
+        .is_some_and(|mut values| return_result(statistics_core::median_high(&mut values)))
 }
 
 unsafe extern "C" fn mode(argc: c_int, stack: ffi::py_StackRef) -> bool {
@@ -242,14 +225,12 @@ fn dispersion(argc: c_int, stack: ffi::py_StackRef, sample: bool, square_root: b
         });
     }
     let Some(values) = numeric_values(sequence) else {
-        return type_error(c"data must be numeric");
+        return false;
     };
-    let variance = statistics_core::variance(&values, sample);
-    return_number(if square_root {
-        variance.sqrt()
-    } else {
-        variance
-    })
+    if square_root {
+        return return_number(statistics_core::deviation(&values, sample));
+    }
+    return_result(statistics_core::variance(&values, sample))
 }
 
 fn sequence_argument(argc: c_int, stack: ffi::py_StackRef) -> Option<Sequence> {
@@ -269,10 +250,15 @@ fn sequence_argument(argc: c_int, stack: ffi::py_StackRef) -> Option<Sequence> {
     None
 }
 
-fn numeric_values(sequence: Sequence) -> Option<Vec<f64>> {
+/// Read the samples as numbers. A failed conversion leaves its exception.
+fn numeric_values(sequence: Sequence) -> Option<Vec<Number>> {
     let mut values = Vec::with_capacity(sequence.len());
     for index in 0..sequence.len() {
-        values.push(sequence.item(index)?.cast_number().ok()?);
+        let item = sequence.item(index)?;
+        values.push(match item.integer() {
+            Some(value) => Number::Integer(value),
+            None => Number::Float(item.cast_number().ok()?),
+        });
     }
     Some(values)
 }

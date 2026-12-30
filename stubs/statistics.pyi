@@ -1,6 +1,8 @@
 """Basic statistics over lists and tuples.
 
-Numeric operations return floats, including median_low and median_high.
+Sums are exact. mean, the medians and the variances of integers return an int
+when the result is a whole number, as in CPython, except that median of an even
+number of values is always a float.
 mode returns the first most frequent value using equality comparisons.
 Only the functions declared below are provided.
 """
