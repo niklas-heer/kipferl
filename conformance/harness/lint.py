@@ -13,9 +13,11 @@ RUNTIME_FACTS = {
     "sys": {"version", "version_info", "implementation", "hexversion", "api_version", "platform", "executable", "modules", "flags", "copyright", "builtin_module_names", "stdlib_module_names", "_git", "base_prefix", "prefix", "exec_prefix", "gettrace", "getrefcount", "getsizeof", "_getframe", "settrace", "setprofile"},
     "os": {"name", "uname", "_exit"},
 }
-MODULES = {"platform", "inspect", "importlib", "sysconfig", "ctypes", "gc", "dis", "site", "imp", "pkgutil", "runpy", "__main__", "builtins", "ansi", "args", "tui", "term", "input", "kdl", "yaml", "toml", "kipferl"}
+MODULES = {"platform", "inspect", "importlib", "sysconfig", "ctypes", "gc", "dis", "site", "imp", "pkgutil", "runpy", "__main__", "builtins", "timeit", "code", "codeop", "doctest", "trace", "pdb", "bdb", "profile", "cProfile", "zipimport", "marshal", "ansi", "args", "tui", "term", "input", "kdl", "yaml", "toml", "kipferl"}
 BRANCHES = (ast.If, ast.IfExp, ast.BoolOp, ast.Try, ast.TryStar, ast.Match, ast.While)
 CALLS = {"hasattr", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "dir", "breakpoint", "help"}
+# These lead around the names that the harness watches.
+DETOURS = {"__getattribute__", "__globals__", "__code__", "__builtins__", "__subclasses__", "__loader__", "__spec__"}
 BROAD = {"Exception", "BaseException", "ImportError", "ModuleNotFoundError", "AttributeError", "NotImplementedError", "NameError", "SyntaxError"}
 
 
@@ -72,10 +74,15 @@ def _check(case: Case) -> list[str]:
                 if (root, alias.name) == ("contextlib", "suppress") and not claimed("contextlib.suppress"):
                     report(node, "contextlib.suppress hides which exception was raised")
 
+    imported = {alias.asname or alias.name.partition(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import | ast.ImportFrom) for alias in node.names}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assert) and not claimed("syntax.Assert"):
             report(node, "assert states the expected value by hand; print the value and let CPython decide")
         elif isinstance(node, ast.Attribute):
+            if node.attr in DETOURS and not any(symbol.endswith(f".{node.attr}") for symbol in symbols):
+                report(node, f"{node.attr} hides which names the case uses")
+            if node.attr == "__dict__" and isinstance(node.value, ast.Name) and node.value.id in imported:
+                report(node, f"write the names of {node.value.id} out; __dict__ hides which ones the case uses")
             module = modules.get(node.value.id, "") if isinstance(node.value, ast.Name) else ""
             if node.attr in RUNTIME_FACTS.get(module, ()) and not claimed(f"{module}.{node.attr}"):
                 report(node, f"{module}.{node.attr} reveals the runtime")
@@ -92,6 +99,11 @@ def _check(case: Case) -> list[str]:
                 report(node, f"call {node.id} directly; a second name for it hides what the case does")
         elif isinstance(node, ast.Call):
             _call(node, report, claimed)
+            function = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if function in ("getattr", "attrgetter", "methodcaller"):
+                for item in node.args:
+                    if isinstance(item, ast.Constant) and isinstance(item.value, str) and set(item.value.split(".")) & {symbol.rpartition(".")[2] for symbol in symbols}:
+                        report(node, f"{item.value!r} is the claimed name as text, so nobody can watch what it gives. Write it as a name")
         elif isinstance(node, ast.Compare):
             for operator, right in zip(node.ops, node.comparators):
                 if isinstance(operator, ast.In | ast.NotIn) and isinstance(right, ast.Tuple | ast.List | ast.Set) and not claimed("builtins.tuple", "builtins.list", "builtins.set", "syntax.In", "syntax.NotIn"):

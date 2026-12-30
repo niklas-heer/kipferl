@@ -133,7 +133,10 @@ The lint enforces these. They exist because the old suite accepted a dict or an 
    does not test it.
 6. **Be repeatable.** Two CPython runs with different hash seeds must agree. Sort sets, and do not print times or process IDs.
 7. **Test the edges:** empty input, errors, repeated calls, and two modules together.
-8. **Keep helper modules simple.** A `.py` file that the case brings along may not branch.
+8. **Keep helper modules simple.** A `.py` file that the case brings along may not branch, and it may not use the symbol that the case claims.
+   The case may not write Python files and import them, or run code from a string.
+9. **Write the claimed name as code.** The harness follows a function under another name (`fn = subprocess.run`, `partial`, a dict of
+   functions, a default argument). It rejects the name as text, as in `getattr(subprocess, "run")`, because nothing can follow that.
 
 ## Status
 
@@ -226,6 +229,9 @@ few seconds. That is why `tests/compat_runner.py` stays as a check, prints no sh
 - The gate runs the harness of the pull request itself. The ratchet forces a harness change into a pull request of its own, and a reviewer
   has to read it.
 - The claims check knows many phrases, not every possible one.
+- The harness follows a claimed function under another name, but not a claimed class: `P = subprocess.Popen; P(...)` does not report what
+  kind of object it gives. The output and the path through the file still count.
+- A function that the standard library calls in another thread on behalf of the case is not counted as a use of the claimed name.
 - Only linux-x86_64 is measured. macOS and ARM have no status yet.
 - For some `runtime.*` behaviours, and for operators of built-in types, the proof that the case tests the claim is weak. The field `proof`
   says `reviewed` or `operator` there.

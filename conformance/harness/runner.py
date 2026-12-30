@@ -257,7 +257,7 @@ def _follow(case: Case, program: Program, expected: list[int], expected_stdout: 
     # The signature counts lines without the known-failure lines, or listing the failure would change it.
     problem, shown = (trace.divergence(points, expected, trace.path(observed.stdout), unordered, hidden) for hidden in (0, case.hidden_lines))
     marked_stdout = normalise(observed, case.volatile, work).stdout
-    problem = problem or trace.other_kind(expected_stdout, marked_stdout)
+    problem = problem or trace.other_kind(expected_stdout, marked_stdout, unordered)
     if not problem and not unordered and trace.without_marks(marked_stdout) != trace.without_marks(expected_stdout):
         problem = f"{trace.SAME_OUTPUT}not when the same code stands in a slightly different file"
     if problem:

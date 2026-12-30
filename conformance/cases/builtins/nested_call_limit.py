@@ -1,4 +1,5 @@
 # behaviour: builtins.RecursionError.nested-c-calls-have-their-own-limit
+# timeout: 30
 import sys
 
 

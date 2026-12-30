@@ -4,6 +4,7 @@ usage: sabotage_driver.py CONFIG_JSON [case arguments]
 """
 
 import ast
+import functools
 import json
 import os
 import sys
@@ -15,24 +16,56 @@ def _start():
     sys.argv = ["case.py", *sys.argv[2:]]
     harness = sys.path[0]
     import atexit
+    import hashlib
     import importlib
+    import io
     import inspect
 
     sys.path[0] = config["harness"]
+    from needs import needs_the_object
     from returned import RETURNED, modules_for
 
-    del sys.modules["returned"]
+    del sys.modules["returned"], sys.modules["needs"]
     sys.path[0] = ""
     assert harness
 
     symbol, mode = config["symbol"], config["mode"]
-    record = {"used": 0, "parameters": [], "all_parameters": [], "kind": ""}
+    record = {"used": 0, "parameters": [], "all_parameters": [], "kind": "", "foreign": [], "unwatched": 0}
     # These functions look at their caller, so a wrapper would change them.
     caller_sensitive = {"locals", "globals", "vars", "dir", "super", "eval", "exec", "_getframe"}
 
     def save():
         with open(config["record"], "w") as handle:
             json.dump(record, handle)
+
+    folder, driver = os.getcwd(), os.path.abspath(__file__)
+
+    def look_at(place):
+        """Note a source file that neither CPython nor the case brought along."""
+        place = os.path.abspath(place)
+        if place.startswith(os.path.realpath(sys.base_prefix) + os.sep) or place.startswith(sys.base_prefix + os.sep) or place in (path, driver):
+            return
+        name = os.path.relpath(place, folder)
+        try:
+            with io.open(place, "rb") as handle:
+                same = hashlib.sha256(handle.read()).hexdigest() == config["files"].get(name)
+        except OSError:
+            same = False
+        if not same and name not in record["foreign"]:
+            record["foreign"].append(name)
+            save()
+
+    def audit(event, details):
+        if event == "exec" and not details[0].co_filename.startswith("<"):
+            look_at(details[0].co_filename)
+
+    def finish():
+        sys.setprofile(None)
+        for module in list(sys.modules.values()):
+            place = getattr(module, "__file__", None)
+            if isinstance(place, str) and getattr(module, "__name__", "") != "__main__":
+                look_at(place)
+        save()
 
     def missing():
         record["kind"] = "missing"
@@ -106,19 +139,23 @@ def _start():
                 target, name = owner, owner.__name__
                 owner = sys.modules[owner.__module__]
         if record["kind"] != "operator":
-            _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect)
+            _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect, needs_the_object)
 
-    atexit.register(save)
+    atexit.register(finish)
     code = compile(ast.fix_missing_locations(tree), path, "exec")
     main = types.ModuleType("__main__")
     main.__file__ = path
-    main.__dict__.update(names)
+    main.__dict__.update({name: value for name, value in names.items() if name != "watch"})
     sys.modules["__main__"] = main
     save()
+    if mode == "record":
+        sys.addaudithook(audit)
+        if "watch" in names:
+            sys.setprofile(names.pop("watch"))
     exec(code, main.__dict__)
 
 
-def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect):
+def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect, needs_the_object):
     module_owner = inspect.ismodule(owner)
     try:
         record["all_parameters"] = sorted(inspect.signature(target).parameters)
@@ -148,10 +185,10 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
         return Broken()
 
     def recorder(value):
-        module = getattr(value, "__module__", None) or getattr(owner, "__module__", None) or ""
-        if not callable(value) or getattr(value, "__name__", "") in caller_sensitive or module.partition(".")[0] in ("warnings", "_warnings", "logging", "inspect", "traceback"):
+        if not callable(value) or not watchable(value):
             return value
 
+        @functools.wraps(value)
         def call(*args, **keywords):
             passed = set(keywords)
             try:
@@ -165,11 +202,33 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
 
         return call
 
+    def watchable(value):
+        module = getattr(value, "__module__", None) or getattr(owner, "__module__", None) or ""
+        return getattr(value, "__name__", "") not in caller_sensitive and module.partition(".")[0] not in ("warnings", "_warnings", "logging", "inspect", "traceback")
+
     def answer(value, called):
         record["used"] += 1
         if mode in ("break", "imitate"):
             return broken(value)
-        return recorder(value) if called else value
+        return recorder(value) if called is True or called is False and inspect.isroutine(value) else value
+
+    folder = os.getcwd() + os.sep
+    code = getattr(getattr(target, "__func__", target), "__code__", None)
+
+    def watch(frame, event, value):
+        """Count the calls of the symbol by the case itself that did not go through `answer`."""
+        if event == "call" and frame.f_code is code:
+            caller = frame.f_back
+        elif event == "c_call" and value.__name__ == name and (value is target or isinstance(owner, type) and isinstance(getattr(value, "__self__", None), owner)):
+            caller = frame
+        else:
+            return
+        if caller is not None and caller.f_code.co_filename.startswith(folder):
+            record["unwatched"] += 1
+
+    # A closure shares its code with others, and a generator is entered again for every value.
+    if inspect.isroutine(target) and watchable(target) and not (code and (code.co_freevars or code.co_flags & inspect.CO_GENERATOR)):
+        names["watch"] = watch
 
     def get(value, called):
         found = getattr(value, name)
@@ -183,14 +242,22 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
         if isinstance(node, ast.ImportFrom):
             aliases |= {alias.asname or alias.name for alias in node.names if alias.name == name}
 
+    untouched = set()
+
     class Attach(ast.NodeTransformer):
         def lookup(self, node, called):
+            called = "identity" if id(node) in untouched else called
             if isinstance(node, ast.Attribute) and node.attr == name and isinstance(node.ctx, ast.Load):
                 arguments = [self.visit(node.value), ast.Constant(called)]
                 return ast.copy_location(ast.Call(ast.Name("__kf_get__", ast.Load()), arguments, []), node)
             if isinstance(node, ast.Name) and node.id in aliases and isinstance(node.ctx, ast.Load):
                 return ast.copy_location(ast.Call(ast.Name("__kf_name__", ast.Load()), [node, ast.Constant(called)], []), node)
             return None
+
+        def visit(self, node):
+            for item in needs_the_object(node):
+                untouched.add(id(item))
+            return super().visit(node)
 
         def visit_Attribute(self, node):
             return self.lookup(node, False) or self.generic_visit(node)

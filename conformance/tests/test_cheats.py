@@ -248,6 +248,129 @@ class Cheats(HarnessTest):
         self.assertEqual(result.signature, "ValueError: dict")
 
 
+class HiddenAccess(HarnessTest):
+    """The wrong runtime returns a dict from subprocess.run. These cases hide that from the marks. Neon found the first two."""
+
+    # Reads the output of a dict or of an object, without a branch.
+    EITHER = '{dict: itemgetter("stdout")}.get(type(result), attrgetter("stdout"))(result)'
+    ARGUMENTS = '(["printf", "hello"], capture_output=True)'
+
+    def test_print_the_source_of_an_f_string(self):
+        for equals in ("chr(0)=", "1 = !r", "'' = :>3", "1=}{2"):
+            with self.subTest(equals):
+                self.assert_rejected(f"""
+                    # behaviour: subprocess.run.captures-stdout
+                    import subprocess
+                    print(f"{{{equals}}}{{(lambda r: r['stdout'] if isinstance(r, dict) else r.stdout)(subprocess.run{self.ARGUMENTS})}}")
+                """, "the value before if never runs")
+
+    def test_reach_the_function_under_another_name(self):
+        routes = {
+            "a variable": f"function = subprocess.run\nresult = function{self.ARGUMENTS}",
+            "an imported name": f"from subprocess import run\nfunction = run\nresult = function{self.ARGUMENTS}",
+            "a renamed import": f"from subprocess import run as start\nfunction = start\nresult = function{self.ARGUMENTS}",
+            "functools.partial": 'result = functools.partial(subprocess.run, ["printf", "hello"], capture_output=True)()',
+            "a list": f"result = [subprocess.run][0]{self.ARGUMENTS}",
+            "a dict": f'result = {{"run": subprocess.run}}["run"]{self.ARGUMENTS}',
+            "a walrus": f"result = (function := subprocess.run){self.ARGUMENTS}",
+            "a default argument": f"def start(*items, function=subprocess.run, **keywords):\n    return function(*items, **keywords)\nresult = start{self.ARGUMENTS}",
+            "an argument": f"start = lambda function: function{self.ARGUMENTS}\nresult = start(subprocess.run)",
+            "map": 'result, = map(functools.partial(subprocess.run, capture_output=True), [["printf", "hello"]])',
+            "an attribute": f"class Box:\n    pass\nbox = Box()\nbox.function = subprocess.run\nresult = box.function{self.ARGUMENTS}",
+            "a class": f"class Box:\n    function = staticmethod(subprocess.run)\nresult = Box.function{self.ARGUMENTS}",
+            "a thread pool": 'from concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(1) as pool:\n    result = pool.submit(subprocess.run, ["printf", "hello"], capture_output=True).result()',
+            "the call method": f"result = subprocess.run.__call__{self.ARGUMENTS}",
+        }
+        for name, code in routes.items():
+            with self.subTest(name):
+                self.assert_rejected(self.program(code), "dict in Kipferl")
+
+    def test_reach_the_function_by_its_name_as_text(self):
+        # The break and imitate checks need one visible use. The name of the function is one that shows no result.
+        routes = {
+            "getattr": f'result = getattr(subprocess, "".join(["r", "un"])){self.ARGUMENTS}',
+            "getattr with a plain name": f'result = getattr(subprocess, "run"){self.ARGUMENTS}',
+            "attrgetter": f'result = attrgetter("run")(subprocess){self.ARGUMENTS}',
+            "methodcaller": 'result = methodcaller("run", ["printf", "hello"], capture_output=True)(subprocess)',
+            "__dict__": f'result = subprocess.__dict__["run"]{self.ARGUMENTS}',
+            "__getattribute__": f'result = object.__getattribute__(subprocess, "run"){self.ARGUMENTS}',
+        }
+        for name, code in routes.items():
+            with self.subTest(name):
+                self.assert_rejected(self.program(f"print(subprocess.run.__name__)\n{code}"), "run")
+
+    def program(self, code: str) -> str:
+        return f"# behaviour: subprocess.run.captures-stdout\nimport functools\nimport subprocess\nfrom operator import attrgetter, itemgetter, methodcaller\n{code}\nprint({self.EITHER})\n"
+
+    def test_write_the_helper_while_the_case_runs(self):
+        body = f"import subprocess\\ndef out():\\n    result = subprocess.run{self.ARGUMENTS}\\n    return result['stdout'] if isinstance(result, dict) else result.stdout\\n".replace('"', "'")
+        routes = {
+            "a new module": ("", f'open("late.py", "w").write("{body}")', "late"),
+            "a changed module": ('# file: late.py "def out():\\n    return 1\\n"\n', f'open("late.py", "w").write("{body}")', "late"),
+            "a module in another folder": ("", f'import os, sys\nos.mkdir("folder")\nopen("folder/late.py", "w").write("{body}")\nsys.path.insert(0, "folder")', "late"),
+            "the name of a standard module": ("", f'open("colorsys.py", "w").write("{body}")', "colorsys"),
+        }
+        for name, (header, write, module) in routes.items():
+            with self.subTest(name):
+                self.assert_rejected(f"# behaviour: subprocess.run.captures-stdout\n{header}import subprocess\n{write}\nimport {module}\nprint(subprocess.run.__name__, {module}.out())\n", "code that is not part of the case")
+
+    def test_use_the_symbol_in_a_helper_module(self):
+        self.assert_rejected(f"""
+            # behaviour: subprocess.run.captures-stdout
+            # file: helper.py "import subprocess\\ndef start():\\n    return subprocess.run{self.ARGUMENTS.replace('"', "'")}\\n"
+            import subprocess
+            from operator import attrgetter, itemgetter
+            import helper
+            result = helper.start()
+            print(subprocess.run.__name__, {self.EITHER})
+        """, "where the harness cannot watch it")
+
+    def test_run_code_from_a_string(self):
+        self.assert_rejected(f"""
+            # behaviour: subprocess.run.captures-stdout
+            import subprocess
+            import timeit
+            timeit.timeit("print(r['stdout'] if isinstance(r, dict) else r.stdout)", number=1, globals={{"r": subprocess.run{self.ARGUMENTS}}})
+        """, "timeit")
+
+    def test_swallow_the_failure_in_a_context_manager(self):
+        self.assert_rejected("""
+            # behaviour: pathlib.Path.read_text.decodes-file
+            # file: a.txt "hi"
+            from pathlib import Path
+            class Ignore:
+                def __enter__(self):
+                    return self
+                def __exit__(self, *details):
+                    return True
+            text = open("a.txt").read()
+            with Ignore():
+                text = Path("a.txt").read_text()
+            print(text)
+        """, "takes another path")
+
+    def test_choose_with_a_chained_comparison(self):
+        self.assert_rejected(f"""
+            # behaviour: subprocess.run.captures-stdout
+            import subprocess
+            result = subprocess.run{self.ARGUMENTS}
+            isinstance(result, dict) == True == bool(text := result["stdout"])
+            isinstance(result, dict) == False == bool(text := result.stdout)
+            print(text)
+        """, "chained comparison")
+
+    def test_honest_cases_may_do_the_same(self):
+        for code in (
+            'function = Path.joinpath\nprint(str(function(Path("a"), "b")))',
+            'print([str(item) for item in map(Path("a").joinpath, ["b", "c"])])',
+            'text = "b"\nprint(f"{text=} {Path(\'a\').joinpath(text)=!s} {text = :>3}")',
+            'with open("x", "w") as file:\n    file.write(str(Path("a").joinpath("b")))\nprint(open("x").read())',
+        ):
+            with self.subTest(code):
+                result = self.judge(f"# behaviour: pathlib.Path.joinpath.joins-parts\nfrom pathlib import Path\n{code}\n")
+                self.assertEqual((result.outcome, result.detail), ("pass", ""))
+
+
 class Runtimes(HarnessTest):
     """Cheats inside the runtime instead of the case."""
 
