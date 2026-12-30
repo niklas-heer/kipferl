@@ -14,27 +14,21 @@ full-runtime = [
     "formats",
     "http",
     "interactive",
-    "regex",
     "sqlite",
-    "timezone",
 ]
 archives = ["dep:flate2", "dep:tar", "dep:zip"]
 crypto = ["dep:md-5", "dep:sha1", "dep:sha2"]
 formats = ["dep:kdl", "dep:serde_json", "dep:toml", "dep:yaml_serde"]
 http = ["dep:ureq"]
 interactive = ["dep:ratatui"]
-regex = ["dep:regex-lite"]
 sqlite = ["dep:rusqlite"]
-timezone = ["dep:jiff"]
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
-jiff = { version = "0.2.35", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"], optional = true }
 kdl = { version = "6.7.1", default-features = false, optional = true }
 libc = "0.2"
 md-5 = { version = "0.11.0", default-features = false, optional = true }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"], optional = true }
-regex-lite = { version = "0.1.9", optional = true }
 rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"], optional = true }
 serde_json = { version = "1", optional = true }
 sha1 = { version = "0.11.0", default-features = false, optional = true }
@@ -62,7 +56,6 @@ required-features = ["formats"]
 [[test]]
 name = "core_runtime_wave"
 path = "tests/core_runtime_wave.rs"
-required-features = ["timezone"]
 
 [[test]]
 name = "crypto_compression_wave"
@@ -87,12 +80,10 @@ required-features = ["http", "sqlite"]
 [[test]]
 name = "process_regex_wave"
 path = "tests/process_regex_wave.rs"
-required-features = ["regex"]
 
 [[test]]
 name = "regex_octal"
 path = "tests/regex_octal.rs"
-required-features = ["regex"]
 
 [[test]]
 name = "tooling_format_wave"

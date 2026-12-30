@@ -68,7 +68,6 @@ print('float boundaries passed')
     assert_eq!(output.stdout, reference.stdout);
 }
 
-#[cfg(feature = "timezone")]
 #[test]
 fn fractional_timestamps_round_down_before_the_unix_epoch() {
     let source = "import time\nassert tuple(time.gmtime(-0.25)) == (1969, 12, 31, 23, 59, 59, 2, 365, 0)\nassert tuple(time.gmtime(-1.25)) == (1969, 12, 31, 23, 59, 58, 2, 365, 0)\n";
@@ -160,7 +159,6 @@ print('extreme inputs rejected')
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
-#[cfg(feature = "regex")]
 #[test]
 fn regex_replacements_preserve_utf8_after_escaped_characters() {
     let source = r"

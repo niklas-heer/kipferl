@@ -236,7 +236,6 @@ fn feature_enabled_for_module(stem: &str) -> bool {
         "http_client" => Some("CARGO_FEATURE_HTTP"),
         "input" => Some("CARGO_FEATURE_INTERACTIVE"),
         "sqlite3" => Some("CARGO_FEATURE_SQLITE"),
-        "time" => Some("CARGO_FEATURE_TIMEZONE"),
         _ => None,
     };
     required.is_none_or(|var| env::var_os(var).is_some())
