@@ -4,22 +4,26 @@ Adapted from CPython 3.12; see LICENSE-PSF.txt. Windows paths are left out,
 and a path is parsed once, by a native function, when it is created.
 """
 
-import io
 import os
 import posixpath
-from errno import EBADF, ELOOP, ENOENT, ENOTDIR
-from fnmatch import _match_parts
 from posixpath import _kipferl_less as _less
 from posixpath import _kipferl_parse as _parse
-from stat import (S_ISBLK, S_ISCHR, S_ISDIR, S_ISFIFO, S_ISLNK, S_ISREG,
-                  S_ISSOCK)
 
 __all__ = ["PurePath", "PurePosixPath", "PureWindowsPath", "Path", "PosixPath",
            "WindowsPath"]
 
 
+def __getattr__(name):
+    if name == "io":
+        import io
+        globals()["io"] = io
+        return io
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
+
+
 def _ignore_error(exception):
-    return exception.errno in (ENOENT, ENOTDIR, EBADF, ELOOP)
+    import errno
+    return exception.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
 
 
 def _split_suffix(name):
@@ -89,6 +93,7 @@ class _ParentSelector(_Selector):
 
 class _WildcardSelector(_Selector):
     def _select_from(self, parent_path):
+        from fnmatch import _match_parts
         try:
             entries = list(parent_path._scandir())
         except OSError:
@@ -430,6 +435,7 @@ class PurePath(os.PathLike):
                 self._root != path_pattern._root
                 or len(self._tail) != len(path_pattern._tail)):
             return False
+        from fnmatch import _match_parts
         return _match_parts(self._tail, path_pattern._tail,
                             case_sensitive is False)
 
@@ -473,32 +479,39 @@ class Path(PurePath):
 
     def is_dir(self):
         """Whether this path is a directory."""
-        return self._is(S_ISDIR)
+        import stat
+        return self._is(stat.S_ISDIR)
 
     def is_file(self):
         """Whether this path is a regular file or a link to one."""
-        return self._is(S_ISREG)
+        import stat
+        return self._is(stat.S_ISREG)
 
     def is_mount(self):
         return posixpath.ismount(self)
 
     def is_symlink(self):
-        return self._is(S_ISLNK, False)
+        import stat
+        return self._is(stat.S_ISLNK, False)
 
     def is_junction(self):
         return False
 
     def is_block_device(self):
-        return self._is(S_ISBLK)
+        import stat
+        return self._is(stat.S_ISBLK)
 
     def is_char_device(self):
-        return self._is(S_ISCHR)
+        import stat
+        return self._is(stat.S_ISCHR)
 
     def is_fifo(self):
-        return self._is(S_ISFIFO)
+        import stat
+        return self._is(stat.S_ISFIFO)
 
     def is_socket(self):
-        return self._is(S_ISSOCK)
+        import stat
+        return self._is(stat.S_ISSOCK)
 
     def samefile(self, other_path):
         """Return whether other_path is the same or not as this file."""
@@ -512,6 +525,7 @@ class Path(PurePath):
         """Open the file pointed to by this path and return a file object, as
         the built-in open() function does.
         """
+        import io
         return io.open(self, mode, buffering, encoding, errors, newline)
 
     def read_bytes(self):
@@ -650,7 +664,8 @@ class Path(PurePath):
         try:
             resolved = posixpath.realpath(self._str, strict=strict)
         except OSError as error:
-            if error.errno == ELOOP:
+            import errno
+            if error.errno == errno.ELOOP:
                 raise RuntimeError("Symlink loop from %r" % (error.filename,))
             raise
         path = self.with_segments(resolved)
@@ -659,7 +674,8 @@ class Path(PurePath):
             try:
                 path.stat()
             except OSError as error:
-                if error.errno == ELOOP:
+                import errno
+                if error.errno == errno.ELOOP:
                     raise RuntimeError("Symlink loop from %r"
                                        % (error.filename,))
         return path

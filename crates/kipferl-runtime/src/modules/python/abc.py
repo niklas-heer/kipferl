@@ -15,9 +15,19 @@ def abstractmethod(funcobj):
     return funcobj
 
 
+_FUNCTION = type(abstractmethod)
+_PLAIN_TYPES = (str, int, tuple, bool, bytes, float, type(None))
+
+
 def _is_abstract(value):
+    t = type(value)
+    if t is _FUNCTION:
+        d = value.__dict__
+        return bool(d and d.get("__isabstractmethod__"))
+    if t in _PLAIN_TYPES:
+        return False
     if isinstance(value, property):
-        return value in _unmarked or any(
+        return (bool(_unmarked) and value in _unmarked) or any(
             getattr(function, "__isabstractmethod__", False)
             for function in (value.fget, value.fset, value.fdel))
     if isinstance(value, (classmethod, staticmethod)):
@@ -64,10 +74,22 @@ def _set_up(cls):
     if base in _children:
         _children[base].append(cls)
     _verdicts.clear()
-    names = [name for name, value in cls.__dict__.items() if _is_abstract(value)]
-    for name in getattr(base, "__abstractmethods__", ()):
-        if name not in names and _is_abstract(getattr(cls, name, None)):
+    names = []
+    for name, value in cls.__dict__.items():
+        t = type(value)
+        if t is _FUNCTION:
+            d = value.__dict__
+            if d and d.get("__isabstractmethod__"):
+                names.append(name)
+        elif t is str or t is tuple or value is None:
+            continue
+        elif _is_abstract(value):
             names.append(name)
+    base_abstracts = getattr(base, "__abstractmethods__", ())
+    if base_abstracts:
+        for name in base_abstracts:
+            if name not in names and _is_abstract(getattr(cls, name, None)):
+                names.append(name)
     cls.__abstractmethods__ = tuple(sorted(names))
 
 
