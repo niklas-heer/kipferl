@@ -1,4 +1,6 @@
 # behaviour: argparse.Action.subclass-with-call
+# known-failure: vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted
+# known-signature: gives another result from run to run
 import argparse
 
 

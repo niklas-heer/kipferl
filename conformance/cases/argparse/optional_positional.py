@@ -1,6 +1,4 @@
 # behaviour: argparse.ArgumentParser.add_argument.nargs-question-mark-is-optional
-# known-failure: positional arguments ignore nargs="?"
-# known-signature: SystemExit: required positional missing
 import argparse
 
 parser = argparse.ArgumentParser(prog="tool")

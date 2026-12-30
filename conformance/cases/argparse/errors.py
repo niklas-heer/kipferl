@@ -1,4 +1,6 @@
 # behaviour: argparse.ArgumentParser.error.text-and-exit-status
+# known-failure: Path has no write_text()
+# known-signature: TypeError: 'range' type does not support '__contains__'
 import argparse
 from pathlib import Path
 

@@ -1,6 +1,4 @@
 # behaviour: dataclasses.field.default_factory-makes-a-new-value
-# known-failure: dataclasses.field() does not exist
-# known-signature: ModuleNotFoundError: No module named 'dataclasses.field'; 'dataclasses' is not a package
 from dataclasses import dataclass, field
 
 

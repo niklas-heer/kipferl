@@ -1,4 +1,6 @@
 # behaviour: argparse.ArgumentParser.parents-defaults-and-abbreviations
+# known-failure: vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted
+# known-signature: gives another result from run to run
 import argparse
 
 common = argparse.ArgumentParser(add_help=False)

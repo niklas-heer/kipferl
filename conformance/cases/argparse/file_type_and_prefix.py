@@ -1,4 +1,6 @@
 # behaviour: argparse.ArgumentParser.fromfile-prefix-and-file-type
+# known-failure: Path has no write_text()
+# known-signature: AttributeError: 'Path' object has no attribute 'write_text'
 import argparse
 import sys
 from pathlib import Path

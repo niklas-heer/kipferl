@@ -1,8 +1,6 @@
 # behaviour: re.Match.groupdict.returns-named-groups
 # behaviour: re.Match.group.accepts-a-name
 # profiles: full
-# known-failure: groups have no names
-# known-signature: TypeError: list indices must be integers
 import re
 
 found = re.search(r"(?P<key>\w+)=(?P<value>\d+)?", "size= 12")

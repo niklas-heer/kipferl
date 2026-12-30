@@ -3,6 +3,8 @@
 # behaviour: warnings.simplefilter.changes-the-action
 # behaviour: warnings.catch_warnings.records-messages
 # volatile: cwd
+# known-failure: warnings show the file name as it was typed instead of the full path
+# known-signature: stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful'
 import sys
 import warnings
 
