@@ -127,8 +127,18 @@ def build_programs(
     runtime_dir: Path | None = None,
 ) -> dict[str, Path]:
     env = os.environ.copy()
-    # Otherwise the baseline could be built from the candidate's runtime.
-    env.pop("KIPFERL_RUNTIME_DIR", None)
+    # Build as a user gets the CLI: empty HOME and no pre-populated runtime or
+    # cache directories, so embedded-runtime precompilation is exercised too.
+    empty_home = out_dir / f"{prefix}-home"
+    empty_home.mkdir(parents=True, exist_ok=True)
+    env["HOME"] = str(empty_home)
+    for var in (
+        "KIPFERL_RUNTIME_DIR",
+        "KIPFERL_RUNTIME_CACHE_DIR",
+        "KIPFERL_CACHE_DIR",
+        "XDG_CACHE_HOME",
+    ):
+        env.pop(var, None)
     if runtime_dir is not None:
         env["KIPFERL_RUNTIME_DIR"] = str(runtime_dir)
     programs = {name: out_dir / f"{prefix}-{name}" for name in EXPECTED_OUTPUT}

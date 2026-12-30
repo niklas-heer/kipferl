@@ -235,6 +235,40 @@ class WholeProgram(unittest.TestCase):
         self.assertEqual((completed.returncode, statuses), (2, {}))
         self.assertIn("did not measure", completed.stderr)
 
+    def test_build_programs_isolates_home_and_cache_env(self) -> None:
+        captured: list[dict[str, str]] = []
+
+        def fake_run(cmd, *, check, env, stdout, timeout):
+            captured.append(dict(env))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        dirty = {
+            **os.environ,
+            "KIPFERL_RUNTIME_DIR": "/stale/rt",
+            "KIPFERL_RUNTIME_CACHE_DIR": "/stale/rt-cache",
+            "KIPFERL_CACHE_DIR": "/stale/cache",
+            "XDG_CACHE_HOME": "/stale/xdg",
+        }
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(os.environ, dirty, clear=True),
+            mock.patch.object(gate.subprocess, "run", side_effect=fake_run),
+        ):
+            root = Path(directory)
+            gate.build_programs(root / "kipferl", root, "candidate")
+            expected_home = root / "candidate-home"
+            self.assertTrue(expected_home.is_dir())
+            self.assertEqual(len(captured), len(gate.EXPECTED_OUTPUT))
+            for env in captured:
+                self.assertEqual(env["HOME"], str(expected_home))
+                for var in (
+                    "KIPFERL_RUNTIME_DIR",
+                    "KIPFERL_RUNTIME_CACHE_DIR",
+                    "KIPFERL_CACHE_DIR",
+                    "XDG_CACHE_HOME",
+                ):
+                    self.assertNotIn(var, env)
+
 
 if __name__ == "__main__":
     unittest.main()
