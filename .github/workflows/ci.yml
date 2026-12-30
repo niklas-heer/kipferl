@@ -291,6 +291,19 @@ jobs:
           if [[ "${{ runner.os }}" == "macOS" ]]; then
             codesign --verify --deep --strict --verbose=2 "$smoke_dir/app"
           fi
+      # With an empty HOME and without KIPFERL_* variables, so the CLI has only the runtimes that it embeds. They must be the ones above.
+      - name: Check that a built app contains bytecode for the runtime of this commit
+        run: >-
+          python3 conformance/app_bytecode.py build target/${{ matrix.target }}/release/kipferl
+          --components release-assets
+          --target ${{ matrix.suffix }}
+          --output "$RUNNER_TEMP/kipferl-apps"
+      - name: Upload the CLI for the cross-built apps
+        if: matrix.suffix == 'linux-x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-linux-x86_64
+          path: target/${{ matrix.target }}/release/kipferl
       - name: Check that the startup gate rejects 0.9.7 itself
         shell: bash
         run: |
@@ -306,7 +319,6 @@ jobs:
           --baseline-release v0.9.7
           --download-dir "$RUNNER_TEMP/kipferl-0.9.7"
           --candidate-kipferl target/${{ matrix.target }}/release/kipferl
-          --candidate-runtime-dir release-assets
           --rounds 40
           --warmups 5
           --json release-assets/startup-gate-${{ matrix.suffix }}.json
@@ -332,6 +344,62 @@ jobs:
           --core release-assets/pocketpy-kipferl-core-${{ matrix.suffix }}
           --loader target/${{ matrix.target }}/release/kipferl-loader
           --cli target/${{ matrix.target }}/release/kipferl
+  cross-build:
+    name: Build macOS apps on Linux
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-assets-macos-*
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-linux-x86_64
+          path: cli
+      - name: Build and check the apps
+        run: |
+          chmod +x cli/kipferl
+          for target in macos-aarch64 macos-x86_64; do
+            python3 conformance/app_bytecode.py build cli/kipferl \
+              --components release-assets --target "$target" --output cross-built-apps
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-built-apps
+          path: cross-built-apps/
+  run-cross-built:
+    name: Run apps from Linux (${{ matrix.suffix }})
+    needs: cross-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            suffix: macos-aarch64
+          - os: macos-15-intel
+            suffix: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-built-apps
+          path: apps
+      - name: Check the bytecode and run
+        run: python3 conformance/app_bytecode.py run apps --target ${{ matrix.suffix }}
   compatibility:
     name: Compatibility
     runs-on: ubuntu-24.04

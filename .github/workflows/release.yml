@@ -248,6 +248,29 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$smoke_dir/app"
           fi
 
+      # With an empty HOME and without KIPFERL_* variables, so the CLI has only the runtimes that it embeds.
+      - name: Check that a built app contains bytecode for the release runtime
+        run: >-
+          python3 conformance/app_bytecode.py build target/${{ matrix.target }}/release/kipferl
+          --components crates/kipferl-cli/assets
+          --target ${{ matrix.suffix }}
+          --output "$RUNNER_TEMP/kipferl-apps"
+
+      - name: Build macOS apps on Linux
+        if: matrix.suffix == 'linux-x86_64'
+        run: |
+          for target in macos-aarch64 macos-x86_64; do
+            python3 conformance/app_bytecode.py build target/${{ matrix.target }}/release/kipferl \
+              --components crates/kipferl-cli/assets --target "$target" --output cross-built-apps
+          done
+
+      - name: Upload the macOS apps
+        if: matrix.suffix == 'linux-x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-built-apps
+          path: cross-built-apps/
+
       - name: Check that the startup gate rejects 0.9.7 itself
         shell: bash
         run: |
@@ -264,7 +287,6 @@ jobs:
           --baseline-release v0.9.7
           --download-dir "$RUNNER_TEMP/kipferl-0.9.7"
           --candidate-kipferl target/${{ matrix.target }}/release/kipferl
-          --candidate-runtime-dir crates/kipferl-cli/assets
           --rounds 40
           --warmups 5
           --json release-assets/startup-gate-${{ matrix.suffix }}.json
@@ -314,6 +336,32 @@ jobs:
         with:
           name: cli-${{ matrix.suffix }}
           path: release-assets/
+
+  run-cross-built:
+    name: Run apps from Linux (${{ matrix.suffix }})
+    needs: build-cli
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            suffix: macos-aarch64
+          - os: macos-15-intel
+            suffix: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-built-apps
+          path: apps
+      - name: Check the bytecode and run
+        run: python3 conformance/app_bytecode.py run apps --target ${{ matrix.suffix }}
 
   release-evidence:
     name: Verify release evidence
@@ -405,7 +453,7 @@ jobs:
   release:
     name: Create Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-components, build-cli, release-evidence, conformance]
+    needs: [build-components, build-cli, run-cross-built, release-evidence, conformance]
     runs-on: ubuntu-latest
 
     steps:
