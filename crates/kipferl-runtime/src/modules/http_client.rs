@@ -30,8 +30,12 @@ class HTTPResponse:
         self.headers = {} if headers is None else headers
         self.body = b"" if body is None else body
 
-    def read(self):
-        return self.body
+    def read(self, amt=None):
+        # Each byte of the body is returned once.
+        size = len(self.body) if amt is None or amt < 0 else amt
+        data = self.body[:size]
+        self.body = self.body[size:]
+        return data
 
     def getheader(self, name, default=None):
         return self.headers.get(name.lower(), default)
@@ -58,6 +62,10 @@ class HTTPConnection:
         response = self._last_response
         self._last_response = None
         return response
+
+    def close(self):
+        # Each request uses a connection of its own, so none is open here.
+        self._last_response = None
 
 
 class HTTPSConnection(HTTPConnection):
@@ -171,13 +179,27 @@ unsafe extern "C" fn request(argc: c_int, stack: ffi::py_StackRef) -> bool {
     }
     let body = match arguments.get(5) {
         Some(value) if value.is_none() => Vec::new(),
-        Some(value) => match value
-            .bytes()
-            .or_else(|| value.string().map(String::into_bytes))
-        {
-            Some(body) => body,
-            None => return type_error(c"body must be str, bytes, or None"),
-        },
+        Some(value) => {
+            if let Some(body) = value.bytes() {
+                body
+            } else if let Some(text) = value.string() {
+                // HTTP text is Latin-1 unless the caller encodes it.
+                let body: Result<Vec<u8>, _> = text
+                    .chars()
+                    .map(|character| u8::try_from(u32::from(character)))
+                    .collect();
+                match body {
+                    Ok(body) => body,
+                    Err(_) => {
+                        return value_error(
+                            c"Body is not valid Latin-1. Use body.encode('utf-8') if you want to send it encoded in UTF-8.",
+                        );
+                    }
+                }
+            } else {
+                return type_error(c"body must be str, bytes, or None");
+            }
+        }
         _ => return type_error(c"body must be str, bytes, or None"),
     };
 
