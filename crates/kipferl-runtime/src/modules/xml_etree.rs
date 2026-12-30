@@ -1,13 +1,16 @@
 use crate::native::{NativeModule, NativeModuleKind, Value, execute_module};
 
 const SOURCE: &str = r#"
+import re as _re
+
 class Element:
     def __init__(self, tag, attrib=None, **extra):
         self.tag = tag
-        self.attrib = {} if attrib is None else attrib
+        self.attrib = {} if attrib is None else dict(attrib)
         for key, value in extra.items():
             self.attrib[key] = value
         self.text = None
+        self.tail = None
         self._children = []
 
     def append(self, element):
@@ -21,75 +24,127 @@ def SubElement(parent, tag, attrib=None, **extra):
     parent.append(child)
     return child
 
-def _escape(value):
+def _text(value):
+    if not isinstance(value, str):
+        raise TypeError(f'cannot serialize {value!r} (type {type(value).__name__})')
     return value.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
+def _attribute(value):
+    value = _text(value).replace('"', '&quot;')
+    return value.replace('\r', '&#13;').replace('\n', '&#10;').replace('\t', '&#09;')
+
+_ENTITIES = {'lt': '<', 'gt': '>', 'quot': '"', 'apos': "'", 'amp': '&'}
+
 def _unescape(value):
-    return value.replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"').replace('&apos;', "'").replace('&amp;', '&')
+    parts = value.split('&')
+    result = parts[0]
+    for part in parts[1:]:
+        name, separator, rest = part.partition(';')
+        if not separator or not name:
+            raise ValueError('not well-formed (invalid token)')
+        if name.startswith('#x'):
+            result += chr(int(name[2:], 16))
+        elif name.startswith('#'):
+            result += chr(int(name[1:]))
+        elif name in _ENTITIES:
+            result += _ENTITIES[name]
+        else:
+            raise ValueError(f'undefined entity: &{name};')
+        result += rest
+    return result
 
 def _serialize(element):
-    attributes = ''
+    result = '<' + element.tag
     for key, value in element.attrib.items():
-        attributes += ' ' + key + '=\"' + _escape(str(value)) + '\"'
-    body = '' if element.text is None else _escape(element.text)
-    for child in element._children:
-        body += _serialize(child)
-    return '<' + element.tag + attributes + '>' + body + '</' + element.tag + '>'
+        result += ' ' + key + '="' + _attribute(value) + '"'
+    if element.text or element._children:
+        result += '>' + (_text(element.text) if element.text else '')
+        for child in element._children:
+            result += _serialize(child)
+        result += '</' + element.tag + '>'
+    else:
+        result += ' />'
+    return result + (_text(element.tail) if element.tail else '')
+
+def _ascii(value):
+    return ''.join([char if ord(char) < 128 else '&#' + str(ord(char)) + ';' for char in value])
 
 def tostring(element, encoding='us-ascii', method='xml'):
     value = _serialize(element)
-    return value
+    if encoding == 'unicode':
+        return value
+    name = encoding.lower()
+    if name == 'us-ascii':
+        return _ascii(value).encode()
+    if name == 'utf-8':
+        return value.encode()
+    raise ValueError(f'unsupported encoding: {encoding}')
 
-def _attributes(header):
-    parts = header.split()
+_TOKEN = _re.compile(
+    r"""(?P<skip><!--.*?-->|<\?.*?\?>|<!DOCTYPE[^\[>]*>)|<!\[CDATA\[(?P<data>.*?)\]\]>|(?P<text>[^<]+)"""
+    r"""|</(?P<end>[^\s<>]+)\s*>"""
+    r"""|<(?P<tag>[^\s<>/!?"'=]+)(?P<attributes>(?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(?P<empty>/?)>""",
+    _re.S)
+_ATTRIBUTE = _re.compile(r"""([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+def _attributes(text):
     attributes = {}
-    for part in parts[1:]:
-        if '=' in part:
-            index = part.index('=')
-            key = part[:index]
-            value = part[index + 1:]
-            if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
-                value = value[1:-1]
-            attributes[key] = _unescape(value)
-    return parts[0], attributes
-
-def _parse_at(source, position):
-    while position < len(source) and source[position] in ' \t\r\n':
-        position += 1
-    if position >= len(source) or source[position] != '<':
-        raise ValueError('expected element')
-    close = source.index('>', position)
-    header = source[position + 1:close].strip()
-    self_closing = header.endswith('/')
-    if self_closing:
-        header = header[:-1].strip()
-    tag, attributes = _attributes(header)
-    element = Element(tag, attributes)
-    position = close + 1
-    if self_closing:
-        return element, position
-    text = ''
-    while position < len(source):
-        if source[position:].startswith('</' + tag):
-            end = source.index('>', position)
-            if text:
-                element.text = _unescape(text)
-            return element, end + 1
-        if source[position] == '<':
-            child, position = _parse_at(source, position)
-            element.append(child)
-        else:
-            start = position
-            while position < len(source) and source[position] != '<':
-                position += 1
-            text += source[start:position]
-    raise ValueError('unclosed element')
+    for match in _ATTRIBUTE.finditer(text):
+        key, double, single = match.groups()
+        if key in attributes:
+            raise ValueError('duplicate attribute')
+        attributes[key] = _unescape(single if double is None else double)
+    return attributes
 
 def fromstring(text, parser=None):
     if not isinstance(text, str):
         text = text.decode()
-    element, position = _parse_at(text, 0)
-    return element
+    root = None
+    last = None
+    parents = []
+
+    def add(value):
+        if not parents:
+            if value.strip():
+                raise ValueError('syntax error' if root is None else 'junk after document element')
+        elif last is None:
+            parents[-1].text = (parents[-1].text or '') + value
+        else:
+            last.tail = (last.tail or '') + value
+
+    position = 0
+    for match in _TOKEN.finditer(text):
+        if match.start() != position:
+            break
+        position = match.end()
+        if match['text'] is not None:
+            add(_unescape(match['text']))
+        elif match['data'] is not None:
+            add(match['data'])
+        elif match['end'] is not None:
+            if not parents or parents[-1].tag != match['end']:
+                raise ValueError('mismatched tag')
+            last = parents.pop()
+        elif match['tag'] is not None:
+            element = Element(match['tag'], _attributes(match['attributes']))
+            if parents:
+                parents[-1].append(element)
+            elif root is None:
+                root = element
+            else:
+                raise ValueError('junk after document element')
+            if match['empty']:
+                last = element
+            else:
+                parents.append(element)
+                last = None
+    if position != len(text):
+        raise ValueError('not well-formed (invalid token)')
+    if parents:
+        raise ValueError('unclosed element')
+    if root is None:
+        raise ValueError('no element found')
+    return root
 
 XML = fromstring
 
@@ -103,7 +158,9 @@ class ElementTree:
         return self._root
 
     def write(self, file, encoding='us-ascii', xml_declaration=None, default_namespace=None, method='xml'):
-        value = tostring(self._root, encoding, method)
+        value = _serialize(self._root)
+        if encoding.lower() == 'us-ascii':
+            value = _ascii(value)
         if hasattr(file, 'write'):
             file.write(value)
             return None
