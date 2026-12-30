@@ -95,7 +95,7 @@ def probe(name, get, counts, keywords, bases):
         for count in before:
             out(name, "keyword " + keyword + " " + str(count), attempt(lambda: get()(*([z] * count), **{keyword: z})))
 '''
-WRONG_COUNT = re.compile(r"^TypeError: (?!.*Zq)(?=.*argument).*(takes|expected|missing|require|too few|too many|at least|at most|given|no arguments|not found)", re.S)
+WRONG_COUNT = re.compile(r"^TypeError: (?!.*Zq)(?!.* requires an? (?!single )\w+ argument)(?=.*argument).*(takes|expected|missing|require|too few|too many|at least|at most|given|no arguments|not found)", re.S)
 WRONG_KEYWORD = re.compile(r"^TypeError: .*((invalid|unexpected) keyword argument|(no|not accept|not support) keyword arguments?|positional-only arguments? passed|unexpected keyword)", re.S)
 NAMED_TWICE = re.compile(r"^TypeError: .*(given by name|multiple values for)", re.S)  # so the callable knows the name
 BOGUS = "kf_no_such_parameter"

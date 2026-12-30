@@ -341,6 +341,7 @@ COUNTS = {
     **dict.fromkeys(("datetime.datetime", "sqlite3.Timestamp"), [3, 4, 5, 6, 7, 8]),
     **dict.fromkeys(("datetime.time", "datetime.time.replace", "sqlite3.Time"), [0, 1, 2, 3, 4, 5]),
     **dict.fromkeys(("sqlite3.Connection", "sqlite3.connect"), [1, 2, 3, 4, 5, 6, 7, 8]),
+    **dict.fromkeys(("io.RawIOBase.readinto", "io.RawIOBase.write"), [1]),  # they raise NotImplementedError for everything
     "datetime.datetime.combine": [2, 3],
     "datetime.datetime.replace": [0, 1, 2, 3, 4, 5, 6, 7, 8],
     "datetime.timedelta": [0, 1, 2, 3, 4, 5, 6, 7],
