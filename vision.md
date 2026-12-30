@@ -191,7 +191,8 @@ It is not a drop-in replacement for CPython or pip.
 - Minimal standalone application stays near the current 1.4 MB tree-shaken
   baseline, while the complete runtime remains below the 5.75 MB ceiling
   range and starts in <= 10ms on the measured native baseline.
-- 90%+ parity for essential modules listed above.
+- Ordinary command-line scripts run unchanged. `conformance/STATUS.md` measures
+  this against CPython, and no claim goes beyond it.
 - polished UX for prompts, tables, progress, and error output.
 - at least one production-grade sample CLI app in the repo.
 
@@ -200,8 +201,8 @@ It is not a drop-in replacement for CPython or pip.
 PocketPy is the runtime base for kipferl.
 
 Why:
-- Velocity: the Rust host passes 1,669/1,669 available checks in the curated
-  CPython-compatibility suite (see `tests/compat_report_pocketpy.md`).
+- Velocity: new modules can be written in Rust or Python without changing the
+  engine. `conformance/STATUS.md` shows how far this has come.
 - Extension workflow: PocketPy exposes a narrow embedding API that the Rust
   host wraps behind one audited FFI boundary.
 - Product fit: the final Apple Silicon baseline starts in 7.044ms median and

@@ -90,12 +90,26 @@ export default function KipferlReleasePage() {
           </Link>
           .
         </p>
+        <p className="mb-10 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-5 py-4 text-sm text-gray-800 dark:text-gray-200">
+          <strong>Correction, December 2026:</strong> the score of 1,669 out of
+          1,669 in this article does not show that Kipferl behaves like CPython.
+          It came from tests we had adapted to Kipferl, and some of them accepted
+          results that differ from CPython. Many ordinary scripts failed. We now
+          compare Kipferl with CPython directly and publish{" "}
+          <Link
+            className="text-cyan-600 dark:text-cyan-400 underline"
+            href="https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md"
+          >
+            what works and what does not
+          </Link>
+          .
+        </p>
 
         <section className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-20">
           <Stat value="1.451 MB" label="minimal Apple Silicon app" />
           <Stat value="69.9%" label="smaller than its full build" />
           <Stat value="7.679 ms" label="measured median startup" />
-          <Stat value="1,669 / 1,669" label="compatibility checks" />
+          <Stat value="1,669 / 1,669" label="of our own module checks" />
         </section>
 
         <section className="prose prose-lg dark:prose-invert max-w-none mb-20">
@@ -207,7 +221,7 @@ export default function KipferlReleasePage() {
                   <td className="p-4 font-mono">7.679 ms</td>
                 </tr>
                 <tr>
-                  <td className="p-4 font-medium">Full compatibility</td>
+                  <td className="p-4 font-medium">Full runtime</td>
                   <td className="p-4 font-mono">4,817,925</td>
                   <td className="p-4 font-mono">8.480 ms</td>
                 </tr>
@@ -309,8 +323,8 @@ export default function KipferlReleasePage() {
         <section className="prose prose-lg dark:prose-invert max-w-none mb-16">
           <h2>What the release gate proved</h2>
           <p>
-            The final tag passed 1,669/1,669 available compatibility checks and
-            all 19 Vision checks. CI rebuilt the declared PocketPy patch series
+            The final tag passed 1,669/1,669 of our own module checks and all 19
+            Vision checks. CI rebuilt the declared PocketPy patch series
             from pristine upstream, built and ran a standalone app on four
             native targets, checked every checksum, and proved that the Linux
             CLI, runtime, and loader have no dynamic interpreter. We repeated

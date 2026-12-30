@@ -126,7 +126,7 @@ export default function TreeShakenBuildsPage() {
             a broken app, so the bias is intentional.
           </p>
           <pre>
-            <code>{`✓ Runtime profile full (complete compatibility)\n  Full runtime: sqlite3 requires the SQLite capability`}</code>
+            <code>{`✓ Runtime profile full (all built-in modules)\n  Full runtime: sqlite3 requires the SQLite capability`}</code>
           </pre>
         </section>
 

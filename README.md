@@ -650,15 +650,21 @@ Read [the migration plan](RUST_MIGRATION.md), the
 [public retrospective](https://kipferl.dev/blog/rust-migration) for the why,
 the incremental process, accepted tradeoffs, and final measurements.
 
-Historical v0.7.0 validation on 2026-09-05 (see
-[the generated compatibility report](tests/compat_report_pocketpy.md) and the
-[published stable evidence](https://github.com/niklas-heer/kipferl/releases/tag/v0.7.0)):
+How much of Python works is measured, not claimed. Each behaviour below ran on
+CPython 3.12 and on Kipferl, and only an equal result counts:
 
-- Rust runtime: 1,725/1,725 available checks passing (CPython 3.12.14 host)
-- 52 compatibility groups: 51 with a passing baseline and no partial groups;
-  the third-party `toml` baseline is unavailable on the pinned host
-- 51 of the 160 modules in the standard-library inventory are targeted;
-  22 dependency-related checks are explicitly skipped
+<!-- conformance:summary -->
+Compared with CPython 3.12.14 on linux-x86_64, Kipferl passes 179 named behaviours and is known to differ in 34. 3 of 50 ordinary scripts run unchanged. See [what is proven and what is not](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md).
+<!-- /conformance -->
+
+[The status page](conformance/STATUS.md) lists what works, what differs and what
+is missing. Earlier versions of this README gave a perfect score from our own
+module tests. That score was misleading, because those tests also accepted
+results that differ from CPython.
+
+Other results from the v0.7.0 release on 2026-09-05 (see the
+[published evidence](https://github.com/niklas-heer/kipferl/releases/tag/v0.7.0)):
+
 - 312 full-profile and 125 core Rust tests, including 13 CPython-oracle
   dotted-import tests; 131 Python tooling tests and a clean strict audit
 - All four stable release platforms passed package installation, offline restoration,

@@ -78,9 +78,23 @@ export default function RustMigrationPage() {
           </Link>
           .
         </p>
+        <p className="mb-10 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-5 py-4 text-sm text-gray-800 dark:text-gray-200">
+          <strong>Correction, December 2026:</strong> the score of 1,669 out of
+          1,669 in this article does not show that Kipferl behaves like CPython.
+          It came from tests we had adapted to Kipferl, and some of them accepted
+          results that differ from CPython. Many ordinary scripts failed. We now
+          compare Kipferl with CPython directly and publish{" "}
+          <Link
+            className="text-cyan-600 dark:text-cyan-400 underline"
+            href="https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md"
+          >
+            what works and what does not
+          </Link>
+          .
+        </p>
 
         <section className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-20">
-          <Stat value="1,669 / 1,669" label="compatibility checks" />
+          <Stat value="1,669 / 1,669" label="of our own module checks" />
           <Stat value="7.044 ms" label="median startup" />
           <Stat value="3.98–4.77 MB" label="release runtimes" />
           <Stat value="4 targets" label="native CI matrix" />
@@ -201,7 +215,7 @@ export default function RustMigrationPage() {
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
                 <tr>
-                  <td className="p-4 font-medium">Compatibility</td>
+                  <td className="p-4 font-medium">Our own module checks</td>
                   <td className="p-4">1,669 / 1,669</td>
                   <td className="p-4 text-gray-600 dark:text-gray-400">
                     All available checks pass; one host-unavailable TOML

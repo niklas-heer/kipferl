@@ -1,0 +1,31 @@
+# Old numbers that public text may still quote, each with the reason. See README.md, "Claims".
+
+[[allowed]]
+file = "website/src/app/blog/kipferl-0-6/page.tsx"
+text = "1,669 out of\n          1,669 in this article"
+reason = "Dated 2026 release post. A correction at the top says that this score does not show CPython compatibility."
+
+[[allowed]]
+file = "website/src/app/blog/kipferl-0-6/page.tsx"
+text = "<Stat value=\"1,669 / 1,669\" label=\"of our own module checks\" />"
+reason = "Dated 2026 release post. A correction at the top says that this score does not show CPython compatibility."
+
+[[allowed]]
+file = "website/src/app/blog/kipferl-0-6/page.tsx"
+text = "The final tag passed 1,669/1,669 of our own module checks"
+reason = "Dated 2026 release post. A correction at the top says that this score does not show CPython compatibility."
+
+[[allowed]]
+file = "website/src/app/blog/rust-migration/page.tsx"
+text = "1,669 out of\n          1,669 in this article"
+reason = "Dated 2026 release post. A correction at the top says that this score does not show CPython compatibility."
+
+[[allowed]]
+file = "website/src/app/blog/rust-migration/page.tsx"
+text = "<Stat value=\"1,669 / 1,669\" label=\"of our own module checks\" />"
+reason = "Dated 2026 release post. A correction at the top says that this score does not show CPython compatibility."
+
+[[allowed]]
+file = "website/src/app/blog/rust-migration/page.tsx"
+text = "<td className=\"p-4\">1,669 / 1,669</td>"
+reason = "Dated 2026 release post. A correction at the top says that this score does not show CPython compatibility."

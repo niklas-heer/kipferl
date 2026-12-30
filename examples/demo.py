@@ -50,7 +50,6 @@ def main():
     tui.table(
         [
             ["Metric", "v0.6.0"],
-            ["Compatibility", "1,669 / 1,669"],
             ["Core median startup", "7.679 ms"],
             ["ARM64 minimal app", "1.451 MB"],
         ],
