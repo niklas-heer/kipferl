@@ -215,7 +215,7 @@ fn slot(object: &Obj, index: usize) -> Obj {
 enum Haystack<'a> {
     /// Bytes, or text whose characters all take one byte.
     Bytes(&'a [u8]),
-    Characters(Vec<char>),
+    Characters(Vec<u32>),
 }
 
 impl Haystack<'_> {
@@ -226,22 +226,35 @@ impl Haystack<'_> {
         }
     }
 
-    fn find(&self, program: &Program, start: usize, end: usize, mode: Mode) -> Option<Found> {
-        match self {
+    fn find(
+        &self,
+        program: &Program,
+        start: usize,
+        end: usize,
+        mode: Mode,
+    ) -> PyResult<Option<Found>> {
+        let found = match self {
             Self::Bytes(bytes) => core::find(program, *bytes, start, end, mode),
             Self::Characters(characters) => {
                 core::find(program, characters.as_slice(), start, end, mode)
             }
-        }
+        };
+        found.map_err(|core::Exhausted| raise_named(c"MemoryError", &[]))
     }
 
     /// Every match, following `CPython`'s rule for empty matches.
-    fn find_all(&self, program: &Program, start: usize, end: usize, limit: usize) -> Vec<Found> {
+    fn find_all(
+        &self,
+        program: &Program,
+        start: usize,
+        end: usize,
+        limit: usize,
+    ) -> PyResult<Vec<Found>> {
         let mut result = Vec::new();
         let mut position = start;
         let mut mode = Mode::Search;
         while result.len() < limit
-            && let Some(found) = self.find(program, position, end, mode)
+            && let Some(found) = self.find(program, position, end, mode)?
         {
             let (first, last) = found.whole();
             mode = if first == last {
@@ -252,7 +265,7 @@ impl Haystack<'_> {
             position = last;
             result.push(found);
         }
-        result
+        Ok(result)
     }
 }
 
@@ -281,7 +294,7 @@ impl<'a> Locator<'a> {
                 .get(range)
                 .unwrap_or_default()
                 .iter()
-                .map(|character| character.len_utf8())
+                .map(|&character| core::encoded_length(character))
                 .sum::<usize>()
         };
         self.byte = if position >= self.character {
@@ -329,7 +342,7 @@ fn haystack(object: &Obj) -> Haystack<'_> {
     if object.is_bytes() || bytes.is_ascii() {
         return Haystack::Bytes(bytes);
     }
-    Haystack::Characters(String::from_utf8_lossy(bytes).chars().collect())
+    Haystack::Characters(core::decode(bytes))
 }
 
 fn slice_of(object: &Obj, offsets: (usize, usize)) -> Py {
@@ -349,12 +362,12 @@ fn empty_like(object: &Obj) -> Py {
 }
 
 /// The pattern's own characters; bytes are read as Latin-1.
-fn pattern_characters(object: &Obj) -> Vec<char> {
+fn pattern_characters(object: &Obj) -> Vec<u32> {
     let bytes = raw_bytes(object);
     if object.is_bytes() {
-        return bytes.iter().map(|&byte| char::from(byte)).collect();
+        return bytes.iter().copied().map(u32::from).collect();
     }
-    String::from_utf8_lossy(bytes).chars().collect()
+    core::decode(bytes)
 }
 
 pub(super) fn regex_error(error: core::Error, pattern: Option<&Obj>) -> Raised {
@@ -511,7 +524,7 @@ fn find_one(arguments: &Args, mode: Mode) -> PyResult<Py> {
     let haystack = haystack(&request.text);
     let (start, end) = request.range(haystack.length());
     let program = &pattern_state(&request.pattern).program;
-    let Some(found) = haystack.find(program, start, end, mode) else {
+    let Some(found) = haystack.find(program, start, end, mode)? else {
         return Ok(Py::None);
     };
     let located = Locator::new(&haystack).locate(found);
@@ -554,7 +567,7 @@ callback!(pattern_findall, |arguments| {
     let mut locator = Locator::new(&haystack);
     Ok(Py::List(
         haystack
-            .find_all(program, start, end, usize::MAX)
+            .find_all(program, start, end, usize::MAX)?
             .into_iter()
             .map(|found| findall_item(&request.text, &locator.locate(found)))
             .collect(),
@@ -568,7 +581,7 @@ callback!(pattern_finditer, |arguments| {
     let program = &pattern_state(&request.pattern).program;
     let mut locator = Locator::new(&haystack);
     let matches = haystack
-        .find_all(program, start, end, usize::MAX)
+        .find_all(program, start, end, usize::MAX)?
         .into_iter()
         .map(|found| locator.locate(found))
         .collect::<Vec<_>>();
@@ -626,7 +639,7 @@ callback!(pattern_split, |arguments| {
     let mut locator = Locator::new(&haystack);
     let mut pieces = Vec::new();
     let mut previous = 0;
-    for found in haystack.find_all(&state.program, 0, usize::MAX, limit) {
+    for found in haystack.find_all(&state.program, 0, usize::MAX, limit)? {
         let located = locator.locate(found);
         let Some((Some((start, end)), groups)) = located.offsets.split_first() else {
             continue;
@@ -644,12 +657,11 @@ callback!(pattern_split, |arguments| {
 });
 
 fn template_parts(program: &Program, template: &Obj, is_text: bool) -> PyResult<Vec<TemplatePart>> {
-    let characters = pattern_characters(template);
-    if !characters.contains(&'\\') {
-        return Ok(vec![TemplatePart::Literal(
-            characters.into_iter().collect(),
-        )]);
+    let literal = raw_bytes(template);
+    if !literal.contains(&b'\\') {
+        return Ok(vec![TemplatePart::Literal(literal.to_vec())]);
     }
+    let characters = pattern_characters(template);
     parse_template(&characters, is_text, program.group_count, &program.names).map_err(|error| {
         match error {
             TemplateError::Pattern(error) => regex_error(error, Some(template)),
@@ -662,19 +674,11 @@ fn expand_into(
     parts: &[TemplatePart],
     text: &Obj,
     offsets: &[Option<(usize, usize)>],
-    is_text: bool,
     output: &mut Vec<u8>,
 ) {
     for part in parts {
         match part {
-            TemplatePart::Literal(literal) if is_text => {
-                output.extend_from_slice(literal.as_bytes());
-            }
-            TemplatePart::Literal(literal) => output.extend(
-                literal
-                    .chars()
-                    .filter_map(|character| u8::try_from(character).ok()),
-            ),
+            TemplatePart::Literal(literal) => output.extend_from_slice(literal),
             TemplatePart::Group(group) => {
                 if let Some(Some((start, end))) = offsets.get(*group) {
                     output.extend_from_slice(raw_bytes(text).get(*start..*end).unwrap_or_default());
@@ -711,7 +715,7 @@ fn substitute(arguments: &Args) -> PyResult<(Py, usize)> {
     check_text(state, &text)?;
     let limit = limit(arguments.get(3)?.index()?);
     let haystack = haystack(&text);
-    let matches = haystack.find_all(&state.program, 0, usize::MAX, limit);
+    let matches = haystack.find_all(&state.program, 0, usize::MAX, limit)?;
     if matches.is_empty() {
         return Ok((Py::Obj(text), 0));
     }
@@ -742,7 +746,7 @@ fn substitute(arguments: &Args) -> PyResult<(Py, usize)> {
         output.extend_from_slice(raw_bytes(&text).get(previous..start).unwrap_or_default());
         previous = end;
         if let Some(parts) = &parts {
-            expand_into(parts, &text, &located.offsets, is_text, &mut output);
+            expand_into(parts, &text, &located.offsets, &mut output);
             continue;
         }
         let argument = new_match(text, pattern, located, 0, length);
@@ -973,7 +977,6 @@ callback!(match_expand, |arguments| {
         &parts,
         &slot(&found, 0),
         &match_state(&found).offsets,
-        state.is_text,
         &mut output,
     );
     Ok(text_result(output, state.is_text))

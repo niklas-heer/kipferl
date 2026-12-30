@@ -14,7 +14,13 @@ use super::unicode::{fold, is_word};
 const REMEMBER_AFTER: u32 = 20_000;
 /// Remembered states are bounded so that memory use stays below about 70 MB.
 const MAX_REMEMBERED: usize = 2_000_000;
+/// Rounds that consume nothing stop here, at about one gigabyte of frames.
+const MAX_FRAMES: usize = 1 << 25;
+/// With more required rounds left than this, their exact number is forgotten.
+const MANY_ROUNDS: usize = 1_000_000;
 const UNSET: usize = usize::MAX;
+/// Marks a round that cannot be skipped, because it already ended once.
+const NO_VISIT: u64 = u64::MAX;
 
 /// Random access to the characters of the searched text.
 pub trait Text {
@@ -34,14 +40,15 @@ impl Text for [u8] {
     }
 }
 
-impl Text for [char] {
+/// Text as code points, which can include lone surrogates.
+impl Text for [u32] {
     fn length(&self) -> usize {
         self.len()
     }
 
     #[inline]
     fn at(&self, index: usize) -> Option<u32> {
-        self.get(index).copied().map(u32::from)
+        self.get(index).copied()
     }
 }
 
@@ -72,7 +79,22 @@ impl Found {
 #[derive(Debug, Clone, Copy)]
 struct Loop {
     count: usize,
+    /// Where the current round started, unless it is the last required one.
     last: usize,
+    /// `Machine::visits` when the current round started.
+    visits: u64,
+}
+
+impl Loop {
+    const IDLE: Self = Self {
+        count: 0,
+        last: UNSET,
+        visits: NO_VISIT,
+    };
+
+    const fn same(&self, other: &Self) -> bool {
+        self.count == other.count && self.last == other.last
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -103,9 +125,30 @@ enum Frame {
     },
     LastIndex(usize),
     Loop {
-        register: usize,
+        register: u32,
         value: Loop,
     },
+    /// Rounds that `skip_empty_rounds` left out, up to round `round`. Each has
+    /// the same choices as the round in the `length` frames below.
+    Skipped {
+        register: u32,
+        length: u32,
+        round: usize,
+        /// `Machine::visits` before the choices of the round above were tried.
+        visits: u64,
+    },
+}
+
+// A long text can need several frames for each character.
+const _: () = assert!(size_of::<Frame>() <= 32, "a frame takes four words");
+
+/// Loop registers in frames are short. A pattern cannot have 2**32 loops.
+fn short(register: usize) -> u32 {
+    u32::try_from(register).unwrap_or(u32::MAX)
+}
+
+fn long(register: u32) -> usize {
+    usize::try_from(register).unwrap_or(UNSET)
 }
 
 /// Multiplicative hashing: the keys are small integers, not attacker-chosen
@@ -143,13 +186,21 @@ struct Machine<'a, T: Text + ?Sized> {
     slots: Vec<usize>,
     last_index: usize,
     loops: Vec<Loop>,
+    /// How often each loop ended a round, or `seen` cut off a path that may
+    /// have ended one.
+    visits: Vec<u64>,
     stack: Vec<Frame>,
     steps: u32,
     remembered: Option<Remembered>,
     must_consume: bool,
     /// An empty match here is refused.
     refused: usize,
+    exhausted: bool,
 }
+
+/// The matcher would need too much memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exhausted;
 
 /// Find a match between `start` and `end`, which are character positions.
 pub fn find<T: Text + ?Sized>(
@@ -158,24 +209,23 @@ pub fn find<T: Text + ?Sized>(
     start: usize,
     end: usize,
     mode: Mode,
-) -> Option<Found> {
+) -> Result<Option<Found>, Exhausted> {
     let end = end.min(text.length());
-    if start > end {
-        return None;
-    }
+    // The last position with enough characters for a match.
+    let Some(last) = end
+        .checked_sub(program.minimum_width)
+        .filter(|&last| start <= last)
+    else {
+        return Ok(None);
+    };
     let mut machine = Machine {
         text,
         end,
         program,
         slots: vec![UNSET; (program.group_count + 1).saturating_mul(2)],
         last_index: 0,
-        loops: vec![
-            Loop {
-                count: 0,
-                last: UNSET
-            };
-            program.loops.len()
-        ],
+        loops: vec![Loop::IDLE; program.loops.len()],
+        visits: vec![0; program.loops.len()],
         stack: Vec::new(),
         steps: 0,
         remembered: None,
@@ -185,34 +235,43 @@ pub fn find<T: Text + ?Sized>(
         } else {
             UNSET
         },
+        exhausted: false,
     };
-    if matches!(mode, Mode::Match | Mode::Full) {
-        return machine.attempt(start);
+    let found = if matches!(mode, Mode::Match | Mode::Full) {
+        machine.attempt(start)
+    } else {
+        machine.search(start, last)
+    };
+    if machine.exhausted {
+        return Err(Exhausted);
     }
-    let mut position = start;
-    loop {
-        if program.anchored && position > 0 {
-            return None;
-        }
-        if let Some(first) = &program.first {
-            while position < end && !text.at(position).is_some_and(|code| first.allows(code)) {
-                position += 1;
-            }
-            if position == end {
-                return None;
-            }
-        }
-        if let Some(found) = machine.attempt(position) {
-            return Some(found);
-        }
-        if position == end {
-            return None;
-        }
-        position += 1;
-    }
+    Ok(found)
 }
 
 impl<T: Text + ?Sized> Machine<'_, T> {
+    fn search(&mut self, start: usize, last: usize) -> Option<Found> {
+        let mut position = start;
+        while position <= last && !self.exhausted {
+            if self.program.anchored && position > 0 {
+                return None;
+            }
+            if let Some(first) = &self.program.first {
+                let allowed = |code| first.allows(code);
+                while position <= last && !self.text.at(position).is_some_and(allowed) {
+                    position += 1;
+                }
+                if position > last {
+                    return None;
+                }
+            }
+            if let Some(found) = self.attempt(position) {
+                return Some(found);
+            }
+            position += 1;
+        }
+        None
+    }
+
     fn attempt(&mut self, start: usize) -> Option<Found> {
         self.slots.fill(UNSET);
         self.last_index = 0;
@@ -252,7 +311,7 @@ impl<T: Text + ?Sized> Machine<'_, T> {
     fn set_loop(&mut self, register: usize, value: Loop) {
         if let Some(slot) = self.loops.get_mut(register) {
             self.stack.push(Frame::Loop {
-                register,
+                register: short(register),
                 value: *slot,
             });
             *slot = value;
@@ -327,15 +386,29 @@ impl<T: Text + ?Sized> Machine<'_, T> {
         };
         let mut loops: u64 = 0;
         for (value, shape) in self.loops.iter().zip(&self.program.loops) {
-            let count = u64::try_from(value.count.min(shape.limit)).unwrap_or(u64::MAX);
+            // With more rounds left than characters, one round is empty. One
+            // more or less of those makes no difference to success.
+            let left = shape.minimum.saturating_sub(value.count);
+            let count = if left > MANY_ROUNDS && left > self.end - position + 1 {
+                0
+            } else {
+                u64::try_from(value.count.min(shape.limit)).unwrap_or(u64::MAX)
+            };
             let stalled = u64::from(value.last == position);
             loops = loops.checked_shl(shape.bits).unwrap_or(0) | (count << 1) | stalled;
         }
         let state = (counter, position, loops);
-        if remembered.len() >= MAX_REMEMBERED {
-            return remembered.contains(&state);
+        let known = if remembered.len() >= MAX_REMEMBERED {
+            remembered.contains(&state)
+        } else {
+            !remembered.insert(state)
+        };
+        if known {
+            for visits in &mut self.visits {
+                *visits += 1;
+            }
         }
-        !remembered.insert(state)
+        known
     }
 
     /// Undo everything down to `base` until a choice can be retried.
@@ -385,10 +458,113 @@ impl<T: Text + ?Sized> Machine<'_, T> {
                     self.next_iteration(register, position);
                     return Some((body, position));
                 }
+                Frame::Skipped {
+                    register,
+                    length,
+                    round,
+                    visits,
+                } => self.retry_skipped(register, length, round, visits),
                 undo => self.undo(undo),
             }
         }
         None
+    }
+
+    /// Complete the required rounds of a loop at once after a round that
+    /// consumed nothing and changed nothing: the others would repeat it. The
+    /// caller made sure that no other choice of the round led to its end,
+    /// because the next round would try that choice first.
+    fn skip_empty_rounds(&mut self, register: usize, minimum: usize) -> bool {
+        let short_register = short(register);
+        let started = |frame: &Frame| matches!(frame, Frame::Loop { register, .. } if *register == short_register);
+        let Some(start) = self.stack.iter().rposition(started) else {
+            return false;
+        };
+        let choices = self.stack.get(start + 1..).unwrap_or_default();
+        let mut slots = self.slots.clone();
+        let mut loops = self.loops.clone();
+        let mut last_index = self.last_index;
+        let mut has_choice = false;
+        for frame in choices.iter().rev() {
+            match *frame {
+                Frame::Slot { slot, value } => {
+                    if let Some(slot) = slots.get_mut(slot) {
+                        *slot = value;
+                    }
+                }
+                Frame::Loop { register, value } => {
+                    if let Some(slot) = loops.get_mut(long(register)) {
+                        *slot = value;
+                    }
+                }
+                Frame::LastIndex(value) => last_index = value,
+                _ => has_choice = true,
+            }
+        }
+        let mut pairs = loops.iter().zip(&self.loops);
+        if slots != self.slots
+            || last_index != self.last_index
+            || !pairs.all(|(before, after)| before.same(after))
+        {
+            return false;
+        }
+        if has_choice {
+            let Ok(length) = u32::try_from(choices.len()) else {
+                return false;
+            };
+            self.stack.push(Frame::Skipped {
+                register: short_register,
+                length,
+                round: minimum,
+                visits: 0,
+            });
+        }
+        self.set_loop(
+            register,
+            Loop {
+                count: minimum,
+                last: UNSET,
+                visits: NO_VISIT,
+            },
+        );
+        true
+    }
+
+    /// Offer the choices of one skipped round, the last one first.
+    fn retry_skipped(&mut self, short_register: u32, length: u32, round: usize, visits: u64) {
+        let register = long(short_register);
+        let (Some(&current), Some(shape), Some(&visited)) = (
+            self.loops.get(register),
+            self.program.loops.get(register),
+            self.visits.get(register),
+        ) else {
+            return;
+        };
+        // Choices that failed before the end of their round fail in every one.
+        if round <= current.count || (round < shape.minimum && visits == visited) {
+            return;
+        }
+        let end = self.stack.len();
+        let start = end - usize::try_from(length).unwrap_or(end).min(end);
+        self.stack.push(Frame::Skipped {
+            register: short_register,
+            length,
+            round: round - 1,
+            visits: visited,
+        });
+        self.set_loop(
+            register,
+            Loop {
+                count: round,
+                last: if round < shape.minimum {
+                    current.last
+                } else {
+                    UNSET
+                },
+                visits: NO_VISIT,
+            },
+        );
+        self.stack.extend_from_within(start..end);
     }
 
     fn undo(&mut self, frame: Frame) {
@@ -400,14 +576,15 @@ impl<T: Text + ?Sized> Machine<'_, T> {
             }
             Frame::LastIndex(value) => self.last_index = value,
             Frame::Loop { register, value } => {
-                if let Some(slot) = self.loops.get_mut(register) {
+                if let Some(slot) = self.loops.get_mut(long(register)) {
                     *slot = value;
                 }
             }
             Frame::Resume { .. }
             | Frame::Greedy { .. }
             | Frame::Lazy { .. }
-            | Frame::Enter { .. } => {}
+            | Frame::Enter { .. }
+            | Frame::Skipped { .. } => {}
         }
     }
 
@@ -418,6 +595,7 @@ impl<T: Text + ?Sized> Machine<'_, T> {
                 Loop {
                     count: current.count + 1,
                     last: position,
+                    visits: NO_VISIT,
                 },
             );
         }
@@ -556,13 +734,7 @@ impl<T: Text + ?Sized> Machine<'_, T> {
                     }
                 }
                 Instruction::LoopStart(register) => {
-                    self.set_loop(
-                        *register,
-                        Loop {
-                            count: 0,
-                            last: UNSET,
-                        },
-                    );
+                    self.set_loop(*register, Loop::IDLE);
                     counter += 1;
                     true
                 }
@@ -575,17 +747,32 @@ impl<T: Text + ?Sized> Machine<'_, T> {
                     exit,
                 } => {
                     let current = self.loops.get(*register).copied()?;
+                    let visits = self.visits.get_mut(*register)?;
+                    *visits += 1;
+                    let visits = *visits;
                     if self.seen(counter, position) {
                         false
+                    } else if current.last == position && self.stack.len() > MAX_FRAMES {
+                        self.exhausted = true;
+                        return None;
                     } else if current.count < *minimum {
-                        self.set_loop(
-                            *register,
-                            Loop {
-                                count: current.count + 1,
-                                last: current.last,
-                            },
-                        );
-                        counter = *body;
+                        // After skipping, this instruction runs once more.
+                        if current.last != position
+                            || current.visits.wrapping_add(1) != visits
+                            || !self.skip_empty_rounds(*register, *minimum)
+                        {
+                            let count = current.count + 1;
+                            let last = if count < *minimum { position } else { UNSET };
+                            self.set_loop(
+                                *register,
+                                Loop {
+                                    count,
+                                    last,
+                                    visits,
+                                },
+                            );
+                            counter = *body;
+                        }
                         true
                     } else {
                         // An iteration that consumed nothing ends the loop.
@@ -651,6 +838,9 @@ impl<T: Text + ?Sized> Machine<'_, T> {
                         .checked_sub(*behind)
                         .and_then(|start| self.run_nested(counter + 1, start))
                         .is_some();
+                    if self.exhausted {
+                        return None;
+                    }
                     if *negate && found {
                         self.unwind(before);
                     }
@@ -675,6 +865,9 @@ impl<T: Text + ?Sized> Machine<'_, T> {
                     }
                 }
             };
+            if self.exhausted {
+                return None;
+            }
             if !advanced {
                 (counter, position) = self.backtrack(base)?;
             }

@@ -1,14 +1,16 @@
-use super::{Error, Mode, compile, find};
+use super::{Error, Mode, compile, decode, find};
 
 fn spans(pattern: &str, text: &str, flags: u32) -> Option<Vec<Option<(usize, usize)>>> {
-    let characters = pattern.chars().collect::<Vec<_>>();
+    let characters = pattern.chars().map(u32::from).collect::<Vec<_>>();
     let program = compile(&characters, true, flags).expect("valid pattern");
-    let text = text.chars().collect::<Vec<_>>();
-    find(&program, text.as_slice(), 0, text.len(), Mode::Search).map(|found| found.spans)
+    let text = text.chars().map(u32::from).collect::<Vec<_>>();
+    find(&program, text.as_slice(), 0, text.len(), Mode::Search)
+        .expect("enough memory")
+        .map(|found| found.spans)
 }
 
 fn error(pattern: &str) -> (String, Option<usize>) {
-    let characters = pattern.chars().collect::<Vec<_>>();
+    let characters = pattern.chars().map(u32::from).collect::<Vec<_>>();
     match compile(&characters, true, 0) {
         Err(Error::Pattern { message, position }) => (message, position),
         other => panic!("expected a pattern error, got {other:?}"),
@@ -87,9 +89,36 @@ fn stays_fast_on_catastrophic_patterns() {
 
 #[test]
 fn rejects_deep_nesting_instead_of_overflowing_the_stack() {
-    let characters = "(".repeat(100_000).chars().collect::<Vec<_>>();
+    let characters = "("
+        .repeat(100_000)
+        .chars()
+        .map(u32::from)
+        .collect::<Vec<_>>();
     assert!(matches!(
         compile(&characters, true, 0),
         Err(Error::Recursion)
     ));
+}
+
+#[test]
+fn rounds_without_progress_end_early() {
+    assert_eq!(
+        spans("(?:(a)|b?){4000000000}", "ab", 0),
+        Some(vec![Some((0, 2)), Some((0, 1))])
+    );
+    assert_eq!(spans("(?:a?){4000000000}b", "a", 0), None);
+    // The last round takes the letter, after rounds that found nothing.
+    assert_eq!(
+        spans("(b?+.*){5}b", "aab", 0),
+        Some(vec![Some((0, 3)), Some((1, 2))])
+    );
+}
+
+#[test]
+fn text_can_hold_lone_surrogates() {
+    let text = decode(b"\xed\xa0\x80 \xc3\xa9a");
+    assert_eq!(text, [0xd800, 0x20, 0xe9, 0x61]);
+    let program = compile(&[0xd800, 0x2e], true, 0).expect("valid pattern");
+    let found = find(&program, text.as_slice(), 0, 4, Mode::Search).expect("enough memory");
+    assert_eq!(found.map(|found| found.spans), Some(vec![Some((0, 2))]));
 }

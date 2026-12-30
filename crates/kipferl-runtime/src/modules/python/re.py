@@ -27,11 +27,11 @@ class error(Exception):
         self.pos = pos
         if pattern is not None and pos is not None:
             msg = '%s at position %d' % (msg, pos)
-            newline = '\n' if isinstance(pattern, str) else b'\n'
-            before = pattern[:pos]
-            self.lineno = len(before.split(newline))
-            self.colno = len(before.split(newline)[-1]) + 1
-            if len(pattern.split(newline)) > 1:
+            text = pattern if isinstance(pattern, str) else pattern.decode('latin-1')
+            before = text[:pos]
+            self.lineno = before.count('\n') + 1
+            self.colno = pos - before.rfind('\n')
+            if '\n' in text:
                 msg = '%s (line %d, column %d)' % (msg, self.lineno, self.colno)
         else:
             self.lineno = self.colno = None

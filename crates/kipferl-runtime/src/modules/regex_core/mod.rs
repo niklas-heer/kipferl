@@ -17,7 +17,7 @@ mod unicode;
 #[cfg(test)]
 mod tests;
 
-pub use matcher::{Found, Mode, find};
+pub use matcher::{Exhausted, Found, Mode, find};
 pub use parser::{Error, FLAG_IGNORECASE, TemplateError, TemplatePart, parse_template};
 pub use program::{Program, compile};
-pub use unicode::{digit_value, python_repr};
+pub use unicode::{decode, digit_value, encoded_length, python_repr};

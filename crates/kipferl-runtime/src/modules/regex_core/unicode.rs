@@ -163,6 +163,46 @@ fn escaped(character: char) -> String {
     }
 }
 
+/// Append a code point to text. The engine stores a lone surrogate like any
+/// other character of three bytes.
+pub fn encode(code: u32, output: &mut Vec<u8>) {
+    if let Some(character) = char::from_u32(code) {
+        output.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
+        return;
+    }
+    for byte in [0xed, code >> 6 & 0x3f | 0x80, code & 0x3f | 0x80] {
+        output.extend(u8::try_from(byte));
+    }
+}
+
+/// The number of bytes `encode` writes.
+pub const fn encoded_length(code: u32) -> usize {
+    match code {
+        0..0x80 => 1,
+        0x80..0x800 => 2,
+        0x800..0x1_0000 => 3,
+        _ => 4,
+    }
+}
+
+/// The code points of text, including lone surrogates.
+pub fn decode(text: &[u8]) -> Vec<u32> {
+    if let Ok(text) = std::str::from_utf8(text) {
+        return text.chars().map(u32::from).collect();
+    }
+    let mut codes = Vec::with_capacity(text.len());
+    for &byte in text {
+        match (byte, codes.last_mut()) {
+            (0x80..0xc0, Some(code)) => *code = *code << 6 | u32::from(byte & 0x3f),
+            (0xf0.., _) => codes.push(u32::from(byte & 0x07)),
+            (0xe0.., _) => codes.push(u32::from(byte & 0x0f)),
+            (0xc0.., _) => codes.push(u32::from(byte & 0x1f)),
+            _ => codes.push(u32::from(byte)),
+        }
+    }
+    codes
+}
+
 /// The value of a decimal digit of any script, as `int()` reads it.
 pub fn digit_value(character: char) -> Option<i64> {
     let code = u32::from(character);

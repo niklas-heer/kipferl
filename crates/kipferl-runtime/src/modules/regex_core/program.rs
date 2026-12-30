@@ -1,8 +1,8 @@
 //! Compile a parsed pattern into instructions for the matcher.
 
 use super::parser::{
-    At, Error, FLAG_DOTALL, FLAG_IGNORECASE, FLAG_MULTILINE, FLAG_UNICODE, MAX_REPEAT, Node,
-    Parsed, RepeatKind, SetItem, TYPE_FLAGS, Warning, parse, width,
+    At, Category, Error, FLAG_DOTALL, FLAG_IGNORECASE, FLAG_MULTILINE, FLAG_UNICODE, MAX_REPEAT,
+    Node, Parsed, RepeatKind, SetItem, TYPE_FLAGS, Warning, parse, width,
 };
 use super::unicode::{extra_cases, fold, in_category, lower, unicode_case, upper};
 
@@ -26,29 +26,65 @@ pub enum Test {
 pub struct CharacterSet {
     /// Answers for the first 256 code points, with negation applied.
     low: [bool; 256],
-    items: Vec<SetItem>,
+    /// Every written character and range, sorted and merged.
+    characters: Vec<(u32, u32)>,
+    /// Only the ranges, sorted and merged.
+    ranges: Vec<(u32, u32)>,
+    categories: Vec<Category>,
     negate: bool,
     ignore_case: bool,
     unicode: bool,
     fold_unicode: bool,
 }
 
+/// Sort ranges and join those that touch, for a binary search.
+fn merged(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    ranges.sort_unstable();
+    ranges.dedup_by(|next, kept| {
+        let joins = next.0 <= kept.1.saturating_add(1);
+        if joins {
+            kept.1 = kept.1.max(next.1);
+        }
+        joins
+    });
+    ranges
+}
+
+fn contains(ranges: &[(u32, u32)], code: u32) -> bool {
+    let index = ranges.partition_point(|range| range.1 < code);
+    ranges.get(index).is_some_and(|range| range.0 <= code)
+}
+
 impl CharacterSet {
     fn new(items: &[SetItem], negate: bool, flags: u32) -> Self {
         let ignore_case = flags & FLAG_IGNORECASE != 0;
         let fold_unicode = unicode_case(flags);
-        let mut items = items.to_vec();
-        if ignore_case {
-            // Titlecase letters equal neither their lower nor upper form.
-            for item in &mut items {
-                if let SetItem::Literal(value) = item {
-                    *value = lower(*value, fold_unicode);
+        let mut characters = Vec::new();
+        let mut ranges = Vec::new();
+        let mut categories = Vec::new();
+        for item in items {
+            match *item {
+                // Titlecase letters equal neither their lower nor upper form.
+                SetItem::Literal(value) if ignore_case => {
+                    let value = lower(value, fold_unicode);
+                    characters.push((value, value));
                 }
+                SetItem::Literal(value) => characters.push((value, value)),
+                SetItem::Range(low, high) => {
+                    characters.push((low, high));
+                    ranges.push((low, high));
+                }
+                SetItem::Category(category) if !categories.contains(&category) => {
+                    categories.push(category);
+                }
+                SetItem::Category(_) => {}
             }
         }
         let mut set = Self {
             low: [false; 256],
-            items,
+            characters: merged(characters),
+            ranges: merged(ranges),
+            categories,
             negate,
             ignore_case,
             unicode: flags & FLAG_UNICODE != 0,
@@ -63,11 +99,11 @@ impl CharacterSet {
     }
 
     fn has(&self, code: u32) -> bool {
-        self.items.iter().any(|item| match *item {
-            SetItem::Literal(value) => value == code,
-            SetItem::Range(low, high) => low <= code && code <= high,
-            SetItem::Category(category) => in_category(category, code, self.unicode),
-        })
+        contains(&self.characters, code)
+            || self
+                .categories
+                .iter()
+                .any(|&category| in_category(category, code, self.unicode))
     }
 
     fn compute(&self, code: u32) -> bool {
@@ -85,9 +121,7 @@ impl CharacterSet {
 
     /// Ranges keep their written case, so the uppercase form is tried as well.
     fn has_range(&self, code: u32) -> bool {
-        self.items
-            .iter()
-            .any(|item| matches!(*item, SetItem::Range(low, high) if low <= code && code <= high))
+        contains(&self.ranges, code)
     }
 
     fn matches(&self, code: u32) -> bool {
@@ -174,9 +208,11 @@ pub enum Instruction {
     Match,
 }
 
-/// How many bits one loop needs when the matcher remembers failed states.
 #[derive(Debug, Clone, Copy)]
 pub struct LoopShape {
+    pub minimum: usize,
+    /// Later passes behave the same, so the matcher counts no further when it
+    /// remembers failed states. The count then needs this many bits.
     pub limit: usize,
     pub bits: u32,
 }
@@ -192,6 +228,8 @@ pub struct Program {
     pub can_remember: bool,
     /// The characters a match can start with, unless it can be empty.
     pub first: Option<FirstCharacters>,
+    /// No match is shorter than this.
+    pub minimum_width: usize,
     /// The pattern can only match at the beginning of the text.
     pub anchored: bool,
     pub fold_unicode: bool,
@@ -231,7 +269,7 @@ struct Compiler<'a> {
     can_remember: bool,
 }
 
-pub fn compile(characters: &[char], is_text: bool, flags: u32) -> Result<Program, Error> {
+pub fn compile(characters: &[u32], is_text: bool, flags: u32) -> Result<Program, Error> {
     let parsed = parse(characters, is_text, flags)?;
     let mut compiler = Compiler {
         instructions: Vec::new(),
@@ -252,6 +290,8 @@ pub fn compile(characters: &[char], is_text: bool, flags: u32) -> Result<Program
         .fold(0_u32, |total, shape| total.saturating_add(shape.bits));
     Ok(Program {
         first: first_characters(&parsed),
+        minimum_width: usize::try_from(width(&parsed.nodes, &parsed.widths).0)
+            .unwrap_or(usize::MAX),
         anchored: is_anchored(&parsed.nodes, parsed.flags),
         fold_unicode: unicode_case(parsed.flags),
         instructions,
@@ -371,7 +411,12 @@ fn collect_first(nodes: &[Node], flags: u32, first: &mut FirstCharacters) -> boo
                 }
                 all
             }
-            _ => return false,
+            _ => {
+                // A reference or conditional can start with anything.
+                first.low = [true; 256];
+                first.high = true;
+                return false;
+            }
         };
         if consumed {
             return true;
@@ -449,11 +494,7 @@ impl Compiler<'_> {
                 maximum,
                 body,
             } => {
-                let start = self.emit(Instruction::SubEnd);
-                self.repeat(false, *minimum, *maximum, body, flags)?;
-                self.emit(Instruction::SubEnd);
-                let next = self.here();
-                self.replace(start, Instruction::Atomic { next });
+                self.possessive(*minimum, *maximum, body, flags)?;
             }
             Node::Repeat {
                 kind,
@@ -511,6 +552,28 @@ impl Compiler<'_> {
             }
             Node::Literal(_) | Node::NotLiteral(_) | Node::Any | Node::In { .. } => {}
         }
+        Ok(())
+    }
+
+    fn possessive(
+        &mut self,
+        minimum: u32,
+        maximum: u32,
+        body: &[Node],
+        flags: u32,
+    ) -> Result<(), Error> {
+        let start = self.emit(Instruction::SubEnd);
+        // Every round is final, not only the whole repeat.
+        let simple = matches!(body, [node] if single_test(node, flags).is_some());
+        if simple {
+            self.repeat(false, minimum, maximum, body, flags)?;
+        } else {
+            let round = [Node::Atomic(body.to_vec())];
+            self.repeat(false, minimum, maximum, &round, flags)?;
+        }
+        self.emit(Instruction::SubEnd);
+        let next = self.here();
+        self.replace(start, Instruction::Atomic { next });
         Ok(())
     }
 
@@ -593,6 +656,7 @@ impl Compiler<'_> {
             maximum
         };
         self.loops.push(LoopShape {
+            minimum,
             limit,
             bits: usize::BITS
                 .saturating_sub(limit.leading_zeros())

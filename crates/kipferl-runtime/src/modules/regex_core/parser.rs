@@ -3,7 +3,7 @@
 //! The structure follows `Lib/re/_parser.py` so that every message points at
 //! the same character. Bytes patterns are parsed as Latin-1 text.
 
-use super::unicode::{is_identifier, python_repr};
+use super::unicode::{encode, is_identifier, python_repr};
 
 pub const FLAG_TEMPLATE: u32 = 1;
 pub const FLAG_IGNORECASE: u32 = 2;
@@ -126,11 +126,17 @@ pub struct Parsed {
     pub warnings: Vec<Warning>,
 }
 
-/// One source character, or a backslash with the character it escapes.
+/// One source character, or a backslash with the character it escapes. A lone
+/// surrogate is no `char`: it looks like U+FFFD, and `code` has its number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Token {
     first: char,
     escaped: Option<char>,
+    code: u32,
+}
+
+fn shown(code: u32) -> char {
+    char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 impl Token {
@@ -148,14 +154,14 @@ impl Token {
 }
 
 pub struct Tokenizer<'a> {
-    characters: &'a [char],
+    characters: &'a [u32],
     is_text: bool,
     index: usize,
     next: Option<Token>,
 }
 
 impl<'a> Tokenizer<'a> {
-    pub fn new(characters: &'a [char], is_text: bool) -> Result<Self, Error> {
+    pub fn new(characters: &'a [u32], is_text: bool) -> Result<Self, Error> {
         let mut tokenizer = Self {
             characters,
             is_text,
@@ -167,10 +173,11 @@ impl<'a> Tokenizer<'a> {
     }
 
     fn advance(&mut self) -> Result<(), Error> {
-        let Some(&first) = self.characters.get(self.index) else {
+        let Some(&(mut code)) = self.characters.get(self.index) else {
             self.next = None;
             return Ok(());
         };
+        let first = shown(code);
         self.index = self.index.saturating_add(1);
         let escaped = if first == '\\' {
             let Some(&character) = self.characters.get(self.index) else {
@@ -180,11 +187,16 @@ impl<'a> Tokenizer<'a> {
                 });
             };
             self.index = self.index.saturating_add(1);
-            Some(character)
+            code = character;
+            Some(shown(character))
         } else {
             None
         };
-        self.next = Some(Token { first, escaped });
+        self.next = Some(Token {
+            first,
+            escaped,
+            code,
+        });
         Ok(())
     }
 
@@ -212,6 +224,7 @@ impl<'a> Tokenizer<'a> {
             Some(Token {
                 first,
                 escaped: None,
+                ..
             }) if accepts(first) => {
                 self.advance()?;
                 Ok(Some(first))
@@ -397,7 +410,8 @@ fn octal_value(source: &Tokenizer<'_>, digits: &str) -> Result<u32, Error> {
     Ok(value)
 }
 
-fn class_escape(source: &mut Tokenizer<'_>, escaped: char) -> Result<SetItem, Error> {
+/// Read an escape in a class. `code` is the number of the escaped character.
+fn class_escape(source: &mut Tokenizer<'_>, escaped: char, code: u32) -> Result<SetItem, Error> {
     if let Some(value) = simple_escape(escaped) {
         return Ok(SetItem::Literal(value));
     }
@@ -418,7 +432,7 @@ fn class_escape(source: &mut Tokenizer<'_>, escaped: char) -> Result<SetItem, Er
     if escaped.is_ascii_alphanumeric() {
         return Err(source.error(format!("bad escape \\{escaped}"), 2));
     }
-    Ok(SetItem::Literal(u32::from(escaped)))
+    Ok(SetItem::Literal(code))
 }
 
 struct Parser<'a> {
@@ -432,7 +446,7 @@ struct Parser<'a> {
 }
 
 /// Parse a pattern and combine its inline flags with `flags`.
-pub fn parse(characters: &[char], is_text: bool, flags: u32) -> Result<Parsed, Error> {
+pub fn parse(characters: &[u32], is_text: bool, flags: u32) -> Result<Parsed, Error> {
     let mut parser = Parser {
         source: Tokenizer::new(characters, is_text)?,
         flags,
@@ -580,7 +594,7 @@ impl Parser<'_> {
             }
             self.source.advance()?;
             if let Some(escaped) = token.escaped {
-                nodes.push(self.escape(escaped)?);
+                nodes.push(self.escape(escaped, token.code)?);
                 continue;
             }
             let this = token.first;
@@ -610,13 +624,13 @@ impl Parser<'_> {
                         nodes.push(node);
                     }
                 }
-                _ => nodes.push(Node::Literal(u32::from(this))),
+                _ => nodes.push(Node::Literal(token.code)),
             }
         }
         Ok(nodes)
     }
 
-    fn escape(&mut self, escaped: char) -> Result<Node, Error> {
+    fn escape(&mut self, escaped: char, code: u32) -> Result<Node, Error> {
         match escaped {
             'A' => return Ok(Node::At(At::BeginningString)),
             'b' => return Ok(Node::At(At::Boundary)),
@@ -650,7 +664,7 @@ impl Parser<'_> {
         if escaped.is_ascii_alphabetic() {
             return self.error(format!("bad escape \\{escaped}"), 2);
         }
-        Ok(Node::Literal(u32::from(escaped)))
+        Ok(Node::Literal(code))
     }
 
     /// Three octal digits are a character; anything else is a group reference.
@@ -719,7 +733,7 @@ impl Parser<'_> {
                 break;
             }
             let low = if let Some(escaped) = this.escaped {
-                class_escape(&mut self.source, escaped)?
+                class_escape(&mut self.source, escaped, this.code)?
             } else {
                 if !items.is_empty()
                     && matches!(this.first, '-' | '&' | '~' | '|')
@@ -736,22 +750,22 @@ impl Parser<'_> {
                         self.source.tell().saturating_sub(1)
                     ));
                 }
-                SetItem::Literal(u32::from(this.first))
+                SetItem::Literal(this.code)
             };
             if !self.source.accept('-')? {
-                push_unique(&mut items, low);
+                items.push(low);
                 continue;
             }
             let Some(that) = self.source.get()? else {
                 return self.error("unterminated character set", self.since(here));
             };
             if that.is(']') {
-                push_unique(&mut items, low);
-                push_unique(&mut items, SetItem::Literal(u32::from('-')));
+                items.push(low);
+                items.push(SetItem::Literal(u32::from('-')));
                 break;
             }
             let high = if let Some(escaped) = that.escaped {
-                class_escape(&mut self.source, escaped)?
+                class_escape(&mut self.source, escaped, that.code)?
             } else {
                 if that.is('-') {
                     self.warn(format!(
@@ -759,11 +773,11 @@ impl Parser<'_> {
                         self.source.tell().saturating_sub(2)
                     ));
                 }
-                SetItem::Literal(u32::from(that.first))
+                SetItem::Literal(that.code)
             };
             match (low, high) {
                 (SetItem::Literal(low), SetItem::Literal(high)) if low <= high => {
-                    push_unique(&mut items, SetItem::Range(low, high));
+                    items.push(SetItem::Range(low, high));
                 }
                 _ => {
                     return self.error(
@@ -775,7 +789,9 @@ impl Parser<'_> {
                 }
             }
         }
-        if let [SetItem::Literal(value)] = items.as_slice() {
+        if let [first @ SetItem::Literal(value), rest @ ..] = items.as_slice()
+            && rest.iter().all(|item| item == first)
+        {
             return Ok(if negate {
                 Node::NotLiteral(*value)
             } else {
@@ -1172,16 +1188,20 @@ impl Parser<'_> {
     }
 }
 
-fn push_unique(items: &mut Vec<SetItem>, item: SetItem) {
-    if !items.contains(&item) {
-        items.push(item);
+/// Append a character in the encoding of Python's own text or bytes.
+fn push_character(output: &mut Vec<u8>, code: u32, is_text: bool) {
+    if is_text {
+        encode(code, output);
+    } else {
+        output.extend(u8::try_from(code));
     }
 }
 
 /// One piece of a replacement template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TemplatePart {
-    Literal(String),
+    /// Encoded text, or bytes for a bytes pattern.
+    Literal(Vec<u8>),
     Group(usize),
 }
 
@@ -1200,17 +1220,17 @@ impl From<Error> for TemplateError {
 
 /// Parse a replacement string, as `re._parser.parse_template` does.
 pub fn parse_template(
-    characters: &[char],
+    characters: &[u32],
     is_text: bool,
     group_count: usize,
     names: &[(String, usize)],
 ) -> Result<Vec<TemplatePart>, TemplateError> {
     let mut source = Tokenizer::new(characters, is_text)?;
     let mut parts = Vec::new();
-    let mut literal = String::new();
+    let mut literal = Vec::new();
     while let Some(token) = source.get()? {
         let Some(escaped) = token.escaped else {
-            literal.push(token.first);
+            push_character(&mut literal, token.code, is_text);
             continue;
         };
         let (group, offset) = if escaped == 'g' {
@@ -1244,7 +1264,7 @@ pub fn parse_template(
             let mut digits = String::from(escaped);
             source.get_while(2, is_octal, &mut digits)?;
             let value = u32::from_str_radix(&digits, 8).unwrap_or(0) & 0xff;
-            literal.extend(char::from_u32(value));
+            push_character(&mut literal, value, is_text);
             continue;
         } else if is_decimal(escaped) {
             let mut digits = String::from(escaped);
@@ -1255,19 +1275,20 @@ pub fn parse_template(
                     && let Some(third) = source.get_if(is_octal)?
                 {
                     digits.push(third);
-                    literal.extend(char::from_u32(octal_value(&source, &digits)?));
+                    let value = octal_value(&source, &digits)?;
+                    push_character(&mut literal, value, is_text);
                     continue;
                 }
             }
             (digits.parse().unwrap_or(usize::MAX), digits.len())
         } else if let Some(value) = simple_escape(escaped) {
-            literal.extend(char::from_u32(value));
+            push_character(&mut literal, value, is_text);
             continue;
         } else if escaped.is_ascii_alphabetic() {
             return Err(source.error(format!("bad escape \\{escaped}"), 2).into());
         } else {
-            literal.push('\\');
-            literal.push(escaped);
+            literal.push(b'\\');
+            push_character(&mut literal, token.code, is_text);
             continue;
         };
         if group > group_count {

@@ -401,7 +401,7 @@ fn program_of(format: &str, zones: &[String; 2]) -> Result<Rc<regex::Program>, P
             "'{directive}' is a bad directive in format '{format}'"
         ))
     })?;
-    let letters: Vec<char> = pattern.chars().collect();
+    let letters = pattern.chars().map(u32::from).collect::<Vec<_>>();
     let program = regex::compile(&letters, true, regex::FLAG_IGNORECASE)
         .map(Rc::new)
         .map_err(|error| ParseError::Regex(error, pattern))?;
@@ -422,9 +422,11 @@ pub fn strptime(
 ) -> Result<Parsed, ParseError> {
     let program = program_of(format, zones)?;
     let characters: Vec<char> = text.chars().collect();
-    let slice = characters.as_slice();
-    let found =
-        regex::find(&program, slice, 0, characters.len(), Mode::Match).ok_or_else(|| {
+    let codes = text.chars().map(u32::from).collect::<Vec<_>>();
+    let found = regex::find(&program, codes.as_slice(), 0, codes.len(), Mode::Match)
+        .ok()
+        .flatten()
+        .ok_or_else(|| {
             ParseError::Value(format!(
                 "time data {} does not match format {}",
                 quoted(text),
