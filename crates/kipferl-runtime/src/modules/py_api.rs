@@ -40,6 +40,8 @@ unsafe extern "C" {
     fn py_vectorcall(argc: u16, kwargc: u16) -> bool;
     fn py_totype(value: ffi::py_Ref) -> ffi::py_Type;
     fn py_tpname(value_type: ffi::py_Type) -> *const c_char;
+    fn pk_import(name: *const c_char) -> c_int;
+    fn pk_module_not_found(name: *const c_char) -> bool;
     fn pk_find_special(value: ffi::py_Ref, name: ffi::py_Name) -> c_int;
     fn py_issubclass(derived: ffi::py_Type, base: ffi::py_Type) -> bool;
     fn py_bindproperty(
@@ -311,7 +313,29 @@ pub fn module(name: &CStr) -> Option<Obj> {
     (!raw.is_null()).then(|| Obj(unsafe { *raw }))
 }
 
-/// Import a module, which loads it on first use.
+/// Import what an `import` statement of the program gets, which is not always
+/// a module: the program can put any object into `sys.modules`.
+pub fn import_for_program(name: &CStr) -> PyResult<Obj> {
+    // A leading dot would mean a name in the package of the caller.
+    let found = if name.to_bytes().starts_with(b".") {
+        0
+    } else {
+        // SAFETY: the VM is active and `name` is NUL-terminated.
+        unsafe { pk_import(name.as_ptr()) }
+    };
+    match found {
+        1 => returned(true),
+        0 => {
+            // SAFETY: as above.
+            unsafe { pk_module_not_found(name.as_ptr()) };
+            Err(Raised)
+        }
+        _ => Err(Raised),
+    }
+}
+
+/// Import a built-in module for native code, which loads it on first use. It
+/// is the real one, whatever the program put into `sys.modules`.
 pub fn import(name: &CStr) -> PyResult<Obj> {
     // SAFETY: the VM is active and `name` is NUL-terminated.
     match unsafe { ffi::py_import(name.as_ptr()) } {

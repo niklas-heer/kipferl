@@ -6538,9 +6538,12 @@ typedef struct py_ModuleInfo {
     bool is_package;
     py_TValue names;  // kipferl patch: the one value of `__dict__` and globals()
     bool is_packed;  // kipferl patch: part of a built program, see kipferl/import.c
+    bool is_source;  // kipferl patch: from a file or a built program, so it can load twice
 } py_ModuleInfo;
 
+PK_API int pk_import(const char* path);
 static bool pk_import_from(py_Ref module, py_Name name);
+static bool k_import_star(py_Frame* frame, py_Ref module);
 static bool pk_import_fromlist(py_Ref module, py_Ref fromlist, bool recursive);
 
 typedef struct VM {
@@ -6594,6 +6597,8 @@ typedef struct VM {
     py_Type tp_method_object;  // kipferl patch: see kipferl/attribute.c
     unsigned nan_count;        // kipferl patch: see kipferl/number.c
     py_Name items_name;        // kipferl patch: see k_set_items()
+    py_Name modules_name;      // kipferl patch: see pk_sys_modules()
+    py_TValue loaded;          // kipferl patch: the first `sys.modules`
     py_Type tp_callable_iterator;  // kipferl patch: the result of iter(function, stop)
     py_Type tp_list_reverseiterator;  // kipferl patch: the result of reversed(list)
     
@@ -14385,7 +14390,7 @@ __NEXT_STEP:
         case OP_IMPORT_PATH: {
             py_Ref path_object = c11__at(py_TValue, &frame->co->consts, byte.arg);
             const char* path = py_tostr(path_object);
-            int res = py_import(path);
+            int res = pk_import(path);  // kipferl patch
             if(res == -1) goto __ERROR;
             if(res == 0) {
                 pk_module_not_found(path);
@@ -14395,40 +14400,7 @@ __NEXT_STEP:
             DISPATCH();
         }
         case OP_POP_IMPORT_STAR: {
-            py_Ref star = py_newtuple(py_pushtmp(), 1);
-            py_newstr(star, "*");
-            bool imported = pk_import_fromlist(SECOND(), TOP(), false);
-            POP();
-            if(!imported) goto __ERROR;
-            // [module]
-            NameDict* dict = PyObject__dict(TOP()->_obj);
-            py_ItemRef all = NameDict__try_get(dict, __all__);
-            if(all) {
-                py_TValue* p;
-                int length = pk_arrayview(all, &p);
-                if(length == -1) {
-                    TypeError("'__all__' must be a list or tuple, got '%t'", all->type);
-                    goto __ERROR;
-                }
-                for(int i = 0; i < length; i++) {
-                    py_Name name = py_namev(py_tosv(p + i));
-                    py_ItemRef value = NameDict__try_get(dict, name);
-                    if(value == NULL) {
-                        ImportError("cannot import name '%n'", name);
-                        goto __ERROR;
-                    } else {
-                        if(!Frame__setglobal(frame, name, value)) goto __ERROR;
-                    }
-                }
-            } else {
-                for(int i = 0; i < dict->used; i++) {
-                    NameDict_KV* kv = &dict->items[i];
-                    if(kv->key == NULL) continue;
-                    c11_sv name = py_name2sv(kv->key);
-                    if(name.size == 0 || name.data[0] == '_') continue;
-                    if(!Frame__setglobal(frame, kv->key, &kv->value)) goto __ERROR;
-                }
-            }
+            if(!k_import_star(frame, TOP())) goto __ERROR;  // kipferl patch
             POP();
             DISPATCH();
         }
@@ -16499,6 +16471,8 @@ void VM__ctor(VM* self) {
     self->top_frame = NULL;
     self->nan_count = 0;  // kipferl patch
     self->items_name = py_name("_kipferl_items");  // kipferl patch: sets look it up often
+    self->modules_name = py_name("modules");
+    self->loaded = *py_NIL();
 
     const static BinTreeConfig modules_config = {
         .f_cmp = BinTree__cmp_cstr,
@@ -17182,6 +17156,7 @@ void ManagedHeap__mark(ManagedHeap* self) {
     }
     // mark modules
     BinTree__apply_mark(&vm->modules, p_stack);
+    pk__mark_value(&vm->loaded);  // kipferl patch
     // mark cached names
     for(int i = 0; i < vm->cached_names.length; i++) {
         py_TValue* page = vm->cached_names.pages[i];
@@ -19835,47 +19810,6 @@ static bool builtins_compile(int argc, py_Ref argv) {
     return ok;
 }
 
-// Re-read each fromlist item: imported code may resize the original list.
-static bool pk_import_fromlist(py_Ref module, py_Ref fromlist, bool recursive) {
-    py_TValue* names;
-    int count = pk_arrayview(fromlist, &names);
-    if(count == -1) return TypeError("__import__ fromlist must be a list or tuple");
-    py_push(fromlist);
-    for(int i = 0; ; i++) {
-        count = pk_arrayview(py_peek(-1), &names);
-        if(i >= count) break;
-        if(!py_isstr(&names[i])) {
-            py_pop();
-            return TypeError("__import__ fromlist items must be str");
-        }
-        c11_sv name = py_tosv(&names[i]);
-        if(memchr(name.data, 0, name.size)) {
-            py_pop();
-            return ImportError("fromlist name contains a NUL byte");
-        }
-        if(name.size == 1 && name.data[0] == '*') {
-            py_Ref all = py_getdict(module, __all__);
-            if(!recursive && all && !pk_import_fromlist(module, all, true)) {
-                py_pop();
-                return false;
-            }
-            continue;
-        }
-        py_ModuleInfo* mi = py_touserdata(module);
-        if(mi->is_package && !py_getdict(module, py_namev(name))) {
-            c11_string* child = c11_string__new3("%s.%v", mi->path->data, name);
-            int res = py_import(child->data);
-            c11_string__delete(child);
-            if(res == -1) {
-                py_pop();
-                return false;
-            }
-        }
-    }
-    py_pop();
-    return true;
-}
-
 static bool builtins__import__(int argc, py_Ref argv) {
     if(argc < 1) return TypeError("__import__() missing required argument 'name' (pos 1)");
     if(argc > 5) return TypeError("__import__() takes at most 5 arguments (%d given)", argc);
@@ -19889,7 +19823,7 @@ static bool builtins__import__(int argc, py_Ref argv) {
     if(memchr(path.data, 0, path.size)) return ImportError("module name contains a NUL byte");
     if(path.size && path.data[0] == '.')
         return ImportError("relative __import__ names are unsupported; use a relative from-import statement");
-    int res = py_import(py_tostr(argv));
+    int res = pk_import(py_tostr(argv));  // kipferl patch
     if(res == -1) return false;
     if(res == 0) return pk_module_not_found(py_tostr(argv));  // kipferl patch
     py_push(py_retval());
@@ -19912,7 +19846,12 @@ static bool builtins__import__(int argc, py_Ref argv) {
     } else {
         int dot = c11_sv__index(path, '.');
         c11_sv root = {path.data, dot == -1 ? path.size : dot};
-        py_assign(py_retval(), py_getmodule(py_name2str(py_namev(root))));
+        const char* name = py_name2str(py_namev(root));
+        int found = pk_import(name);
+        if(found != 1) {
+            py_pop();
+            return found == 0 ? pk_module_not_found(name) : false;
+        }
     }
     py_pop();
     return true;
@@ -27074,16 +27013,27 @@ py_Ref py_getmodule(const char* path) {
     return mi->self;
 }
 
+static void pk_publish_module_tree(BinTree* tree);
+
+// kipferl patch: the first `sys.modules` stays in use when a program puts another dict there. New
+// modules go to the dict that is there now. Both as in CPython, see kipferl/import.c.
 static py_Ref pk_sys_modules() {
+    VM* vm = pk_current_vm;
     py_Ref sys = py_getmodule("sys");
-    if(!sys) return NULL;
-    py_Ref modules = py_getdict(sys, py_name("modules"));
-    return modules && py_isdict(modules) ? modules : NULL;
+    py_Ref modules = sys ? py_getdict(sys, vm->modules_name) : NULL;
+    if(!modules || !py_isdict(modules)) return py_isnil(&vm->loaded) ? NULL : &vm->loaded;
+    if(py_isnil(&vm->loaded)) {
+        vm->loaded = *modules;
+        pk_publish_module_tree(&vm->modules);
+    }
+    return modules;
 }
 
+// kipferl patch: what a program put there stays, for example a fake for a test
 static void pk_publish_module(const char* path, py_Ref module) {
     py_Ref modules = pk_sys_modules();
-    if(modules) py_dict_setitem_by_str(modules, path, module);
+    if(!modules) return;
+    if(py_dict_getitem_by_str(modules, path) == 0) py_dict_setitem_by_str(modules, path, module);
 }
 
 static void pk_publish_module_tree(BinTree* tree) {
@@ -27118,6 +27068,7 @@ static py_Ref pk_newmodule(const char* path, bool native_registration, bool is_p
     mi->self = &mi->value;
     mi->is_package = is_package;
     mi->is_packed = false;
+    mi->is_source = false;
     mi->names = *py_NIL();
 
     // Interned keys outlive failed modules; per-attempt self refs never point
@@ -27255,186 +27206,6 @@ py_Type pk_module__register() {
 }
 
 #include "../kipferl/import.c"
-
-// kipferl patch: initialize dotted parents and publish children only after success
-int py_import(const char* path_cstr) {
-    VM* vm = pk_current_vm;
-    c11_sv path = {path_cstr, strlen(path_cstr)};
-    if(path.size == 0) return ImportError("empty module name"), -1;
-    if(path.size > PK_MAX_MODULE_PATH_LEN) return ImportError("module path is too long"), -1;
-
-    if(path.data[0] == '.') {
-        int dots = 0;
-        while(dots < path.size && path.data[dots] == '.')
-            dots++;
-        if(!vm->top_frame)
-            return ImportError("attempted relative import with no known parent package"), -1;
-        py_ModuleInfo* mi = py_touserdata(vm->top_frame->module);
-        c11_sv package = c11_string__sv(mi->package);
-        if(package.size == 0)
-            return ImportError("attempted relative import with no known parent package"), -1;
-        for(int i = 1; i < dots; i++) {
-            int dot = c11_sv__rindex(package, '.');
-            if(dot == -1)
-                return ImportError("attempted relative import beyond top-level package"), -1;
-            package.size = dot;
-        }
-        c11_sbuf buf;
-        c11_sbuf__ctor(&buf);
-        c11_sbuf__write_sv(&buf, package);
-        if(dots < path.size) {
-            c11_sbuf__write_char(&buf, '.');
-            c11_sbuf__write_sv(&buf, c11_sv__slice(path, dots));
-        }
-        c11_string* absolute = c11_sbuf__submit(&buf);
-        int res = py_import(absolute->data);
-        c11_string__delete(absolute);
-        return res;
-    }
-    if(path.data[path.size - 1] == '.' || strstr(path_cstr, "..") != NULL)
-        return ImportError("invalid module name '%s'", path_cstr), -1;
-
-    int last_dot = c11_sv__rindex(path, '.');
-    py_Ref parent = NULL;
-    if(last_dot != -1) {
-        const char* parent_path = py_name2str(py_namev((c11_sv){path.data, last_dot}));
-        int res = py_import(parent_path);
-        if(res == 0) return pk_module_not_found(parent_path), -1;  // kipferl patch: as in CPython
-        if(res != 1) return res;
-        parent = py_getmodule(parent_path);
-    }
-
-    // Parent initialization may itself import the requested child. Cached
-    // children do not overwrite an attribute deliberately changed by user code.
-    py_Ref cached = py_getmodule(path_cstr);
-    if(cached) {
-        if(strcmp(path_cstr, "sys") == 0) pk_publish_module_tree(&vm->modules);
-        pk_publish_module(path_cstr, cached);
-        py_assign(py_retval(), cached);
-        return 1;
-    }
-    if(parent && (!((py_ModuleInfo*)py_touserdata(parent))->is_package ||
-                  !py_getdict(parent, py_name("__path__"))))
-        return py_exception(pk_vm_module_not_found_type(),
-                            "No module named '%s'; '%v' is not a package",
-                            path_cstr,
-                            (c11_sv){path.data, last_dot}),
-               -1;
-
-    if(!k_check_type_room(K_MODULE_TYPES)) return -1;
-    if(vm->callbacks.lazyimport) {
-        k_module_imports++;
-        py_Ref module = vm->callbacks.lazyimport(path_cstr);
-        k_module_imports--;
-        if(module) {
-            c11__rtassert(py_istype(module, tp_module));
-            if(parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), module);
-            pk_publish_module(path_cstr, module);
-            py_assign(py_retval(), module);
-            return 1;
-        }
-        // kipferl patch: propagate exceptions raised while initializing a lazy module
-        if(py_checkexc()) return -1;
-    }
-
-    k_module_imports++;
-    py_Ref builtin_mod = pk_load_c_builtin_module(path_cstr);
-    k_module_imports--;
-    if(builtin_mod) {
-        if(parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), builtin_mod);
-        pk_publish_module(path_cstr, builtin_mod);
-        py_assign(py_retval(), builtin_mod);
-        return 1;
-    }
-    if(py_checkexc()) return -1;
-
-    // Kipferl imports source files only, see kipferl/import.c.
-    k_Source source = {0};
-    const char* data = load_kPythonLib(path_cstr);
-    if(data) {
-        c11_string* slashed = c11_sv__replace(path, '.', '/');
-        source.filename = c11_string__new3("%s.py", slashed->data);
-        c11_string__delete(slashed);
-    } else {
-        int res = k_find_source(path, parent, &source);
-        if(res != 1) return res;
-    }
-
-    py_Ref module = pk_newmodule(path_cstr, false, source.folder != NULL);
-    ((py_ModuleInfo*)py_touserdata(module))->is_packed = source.is_packed;
-    py_newstr(py_emplacedict(module, py_name("__file__")), source.filename->data);
-    if(source.folder) {
-        py_newstr(py_pushtmp(), source.folder->data);
-        py_list_append(py_getdict(module, py_name("__path__")), py_peek(-1));
-        py_pop();
-    }
-    bool ok = data ? py_exec(data, source.filename->data, EXEC_MODE, module)
-                   : k_run_source(&source, EXEC_MODE, module);
-    if(ok) {
-        if(parent) py_setdict(parent, py_name(path_cstr + last_dot + 1), module);
-        py_assign(py_retval(), module);
-    } else {
-        // Only the failing attempt is evicted. Successfully imported siblings
-        // stay cached, and escaped functions/classes retain this attempt's globals.
-        py_Ref slot = BinTree__try_get(&vm->modules, (void*)path_cstr);
-        py_newnil(slot);
-        py_Ref modules = pk_sys_modules();
-        if(modules) py_dict_delitem_by_str(modules, path_cstr);
-    }
-    k_source_free(&source);
-    return ok ? 1 : -1;
-}
-
-// kipferl patch: submodule fallback belongs to import-from, not ordinary getattr
-static bool pk_import_from(py_Ref module, py_Name name) {
-    if(py_getattr(module, name)) return true;
-    if(!py_matchexc(tp_AttributeError)) return false;
-    py_clearexc(NULL);
-    if(module->type == tp_module) {
-        py_ModuleInfo* mi = py_touserdata(module);
-        c11_string* path = c11_string__new3("%s.%s", mi->path->data, py_name2str(name));
-        int res = py_import(path->data);
-        c11_string__delete(path);
-        // kipferl patch: a module that is no package has no modules in it
-        if(res == -1 && (mi->is_package || !py_matchexc(pk_vm_module_not_found_type()))) return false;
-        if(res == 1) return true;
-        if(res == -1) py_clearexc(NULL);
-        // kipferl patch: CPython's error, with its `name` and `path`
-        py_Ref file = py_getdict(module, py_name("__file__"));
-        bool has_file = file && py_isstr(file);
-        ImportError("cannot import name '%n' from '%v' (%s)", name, c11_string__sv(mi->path),
-                    has_file ? py_tostr(file) : "unknown location");
-        py_StackRef value = py_pushtmp();
-        py_newstrv(value, c11_string__sv(mi->path));
-        py_setdict(&pk_current_vm->unhandled_exc, py_name("name"), value);
-        if(has_file) *value = *file;
-        else py_newnone(value);
-        py_setdict(&pk_current_vm->unhandled_exc, py_name("path"), value);
-        py_pop();
-        return false;
-    }
-    return AttributeError(module, name);
-}
-
-bool py_importlib_reload(py_Ref module) {
-    VM* vm = pk_current_vm;
-    py_ModuleInfo* mi = py_touserdata(module);
-    // We should ensure that the module is its original py_GlobalRef
-    module = mi->self;
-    c11_sv path = c11_string__sv(mi->path);
-    int last_dot = c11_sv__rindex(path, '.');
-    py_Ref parent = NULL;
-    if(last_dot != -1) parent = py_getmodule(py_name2str(py_namev((c11_sv){path.data, last_dot})));
-    k_Source source;
-    int res = k_find_source(path, parent, &source);
-    if(res == -1) return false;
-    if(res == 0) return ImportError("module '%v' not found", path);
-    // py_cleardict(module); BUG: removing old classes will cause RELOAD_MODE to fail
-    bool ok = k_run_source(&source, RELOAD_MODE, module);
-    k_source_free(&source);
-    py_assign(py_retval(), module);
-    return ok;
-}
 
 // src/public\PyDict.c
 typedef struct {

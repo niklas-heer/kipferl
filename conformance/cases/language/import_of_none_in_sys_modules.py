@@ -1,0 +1,38 @@
+# behaviour: sys.modules.stops-an-import-with-none
+# behaviour: sys.modules.can-hold-any-object
+# file: real.py "print('real runs')\n"
+import sys
+
+sys.modules["real"] = None
+try:
+    import real
+except ImportError as error:
+    print(type(error).__name__, error, error.name)
+sys.modules["json"] = None
+try:
+    from json import dumps
+except ImportError as error:
+    print(type(error).__name__, error, error.name)
+sys.modules["package"] = None
+try:
+    import package.inner
+except ImportError as error:
+    print(type(error).__name__, error, error.name)
+del sys.modules["real"]
+import real
+
+print(real.__name__)
+
+sys.modules["number"] = 5
+import number
+from number import real as part
+
+print(number, part)
+try:
+    from number import absent
+except ImportError as error:
+    print(type(error).__name__, error, error.name, error.path)
+sys.modules["text"] = "text"
+import text
+
+print(text)

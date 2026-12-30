@@ -513,3 +513,48 @@ pack.only added parts/only
         assert_eq!(output, expected, "{form}");
     }
 }
+
+#[test]
+fn sys_modules_decides_about_packed_modules() {
+    let fixture = Fixture::new();
+    fixture.write("project/helper.py", "print('helper loads')\nVALUE = 1\n");
+    fixture.write("project/tools/__init__.py", "");
+    fixture.write("project/tools/part.py", "print('part loads')\nVALUE = 2\n");
+    fixture.write(
+        "project/app.py",
+        "import sys
+import helper
+import tools.part
+
+first = helper
+del sys.modules['helper']
+import helper
+print(helper is first, helper.VALUE)
+
+sys.modules['helper'] = None
+try:
+    import helper
+except ModuleNotFoundError as error:
+    print(error)
+
+class Fake:
+    VALUE = 'fake'
+
+sys.modules['helper'] = Fake
+import helper
+print(helper is Fake)
+sys.modules['tools.part'] = Fake
+from tools.part import VALUE
+print(VALUE)
+del sys.modules['tools.part']
+from tools.part import VALUE
+print(VALUE)
+",
+    );
+    let expected = "helper loads\npart loads\nhelper loads\nFalse 1\n\
+                    import of helper halted; None in sys.modules\n\
+                    True\nfake\npart loads\n2\n";
+    for (form, output) in fixture.every_form(&[]) {
+        assert_eq!(output, expected, "{form}");
+    }
+}

@@ -11,7 +11,6 @@ through register(), see the end of this file.
 """
 
 from abc import ABC, abstractmethod
-import sys
 
 __all__ = ["Awaitable", "Coroutine", "AsyncIterable", "AsyncIterator",
            "AsyncGenerator", "Hashable", "Iterable", "Iterator", "Generator",
@@ -39,8 +38,11 @@ def _has(cls, *names):
 def _is_from(subclass, module, name):
     """Whether this is a class of a module that does not register it, because
     that would import this file with every start of the module."""
-    loaded = sys.modules.get(module)
-    return loaded is not None and issubclass(subclass, getattr(loaded, name, ()))
+    while subclass is not None:
+        if subclass.__name__ == name and subclass.__module__ == module:
+            return True
+        subclass = subclass.__base__
+    return False
 
 
 # The engine finds these methods without showing them as attributes.

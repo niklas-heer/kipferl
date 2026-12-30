@@ -275,7 +275,7 @@ def get_type_hints(obj, globalns=None, localns=None, include_extras=False):
     if not hasattr(obj, "__annotations__"):
         raise TypeError("%r is not a module, class, method, or function." % (obj,))
     module = sys.modules.get(obj.__name__ if isinstance(obj, type(sys)) else obj.__module__)
-    namespace = dict(vars(module) if globalns is None and module is not None else globalns or {})
+    namespace = dict(getattr(module, "__dict__", {}) if globalns is None else globalns)
     namespace.update(localns or {})
     if not isinstance(obj, type):
         return _hints_of(obj, namespace)

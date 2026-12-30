@@ -586,15 +586,7 @@ fn slot_values(object: Obj, state: Option<Obj>) -> PyResult<Option<Obj>> {
 }
 
 /// Import a module by its full name, as an `import` statement does.
-pub fn import_module(name: &CStr) -> PyResult<Obj> {
-    if let Some(found) = module(name) {
-        return Ok(found);
-    }
-    let import = builtin(c"__import__").ok_or_else(|| type_error("__import__() is missing"))?;
-    let names = Py::List(vec![Py::from("*")]);
-    let name = Py::Str(name.to_bytes().to_vec());
-    import.call(&[name, Py::None, Py::None, names])
-}
+pub use super::py_api::import_for_program as import_module;
 
 /// Write to the names of an object without its hooks, as `__dict__.update()`.
 pub fn update_attributes(target: Obj, attributes: Obj) -> PyResult<()> {

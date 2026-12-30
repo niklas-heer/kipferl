@@ -1246,3 +1246,18 @@ Different from CPython: a NaN from `array.array` or `json.loads` is a new or the
 - `set`, `deque` and `array` keep their items in `_kipferl_items`, so a subclass can have its own `_a`, `_items` or
   `_values`.
 - The bytecode version is 7, because cached library code uses the old attribute.
+
+## 0089: what an import statement takes from sys.modules
+
+`0089-sys-modules.patch` moves the import functions to `pocketpy/kipferl/import.c` and lets `sys.modules` decide, as in CPython.
+
+- `pk_import` is an `import` statement: it takes what the program put in `sys.modules`, of any type. A removed module
+  loads again, and `None` raises ModuleNotFoundError.
+- `py_import` is for native code. It uses the module list of the engine and always gives a real module. While a
+  built-in module loads, its own imports do the same. So an odd value in `sys.modules` cannot reach code that does not
+  expect it.
+- The engine keeps the first `sys.modules` dict. If the program sets another object as `sys.modules`, imports still use
+  the first one.
+- A built-in module cannot load twice. After its removal, an import gives the same object again, and
+  `importlib.reload` raises ImportError.
+- `from x import a` and `from x import *` work with any object, also with one that is no module.
