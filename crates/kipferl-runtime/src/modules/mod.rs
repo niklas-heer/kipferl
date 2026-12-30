@@ -150,6 +150,7 @@ const MODULES: &[NativeModule] = &[
     contextlib::MODULE,
     io::MODULE,
     csv::MODULE,
+    csv::CORE,
     dataclasses::MODULE,
     errno::MODULE,
     fnmatch::MODULE,
