@@ -55,6 +55,7 @@ mod json_scan;
 mod kdl;
 #[cfg(feature = "library")]
 mod library;
+mod number_methods;
 mod operator;
 mod os;
 mod os_calls;
@@ -235,6 +236,7 @@ pub fn register_all() {
     bytes_methods::register();
     bytearray::register();
     builtin_methods::register();
+    number_methods::register();
     register_modules(MODULES);
 }
 

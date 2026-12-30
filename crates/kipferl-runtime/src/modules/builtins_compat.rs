@@ -206,55 +206,6 @@ set.__isub__ = _kipferl_set_inplace(_kipferl_set_difference_update)
 set.__ixor__ = _kipferl_set_inplace(_kipferl_set_symmetric_difference_update)
 
 
-def _kipferl_float_is_integer(self):
-    return self == self and self not in (float("inf"), float("-inf")) and self == self // 1
-
-
-float.is_integer = _kipferl_float_is_integer
-
-
-def _kipferl_int_to_bytes(self, length=1, byteorder="big", signed=False):
-    if byteorder not in ("big", "little"):
-        raise ValueError("byteorder must be either 'little' or 'big'")
-    if self < 0 and not signed:
-        raise OverflowError("can't convert negative int to unsigned")
-    bits = 8 * length
-    if bits < 64:
-        low = -(1 << (bits - 1)) if signed else 0
-        high = (1 << (bits - 1)) if signed else (1 << bits)
-        if self < low or self >= high:
-            raise OverflowError("int too big to convert")
-    out = []
-    value = self
-    for index in range(length):
-        out.append(value & 0xFF)
-        value >>= 8
-    if byteorder == "big":
-        out.reverse()
-    return bytes(out)
-
-
-def _kipferl_int_from_bytes(data, byteorder="big", signed=False):
-    if byteorder not in ("big", "little"):
-        raise ValueError("byteorder must be either 'little' or 'big'")
-    data = list(data)
-    if byteorder == "little":
-        data.reverse()
-    value = -1 if signed and data and data[0] & 0x80 else 0
-    for byte in data:
-        value = (value << 8) | byte
-    return value
-
-
-def _kipferl_int_bit_count(self):
-    return bin(self).count("1")
-
-
-int.to_bytes = _kipferl_int_to_bytes
-int.from_bytes = staticmethod(_kipferl_int_from_bytes)
-int.bit_count = _kipferl_int_bit_count
-
-
 def _kipferl_bytearray_iter(self):
     index = 0
     while index < len(self):

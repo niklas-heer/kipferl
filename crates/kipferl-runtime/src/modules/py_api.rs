@@ -458,10 +458,18 @@ impl Obj {
         if let Some(value) = self.value().boolean() {
             return Ok(i64::from(value));
         }
-        if let Some(method) = self.lookup(c"__index__")?
-            && let Some(value) = method.call(&[])?.value().integer()
-        {
-            return Ok(value);
+        if let Some(method) = self.lookup(c"__index__")? {
+            let result = method.call(&[])?;
+            let value = result.value();
+            return value
+                .integer()
+                .or_else(|| value.boolean().map(i64::from))
+                .ok_or_else(|| {
+                    type_error(&format!(
+                        "__index__ returned non-int (type {})",
+                        result.type_name()
+                    ))
+                });
         }
         Err(type_error(&format!(
             "'{}' object cannot be interpreted as an integer",
