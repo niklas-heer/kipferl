@@ -609,10 +609,6 @@ KNOWN = [
     ("refused", "reading, setting and deleting an attribute never asks the class", ["__delattr__", "__getattribute__: o.zz"]),
     ("different", "descriptors are never called: the attribute is the descriptor object", ["__get__", "__set__"], ["language/descriptors", "language/descriptor_without_set"]),
     ("refused", "descriptors are never called: the attribute is the descriptor object", ["__delete__"]),
-    ("different", "copy and pickle take all attributes and never ask the object for its state", [
-        "__reduce__: copy, deepcopy and pickle", "__reduce_ex__", "__getstate__", "__setstate__", "__getnewargs__", "__getnewargs_ex__"],
-        ["copy/own_state", "pickle/own_state"]),
-    ("refused", "pickle takes a function and its arguments from __reduce__, and no state", ["__reduce__: with a state"]),
     ("different", "a hash of -1 stays -1. CPython needs -1 for errors and gives -2", ["__hash__: hash(o) (it returns -1)"], ["builtins/hash_of_minus_one"]),
     ("refused", "operator.index() takes only an int", ["__index__: operator.index(o)"]),
     ("refused", "int() asks __int__ and __index__, and not __trunc__, which CPython deprecated", ["__trunc__: int(o)"]),
