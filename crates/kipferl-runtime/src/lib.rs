@@ -6,6 +6,7 @@ pub mod args_core;
 pub mod input_core;
 mod modules;
 mod native;
+pub mod precompiled;
 mod traceback;
 
 use std::collections::BTreeMap;
@@ -180,6 +181,8 @@ impl Error for ContextError {
 pub enum ExceptionOutcome {
     /// Python raised `SystemExit` with the resolved POSIX exit status.
     SystemExit(u8),
+    /// Python ended with an uncaught `KeyboardInterrupt` (terminate via `SIGINT`).
+    KeyboardInterrupt,
     /// Any other uncaught Python exception (already printed to stderr).
     Unhandled,
 }
@@ -201,6 +204,7 @@ impl Vm {
             Ordering::Acquire,
         ) {
             Ok(_) => {
+                precompiled::install_hook();
                 // SAFETY: the state transition above grants this value unique,
                 // process-wide ownership of PocketPy initialization.
                 unsafe { ffi::py_initialize() };
@@ -290,6 +294,83 @@ impl Vm {
         let source = CString::new(source)?;
         let filename = CString::new(filename)?;
         self.execute(&source, &filename)
+    }
+
+    /// Compile UTF-8 source into serialized `PocketPy` bytecode tied to this
+    /// exact runtime build.
+    ///
+    /// # Errors
+    /// Returns [`CompileError`] for NUL bytes or Python syntax/compile errors.
+    pub fn compile_to_bytecode(
+        &self,
+        source: &str,
+        filename: &str,
+    ) -> Result<Vec<u8>, CompileError> {
+        let source = CString::new(source)?;
+        let filename = CString::new(filename)?;
+        precompiled::compile_to_bytecode(&source, &filename).ok_or(CompileError::PythonException)
+    }
+
+    /// Execute precompiled `PocketPy` bytecode in `__main__` after verifying
+    /// that `fingerprint` matches this exact runtime build.
+    ///
+    /// Passing `Some(source)` attaches the source text so uncaught tracebacks
+    /// preserve exact source lines alongside filenames and line numbers.
+    ///
+    /// # Errors
+    /// Returns an error if `fingerprint` does not match this runtime build,
+    /// inputs contain NUL bytes, or Python raises an exception.
+    pub fn execute_bytecode(
+        &self,
+        fingerprint: &[u8; 32],
+        bytecode: &[u8],
+        filename: &str,
+        source: Option<&str>,
+    ) -> Result<(), String> {
+        let filename =
+            CString::new(filename).map_err(|_| "script filename contains a NUL byte".to_owned())?;
+        let source = match source {
+            Some(text) => Some(
+                CString::new(text).map_err(|_| "script source contains a NUL byte".to_owned())?,
+            ),
+            None => None,
+        };
+        // SAFETY: `self` owns the active VM and a null module selects `__main__`.
+        let succeeded = unsafe {
+            precompiled::execute_verified_bytecode(
+                fingerprint,
+                bytecode,
+                &filename,
+                source.as_deref(),
+                ptr::null_mut(),
+            )
+        }
+        .map_err(|error| error.to_string())?;
+        if succeeded {
+            Ok(())
+        } else {
+            Err("PocketPy execution failed".to_owned())
+        }
+    }
+
+    /// Register precompiled bytecode for bundled v2 modules after verifying
+    /// `fingerprint` matches this exact runtime build.
+    ///
+    /// # Errors
+    /// Returns [`precompiled::BytecodeError`] if `fingerprint` does not match.
+    pub fn set_bundled_bytecode(
+        &self,
+        fingerprint: &[u8; 32],
+        modules: &[V2Module],
+        module_bytecodes: &[Vec<u8>],
+    ) -> Result<(), precompiled::BytecodeError> {
+        let pairs: Vec<(String, Vec<u8>)> = modules
+            .iter()
+            .zip(module_bytecodes.iter())
+            .filter(|(_, bc)| !bc.is_empty())
+            .map(|(module, bc)| (module.source.clone(), bc.clone()))
+            .collect();
+        precompiled::set_bundled_module_bytecode(fingerprint, &pairs)
     }
 
     /// Set Python's argument vector, copying every argument into the VM.
@@ -397,22 +478,37 @@ impl Vm {
     /// Inspect a pending uncaught Python exception.
     ///
     /// `SystemExit` is converted into its POSIX exit status (printing non-int
-    /// messages to stderr, matching `CPython`). Every other exception is printed
-    /// to stderr through [`Self::print_exception`].
+    /// messages to stderr, matching `CPython`). `KeyboardInterrupt` is printed
+    /// to stderr and classified as [`ExceptionOutcome::KeyboardInterrupt`] so
+    /// the standalone binary can terminate itself with `SIGINT`, matching
+    /// `CPython`. Every other exception is printed to stderr through
+    /// [`Self::print_exception`]. In all cases the pending exception is cleared
+    /// so exit callbacks (such as `atexit` handlers) run in a clean VM state.
     #[must_use]
     pub fn handle_exception(&self) -> ExceptionOutcome {
         let system_exit_type = native::predefined_type(ffi::py_PredefinedType_tp_SystemExit);
         // SAFETY: `self` proves the VM is active and an exception is pending.
         let is_system_exit = unsafe { ffi::py_matchexc(system_exit_type) };
-        if !is_system_exit {
-            self.print_exception();
-            return ExceptionOutcome::Unhandled;
+        if is_system_exit {
+            let code = Self::extract_system_exit_code();
+            // SAFETY: the matched `SystemExit` is now fully handled.
+            unsafe { ffi::py_clearexc(ptr::null_mut()) };
+            return ExceptionOutcome::SystemExit(code);
         }
 
-        let code = Self::extract_system_exit_code();
-        // SAFETY: the matched `SystemExit` is now fully handled.
+        let keyboard_interrupt_type =
+            native::predefined_type(ffi::py_PredefinedType_tp_KeyboardInterrupt);
+        // SAFETY: `self` proves the VM is active and an exception is pending.
+        let is_keyboard_interrupt = unsafe { ffi::py_matchexc(keyboard_interrupt_type) };
+        self.print_exception();
+        // SAFETY: clear the handled exception so `atexit` callbacks execute in
+        // a clean VM state.
         unsafe { ffi::py_clearexc(ptr::null_mut()) };
-        ExceptionOutcome::SystemExit(code)
+        if is_keyboard_interrupt {
+            ExceptionOutcome::KeyboardInterrupt
+        } else {
+            ExceptionOutcome::Unhandled
+        }
     }
 
     fn extract_system_exit_code() -> u8 {
@@ -482,6 +578,23 @@ impl Vm {
         let _ = stderr.write_all(b"\n");
         let _ = stderr.flush();
     }
+
+    /// Prepare a standalone process for exit without running `PocketPy`'s full
+    /// garbage-collected heap teardown (`py_finalize`).
+    ///
+    /// Restores terminal state, clears bundled module callbacks, flushes Rust
+    /// and C stdio streams, and marks the VM finalized. Returning normally
+    /// from `main` afterwards still executes registered `atexit` handlers and
+    /// caller-owned destructors (such as temporary asset cleanup).
+    pub fn shutdown_for_exit(self) {
+        if let Ok(mut guard) = BUNDLED_MODULES.lock() {
+            *guard = None;
+        }
+        modules::shutdown_all();
+        flush_output_streams();
+        VM_STATE.store(VM_FINALIZED, Ordering::Release);
+        std::mem::forget(self);
+    }
 }
 
 /// Flush Rust stdout/stderr and C stdio streams so buffered output is never
@@ -489,8 +602,9 @@ impl Vm {
 pub fn flush_output_streams() {
     let _ = io::stdout().flush();
     let _ = io::stderr().flush();
-    // SAFETY: fflush(NULL) flushes every open C output stream; PocketPy
-    // writes program output through C stdio.
+    modules::flush_console();
+    // SAFETY: fflush(NULL) flushes every remaining open C output stream;
+    // PocketPy writes program output through C stdio.
     unsafe { libc::fflush(ptr::null_mut()) };
 }
 
@@ -579,7 +693,7 @@ impl Drop for Vm {
 mod tests {
     use std::ffi::CString;
 
-    use super::{ContextError, InitializeError, Vm, context_length};
+    use super::{ContextError, InitializeError, Vm, context_length, precompiled};
 
     #[test]
     fn rejects_metadata_lengths_outside_the_c_abi_without_allocating() {
@@ -597,6 +711,77 @@ mod tests {
             Err(ContextError::TooLarge)
         ));
     }
+
+    const LAZY_IMPORT_SEMANTICS_TEST: &str = r"
+import sys
+
+# Unimported modules must not be present in sys.modules at startup.
+for name in ('argparse', 'json', 'os', 'os.path', 'xml', 'xml.etree', 'xml.etree.ElementTree',
+             'urllib', 'urllib.parse', 'collections', 'dataclasses', 'datetime', 'functools',
+             'operator', 'typing', 'math', 'random', 'base64', 'inspect', 'array2d', 'vmath', 'gc'):
+    assert name not in sys.modules, f'expected {name} to stay lazy'
+
+# import os must immediately expose os.path and populate sys.modules['os.path'].
+import os
+assert 'os' in sys.modules
+assert 'os.path' in sys.modules
+assert hasattr(os, 'path')
+assert os.path.join('a', 'b') == 'a/b'
+import os.path
+assert os.path is sys.modules['os.path']
+from os.path import basename
+assert basename('/tmp/demo.py') == 'demo.py'
+
+# Dotted stdlib packages need real package parents (is_package=True).
+import xml.etree.ElementTree as ET
+assert 'xml' in sys.modules and 'xml.etree' in sys.modules and 'xml.etree.ElementTree' in sys.modules
+assert hasattr(sys.modules['xml'], '__path__')
+assert hasattr(sys.modules['xml.etree'], '__path__')
+assert ET.Element('root').tag == 'root'
+from urllib import parse as url_parse
+assert 'urllib' in sys.modules and 'urllib.parse' in sys.modules
+assert url_parse.quote('a b') == 'a%20b'
+
+# kPythonLibs modules (ImportAndExtend) must not recurse through lazyimport.
+import collections, dataclasses, datetime, functools, operator, typing
+assert collections.Counter('aba')['a'] == 2
+assert functools.reduce(operator.add, [1, 2, 3]) == 6
+assert hasattr(dataclasses, 'dataclass')
+assert hasattr(datetime, 'date')
+assert hasattr(typing, 'Optional')
+
+# PocketPy C modules extended by Rust must run both C and Rust setup.
+import json, math, random, base64, io
+assert json.loads('[1, 2]') == [1, 2]
+assert math.isfinite(1.0)
+assert base64.urlsafe_b64encode(b'hi') == b'aGk='
+assert hasattr(random, 'choice')
+assert hasattr(io, 'StringIO')
+
+# Deferred PocketPy optional C modules (array2d, vmath, inspect, gc).
+import inspect, array2d, vmath, gc
+assert str(inspect.signature(lambda x: x)) == '(x)'
+assert array2d.array2d(2, 2).width == 2
+assert vmath.vec2(1, 2).x == 1.0
+assert hasattr(gc, 'collect')
+
+# Retryable import errors from a failing bundled/runtime module must leave
+# sys.modules clean so a second import attempt also fails cleanly.
+for _ in range(2):
+    try:
+        import xml.does_not_exist
+        raise AssertionError('missing submodule must fail')
+    except ImportError:
+        pass
+    assert 'xml.does_not_exist' not in sys.modules
+for _ in range(2):
+    try:
+        import totally_missing_module_xyz
+        raise AssertionError('missing module must fail')
+    except ImportError:
+        pass
+    assert 'totally_missing_module_xyz' not in sys.modules
+";
 
     #[test]
     fn enforces_the_process_lifecycle_and_executes_python() {
@@ -630,6 +815,46 @@ assert ansi.strikethrough() == '\\x1b[9m'",
             "<after-compile>",
         )
         .expect("syntax checks leave main globals unchanged");
+
+        // Lazy module loading and CPython import semantics (A1 / S3 traps).
+        vm.execute_str(LAZY_IMPORT_SEMANTICS_TEST, "<lazy-import-semantics>")
+            .unwrap_or_else(|error| {
+                vm.print_exception();
+                panic!("lazy import semantics failed: {error}");
+            });
+
+        // Verify build-time precompiled bytecode served stdlib modules AND that
+        // mismatched runtime fingerprints are rejected before deserialization.
+        let hits_before = precompiled::hit_count();
+        assert!(
+            hits_before >= 4,
+            "expected precompiled bytecode hits for builtins/sys/os/json, got {hits_before}"
+        );
+        vm.execute_str("import argparse, pathlib", "<precompiled-check>")
+            .expect("import precompiled argparse and pathlib");
+        assert!(
+            precompiled::hit_count() > hits_before,
+            "expected argparse/pathlib to execute from precompiled bytecode"
+        );
+        let sample_bc = vm
+            .compile_to_bytecode(
+                "precompiled_val = b'ok'\nassert precompiled_val == b'ok'\n",
+                "sample.py",
+            )
+            .expect("compile bytes literal to bytecode");
+        vm.execute_bytecode(
+            &precompiled::RUNTIME_BYTECODE_FINGERPRINT,
+            &sample_bc,
+            "sample.py",
+            Some("precompiled_val = b'ok'\nassert precompiled_val == b'ok'\n"),
+        )
+        .expect("execute verified bytecode");
+        let mut wrong_fp = precompiled::RUNTIME_BYTECODE_FINGERPRINT;
+        wrong_fp[0] ^= 0x01;
+        let mismatch = vm
+            .execute_bytecode(&wrong_fp, &sample_bc, "sample.py", None)
+            .expect_err("mismatched fingerprint must be rejected");
+        assert!(mismatch.contains("does not match"), "{mismatch}");
 
         drop(vm);
         assert!(matches!(

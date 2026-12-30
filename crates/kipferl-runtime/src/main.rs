@@ -43,6 +43,11 @@ enum EmbeddedApp {
     Found(V2Payload),
 }
 
+enum ProcessOutcome {
+    Exit(ExitCode),
+    TerminateSigint,
+}
+
 struct TempAssetDir {
     root: PathBuf,
 }
@@ -128,18 +133,42 @@ fn validate_relative_path(path: &Path) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let code = match run() {
-        Ok(code) => code,
+    let outcome = match run() {
+        Ok(outcome) => outcome,
         Err(message) => {
             eprintln!("error: {message}");
-            ExitCode::FAILURE
+            ProcessOutcome::Exit(ExitCode::FAILURE)
         }
     };
     flush_output_streams();
-    code
+    match outcome {
+        ProcessOutcome::Exit(code) => code,
+        ProcessOutcome::TerminateSigint => terminate_with_sigint(),
+    }
 }
 
-fn run() -> Result<ExitCode, String> {
+fn terminate_with_sigint() -> ExitCode {
+    // SAFETY: Reset `SIGINT` to its default termination action, unblock it in
+    // case the caller masked it, and re-raise `SIGINT` so the parent observes
+    // signal death matching CPython's uncaught `KeyboardInterrupt` exit.
+    unsafe {
+        let mut action = std::mem::zeroed::<libc::sigaction>();
+        action.sa_sigaction = libc::SIG_DFL;
+        libc::sigemptyset(&raw mut action.sa_mask);
+        let _ = libc::sigaction(libc::SIGINT, &raw const action, std::ptr::null_mut());
+
+        let mut mask = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+        if libc::sigemptyset(mask.as_mut_ptr()) == 0
+            && libc::sigaddset(mask.as_mut_ptr(), libc::SIGINT) == 0
+        {
+            let _ = libc::sigprocmask(libc::SIG_UNBLOCK, mask.as_ptr(), std::ptr::null_mut());
+        }
+        let _ = libc::raise(libc::SIGINT);
+    }
+    ExitCode::from(130)
+}
+
+fn run() -> Result<ProcessOutcome, String> {
     let arguments: Vec<String> = env::args_os()
         .map(|argument| {
             argument
@@ -158,7 +187,7 @@ fn run() -> Result<ExitCode, String> {
     run_interpreter(&arguments)
 }
 
-fn run_embedded_app(payload: &V2Payload, arguments: &[String]) -> Result<ExitCode, String> {
+fn run_embedded_app(payload: &V2Payload, arguments: &[String]) -> Result<ProcessOutcome, String> {
     let temp_assets = if payload.has_assets() {
         Some(TempAssetDir::extract(payload)?)
     } else {
@@ -193,13 +222,56 @@ fn run_embedded_app(payload: &V2Payload, arguments: &[String]) -> Result<ExitCod
     };
     vm.set_file(&main_file).map_err(|error| error.to_string())?;
 
-    let result = execute_and_classify(&vm, &payload.entry_source, &payload.entry_filename);
-    drop(vm);
+    let result = if let Some(bytecode) = &payload.bytecode {
+        if let Err(error) = vm.set_bundled_bytecode(
+            &bytecode.runtime_fingerprint,
+            &payload.modules,
+            &bytecode.modules,
+        ) {
+            vm.shutdown_for_exit();
+            drop(temp_assets);
+            return Err(error.to_string());
+        }
+        if bytecode.entry.is_empty() {
+            execute_and_classify(&vm, &payload.entry_source, &payload.entry_filename)
+        } else {
+            execute_bytecode_and_classify(
+                &vm,
+                &bytecode.runtime_fingerprint,
+                &bytecode.entry,
+                &payload.entry_filename,
+                &payload.entry_source,
+            )
+        }
+    } else {
+        execute_and_classify(&vm, &payload.entry_source, &payload.entry_filename)
+    };
+    vm.shutdown_for_exit();
     drop(temp_assets);
     result
 }
 
-fn run_interpreter(arguments: &[String]) -> Result<ExitCode, String> {
+fn execute_bytecode_and_classify(
+    vm: &Vm,
+    fingerprint: &[u8; 32],
+    bytecode: &[u8],
+    filename: &str,
+    source: &str,
+) -> Result<ProcessOutcome, String> {
+    if let Err(error) = vm.execute_bytecode(fingerprint, bytecode, filename, Some(source)) {
+        if error != "PocketPy execution failed" {
+            return Err(error);
+        }
+        return match vm.handle_exception() {
+            ExceptionOutcome::SystemExit(code) => Ok(ProcessOutcome::Exit(ExitCode::from(code))),
+            ExceptionOutcome::KeyboardInterrupt => Ok(ProcessOutcome::TerminateSigint),
+            ExceptionOutcome::Unhandled => Err("Python execution failed".to_owned()),
+        };
+    }
+    Ok(ProcessOutcome::Exit(ExitCode::SUCCESS))
+}
+
+fn run_interpreter(arguments: &[String]) -> Result<ProcessOutcome, String> {
     if let [_, flag, rest @ ..] = arguments
         && flag == "--version"
     {
@@ -212,7 +284,7 @@ fn run_interpreter(arguments: &[String]) -> Result<ExitCode, String> {
             env!("CARGO_PKG_VERSION")
         )
         .map_err(|error| format!("cannot write runtime version: {error}"))?;
-        return Ok(ExitCode::SUCCESS);
+        return Ok(ProcessOutcome::Exit(ExitCode::SUCCESS));
     }
     let vm = Vm::initialize().map_err(|error| error.to_string())?;
     if let [_, flag, paths @ ..] = arguments
@@ -225,12 +297,26 @@ fn run_interpreter(arguments: &[String]) -> Result<ExitCode, String> {
         } else {
             paths
         };
-        check_syntax(&vm, paths)?;
-        return Ok(ExitCode::SUCCESS);
+        let result = check_syntax(&vm, paths).map(|()| ProcessOutcome::Exit(ExitCode::SUCCESS));
+        vm.shutdown_for_exit();
+        return result;
+    }
+    if let [_, flag, rest @ ..] = arguments
+        && flag == "--emit-bytecode"
+    {
+        let [filename] = rest else {
+            vm.shutdown_for_exit();
+            return Err("--emit-bytecode expects exactly one filename argument".to_owned());
+        };
+        let result = emit_bytecode_from_stdin(&vm, filename)
+            .map(|()| ProcessOutcome::Exit(ExitCode::SUCCESS));
+        vm.shutdown_for_exit();
+        return result;
     }
 
     let (source, filename, python_arguments, script_file) = match arguments {
         [program] => {
+            vm.shutdown_for_exit();
             return Err(format!(
                 "usage: {program} [-c code | script.py] [args...] | --check-syntax [--] file.py [...] | --version"
             ));
@@ -242,16 +328,25 @@ fn run_interpreter(arguments: &[String]) -> Result<ExitCode, String> {
                 .collect();
             (code.clone(), "<string>".to_owned(), argv, None)
         }
-        [_, flag] if flag == "-c" => return Err("-c requires an argument".to_owned()),
+        [_, flag] if flag == "-c" => {
+            vm.shutdown_for_exit();
+            return Err("-c requires an argument".to_owned());
+        }
         [_, script, rest @ ..] => {
-            let source = fs::read_to_string(script)
-                .map_err(|error| format!("cannot read '{script}': {error}"))?;
+            let source = match fs::read_to_string(script) {
+                Ok(source) => source,
+                Err(error) => {
+                    vm.shutdown_for_exit();
+                    return Err(format!("cannot read '{script}': {error}"));
+                }
+            };
             let argv = std::iter::once(script.clone())
                 .chain(rest.iter().cloned())
                 .collect();
             (source, script.clone(), argv, Some(script.clone()))
         }
         [] => {
+            vm.shutdown_for_exit();
             return Err(
                 "usage: pocketpy-kipferl [-c code | script.py] [args...] | --check-syntax [--] file.py [...] | --version"
                     .to_owned(),
@@ -259,26 +354,39 @@ fn run_interpreter(arguments: &[String]) -> Result<ExitCode, String> {
         }
     };
 
-    let python_arguments: Vec<CString> = python_arguments
+    let python_arguments: Vec<CString> = match python_arguments
         .iter()
         .map(|argument| CString::new(argument.as_str()))
         .collect::<Result<_, _>>()
-        .map_err(|_| "an argument contains a NUL byte".to_owned())?;
-    vm.set_argv(&python_arguments)
-        .map_err(|error| error.to_string())?;
-    if let Some(script_file) = script_file {
-        vm.set_file(&script_file)
-            .map_err(|error| error.to_string())?;
+    {
+        Ok(arguments) => arguments,
+        Err(_) => {
+            vm.shutdown_for_exit();
+            return Err("an argument contains a NUL byte".to_owned());
+        }
+    };
+    if let Err(error) = vm.set_argv(&python_arguments) {
+        vm.shutdown_for_exit();
+        return Err(error.to_string());
+    }
+    if let Some(script_file) = script_file
+        && let Err(error) = vm.set_file(&script_file)
+    {
+        vm.shutdown_for_exit();
+        return Err(error.to_string());
     }
 
-    execute_and_classify(&vm, &source, &filename)
+    let result = execute_and_classify(&vm, &source, &filename);
+    vm.shutdown_for_exit();
+    result
 }
 
-fn execute_and_classify(vm: &Vm, source: &str, filename: &str) -> Result<ExitCode, String> {
+fn execute_and_classify(vm: &Vm, source: &str, filename: &str) -> Result<ProcessOutcome, String> {
     match vm.execute_str(source, filename) {
-        Ok(()) => Ok(ExitCode::SUCCESS),
+        Ok(()) => Ok(ProcessOutcome::Exit(ExitCode::SUCCESS)),
         Err(ExecuteError::PythonException) => match vm.handle_exception() {
-            ExceptionOutcome::SystemExit(code) => Ok(ExitCode::from(code)),
+            ExceptionOutcome::SystemExit(code) => Ok(ProcessOutcome::Exit(ExitCode::from(code))),
+            ExceptionOutcome::KeyboardInterrupt => Ok(ProcessOutcome::TerminateSigint),
             ExceptionOutcome::Unhandled => Err("Python execution failed".to_owned()),
         },
         Err(error) => Err(error.to_string()),
@@ -517,6 +625,32 @@ fn has_truncated_v2_payload<R: Read + Seek>(
     Ok(magic == V2_PAYLOAD_MAGIC)
 }
 
+/// Compile UTF-8 Python source from stdin into runtime-fingerprinted bytecode
+/// (`32-byte RUNTIME_BYTECODE_FINGERPRINT || CodeObject bytes`) on stdout.
+fn emit_bytecode_from_stdin(vm: &Vm, filename: &str) -> Result<(), String> {
+    let mut source = String::new();
+    io::stdin()
+        .take(MAX_SYNTAX_BYTES.saturating_add(1))
+        .read_to_string(&mut source)
+        .map_err(|error| format!("cannot read UTF-8 source from stdin: {error}"))?;
+    if u64::try_from(source.len()).is_ok_and(|length| length > MAX_SYNTAX_BYTES) {
+        return Err("source for --emit-bytecode exceeds 128 MiB".to_owned());
+    }
+    let bytecode = match vm.compile_to_bytecode(&source, filename) {
+        Ok(bytes) => bytes,
+        Err(CompileError::PythonException) => {
+            vm.print_exception();
+            return Err("syntax check failed".to_owned());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(&kipferl_runtime::precompiled::RUNTIME_BYTECODE_FINGERPRINT)
+        .and_then(|()| stdout.write_all(&bytecode))
+        .map_err(|error| format!("cannot write bytecode to stdout: {error}"))
+}
+
 /// Read bounded regular UTF-8 files and compile them as modules, without execution.
 fn check_syntax(vm: &Vm, paths: &[String]) -> Result<(), String> {
     if paths.is_empty() || paths.len() > MAX_SYNTAX_FILES {
@@ -594,6 +728,7 @@ mod tests {
             modules: Vec::new(),
             asset_directories: Vec::new(),
             asset_files: Vec::new(),
+            bytecode: None,
         };
         let encoded = payload.encode().expect("encode");
         let trailer = V2Trailer {
@@ -621,6 +756,7 @@ mod tests {
             modules: Vec::new(),
             asset_directories: Vec::new(),
             asset_files: Vec::new(),
+            bytecode: None,
         };
         let encoded = payload.encode().expect("encode");
         let trailer = V2Trailer {
@@ -746,6 +882,7 @@ mod tests {
             }],
             asset_directories: Vec::new(),
             asset_files: Vec::new(),
+            bytecode: None,
         };
         let app_bin = work.0.join("my_tool");
         build_v2_binary(&runtime, &payload, &app_bin);
@@ -850,6 +987,7 @@ mod tests {
             }],
             asset_directories: Vec::new(),
             asset_files: Vec::new(),
+            bytecode: None,
         };
         let trace_bin = work.0.join("trace-cli");
         build_v2_binary(&runtime, &trace_payload, &trace_bin);
@@ -869,6 +1007,7 @@ mod tests {
                 path: "data.txt".to_owned(),
                 data: b"asset-ok".to_vec(),
             }],
+            bytecode: None,
         };
         let asset_bin = work.0.join("asset-cli");
         build_v2_binary(&runtime, &asset_payload, &asset_bin);
@@ -887,5 +1026,169 @@ mod tests {
             !std::path::Path::new(extracted_dir).exists(),
             "temp asset dir {extracted_dir} must be cleaned up after SystemExit"
         );
+
+        // Fast exit preserves SystemExit codes/messages, uncaught stdout-before-stderr
+        // ordering, and atexit flushing of unclosed buffered files.
+        let flushed_file = work.0.join("atexit_flushed.txt");
+        let exit_payload = V2Payload {
+            entry_filename: "exit_check.py".to_owned(),
+            entry_source: format!(
+                "import sys\nf = open({:?}, 'w')\nf.write('flushed-on-exit')\nmode = sys.argv[1]\nif mode == 'ok':\n    print('stdout-ok')\nelif mode == 'code':\n    sys.exit(42)\nelif mode == 'msg':\n    print('before-msg')\n    sys.exit('goodbye')\nelif mode == 'none':\n    sys.exit(None)\nelse:\n    print('before-boom')\n    raise RuntimeError('kaboom')\n",
+                flushed_file.to_string_lossy()
+            ),
+            modules: Vec::new(),
+            asset_directories: Vec::new(),
+            asset_files: Vec::new(),
+            bytecode: None,
+        };
+        let exit_bin = work.0.join("exit-cli");
+        build_v2_binary(&runtime, &exit_payload, &exit_bin);
+
+        let out = Command::new(&exit_bin).arg("ok").output().expect("ok");
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "stdout-ok\n");
+        assert_eq!(
+            std::fs::read_to_string(&flushed_file).expect("atexit flushed file"),
+            "flushed-on-exit"
+        );
+
+        let out = Command::new(&exit_bin).arg("code").output().expect("code");
+        assert_eq!(out.status.code(), Some(42));
+
+        let out = Command::new(&exit_bin).arg("none").output().expect("none");
+        assert_eq!(out.status.code(), Some(0));
+
+        let out = Command::new(&exit_bin).arg("msg").output().expect("msg");
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "before-msg\n");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "goodbye\n");
+
+        let out = Command::new(&exit_bin).arg("boom").output().expect("boom");
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "before-boom\n");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("RuntimeError: kaboom"), "{stderr}");
+        assert!(
+            stderr.contains("error: Python execution failed"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn v2_precompiled_bytecode_keeps_tracebacks_and_rejects_mismatched_builds() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+
+        let Some(runtime_path) = locate_runtime_binary() else {
+            return;
+        };
+        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
+        let work = TempDirGuard::new("precompiled");
+
+        let found_fp = kipferl_format::find_runtime_bytecode_fingerprint(&runtime)
+            .expect("runtime binary must embed KPFRLBC1 fingerprint");
+        assert_eq!(
+            found_fp,
+            kipferl_runtime::precompiled::RUNTIME_BYTECODE_FINGERPRINT
+        );
+
+        let emit_bc = |filename: &str, source: &str| -> ([u8; 32], Vec<u8>) {
+            let mut child = Command::new(&runtime_path)
+                .args(["--emit-bytecode", filename])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn --emit-bytecode");
+            child
+                .stdin
+                .as_mut()
+                .expect("stdin")
+                .write_all(source.as_bytes())
+                .expect("write source");
+            let out = child.wait_with_output().expect("wait --emit-bytecode");
+            assert!(
+                out.status.success(),
+                "emit-bytecode failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let fp: [u8; 32] = out.stdout[..32].try_into().expect("32-byte fingerprint");
+            (fp, out.stdout[32..].to_vec())
+        };
+
+        let entry_source = "import mod_a\n\ndef run():\n    return mod_a.boom()\n\nrun()\n";
+        let mod_source = "def boom():\n    data = b'bytes-const'\n    raise ValueError('from-' + data.decode())\n";
+        let (fp, entry_bc) = emit_bc("src/main_bc.py", entry_source);
+        let (mod_fp, mod_bc) = emit_bc("src/mod_a.py", mod_source);
+        assert_eq!(fp, found_fp);
+        assert_eq!(mod_fp, found_fp);
+
+        // Matching fingerprint: runs precompiled bytecode and preserves filenames,
+        // line numbers, AND source lines in tracebacks.
+        let payload = V2Payload {
+            entry_filename: "src/main_bc.py".to_owned(),
+            entry_source: entry_source.to_owned(),
+            modules: vec![kipferl_format::V2Module {
+                name: "mod_a".to_owned(),
+                filename: "src/mod_a.py".to_owned(),
+                is_package: false,
+                source: mod_source.to_owned(),
+            }],
+            asset_directories: Vec::new(),
+            asset_files: Vec::new(),
+            bytecode: Some(kipferl_format::V2Bytecode {
+                runtime_fingerprint: fp,
+                entry: entry_bc.clone(),
+                modules: vec![mod_bc.clone()],
+            }),
+        };
+        let ok_bin = work.0.join("bc-trace");
+        build_v2_binary(&runtime, &payload, &ok_bin);
+        let out = Command::new(&ok_bin).output().expect("run precompiled app");
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("File \"src/main_bc.py\", line 6"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("File \"src/main_bc.py\", line 4, in run"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("return mod_a.boom()"), "{stderr}");
+        assert!(
+            stderr.contains("File \"mod_a.py\", line 3, in boom"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("ValueError: from-bytes-const"), "{stderr}");
+
+        // Mismatched fingerprint: explicitly rejected before CodeObject__loads.
+        let mut wrong_fp = fp;
+        wrong_fp[0] ^= 0x55;
+        let bad_payload = V2Payload {
+            entry_filename: "src/main_bc.py".to_owned(),
+            entry_source: "print('should not run')\n".to_owned(),
+            modules: Vec::new(),
+            asset_directories: Vec::new(),
+            asset_files: Vec::new(),
+            bytecode: Some(kipferl_format::V2Bytecode {
+                runtime_fingerprint: wrong_fp,
+                entry: entry_bc,
+                modules: Vec::new(),
+            }),
+        };
+        let bad_bin = work.0.join("bc-mismatch");
+        build_v2_binary(&runtime, &bad_payload, &bad_bin);
+        let out = Command::new(&bad_bin).output().expect("run mismatched app");
+        assert!(
+            !out.status.success(),
+            "mismatched bytecode must be rejected"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).is_empty(),
+            "mismatched bytecode must not execute"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("does not match"), "{stderr}");
     }
 }

@@ -39,6 +39,29 @@ pub fn hide_bootstrap_frames(traceback: &str) -> String {
             output.push_str(source);
         }
     }
+    trim_empty_exception_colon(&output)
+}
+
+/// Remove `PocketPy`'s trailing `": "` on bare exception lines with empty
+/// messages (`KeyboardInterrupt: ` -> `KeyboardInterrupt`), matching `CPython`.
+fn trim_empty_exception_colon(traceback: &str) -> String {
+    let mut output = String::with_capacity(traceback.len());
+    for line in traceback.split_inclusive('\n') {
+        let (body, newline) = line
+            .strip_suffix('\n')
+            .map_or((line, ""), |stripped| (stripped, "\n"));
+        if let Some(name) = body.strip_suffix(": ")
+            && !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.')
+        {
+            output.push_str(name);
+            output.push_str(newline);
+        } else {
+            output.push_str(line);
+        }
+    }
     output
 }
 
@@ -81,8 +104,15 @@ mod tests {
             "Traceback (most recent call last):\n  File \"my__kipferl_bundle_runtime.py\", line 1\n    exec(code)\nValueError: x",
             "Traceback (most recent call last):\n  File \"app.py\", line 1\n    raise ValueError(message)\nValueError: first line\n  File \"x.py\", line 1\n    exec(__kipferl_code)",
             "no traceback here\n  File \"a.py\", line 1\n    exec(__kipferl_code)\n",
+            "Traceback (most recent call last):\n  File \"app.py\", line 1\n    raise ValueError(' ')\nValueError:  ",
         ] {
             assert_eq!(hide_bootstrap_frames(traceback), traceback);
         }
+        assert_eq!(
+            hide_bootstrap_frames(
+                "Traceback (most recent call last):\n  File \"app.py\", line 1\n    raise KeyboardInterrupt\nKeyboardInterrupt: "
+            ),
+            "Traceback (most recent call last):\n  File \"app.py\", line 1\n    raise KeyboardInterrupt\nKeyboardInterrupt"
+        );
     }
 }

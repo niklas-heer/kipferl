@@ -3,6 +3,7 @@ mod ansi;
 mod ansi_core;
 mod args;
 mod array;
+mod atexit;
 mod base64;
 mod binascii;
 mod builtins_compat;
@@ -132,6 +133,7 @@ const MODULES: &[NativeModule] = &[
     ansi::MODULE,
     struct_module::MODULE,
     array::MODULE,
+    atexit::MODULE,
     args::MODULE,
     base64::MODULE,
     binascii::MODULE,
@@ -203,7 +205,14 @@ pub fn register_all() {
     register_modules(MODULES);
 }
 
+pub fn flush_console() {
+    let _ = stream::console::flush();
+}
+
 pub fn shutdown_all() {
+    atexit::run_exitfuncs();
+    stream::flush_all();
+    temporary::remove_all();
     #[cfg(feature = "interactive")]
     input::shutdown();
     term::shutdown();
