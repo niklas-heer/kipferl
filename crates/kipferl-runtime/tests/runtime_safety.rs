@@ -318,7 +318,7 @@ class Borrowed(dict):
 def borrowed_set():
     Borrowed()[0] = 1
 calls = [lambda: dict.clear([1]), lambda: dict.__len__([1]), lambda: list.__len__({}),
-         lambda: str.upper(5), lambda: list.sort({}), lambda: random.Random.choices([], [1]),
+         lambda: str.upper(5), lambda: list.sort({}), lambda: random._Generator.shuffle([], [1]),
          lambda: bytearray.__len__([]), lambda: bytearray.__setitem__([], 0, 1),
          lambda: dict.__new__(list), lambda: BaseException.__new__(list),
          lambda: random.Random.__new__(list), lambda: enum.Enum.__new__(list),

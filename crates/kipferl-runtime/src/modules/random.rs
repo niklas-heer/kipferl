@@ -1,96 +1,180 @@
-use std::ffi::{c_int, c_void};
+use std::ffi::{CStr, c_int, c_void};
+use std::sync::atomic::{AtomicI16, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::random_core::{Twister, text_key};
 use crate::native::{
-    Arguments, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value, execute_module,
-    return_value, runtime_error,
+    Arguments, Callback, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value,
+    bind_type_method, create_type, execute_module, return_number, return_value, runtime_error,
+    type_error, value_error,
 };
 
 unsafe extern "C" {
     pub(super) fn getentropy(buffer: *mut c_void, length: usize) -> c_int;
 }
 
+static GENERATOR_TYPE: AtomicI16 = AtomicI16::new(0);
+
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
     name: c"_kipferl_secure_word",
     callback: secure_word,
 }];
 
+const METHODS: &[(&CStr, Callback)] = &[
+    (c"__new__", new_generator),
+    (c"seed", seed),
+    (c"random", random),
+    (c"getrandbits", getrandbits),
+    (c"up_to", up_to),
+    (c"shuffle", shuffle),
+];
+
+/// The methods of `CPython` 3.12, so that a seed gives the same values.
 const COMPATIBILITY_SOURCE: &str = r#"
-_rust_original_random_choice = choice
-_rust_original_random_seed = seed
-_rust_original_random_randint = randint
-_seeded = False
-
-
-def seed(a=None):
-    global _seeded
-    _rust_original_random_seed(a)
-    _seeded = a is not None
-
-
-def _word():
-    # A seeded program expects the same numbers in each run.
-    if _seeded:
-        return _rust_original_random_randint(0, 4611686018427387903)
-    return _kipferl_secure_word()
-
-
 def _check_integer(value):
     if not isinstance(value, int):
         raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
 
 
-def randrange(start, stop=None, step=1):
-    _check_integer(start)
-    if stop is not None:
+def _items(sequence):
+    # A range cannot be indexed.
+    return list(sequence) if isinstance(sequence, range) else sequence
+
+
+class Random:
+    def __init__(self, x=None):
+        self._generator = _Generator()
+        self.seed(x)
+
+    def seed(self, a=None, version=2):
+        if version != 2:
+            raise ValueError("Kipferl supports only version 2 of random.seed()")
+        self._generator.seed(a)
+
+    def random(self):
+        return self._generator.random()
+
+    def getrandbits(self, k):
+        return self._generator.getrandbits(k)
+
+    def randrange(self, start, stop=None, step=1):
+        _check_integer(start)
+        _check_integer(step)
+        if stop is None:
+            if step != 1:
+                raise TypeError("Missing a non-None stop argument")
+            if start <= 0:
+                raise ValueError("empty range for randrange()")
+            return self._generator.up_to(start - 1)
         _check_integer(stop)
-    _check_integer(step)
-    if stop is None:
-        stop = start
-        start = 0
-    if step == 0:
-        raise ValueError("zero step for randrange()")
-    if step > 0:
-        if start >= stop:
-            raise ValueError("empty range for randrange()")
-        count = (stop - start - 1) // step + 1
-    else:
-        if start <= stop:
-            raise ValueError("empty range for randrange()")
-        count = (start - stop - 1) // (-step) + 1
-    return start + (_word() % count) * step
+        if step == 0:
+            raise ValueError("zero step for randrange()")
+        if start >= stop if step > 0 else start <= stop:
+            steps = "" if step == 1 else f", {step}"
+            raise ValueError(f"empty range in randrange({start}, {stop}{steps})")
+        last = (stop - start - 1) // step if step > 0 else (start - stop - 1) // -step
+        return start + step * self._generator.up_to(last)
 
+    def randint(self, a, b):
+        _check_integer(a)
+        _check_integer(b)
+        if a > b:
+            raise ValueError(f"empty range in randrange({a}, {b + 1})")
+        return a + self._generator.up_to(b - a)
 
-def choice(sequence):
-    if isinstance(sequence, str):
-        if len(sequence) == 0:
+    def choice(self, seq):
+        seq = _items(seq)
+        if len(seq) == 0:
             raise IndexError("Cannot choose from an empty sequence")
-        return sequence[randrange(len(sequence))]
-    return _rust_original_random_choice(sequence)
+        return seq[self._generator.up_to(len(seq) - 1)]
+
+    def shuffle(self, x):
+        self._generator.shuffle(x)
+
+    def sample(self, population, k):
+        population = _items(population)
+        if isinstance(population, (dict, set)) or not hasattr(population, "__len__"):
+            raise TypeError("Population must be a sequence.  For dicts or sets, use sorted(d).")
+        n = len(population)
+        if k < 0 or k > n:
+            raise ValueError("Sample larger than population or is negative")
+        up_to = self._generator.up_to
+        result = []
+        set_size = 21
+        if k > 5:
+            table = 4
+            while table < k * 3:
+                table *= 4
+            set_size += table
+        if n <= set_size:
+            pool = list(population)
+            for i in range(k):
+                j = up_to(n - i - 1)
+                result.append(pool[j])
+                pool[j] = pool[n - i - 1]
+        else:
+            selected = set()
+            for i in range(k):
+                j = up_to(n - 1)
+                while j in selected:
+                    j = up_to(n - 1)
+                selected.add(j)
+                result.append(population[j])
+        return result
+
+    def choices(self, population, weights=None, *, cum_weights=None, k=1):
+        population = _items(population)
+        n = len(population)
+        random = self._generator.random
+        if weights is not None:
+            if cum_weights is not None:
+                raise TypeError("Cannot specify both weights and cumulative weights")
+            if isinstance(weights, int):
+                raise TypeError(f"The number of choices must be a keyword argument: k={weights}")
+            cum_weights = []
+            total = 0
+            for weight in weights:
+                total += weight
+                cum_weights.append(total)
+        if cum_weights is None:
+            return [population[int(random() * n)] for _ in range(k)]
+        if len(cum_weights) != n:
+            raise ValueError("The number of weights does not match the population")
+        total = float(cum_weights[-1])
+        if total <= 0.0:
+            raise ValueError("Total of weights must be greater than zero")
+        if total - total != 0.0:
+            raise ValueError("Total of weights must be finite")
+        result = []
+        for _ in range(k):
+            point = random() * total
+            low = 0
+            high = n - 1
+            while low < high:
+                middle = (low + high) // 2
+                if point < cum_weights[middle]:
+                    high = middle
+                else:
+                    low = middle + 1
+            result.append(population[low])
+        return result
+
+    def uniform(self, a, b):
+        return a + (b - a) * self._generator.random()
 
 
-def sample(population, count):
-    if not isinstance(population, list):
-        raise TypeError("population must be a list")
-    if count < 0 or count > len(population):
-        raise ValueError("sample larger than population or is negative")
-    working = population.copy()
-    result = []
-    for _ in range(count):
-        index = randrange(len(working))
-        result.append(working.pop(index))
-    return result
-
-
-def getrandbits(count):
-    if count < 0:
-        raise ValueError("number of bits must be non-negative")
-    if count == 0:
-        return 0
-    if count > 62:
-        raise ValueError("k too large (max 62)")
-    return _word() & ((1 << count) - 1)
+_shared = Random()
+seed = _shared.seed
+random = _shared._generator.random
+getrandbits = _shared._generator.getrandbits
+randrange = _shared.randrange
+randint = _shared.randint
+choice = _shared.choice
+shuffle = _shared._generator.shuffle
+sample = _shared.sample
+choices = _shared.choices
+uniform = _shared.uniform
 "#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -104,10 +188,138 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize(module: Value) {
+    let generator = create_type(module, c"_Generator");
+    GENERATOR_TYPE.store(generator, Ordering::Release);
+    for (name, callback) in METHODS {
+        bind_type_method(generator, name, *callback);
+    }
     assert!(
         execute_module(module, COMPATIBILITY_SOURCE),
         "embedded random compatibility layer failed"
     );
+}
+
+unsafe extern "C" fn new_generator(_argc: c_int, _stack: ffi::py_StackRef) -> bool {
+    let mut roots = RootFrame::new();
+    let state = Twister::from_key(&[0]);
+    roots
+        .object_with_userdata(GENERATOR_TYPE.load(Ordering::Acquire), 0, state)
+        .map_or_else(
+            || runtime_error(c"random generator does not fit the VM"),
+            return_value,
+        )
+}
+
+/// The state of the receiver and the argument of a method, or a raised error.
+fn receiver(
+    argc: c_int,
+    stack: ffi::py_StackRef,
+    count: usize,
+) -> Option<(&'static mut Twister, Option<Value>)> {
+    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
+    let arguments = unsafe { Arguments::from_raw(argc, stack) };
+    if !arguments.require_arity(count, count) {
+        return None;
+    }
+    let Some(generator) = arguments
+        .get(0)
+        .filter(|value| value.is_instance(GENERATOR_TYPE.load(Ordering::Acquire)))
+    else {
+        type_error(c"expected a random generator");
+        return None;
+    };
+    // SAFETY: the type check establishes Twister userdata. The stack keeps the
+    // object alive, and no callback here runs Python code while it uses this.
+    let state = unsafe { &mut *generator.userdata::<Twister>() };
+    Some((state, arguments.get(1)))
+}
+
+unsafe extern "C" fn seed(argc: c_int, stack: ffi::py_StackRef) -> bool {
+    let Some((state, Some(value))) = receiver(argc, stack, 2) else {
+        return false;
+    };
+    let key = if value.is_none() {
+        let Some(bytes) = secure_bytes(624 * 4) else {
+            return runtime_error(c"OS random source failed");
+        };
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_le_bytes(*word))
+            .collect()
+    } else if let Some(number) = value.integer().or_else(|| value.boolean().map(i64::from)) {
+        let number = number.unsigned_abs();
+        let low = u32::try_from(number & 0xffff_ffff).unwrap_or(u32::MAX);
+        match u32::try_from(number >> 32) {
+            Ok(high) if high > 0 => vec![low, high],
+            _ => vec![low],
+        }
+    } else if let Some(text) = value
+        .string()
+        .map(String::into_bytes)
+        .or_else(|| value.bytes())
+    {
+        text_key(text)
+    } else {
+        return type_error(c"Kipferl supports only None, int, str and bytes as a random seed");
+    };
+    *state = Twister::from_key(&key);
+    let mut roots = RootFrame::new();
+    let none = roots.none();
+    return_value(none)
+}
+
+unsafe extern "C" fn random(argc: c_int, stack: ffi::py_StackRef) -> bool {
+    receiver(argc, stack, 1).is_some_and(|(state, _)| return_number(state.random()))
+}
+
+fn return_integer(value: u64) -> bool {
+    let mut roots = RootFrame::new();
+    let value = roots.integer(value.cast_signed());
+    return_value(value)
+}
+
+unsafe extern "C" fn getrandbits(argc: c_int, stack: ffi::py_StackRef) -> bool {
+    let Some((state, count)) = receiver(argc, stack, 2) else {
+        return false;
+    };
+    let Some(count) = count.and_then(Value::integer) else {
+        return type_error(c"the number of bits must be an integer");
+    };
+    match u32::try_from(count) {
+        Err(_) if count < 0 => value_error(c"number of bits must be non-negative"),
+        Ok(count) if count <= 63 => return_integer(state.bits(count)),
+        _ => value_error(c"Kipferl integers have 64 bits, so getrandbits() supports at most 63"),
+    }
+}
+
+/// A number from 0 to the argument, including both.
+unsafe extern "C" fn up_to(argc: c_int, stack: ffi::py_StackRef) -> bool {
+    let Some((state, limit)) = receiver(argc, stack, 2) else {
+        return false;
+    };
+    match limit.and_then(Value::integer).map(u64::try_from) {
+        Some(Ok(limit)) => return_integer(state.up_to(limit)),
+        _ => value_error(c"the limit must be a non-negative integer"),
+    }
+}
+
+unsafe extern "C" fn shuffle(argc: c_int, stack: ffi::py_StackRef) -> bool {
+    let Some((state, Some(items))) = receiver(argc, stack, 2) else {
+        return false;
+    };
+    let Some(length) = items.list_len() else {
+        return type_error(c"Kipferl can shuffle only a list");
+    };
+    for last in (1..length).rev() {
+        let limit = u64::try_from(last).unwrap_or(u64::MAX);
+        let other = usize::try_from(state.up_to(limit)).unwrap_or(last);
+        items.list_swap(last, other);
+    }
+    let mut roots = RootFrame::new();
+    let none = roots.none();
+    return_value(none)
 }
 
 #[expect(

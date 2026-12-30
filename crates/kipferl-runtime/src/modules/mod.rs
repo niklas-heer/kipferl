@@ -59,6 +59,7 @@ mod py_api;
 mod py_containers;
 mod python_modules;
 mod random;
+mod random_core;
 mod re;
 mod regex_core;
 mod secrets;
