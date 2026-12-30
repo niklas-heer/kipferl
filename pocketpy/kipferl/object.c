@@ -269,9 +269,16 @@ static bool k_differs_from(py_Name name, py_Ref value, void* function) {
     return !py_isidentical(value, function);
 }
 
+static bool k_is_program_module(py_Ref module) {
+    py_ModuleInfo* info = py_touserdata(module);
+    return c11__sveq2(c11_string__sv(info->path), "__main__") ||
+           py_getdict(module, py_name("__file__")) != NULL;
+}
+
 static py_Ref k_find_native_module(BinTree* modules, py_Ref function) {
     if(modules == NULL) return NULL;
-    if(modules->value.type == tp_module &&
+    // A variable of the program that holds the function is no name for it
+    if(modules->value.type == tp_module && !k_is_program_module(&modules->value) &&
        !py_applydict(&modules->value, k_differs_from, function)) {
         return &modules->value;
     }

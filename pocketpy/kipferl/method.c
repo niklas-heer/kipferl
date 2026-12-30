@@ -10,6 +10,7 @@ typedef struct KNativeName {
 
 static bool k_is_other_entry(py_Name name, py_Ref value, void* ctx) {
     KNativeName* search = ctx;
+    if(value->type == tp_classmethod || value->type == tp_staticmethod) value = py_getslot(value, 0);
     if(!py_isidentical(value, search->function)) return true;
     search->name = name;
     return false;
