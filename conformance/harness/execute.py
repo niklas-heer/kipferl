@@ -194,6 +194,8 @@ def run(case: Case, program: Program, source: bytes | None = None, hash_seed: st
             for stream in (stdout, stderr):
                 stream.seek(0)
                 outputs.append(stream.read().decode("latin-1"))
+        if shutil.disk_usage(sandbox).free < 32 << 20:
+            raise SystemExit(f"{sandbox.parent} is almost full, so output may be lost. Free some space and run again.")
         return Observation(status, *outputs, changes(before, snapshot(sandbox))), str(work)
     finally:
         _remove(sandbox)

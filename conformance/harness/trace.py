@@ -153,6 +153,11 @@ def other_kind(expected: str, actual: str) -> str:
     return ""
 
 
+def without_marks(stdout: str) -> str:
+    """What the case itself printed. Marks may stand elsewhere, because CPython holds text back while bytes go out at once."""
+    return MARK.sub("", KIND_MARK.sub("", stdout))
+
+
 def path(stdout: str) -> list[int]:
     return [int(next(group for group in match.groups() if group)) for match in MARK.finditer(stdout)]
 

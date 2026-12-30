@@ -243,7 +243,7 @@ def _follow(case: Case, program: Program, expected: list[int], expected_stdout: 
     problem = trace.divergence(points, expected, trace.path(observed.stdout), unordered, case.hidden_lines)
     marked_stdout = normalise(observed, case.volatile, work).stdout
     problem = problem or trace.other_kind(expected_stdout, marked_stdout)
-    if not problem and not unordered and marked_stdout != expected_stdout:
+    if not problem and not unordered and trace.without_marks(marked_stdout) != trace.without_marks(expected_stdout):
         problem = "the output matches, but not when the same code stands in a slightly different file"
     if problem:
         result.signature = problem[:200]
