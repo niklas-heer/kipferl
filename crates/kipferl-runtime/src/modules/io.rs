@@ -20,6 +20,8 @@ use crate::native::{Callback, NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"io",
+    // Not `Extend`: loading the engine's own `io` replaces `builtins.open` with
+    // its old file class, long after the runtime installed the right one.
     kind: NativeModuleKind::Create,
     functions: &[],
     signatures: &[],
