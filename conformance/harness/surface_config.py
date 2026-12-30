@@ -278,6 +278,7 @@ SAFE_CALLS = {
     "inspect.isfunction", "inspect.signature", "http.HTTPStatus", "random.Random.choice", "random.Random.randint", "random.Random.sample", "random.Random.shuffle",
 }
 NEVER_RANDOM = {
+    "dataclasses.dataclass",  # dataclass(object) changes object for the rest of the program, see the case builtins/attribute_of_a_builtin_class
     "abc.get_cache_token",  # any number that changes with a registration
     "logging.Logger.findCaller", "logging.RootLogger.findCaller",  # they give the place in the source of the library
     "builtins.__import__", "builtins.hash", "builtins.id", "builtins.open", "builtins.print", "enum.global_enum", "io.FileIO", "io.open", "io.open_code", "logging.basicConfig",
@@ -287,7 +288,7 @@ NEVER_RANDOM = {
 FILE_NUMBERS = {"configparser", "fileinput", "gzip", "io", "linecache", "optparse", "os", "pathlib", "tarfile", "tomllib", "xml.etree.ElementTree", "zipfile"}
 # Accepted differences that random calls find again and again, each with a reason.
 KNOWN_CALLS = {
-    "builtins.TextFile.seek": "for /dev/null CPython gives back the position that was asked for",
+    **dict.fromkeys(("builtins.TextFile.seek", "io.TextIOWrapper.seek"), "for /dev/null CPython gives back the position that was asked for"),
     "builtins.dir": "the special methods of built-in types are not all the same",
     "builtins.vars": "Kipferl shows the names of a built-in class as a dict, CPython as a read-only mapping",
     "gzip.GzipFile.seek": "CPython gives the position without the bytes that it still holds back",
@@ -373,7 +374,7 @@ REFUSED = {
     "builtins.exec": ("closure=", "only for code objects of functions, which Kipferl does not have"),
     "copy.deepcopy": ("3 _nil=", "a private argument that CPython passes to itself"),
     "dis.dis": ("0 adaptive= depth= file= show_caches= x=", "the bytecode of Kipferl is another one, so its listing can never match"),
-    **{f"{owner}.{name}": (f"{argument}=", "a decorator gets its function by position, never by name") for owner in ("enum.property", "types.DynamicClassAttribute") for name, argument in (("getter", "fget"), ("setter", "fset"), ("deleter", "fdel"))},
+    **{f"enum.property.{name}": (f"{argument}=", "a decorator gets its function by position, never by name") for name, argument in (("getter", "fget"), ("setter", "fset"), ("deleter", "fdel"))},
     "functools.singledispatchmethod.register": ("method=", "a script uses it as a decorator, or passes the method by position"),
     "gzip.GzipFile.flush": ("1 zlib_mode=", "flush() without it works. The other modes of zlib are for programs that build a stream by hand"),
     "gzip.GzipFile.peek": ("n=", "the number works by position"),
