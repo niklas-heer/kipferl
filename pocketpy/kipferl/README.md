@@ -43,3 +43,28 @@ the result:
 - A change to the instructions or to `CodeObject` needs a new
   `CODEOBJECT_VER_MINOR` in `pocketpy.c`.
 - CPython 3.12 defines the behaviour. Tests are in `conformance/cases/language/`.
+
+## Base classes
+
+A PocketPy class has one base class. `k_choose_base` in `vm.c` decides before
+the class body runs what happens to further bases. `kipferl check` warns about
+the same classes, so change both together.
+
+These bases may stand next to another one:
+
+- `typing.Generic` and `typing.Protocol`, also with a subscript and in any
+  position. They only inform type checkers. The class derives from the first
+  base that is not one of them.
+- `object`, or any class that the chosen base derives from already, such as
+  `class C(A, ABC)` when `A` is an `ABC`.
+- Several `TypedDict` classes. The new class gets the annotations of all of
+  them.
+
+Every other combination is `TypeError: Kipferl does not support classes with
+several bases yet ('C' has 'A' and 'B')`. This includes empty mixins, because
+`isinstance` would give a wrong answer. A base that is listed twice or before
+one of its own subclasses gives the error of CPython.
+
+`metaclass=type` is allowed. Every other metaclass is `TypeError: Kipferl does
+not support metaclasses yet ('C' uses 'M')`. Other keywords go to
+`__init_subclass__`.

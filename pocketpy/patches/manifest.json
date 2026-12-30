@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 44,
+  "patchset_version": 45,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -405,6 +405,10 @@
     {
       "id": "0049-collect-big-values",
       "file": "pocketpy/patches/0049-collect-big-values.patch"
+    },
+    {
+      "id": "0050-class-annotations",
+      "file": "pocketpy/patches/0050-class-annotations.patch"
     }
   ]
 }

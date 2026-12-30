@@ -171,11 +171,80 @@ static bool k_init_subclass(VM* self, py_Ref cls, py_Ref keywords) {
     return py_vectorcall(0, (uint16_t)count);
 }
 
-static bool k_remove_metaclass(py_Ref keywords) {
+// `metaclass=type` changes nothing, every other metaclass is an error.
+static bool k_check_metaclass(py_Name name, py_Ref keywords) {
     if(py_isnone(keywords)) return true;
     int found = py_dict_getitem_by_str(keywords, "metaclass");
     if(found <= 0) return found == 0;
+    py_Ref meta = py_retval();
+    if(meta->type != tp_type) {
+        return TypeError("Kipferl does not support metaclasses yet ('%n' uses a '%t' object)",
+                         name,
+                         meta->type);
+    }
+    if(py_totype(meta) != tp_type) {
+        return TypeError("Kipferl does not support metaclasses yet ('%n' uses '%t')",
+                         name,
+                         py_totype(meta));
+    }
     return py_dict_delitem_by_str(keywords, "metaclass") >= 0;
+}
+
+// Classes such as typing.Generic only inform type checkers: a class works the same without them.
+static bool k_is_typing_marker(py_Type type) {
+    return py_getdict(py_tpobject(type), py_name("_kipferl_typing_marker")) != NULL;
+}
+
+// Whether both classes derive from one class that knows how to combine its subclasses (TypedDict).
+static bool k_combines(py_Type base, py_Type other) {
+    for(py_TypeInfo* ti = pk_typeinfo(base); ti != NULL; ti = ti->base_ti) {
+        if(py_getdict(&ti->self, py_name("_kipferl_combine_bases")) == NULL) continue;
+        return py_issubclass(other, ti->index);
+    }
+    return false;
+}
+
+// A class has one base. Further bases are allowed only where leaving them out changes nothing,
+// all others are an error. pocketpy/kipferl/README.md lists the rules; `kipferl check` has the
+// same list.
+static bool k_choose_base(py_Name name, py_Ref bases, py_Type* out) {
+    int count = py_tuple_len(bases);
+    for(int i = 0; i < count; i++) {
+        if(!py_checktype(py_tuple_getitem(bases, i), tp_type)) return false;
+    }
+    *out = count ? py_totype(py_tuple_getitem(bases, 0)) : tp_object;
+    if(count < 2) return true;
+    for(int i = 0; i < count; i++) {
+        py_Type base = py_totype(py_tuple_getitem(bases, i));
+        for(int j = 0; j < i; j++) {
+            py_Type before = py_totype(py_tuple_getitem(bases, j));
+            if(before == base) return TypeError("duplicate base class %t", base);
+            if(!py_issubclass(base, before)) continue;
+            return TypeError("Cannot create a consistent method resolution\n"
+                             "order (MRO) for bases %t, %t",
+                             before,
+                             base);
+        }
+    }
+    // the first base that is more than a marker
+    for(int i = 0; i < count; i++) {
+        py_Type base = py_totype(py_tuple_getitem(bases, i));
+        if(base == tp_object || k_is_typing_marker(base)) continue;
+        *out = base;
+        break;
+    }
+    if(pk_typeinfo(*out)->is_final) return true;  // the caller reports it
+    for(int i = 0; i < count; i++) {
+        py_Type base = py_totype(py_tuple_getitem(bases, i));
+        if(py_issubclass(*out, base) || k_is_typing_marker(base)) continue;
+        if(k_combines(*out, base)) continue;
+        return TypeError(
+            "Kipferl does not support classes with several bases yet ('%n' has '%t' and '%t')",
+            name,
+            *out,
+            base);
+    }
+    return true;
 }
 
 // [body, bases, keywords or None] -> [class]
@@ -184,15 +253,11 @@ static bool k_build_class(VM* self, py_Frame* frame) {
     Function* body = py_touserdata(p);
     py_Name name = py_name(body->decl->code.name->data);
 
-    py_Type base = tp_object;
-    for(int i = 0; i < py_tuple_len(&p[1]); i++) {
-        py_Ref item = py_tuple_getitem(&p[1], i);
-        if(!py_checktype(item, tp_type)) return false;
-        if(i == 0) base = py_totype(item);
-    }
+    py_Type base;
+    if(!k_choose_base(name, &p[1], &base)) return false;
     py_TypeInfo* base_ti = pk_typeinfo(base);
     if(base_ti->is_final) return TypeError("type '%t' is not an acceptable base type", base);
-    if(!k_remove_metaclass(&p[2])) return false;
+    if(!k_check_metaclass(name, &p[2])) return false;
 
     // run the body with a dict for its names: [body, bases, keywords, namespace, body]
     py_newdict(self->stack.sp++);
@@ -233,6 +298,16 @@ static bool k_build_class(VM* self, py_Frame* frame) {
         *k_cell_value(&body->cells[body->decl->freenames.length - 1]) = p[4];
     }
     if(!py_dict_apply(&p[3], k_set_name_entry, &ctx)) return false;
+    if(py_tuple_len(&p[1]) > 1) {
+        py_Ref combine = pk_tpfindname(base_ti, py_name("_kipferl_combine_bases"));
+        if(combine != NULL) {
+            py_push(combine);
+            py_pushnil();
+            py_push(&p[4]);
+            py_push(&p[1]);
+            if(!py_vectorcall(2, 0)) return false;
+        }
+    }
     if(!k_init_subclass(self, &p[4], &p[2])) return false;
     p[0] = p[4];
     self->stack.sp = p + 1;

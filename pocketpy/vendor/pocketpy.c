@@ -8134,11 +8134,16 @@ static bool type__module__(int argc, py_Ref argv) {
 static bool type__annotations__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_TypeInfo* ti = py_touserdata(argv);
-    if(py_isnil(&ti->annotations)) {
-        py_newdict(py_retval());
-    } else {
-        py_assign(py_retval(), &ti->annotations);
-    }
+    if(py_isnil(&ti->annotations)) py_newdict(&ti->annotations);
+    py_assign(py_retval(), &ti->annotations);
+    return true;
+}
+
+static bool type__annotations__setter(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(2);
+    py_TypeInfo* ti = py_touserdata(argv);
+    ti->annotations = argv[1];
+    py_newnone(py_retval());
     return true;
 }
 
@@ -8178,7 +8183,7 @@ void pk_object__register() {
     py_bindproperty(tp_type, "__base__", type__base__, NULL);
     py_bindproperty(tp_type, "__name__", type__name__, NULL);
     py_bindproperty(tp_object, "__dict__", object__dict__, NULL);
-    py_bindproperty(tp_type, "__annotations__", type__annotations__, NULL);
+    py_bindproperty(tp_type, "__annotations__", type__annotations__, type__annotations__setter);
     k_type_register();
     py_bindmethod(tp_type, "__subclasses__", type__subclasses__);
 }

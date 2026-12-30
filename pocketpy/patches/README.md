@@ -807,3 +807,9 @@ objects only, and to run only when a function was called.
   call never freed anything.
 - `py_addmemory` is new in the public API. A native object reports memory of its own with it.
   `bytearray` does.
+
+### Annotations of a class
+
+`0050-class-annotations.patch` lets a program set `__annotations__` of a class and keeps the
+dictionary that reading it creates. `TypedDict` uses this to give a class the
+keys of all its bases.

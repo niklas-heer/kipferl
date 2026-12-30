@@ -187,8 +187,21 @@ def _type_alias(name, evaluate, type_params):
     return alias
 
 
+def _join_annotations(cls, bases):
+    annotations = {}
+    for base in bases:
+        annotations.update(base.__annotations__)
+    annotations.update(cls.__annotations__)
+    cls.__annotations__ = annotations
+
+
 class TypedDict(dict):
-    pass
+    def __init_subclass__(cls, *, total=True):
+        _join_annotations(cls, (cls.__base__,))
+
+    # the engine calls this for a class that names several TypedDict classes as its bases
+    def _kipferl_combine_bases(cls, bases):
+        _join_annotations(cls, bases)
 
 
 def NewType(name, tp):
@@ -308,8 +321,9 @@ fn initialize(module: Value) {
         source.push_str(&name.to_string_lossy());
         source.push_str(":\n");
         source.push_str(match name.to_bytes() {
-            // generic classes derive from these, so they keep the plain constructor
-            b"Generic" | b"Protocol" => "    pass\n",
+            // generic classes derive from these, so they keep the plain constructor; the engine
+            // allows them next to another base class because of the marker
+            b"Generic" | b"Protocol" => "    _kipferl_typing_marker = True\n",
             _ => ALIAS_BODY,
         });
     }
