@@ -59,12 +59,13 @@ fn sends_and_parses_a_real_loopback_http_exchange() {
 
     let output = run(&format!(
         concat!(
-            "import http.client as http\n",
+            "import http.client as http, io\n",
             "connection = http.HTTPConnection('127.0.0.1', {port}, 2)\n",
             "connection.request('GET', '/health', None, {{'X-Kipferl': 'yes'}})\n",
             "response = connection.getresponse()\n",
             "assert response.status == 201 and response.reason == 'Created'\n",
             "assert response.getheader('X-Test') == 'value'\n",
+            "assert isinstance(response, io.BufferedIOBase) and response.readable()\n",
             "assert response.read(5) == b'rust-'\n",
             "assert response.read() == b'http-ok' and response.read() == b''\n",
             "connection.close()\n",
@@ -74,6 +75,40 @@ fn sends_and_parses_a_real_loopback_http_exchange() {
     server.join().expect("loopback server completed");
     assert!(output.status.success(), "{}", diagnostic(&output));
     assert_eq!(text(&output.stderr), "");
+}
+
+#[test]
+fn a_response_is_a_file_with_lines() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback server");
+    let port = listener.local_addr().expect("loopback address").port();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept HTTP request");
+            let mut buffer = [0_u8; 1024];
+            let _ = stream.read(&mut buffer).expect("read HTTP request");
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\none\ntwo\nab")
+                .expect("write HTTP response");
+        }
+    });
+    let output = run(&format!(
+        "import http.client
+def response():
+    connection = http.client.HTTPConnection('127.0.0.1', {port}, 2)
+    connection.request('GET', '/')
+    return connection.getresponse()
+with response() as lines:
+    print(lines.readline(2), lines.readline(), list(lines), lines.read(), lines.closed)
+print(lines.closed, lines.read())
+print(response().readlines())
+"
+    ));
+    server.join().expect("loopback server completed");
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert_eq!(
+        text(&output.stdout),
+        "b'on' b'e\\n' [b'two\\n', b'ab'] b'' False\nTrue b''\n[b'one\\n', b'two\\n', b'ab']\n"
+    );
 }
 
 #[test]

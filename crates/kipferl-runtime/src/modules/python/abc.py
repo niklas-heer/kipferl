@@ -6,6 +6,8 @@ The rules follow Lib/_py_abc.py of CPython 3.12. Copyright (c) 2001-2023 Python
 Software Foundation; All Rights Reserved. See LICENSE-PSF.txt.
 """
 
+from _abc import issubclass as _issubclass
+
 
 def abstractmethod(funcobj):
     """A decorator indicating abstract methods."""

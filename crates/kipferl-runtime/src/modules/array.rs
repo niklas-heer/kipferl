@@ -160,13 +160,18 @@ class array:
     def insert(self, index, value):
         self._values.insert(index, self._coerce(value))
 
-    def remove(self, value):
+    def remove(self, value, /):
+        if value not in self._values:
+            raise ValueError("array.remove(x): x not in array")
         self._values.remove(value)
 
-    def index(self, value):
-        return self._values.index(value)
+    def index(self, value, start=0, stop=0x7fffffffffffffff, /):
+        try:
+            return self._values.index(value, start, stop)
+        except ValueError:
+            raise ValueError("array.index(x): x not in array") from None
 
-    def count(self, value):
+    def count(self, value, /):
         return self._values.count(value)
 
     def reverse(self):
@@ -241,7 +246,11 @@ pub(super) const MODULE: NativeModule = NativeModule {
     reason = "Initialization runs before user code; failure to compile the checked-in compatibility source is a fatal runtime build defect."
 )]
 fn initialize(module: Value) {
-    if !execute_inline_module!(module, "inline/array.rs#COMPATIBILITY_SOURCE", COMPATIBILITY_SOURCE) {
+    if !execute_inline_module!(
+        module,
+        "inline/array.rs#COMPATIBILITY_SOURCE",
+        COMPATIBILITY_SOURCE
+    ) {
         // SAFETY: module initialization failed with an active PocketPy
         // exception; print it before aborting startup so embedded-source
         // regressions remain diagnosable.

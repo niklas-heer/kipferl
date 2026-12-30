@@ -62,6 +62,12 @@ class UUID:
         self._hex = hex
         self.is_safe = is_safe
 
+    def __reduce__(self):
+        # The state in CPython is a number of 128 bits.
+        if self.is_safe is SafeUUID.unknown:
+            return type(self), (self._hex,)
+        return type(self), (self._hex, None, None, None, None, None, self.is_safe)
+
     def __str__(self):
         value = self._hex
         return value[:8] + "-" + value[8:12] + "-" + value[12:16] + "-" + value[16:20] + "-" + value[20:]
@@ -74,6 +80,22 @@ class UUID:
 
     def __ne__(self, other):
         return not self == other
+
+    def __hash__(self):
+        return hash(self._hex)
+
+    # The digits have a fixed length, so they sort like the numbers.
+    def __lt__(self, other):
+        return self._hex < other._hex if isinstance(other, UUID) else NotImplemented
+
+    def __le__(self, other):
+        return self._hex <= other._hex if isinstance(other, UUID) else NotImplemented
+
+    def __gt__(self, other):
+        return self._hex > other._hex if isinstance(other, UUID) else NotImplemented
+
+    def __ge__(self, other):
+        return self._hex >= other._hex if isinstance(other, UUID) else NotImplemented
 
     @property
     def version(self):

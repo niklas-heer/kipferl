@@ -59,12 +59,15 @@ class stat_result(_StructSequence):
     _title = "os.stat_result"
     _fields = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid",
                "st_size", "st_atime", "st_mtime", "st_ctime")
+    _extra = ("st_atime", "st_mtime", "st_ctime", "st_atime_ns", "st_mtime_ns",
+              "st_ctime_ns", "st_blksize", "st_blocks", "st_rdev")
 
 
 class statvfs_result(_StructSequence):
     _title = "os.statvfs_result"
     _fields = ("f_bsize", "f_frsize", "f_blocks", "f_bfree", "f_bavail",
                "f_files", "f_ffree", "f_favail", "f_flag", "f_namemax")
+    _extra = ("f_fsid",)
 
 
 class uname_result(_StructSequence):

@@ -762,3 +762,8 @@ class WindowsPath(Path):
     def __new__(cls, *args, **kwargs):
         raise NotImplementedError("cannot instantiate %r on your system"
                                   % cls.__name__)
+
+
+# Path has one base here. In CPython these two have a second one.
+PurePosixPath.register(PosixPath)
+PureWindowsPath.register(WindowsPath)

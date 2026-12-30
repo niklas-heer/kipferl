@@ -9,7 +9,7 @@ use kipferl_pocketpy_sys as ffi;
 use super::py_api::{
     self, Args, Obj, Py, PyResult, Raised, bind, callback, is_subclass, type_error,
 };
-use crate::native::{NativeModule, NativeModuleKind, Value};
+use crate::native::{NativeModule, NativeModuleKind, Value, predefined_type};
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"abc",
@@ -28,24 +28,29 @@ thread_local! {
     static PROTOCOLS: RefCell<HashSet<ffi::py_Type>> = RefCell::new(HashSet::new());
 }
 
-fn initialize(_: Value) {
-    let (Some(module), Some(builtins)) = (py_api::module(c"abc"), py_api::module(c"builtins"))
-    else {
+/// Replace both functions before the program runs: `sys.version_info` stands
+/// in for a tuple, also in a program that never imports `abc`.
+pub fn register() {
+    let Some(builtins) = py_api::module(c"builtins") else {
         return;
     };
-    for (kept, name) in [
-        (c"_isinstance", c"isinstance"),
-        (c"_issubclass", c"issubclass"),
-    ] {
+    let originals = py_api::new_module(c"_abc");
+    for name in [c"isinstance", c"issubclass"] {
         if let Some(function) = builtins.dict_attribute(name) {
-            let _ = module.set_dict(kept, &function.to_py());
+            let _ = originals.set_dict(name, &function.to_py());
         }
     }
+    bind(builtins, c"isinstance(obj, class_or_tuple, /)", isinstance);
+    bind(builtins, c"issubclass(cls, class_or_tuple, /)", issubclass);
+}
+
+fn initialize(_: Value) {
+    let Some(module) = py_api::module(c"abc") else {
+        return;
+    };
     bind(module, c"_is_abstract_base(cls)", is_abstract_base);
     bind(module, c"_is_runtime_protocol(cls)", is_runtime_protocol);
     py_api::run_python_asset!(module, c"abc", "python/abc.py");
-    bind(builtins, c"isinstance(obj, class_or_tuple, /)", isinstance);
-    bind(builtins, c"issubclass(cls, class_or_tuple, /)", issubclass);
 }
 
 fn class_argument(args: &Args) -> PyResult<ffi::py_Type> {
@@ -72,33 +77,73 @@ fn stands_in_for(class: ffi::py_Type) -> PyResult<Option<ffi::py_Type>> {
     Ok(held.and_then(|held| held.as_type()))
 }
 
-/// The verdict of [`check`] for a tuple of classes.
-fn check_any(derived: ffi::py_Type, value: Option<&Obj>, bases: &[Obj]) -> PyResult<Option<bool>> {
-    let mut known = true;
-    for base in bases {
-        match check(derived, value, base)? {
-            Some(true) => return Ok(Some(true)),
-            Some(false) => {}
-            None => known = false,
+/// The verdict of [`check_class`] for a class or a tuple of them, which can
+/// hold other tuples. `value` is empty for `issubclass()`.
+fn check(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<bool> {
+    let mut levels = 0;
+    let verdict = check_nested(derived, value, base, &mut levels);
+    // SAFETY: this ends the calls that `check_nested` counted.
+    unsafe { ffi::py_leaverecursion(levels, 0) };
+    verdict
+}
+
+fn check_nested(
+    derived: ffi::py_Type,
+    value: Option<&Obj>,
+    base: &Obj,
+    levels: &mut std::ffi::c_int,
+) -> PyResult<bool> {
+    let decide = |base: &Obj| {
+        let verdict = check_class(derived, value, base)?;
+        verdict.map_or_else(|| original(derived, value, base), Ok)
+    };
+    let mut base = *base;
+    if !base.is(ffi::py_PredefinedType_tp_tuple) {
+        // A named tuple holds its tuple instead of being one.
+        match base.dict_attribute(c"_kipferl_native") {
+            Some(held) if base.as_type().is_none() && held.is(ffi::py_PredefinedType_tp_tuple) => {
+                base = held;
+            }
+            _ => return decide(&base),
         }
     }
-    Ok(known.then_some(false))
+    let mut open: Vec<(Obj, usize)> = vec![(base, 0)];
+    while let Some((bases, index)) = open.last_mut() {
+        if *index == 0 {
+            let place = if value.is_some() {
+                c" in __instancecheck__"
+            } else {
+                c" in __subclasscheck__"
+            };
+            // SAFETY: the VM is active; a failed call leaves `RecursionError` pending.
+            if !unsafe { ffi::py_enterrecursion(1, 0, place.as_ptr()) } {
+                return Err(Raised);
+            }
+            *levels = levels.saturating_add(1);
+        }
+        let Some(base) = bases.item(*index) else {
+            open.pop();
+            // SAFETY: this ends the call that was counted for the tuple.
+            unsafe { ffi::py_leaverecursion(1, 0) };
+            *levels = levels.saturating_sub(1);
+            continue;
+        };
+        *index = index.saturating_add(1);
+        if base.is(ffi::py_PredefinedType_tp_tuple) {
+            open.push((base, 0));
+            continue;
+        }
+        if decide(&base)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether `derived` counts as `base`, or nothing if only the original
 /// function knows, as for unions and wrong arguments. `isinstance()` gives the
 /// value too, because the attributes of an object count for a protocol.
-fn check(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<Option<bool>> {
-    if let Some(bases) = base.sequence() {
-        // SAFETY: the VM is active; a failed call leaves `RecursionError` pending.
-        if !unsafe { ffi::py_enterrecursion(1, 0, c" in __instancecheck__".as_ptr()) } {
-            return Err(Raised);
-        }
-        let verdict = check_any(derived, value, &bases);
-        // SAFETY: this ends the call that was counted above.
-        unsafe { ffi::py_leaverecursion(1, 0) };
-        return verdict;
-    }
+fn check_class(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<Option<bool>> {
     let Some(base_type) = base.as_type() else {
         return Ok(None);
     };
@@ -116,7 +161,17 @@ fn check(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<Opt
         return verdict.truthy().map(Some);
     }
     if !ABSTRACT.with_borrow(|types| types.contains(&base_type)) {
-        return Ok(None);
+        // The engine tells functions of its own from those of the program, and
+        // `bool` does not derive from `int` in it.
+        let is_special = [
+            ffi::py_PredefinedType_tp_bool,
+            ffi::py_PredefinedType_tp_function,
+            ffi::py_PredefinedType_tp_nativefunc,
+            ffi::py_PredefinedType_tp_boundmethod,
+        ]
+        .into_iter()
+        .any(|kind| predefined_type(kind) == derived);
+        return Ok((!is_special).then_some(false));
     }
     let derived = py_api::type_object(derived).to_py();
     let module = py_api::import(c"abc")?;
@@ -124,28 +179,27 @@ fn check(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<Opt
     verdict.truthy().map(Some)
 }
 
-fn original(name: &std::ffi::CStr, args: &Args) -> PyResult<Py> {
-    let module = py_api::import(c"abc")?;
-    let result = module.call_method(name, &[args.get(0)?.to_py(), args.get(1)?.to_py()])?;
-    Ok(result.to_py())
+/// Ask the function of the engine.
+fn original(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<bool> {
+    let module = py_api::import(c"_abc")?;
+    let (name, subject) = value.map_or_else(
+        || (c"issubclass", py_api::type_object(derived)),
+        |value| (c"isinstance", *value),
+    );
+    module
+        .call_method(name, &[subject.to_py(), base.to_py()])?
+        .truthy()
 }
 
 callback!(isinstance, |args| {
     let value = args.get(0)?;
-    let verdict = check(value.type_id(), Some(&value), &args.get(1)?)?;
-    verdict.map_or_else(
-        || original(c"_isinstance", args),
-        |found| Ok(Py::Bool(found)),
-    )
+    check(value.type_id(), Some(&value), &args.get(1)?).map(Py::Bool)
 });
 
 callback!(issubclass, |args| {
-    let verdict = match args.get(0)?.as_type() {
-        Some(derived) => check(derived, None, &args.get(1)?)?,
-        None => None,
-    };
-    verdict.map_or_else(
-        || original(c"_issubclass", args),
-        |found| Ok(Py::Bool(found)),
-    )
+    let derived = args
+        .get(0)?
+        .as_type()
+        .ok_or_else(|| type_error("issubclass() arg 1 must be a class"))?;
+    check(derived, None, &args.get(1)?).map(Py::Bool)
 });

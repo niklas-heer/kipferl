@@ -7,7 +7,7 @@ use super::py_api::{
     Error, Kept, Obj, Py, PyResult, callback, module, new_module, raise, run_python_asset,
     type_error, value_error,
 };
-use super::{file_types, os_error, signal, temporary};
+use super::{abc, file_types, os_error, signal, temporary};
 use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value};
 
 const SIGNATURES: &[NativeSignature] = &[
@@ -53,6 +53,7 @@ fn initialize(_: Value) {
 }
 
 fn setup() -> PyResult<()> {
+    abc::register();
     os_error::register();
     signal::register();
     file_types::register();

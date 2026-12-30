@@ -23,22 +23,47 @@ use crate::native::{
 const MAX_RESPONSE_SIZE: u64 = 8 * 1024 * 1024;
 
 const COMPATIBILITY_SOURCE: &str = r#"
-class HTTPResponse:
-    def __init__(self, status=0, reason="", headers=None, body=None):
-        self.status = status
-        self.reason = reason
-        self.headers = {} if headers is None else headers
-        self.body = b"" if body is None else body
+import io
+
+
+class HTTPResponse(io.BufferedIOBase):
+    def __init__(self, sock, debuglevel=0, method=None, url=None):
+        raise NotImplementedError("Kipferl does not read a response from a socket: "
+                                  "HTTPConnection.getresponse() gives one")
+
+    def readable(self):
+        return True
 
     def read(self, amt=None):
-        # Each byte of the body is returned once.
-        size = len(self.body) if amt is None or amt < 0 else amt
-        data = self.body[:size]
-        self.body = self.body[size:]
+        # Each byte of the body is returned once, and none after close().
+        if self.closed:
+            return b""
+        start = self._position
+        end = len(self._body) if amt is None or amt < 0 else start + amt
+        data = self._body[start:end]
+        self._position += len(data)
         return data
+
+    def read1(self, n=-1):
+        return self.read(n)
+
+    def readline(self, limit=-1):
+        end = self._body.find(b"\n", self._position) + 1
+        size = (end or len(self._body)) - self._position
+        return self.read(size if limit is None or limit < 0 else min(size, limit))
 
     def getheader(self, name, default=None):
         return self.headers.get(name.lower(), default)
+
+
+def _response(status, reason, headers, body):
+    response = HTTPResponse.__new__(HTTPResponse)
+    response.status = status
+    response.reason = reason
+    response.headers = headers
+    response._body = body
+    response._position = 0
+    return response
 
 
 class HTTPException(Exception):
@@ -89,7 +114,7 @@ class HTTPConnection:
                 raise NotImplementedError("Kipferl divides a chunked body itself: pass the whole body with "
                                           "encode_chunked=True and 'Transfer-Encoding': 'chunked' only")
         result = _request(self._scheme, self.host, self.port, method, url, body, headers, self.timeout)
-        self._last_response = HTTPResponse(result[0], result[1], result[2], result[3])
+        self._last_response = _response(result[0], result[1], result[2], result[3])
 
     def getresponse(self):
         if self._last_response is None:

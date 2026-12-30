@@ -6,8 +6,8 @@ The mixin methods come from Lib/_collections_abc.py of CPython 3.12. Copyright
 (c) 2001-2023 Python Software Foundation; All Rights Reserved. See
 LICENSE-PSF.txt.
 
-Classes that have several bases in CPython have one here: the simple ones only
-test for methods, so nothing is lost for isinstance().
+Classes that have several bases in CPython have one here. The others know them
+through register(), see the end of this file.
 """
 
 from abc import ABC, abstractmethod
@@ -22,17 +22,25 @@ __all__ = ["Awaitable", "Coroutine", "AsyncIterable", "AsyncIterator",
 
 
 def _has(cls, *names):
+    """True, or NotImplemented so that registered classes count as well."""
     if cls is type:
         # Enum classes are iterable, which `type` has to answer for all classes.
-        return names == ("__call__",) or names == ("__hash__",)
+        return names == ("__call__",) or NotImplemented
     for name in names:
         # getattr() would also find what classes themselves can do, such as len(Color).
         holder = cls
         while holder is not None and name not in holder.__dict__:
             holder = holder.__base__
         if holder is None or holder.__dict__.get(name) is None:
-            return False
+            return NotImplemented
     return True
+
+
+def _is_from(subclass, module, name):
+    """Whether this is a class of a module that does not register it, because
+    that would import this file with every start of the module."""
+    loaded = sys.modules.get(module)
+    return loaded is not None and issubclass(subclass, getattr(loaded, name, ()))
 
 
 # The engine finds these methods without showing them as attributes.
@@ -51,12 +59,12 @@ class Hashable(ABC):
             return NotImplemented
         for base in _NOT_HASHABLE:
             if issubclass(subclass, base):
-                return False
+                return NotImplemented
         while subclass is not None and subclass is not object:
             if "__hash__" in subclass.__dict__:
-                return subclass.__dict__["__hash__"] is not None
+                return subclass.__dict__["__hash__"] is not None or NotImplemented
             if "__eq__" in subclass.__dict__ and subclass.__module__ != "builtins":
-                return False
+                return NotImplemented
             subclass = subclass.__base__
         return True
 
@@ -257,7 +265,12 @@ def _function():
     pass
 
 
-_CALLABLE = [type(_function), type(len), type]
+class _Holder:
+    def method(self):
+        pass
+
+
+_CALLABLE = [type(_function), type(len), type, type(_Holder().method), staticmethod]
 
 
 class Set(Collection):
@@ -461,6 +474,12 @@ class Mapping(Collection):
 
     __reversed__ = None
 
+    @classmethod
+    def __subclasshook__(cls, subclass):
+        if cls is Mapping and _is_from(subclass, "types", "MappingProxyType"):
+            return True
+        return NotImplemented
+
 
 class MappingView(Sized):
     def __init__(self, mapping):
@@ -529,6 +548,12 @@ _MISSING = object()
 
 class MutableMapping(Mapping):
     """A MutableMapping is a generic container for associating key/value pairs."""
+
+    @classmethod
+    def __subclasshook__(cls, subclass):
+        if cls is MutableMapping and _is_from(subclass, "os", "_Environ"):
+            return True
+        return NotImplemented
 
     @abstractmethod
     def __setitem__(self, key, value):
@@ -651,6 +676,12 @@ class ByteString(Sequence):
 class MutableSequence(Sequence):
     """All the operations on a read-write sequence."""
 
+    @classmethod
+    def __subclasshook__(cls, subclass):
+        if cls is MutableSequence and _is_from(subclass, "array", "array"):
+            return True
+        return NotImplemented
+
     @abstractmethod
     def __setitem__(self, index, value):
         raise IndexError
@@ -705,6 +736,14 @@ class MutableSequence(Sequence):
         self.extend(values)
         return self
 
+
+# The second and third bases of these classes in CPython.
+Sized.register(Collection)
+Container.register(Collection)
+Reversible.register(Sequence)
+MappingView.register(KeysView)
+MappingView.register(ItemsView)
+Collection.register(ValuesView)
 
 MutableSet.register(set)
 MutableMapping.register(dict)

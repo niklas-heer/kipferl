@@ -9,20 +9,6 @@ class struct_time(_StructSequence):
                "tm_wday", "tm_yday", "tm_isdst")
     _extra = ("tm_zone", "tm_gmtoff")
 
-    def __init__(self, values):
-        values = tuple(values)
-        if len(values) < 9:
-            raise TypeError("time.struct_time() takes an at least 9-sequence "
-                            "(%d-sequence given)" % len(values))
-        if len(values) > 11:
-            raise TypeError("time.struct_time() takes an at most 11-sequence "
-                            "(%d-sequence given)" % len(values))
-        rest = values[9:]
-        _StructSequence.__init__(self, values[:9], {
-            "tm_zone": rest[0] if rest else None,
-            "tm_gmtoff": rest[1] if len(rest) > 1 else None,
-        })
-
 
 def _read_zones():
     global timezone, altzone, daylight, tzname

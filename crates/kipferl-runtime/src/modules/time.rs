@@ -340,7 +340,7 @@ fn time_tuple(value: Obj, function: &str) -> PyResult<[i64; 9]> {
     let source = if value.sequence().is_some() {
         value
     } else {
-        value.lookup(c"_values")?.unwrap_or(value)
+        value.lookup(c"_kipferl_native")?.unwrap_or(value)
     };
     let source = Kept::new(source);
     let numbers = source

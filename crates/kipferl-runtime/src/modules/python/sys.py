@@ -21,12 +21,13 @@ ps2 = "... "
 _interned = {}
 
 
-class _VersionInfo(_StructSequence):
+# As in CPython, each record hides its class.
+class version_info(_StructSequence):
     _title = "sys.version_info"
     _fields = ("major", "minor", "micro", "releaselevel", "serial")
 
 
-class _Flags(_StructSequence):
+class flags(_StructSequence):
     _title = "sys.flags"
     _fields = ("debug", "inspect", "interactive", "optimize",
                "dont_write_bytecode", "no_user_site", "no_site",
@@ -35,7 +36,7 @@ class _Flags(_StructSequence):
                "warn_default_encoding", "safe_path", "int_max_str_digits")
 
 
-class _FloatInfo(_StructSequence):
+class float_info(_StructSequence):
     _title = "sys.float_info"
     _fields = ("max", "max_exp", "max_10_exp", "min", "min_exp", "min_10_exp",
                "dig", "mant_dig", "epsilon", "radix", "rounds")
@@ -54,11 +55,11 @@ class _Implementation:
 
 
 # The language version whose behaviour Kipferl follows.
-version_info = _VersionInfo((3, 12, 0, "final", 0))
+version_info = version_info((3, 12, 0, "final", 0))
 hexversion = 0x030C00F0
 implementation = _Implementation(version_info)
-flags = _Flags((0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, False, 1, 0, False, 0))
-float_info = _FloatInfo((1.7976931348623157e+308, 1024, 308,
+flags = flags((0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, False, 1, 0, False, 0))
+float_info = float_info((1.7976931348623157e+308, 1024, 308,
                          2.2250738585072014e-308, -1021, -307, 15, 53,
                          2.220446049250313e-16, 2, 1))
 

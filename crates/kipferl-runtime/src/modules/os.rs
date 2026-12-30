@@ -323,7 +323,7 @@ pub fn struct_sequence(
         .and_then(|class| class.as_type())
         .ok_or_else(|| raise(Error::Runtime, "a result class is missing"))?;
     let object = new_object(class, ());
-    object.set_dict(c"_values", &Py::Tuple(values))?;
+    object.set_dict(c"_kipferl_native", &Py::Tuple(values))?;
     for (name, value) in fields {
         object.set_dict(name, value)?;
     }
@@ -450,7 +450,9 @@ callback!(file_system, |arguments| {
         ]
     };
     let values = fields().into_iter().map(|(_, value)| value).collect();
-    struct_sequence(c"os", c"statvfs_result", values, &fields())
+    let mut fields = fields();
+    fields.push((c"f_fsid", number(result.f_fsid)));
+    struct_sequence(c"os", c"statvfs_result", values, &fields)
 });
 
 // ---------------------------------------------------------------------------

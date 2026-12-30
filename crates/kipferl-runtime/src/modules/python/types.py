@@ -34,10 +34,16 @@ NotImplementedType = type(NotImplemented)
 UnionType = type(int | str)
 EllipsisType = type(...)
 CodeType = type(compile("0", "<types>", "eval"))
-try:
-    GenericAlias = type(list[int]) if type(list[int]) is not type else type
-except TypeError:
-    GenericAlias = type
+
+
+class GenericAlias:
+    """The type of `list[int]` in CPython.
+
+    The engine gives back `list` itself, so nothing is an instance yet.
+    """
+
+    def __new__(cls, origin, args):
+        return origin[args]
 
 
 class SimpleNamespace:
@@ -72,6 +78,9 @@ class MappingProxyType:
                             % type(mapping).__name__)
         self._mapping = mapping
 
+    def __reduce__(self):
+        raise TypeError("cannot pickle 'mappingproxy' object")
+
     def __getitem__(self, key):
         return self._mapping[key]
 
@@ -89,6 +98,12 @@ class MappingProxyType:
 
     def __len__(self):
         return len(self._mapping)
+
+    def __reversed__(self):
+        return reversed(self._mapping)
+
+    def __hash__(self):
+        return hash(self._mapping)
 
     def __eq__(self, other):
         return self._mapping == (other._mapping if isinstance(other, MappingProxyType)
