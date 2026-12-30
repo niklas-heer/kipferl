@@ -154,6 +154,10 @@ edits. The entries marked "Breaking" name them.
 - A built-in function that a class keeps stays a function. So
   `logging.Formatter.converter = time.gmtime` works, the usual way to log in
   UTC.
+- `cmath` gives the results of CPython. `cmath.log10(-1)`, for example, was
+  wrong, and `cmath.sqrt(4)` returned a float.
+- `operator.length_hint()` works for sets, dicts, bytes and ranges, and counts
+  the characters of text.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.
 - `dir()` without an argument lists the names of the current scope.
 - `os.link()` links a symbolic link itself. It followed the link before.
