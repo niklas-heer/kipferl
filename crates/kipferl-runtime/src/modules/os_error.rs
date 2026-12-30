@@ -7,8 +7,10 @@ use kipferl_pocketpy_sys as ffi;
 use super::codec::CodecError;
 use super::py_api::{
     Error, Kept, Obj, Py, PyResult, Raised, bind, builtin, callback, method, module, new_type,
-    raise, raise_named, raise_object, type_error, type_object,
+    property, raise, raise_named, raise_object, type_error, type_object,
 };
+use super::py_containers::append;
+use super::text_methods::arity;
 use crate::native::predefined_type;
 
 /// Subclasses that the engine lacks, with their base class.
@@ -76,12 +78,94 @@ pub fn register() {
     method(os_error_type(), c"__init__", initialize);
     method(os_error_type(), c"__str__", describe);
     bind_exit_code();
+    let base = predefined_type(ffi::py_PredefinedType_tp_BaseException);
+    method(base, c"add_note", add_note);
+    method(base, c"with_traceback", with_traceback);
+    let import = predefined_type(ffi::py_PredefinedType_tp_ImportError);
+    let class = type_object(import);
+    bind(class, c"__new__(cls, *args, **kwargs)", new_import_error);
+    bind(
+        class,
+        c"__init__(self, *args, name=None, path=None)",
+        import_error,
+    );
+    property(import, c"msg", import_message);
 }
+
+// Add a line that the traceback shows below the exception.
+callback!(add_note, |arguments| {
+    arity(arguments, "add_note", 1, 1)?;
+    let (exception, note) = (arguments.get(0)?, arguments.get(1)?);
+    if !note.is_str() {
+        return Err(type_error(&format!(
+            "note must be a str, not '{}'",
+            note.type_name()
+        )));
+    }
+    match exception.lookup(c"__notes__")? {
+        None => exception.set_dict(c"__notes__", &Py::List(vec![note.to_py()]))?,
+        Some(notes) if notes.is(ffi::py_PredefinedType_tp_list) => append(&notes, &note),
+        Some(_) => {
+            return Err(type_error("Cannot add note: __notes__ is not a list"));
+        }
+    }
+    Ok(Py::None)
+});
+
+// Kipferl has no traceback objects, so `None` is the only possible argument.
+callback!(with_traceback, |arguments| {
+    arity(arguments, "with_traceback", 1, 1)?;
+    if !arguments.get(1)?.is_none() {
+        return Err(type_error("__traceback__ must be a traceback or None"));
+    }
+    arguments.get(0).map(Obj::to_py)
+});
+
+callback!(new_import_error, |arguments| {
+    let class = arguments.get(0)?;
+    base_method(c"__new__")?
+        .call(&[class.to_py()])
+        .map(Obj::to_py)
+});
+
+callback!(import_error, |arguments| {
+    let exception = arguments.get(0)?;
+    let given = arguments.get(1)?.sequence().unwrap_or_default();
+    let mut stored = vec![exception.to_py()];
+    stored.extend(given.iter().map(|value| value.to_py()));
+    base_method(c"__init__")?.call(&stored)?;
+    let mut name = arguments.get(2)?.to_py();
+    if let (Py::Obj(value), [message]) = (&name, given.as_slice())
+        && value.is_none()
+        && let Some(found) = message.string().as_deref().and_then(missing_module)
+    {
+        name = Py::from(found);
+    }
+    exception.set_dict(c"name", &name)?;
+    exception.set_dict(c"path", &arguments.get(3)?.to_py())?;
+    Ok(Py::None)
+});
+
+/// The engine reports a missing module with this text only.
+fn missing_module(message: &str) -> Option<&str> {
+    let (name, _) = message
+        .strip_prefix("No module named '")?
+        .split_once('\'')?;
+    Some(name)
+}
+
+callback!(import_message, |arguments| {
+    let given = arguments.get(0)?.attribute(c"args")?.sequence();
+    Ok(match given.as_deref() {
+        Some([only]) => only.to_py(),
+        _ => Py::None,
+    })
+});
 
 /// `SystemExit.code` is the first argument, or all of them as a tuple.
 fn bind_exit_code() {
     let exit = predefined_type(ffi::py_PredefinedType_tp_SystemExit);
-    super::py_api::property(exit, c"code", exit_code);
+    property(exit, c"code", exit_code);
 }
 
 callback!(exit_code, |arguments| {
