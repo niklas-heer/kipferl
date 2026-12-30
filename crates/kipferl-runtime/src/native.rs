@@ -400,11 +400,6 @@ pub struct Value {
     raw: ffi::py_Ref,
 }
 
-#[derive(Clone, Copy)]
-pub struct ValueSnapshot {
-    raw: ffi::py_TValue,
-}
-
 unsafe extern "C" {
     fn py_tpname(value_type: ffi::py_Type) -> *const c_char;
 }
@@ -473,14 +468,6 @@ impl Value {
             0 => Ok(false),
             1 => Ok(true),
             _ => Err(()),
-        }
-    }
-
-    pub fn snapshot(self) -> ValueSnapshot {
-        ValueSnapshot {
-            // SAFETY: `self.raw` points to one initialized value. The snapshot
-            // must not cross an allocating call before entering a `RootFrame`.
-            raw: unsafe { *self.raw },
         }
     }
 
@@ -819,15 +806,6 @@ impl RootFrame {
         let root = self.push();
         // SAFETY: `root.raw` points to writable storage for one value.
         unsafe { ptr::write(root.raw, copied) };
-        root
-    }
-
-    pub fn restore(&mut self, snapshot: ValueSnapshot) -> Value {
-        let root = self.push();
-        // SAFETY: `root.raw` points to writable storage for one value. The
-        // caller guarantees no allocation occurred while the snapshot was
-        // temporarily unrooted.
-        unsafe { ptr::write(root.raw, snapshot.raw) };
         root
     }
 
