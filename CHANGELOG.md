@@ -18,6 +18,10 @@ edits. The entries marked "Breaking" name them.
   An app that tried to import a module that was not packed ran a file of that
   name from the current folder. Apps now use their packed modules, and the
   folders that the program adds to `sys.path`.
+- **Breaking: `pickle` and `copy` ask an object what to keep.** They ignored
+  `__getstate__`, `__setstate__` and `__reduce_ex__`, so a password that a class
+  leaves out was still in the pickle. If you stored such pickles, create them
+  again.
 - `{}.get()` without a key and `getattr()` with one argument raise `TypeError`.
   They read memory behind their arguments, which could crash the program.
 - `tarfile` has the extraction filters of CPython 3.12. Pass `filter="data"`
@@ -55,11 +59,15 @@ edits. The entries marked "Breaking" name them.
 - Errors carry their details: `SyntaxError` has `lineno`, `offset` and `text`,
   `AttributeError` has `name` and `obj`, and Unicode errors have `start` and
   `end`.
+- `sys.version_info`, `os.stat()`, `time.gmtime()` and similar records are
+  tuples, and `isinstance()` knows the abstract classes of `collections.abc`
+  that built-in types belong to.
+- `contextlib.redirect_stderr()`.
 - `complex` is a class, so `isinstance(x, (int, float, complex))` works. It
   raised `TypeError` if `x` was, for example, text.
 - `int | str` works in `isinstance()`, and `typing.get_args()` and
   `typing.get_type_hints()` return what you wrote.
-- New modules: `abc`, `collections.abc`, `difflib`, `keyword`, `linecache`,
+- New modules: `abc`, `collections.abc`, `copyreg`, `difflib`, `keyword`, `linecache`,
   `reprlib`, `shlex`, `string`, `types`, `warnings` and `zoneinfo`. The full
   runtime also has `calendar`, `fileinput`, `getopt`, `grp`, `optparse`,
   `pprint`, `pwd` and `unicodedata`.
@@ -94,7 +102,9 @@ edits. The entries marked "Breaking" name them.
 - **Breaking: exceptions have CPython's hierarchy.** `PermissionError` is an
   `OSError` and `KeyError` is a `LookupError`, so an `except` clause may catch
   more than before. `struct.error`, `gzip.BadGzipFile` and `zipfile.BadZipFile`
-  are no longer a `ValueError`. A failed import raises `ModuleNotFoundError`,
+  are no longer a `ValueError`. `binascii.Error`, `copy.Error` and
+  `signal.ItimerError` are classes of their own, so they do not catch other
+  errors any more. A failed import raises `ModuleNotFoundError`,
   which is still an `ImportError`.
 - **Breaking: positions in text count characters.** `find()`, `index()`,
   `count()`, `ljust()` and `rjust()` counted bytes, so text with letters such
