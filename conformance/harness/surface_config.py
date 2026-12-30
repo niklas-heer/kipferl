@@ -4,10 +4,10 @@ from .returned import RETURNED
 
 # Modules listed name by name. A standard module that Kipferl ships and that is absent here makes `run.py status` fail.
 DETAILED = """
-__future__ abc argparse array atexit base64 binascii bisect builtins cmath collections collections.abc concurrent.futures configparser
-contextlib copy csv dataclasses datetime decimal difflib dis enum errno fnmatch fractions functools gc getpass glob gzip hashlib heapq hmac html
-http http.client importlib inspect io itertools json keyword linecache logging math operator os os.path pathlib
-pickle platform posixpath pprint queue random re reprlib secrets shlex shutil signal sqlite3 stat statistics string struct subprocess sys tarfile
+__future__ abc argparse array atexit base64 binascii bisect builtins calendar cmath collections collections.abc concurrent.futures configparser
+contextlib copy csv dataclasses datetime decimal difflib dis enum errno fileinput fnmatch fractions functools gc getopt getpass glob grp gzip hashlib heapq hmac html
+http http.client importlib inspect io itertools json keyword linecache logging math operator optparse os os.path pathlib
+pickle platform posixpath pprint pwd queue random re reprlib secrets shlex shutil signal sqlite3 stat statistics string struct subprocess sys tarfile
 tempfile textwrap threading time tomllib traceback types typing unicodedata unittest urllib urllib.error urllib.parse
 urllib.request uuid warnings xml xml.etree xml.etree.ElementTree zipfile zlib zoneinfo
 """.split()
