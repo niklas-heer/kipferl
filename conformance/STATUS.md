@@ -90,10 +90,10 @@ These raise no error: a program goes on with another value than under CPython. R
 
 | What differs | Example | Case |
 | --- | --- | --- |
-| the type of an iterator has another name: zip, map, filter and enumerate give a generator, and reversed often gives a `list_iterator` | `` type(zip()).__name__ `` |  |
 | a classmethod or staticmethod object has every attribute of the object inside | `` hasattr(classmethod('a'), 'upper') `` |  |
-| a yield in the annotation of a local variable makes no generator | `` def f(): ``<br>``     x: (yield) = 1 ``<br>``     return x ``<br>`` type(f()).__name__ `` |  |
 | `dir()` in a comprehension does not list the loop variable | `` [dir() for b in [1]] `` |  |
+| the type of an iterator has another name: zip, map, filter and enumerate give a generator, and reversed often gives a `list_iterator` | `` type(zip()).__name__ `` |  |
+| a yield in the annotation of a local variable makes no generator | `` def f(): ``<br>``     x: (yield) = 1 ``<br>``     return x ``<br>`` type(f()).__name__ `` |  |
 
 ## Not supported, raises an error
 
@@ -155,24 +155,24 @@ A program stops here with an error, and everything it printed before is right.
 
 | What differs | Example | Case |
 | --- | --- | --- |
-| a result that is far too large raises ValueError instead of MemoryError | `` 'a' * 2 ** 62 `` |  |
-| two slices cannot be ordered with < | `` slice(1) < slice(2) `` |  |
-| a slice cannot be hashed, so it cannot be a key of a dict | `` {slice(1): 2}[slice(1)] `` |  |
-| `bytes()`, `bytearray()`, `b''.join()` and `int.from_bytes()` refuse an object with only `__getitem__` | `` class A: ``<br>``     def __getitem__(self, index): return [1, 2][index] ``<br>`` bytes(A()) `` |  |
-| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` |  |
-| an object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` |  |
+| `sys.breakpointhook` is missing, so nothing can replace the debugger | `` import sys ``<br>`` callable(sys.breakpointhook) `` |  |
 | `data[::0] = 7` of a bytearray raises TypeError for the value, CPython ValueError for the step | `` data = bytearray(b'abc') ``<br>`` data[::0] = 7 ``<br>`` data `` |  |
-| `issubclass(5, ())` raises TypeError instead of giving False | `` issubclass(5, ()) `` |  |
-| an unknown error handler raises LookupError when no character is wrong, and an unknown encoding when empty bytes are decoded | `` b''.decode('nope') `` |  |
-| `pop()` of an empty dict hashes the key, CPython does not | `` {}.pop([], None) `` |  |
-| `keys()`, `values()` and `items()` have no attribute mapping | `` len({'a': 1}.keys().mapping) `` |  |
-| `__annotations__` is missing if only attributes have an annotation, such as `point.x: int = 1` | `` class A: pass ``<br>`` A.x: int = 1 ``<br>`` __annotations__ `` |  |
-| `except*` and ExceptionGroup are not supported | `` try: raise KeyError(1) ``<br>`` except* KeyError: pass ``<br>`` 'caught' `` |  |
-| functions and classes have no `__type_params__` | `` def f[T](x: T): return x ``<br>`` len(f.__type_params__) `` |  |
-| `type(None)()` raises TypeError | `` type(None)() `` |  |
+| `bytes()`, `bytearray()`, `b''.join()` and `int.from_bytes()` refuse an object with only `__getitem__` | `` class A: ``<br>``     def __getitem__(self, index): return [1, 2][index] ``<br>`` bytes(A()) `` |  |
 | a function has no `__code__`, and a compiled program has no `co_filename` | `` (lambda: 1).__code__.co_name `` |  |
 | `compile()` refuses flags and `_feature_version`, so it cannot give a syntax tree | `` type(compile('1', 'name', 'eval', flags=1024)).__name__ `` |  |
-| `sys.breakpointhook` is missing, so nothing can replace the debugger | `` import sys ``<br>`` callable(sys.breakpointhook) `` |  |
+| `__annotations__` is missing if only attributes have an annotation, such as `point.x: int = 1` | `` class A: pass ``<br>`` A.x: int = 1 ``<br>`` __annotations__ `` |  |
+| an unknown error handler raises LookupError when no character is wrong, and an unknown encoding when empty bytes are decoded | `` b''.decode('nope') `` |  |
+| `issubclass(5, ())` raises TypeError instead of giving False | `` issubclass(5, ()) `` |  |
+| `pop()` of an empty dict hashes the key, CPython does not | `` {}.pop([], None) `` |  |
+| `except*` and ExceptionGroup are not supported | `` try: raise KeyError(1) ``<br>`` except* KeyError: pass ``<br>`` 'caught' `` |  |
+| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` |  |
+| a result that is far too large raises ValueError instead of MemoryError | `` 'a' * 2 ** 62 `` |  |
+| an object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` |  |
+| `type(None)()` raises TypeError | `` type(None)() `` |  |
+| a slice cannot be hashed, so it cannot be a key of a dict | `` {slice(1): 2}[slice(1)] `` |  |
+| two slices cannot be ordered with < | `` slice(1) < slice(2) `` |  |
+| functions and classes have no `__type_params__` | `` def f[T](x: T): return x ``<br>`` len(f.__type_params__) `` |  |
+| `keys()`, `values()` and `items()` have no attribute mapping | `` len({'a': 1}.keys().mapping) `` |  |
 
 ## Shows another message
 
@@ -216,12 +216,12 @@ CPython refuses these calls, so a script that works under CPython cannot notice.
 
 | What differs | Example | Case |
 | --- | --- | --- |
+| some programs run that CPython refuses, for example `:=` without parentheses in a slice | `` [5, 6, 7][w := 1:] `` |  |
+| an attribute can be set on a bytearray, and deleting one of a built-in class raises AttributeError instead of TypeError | `` data = bytearray(b'a') ``<br>`` data.x = 1 ``<br>`` data.x `` |  |
 | `Class[0]` gives the class for every class instead of raising TypeError | `` int[0] `` |  |
 | `n *= 'text'` works for an object n with `__index__` | `` class A: ``<br>``     def __index__(self): return 2 ``<br>`` n = A() ``<br>`` n *= 'a' ``<br>`` n `` |  |
-| an attribute can be set on a bytearray, and deleting one of a built-in class raises AttributeError instead of TypeError | `` data = bytearray(b'a') ``<br>`` data.x = 1 ``<br>`` data.x `` |  |
-| None as an encoding or separator of bytes counts as no argument, or raises another exception | `` bytes(1, None) `` |  |
 | `sort(None)` and `sorted(values, None)` accept a positional argument | `` sorted([3, 1], None) `` |  |
-| some programs run that CPython refuses, for example `:=` without parentheses in a slice | `` [5, 6, 7][w := 1:] `` |  |
+| None as an encoding or separator of bytes counts as no argument, or raises another exception | `` bytes(1, None) `` |  |
 
 ## Not compared
 

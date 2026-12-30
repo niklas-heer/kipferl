@@ -248,6 +248,14 @@ class Drift(unittest.TestCase):
         with mock.patch.object(status, "load", lambda: committed), mock.patch.object(status, "render", lambda *_: status.PAGE.read_text()):
             return status.drift(fresh, {})
 
+    def test_the_page_does_not_depend_on_the_order_of_the_run(self):
+        def backwards(value):
+            return {name: backwards(value[name]) for name in reversed(value)} if isinstance(value, dict) else value
+
+        surface = json.loads(inventory.surface_path("linux").read_text())
+        committed = status.load()
+        self.assertEqual(status.render(backwards(committed), surface), status.render(committed, surface))
+
     def test_a_rebuild_is_no_change(self):
         self.assertEqual(self.problems(sha256="0" * 64), [])
 

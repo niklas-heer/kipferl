@@ -272,6 +272,7 @@ def _module_of(name: str, modules: list[str]) -> str:
 
 
 def render(status: dict, surface: dict) -> str:
+    status = json.loads(dump(status))  # A fresh run has another order than the file, and the page may not depend on that.
     summary, behaviours, symbols, cases = status["summary"], status["behaviours"], status["symbols"], status["cases"]
     modules = sorted(name for name, entry in surface.items() if entry["kind"] == "module")
     lines = [
