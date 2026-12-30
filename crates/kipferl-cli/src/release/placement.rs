@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 
 use super::Plan;
 use super::record::{self, Record};
-use crate::{bundle, run_command};
+use crate::bundle::Contents;
+use crate::run_command;
 
 /// Refuse a release that would replace a file it is made from, or any other
 /// file that no release created.
-pub fn check(plan: &Plan, license: Option<&Path>) -> io::Result<()> {
-    let contents = bundle::contents(&plan.script, &plan.options.assets)?;
+pub fn check(plan: &Plan, contents: &Contents, license: Option<&Path>) -> io::Result<()> {
     let output = resolved(&plan.output)?;
     for directory in &contents.asset_directories {
         if output.starts_with(directory) {

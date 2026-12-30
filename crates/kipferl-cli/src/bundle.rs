@@ -49,6 +49,8 @@ pub struct Contents {
     pub(crate) asset_directories: Vec<PathBuf>,
     /// Imports that `build` cannot satisfy. Only `inspect` collects them.
     pub(crate) problems: Vec<Problem>,
+    /// The same as in the bundle. `inspect` gives problems instead.
+    pub(crate) left_out: Vec<LeftOut>,
     pub(crate) resolver: Resolver,
 }
 
@@ -151,19 +153,25 @@ struct Gathered {
     left_out: Vec<LeftOut>,
 }
 
+impl Gathered {
+    fn contents(self) -> Contents {
+        self.collector.contents(self.left_out)
+    }
+}
+
 pub fn build(script: &Path, assets: &[PathBuf]) -> io::Result<Bundle> {
     collect(script, assets, false)
 }
 
 /// The files that `build` would pack and read. Nothing is written.
 pub fn contents(script: &Path, assets: &[PathBuf]) -> io::Result<Contents> {
-    Ok(gather(script, assets, Purpose::Build)?.collector.contents())
+    Ok(gather(script, assets, Purpose::Build)?.contents())
 }
 
 /// The Python files that `build` would pack, also when it would refuse some of
 /// their imports.
 pub fn inspect(script: &Path) -> io::Result<Contents> {
-    Ok(gather(script, &[], Purpose::Inspect)?.collector.contents())
+    Ok(gather(script, &[], Purpose::Inspect)?.contents())
 }
 
 pub fn development_source(script: &Path) -> io::Result<String> {
@@ -403,7 +411,7 @@ impl Collector {
         self.read_paths.iter().map(absolute).collect()
     }
 
-    fn contents(self) -> Contents {
+    fn contents(self, left_out: Vec<LeftOut>) -> Contents {
         let absolute = |path: &PathBuf| self.root.join(path);
         // Two names can lead to one file.
         let sources: BTreeSet<_> = std::iter::once(&self.entry)
@@ -415,6 +423,7 @@ impl Collector {
             inputs: self.inputs(),
             asset_directories: self.asset_directories.iter().map(absolute).collect(),
             problems: self.problems.unwrap_or_default(),
+            left_out,
             resolver: self.resolver,
         }
     }

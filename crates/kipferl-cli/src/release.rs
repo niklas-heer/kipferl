@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::project_config::{self, ReleaseSettings};
-use crate::{arguments, build_command};
+use crate::{arguments, build_command, bundle};
 use metadata::Metadata;
 
 const RESET: &str = "\x1b[0m";
@@ -340,7 +340,9 @@ impl Plan {
 fn run(plan: &Plan, stdout: &mut dyn Write, stderr: &mut dyn Write) -> io::Result<()> {
     write_plan(plan, stdout)?;
     let license = license_file(&plan.root)?;
-    placement::check(plan, license.as_deref())?;
+    let contents = bundle::contents(&plan.script, &plan.options.assets)?;
+    placement::check(plan, &contents, license.as_deref())?;
+    build_command::report_left_out(&contents.left_out, stdout, stderr)?;
     if plan.options.dry_run {
         if plan.options.github
             && let Some(repository) = &plan.metadata.repository
@@ -470,7 +472,7 @@ fn build_package(
         pending: Vec::new(),
         visible: stdout,
     };
-    let code = build_command::execute(&arguments, &plan.root, &mut output, stderr)?;
+    let code = build_command::build(&arguments, &plan.root, false, &mut output, stderr)?;
     if code != 0 {
         return Err(io::Error::other(format!(
             "the build for {} failed, so there is no release",

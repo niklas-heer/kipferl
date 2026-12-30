@@ -110,6 +110,18 @@ pub fn execute(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<u8> {
+    build(arguments, current_directory, true, stdout, stderr)
+}
+
+/// Build without `reports_missing` when the caller has already named the
+/// missing modules, as `kipferl release` does once for all platforms.
+pub fn build(
+    arguments: &[String],
+    current_directory: &Path,
+    reports_missing: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<u8> {
     let mut script = None;
     let mut assets = Vec::new();
     let mut output = None;
@@ -202,6 +214,7 @@ pub fn execute(
             target,
             full_runtime,
             assume_yes,
+            reports_missing,
         },
         current_directory,
         stdout,
@@ -217,6 +230,7 @@ struct BuildOptions {
     target: Option<Target>,
     full_runtime: bool,
     assume_yes: bool,
+    reports_missing: bool,
 }
 
 fn finish_build(
@@ -233,6 +247,7 @@ fn finish_build(
         target,
         full_runtime,
         assume_yes,
+        reports_missing,
     } = options;
     let Some(script) = script else {
         writeln!(stderr, "{RED}Error:{RESET}  No input script specified")?;
@@ -286,7 +301,9 @@ fn finish_build(
         "{GREEN}✓{RESET} Bundled {} Python modules and {} assets",
         bundle.module_count, bundle.asset_count
     )?;
-    report_left_out(&bundle.left_out, stdout, stderr)?;
+    if reports_missing {
+        report_left_out(&bundle.left_out, stdout, stderr)?;
+    }
     if bundle.has_dependencies && (mode != Mode::Universal || build_target != Target::host()?) {
         writeln!(
             stdout,
@@ -322,7 +339,7 @@ fn finish_build(
 const NAMED: usize = 5;
 
 /// Say which imports find no module in the finished program.
-fn report_left_out(
+pub fn report_left_out(
     left_out: &[bundle::LeftOut],
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,

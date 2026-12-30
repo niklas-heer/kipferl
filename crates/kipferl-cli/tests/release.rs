@@ -536,6 +536,37 @@ fn mistakes_are_explained_before_anything_is_built() {
 }
 
 #[test]
+fn missing_modules_are_named_once_for_all_platforms() {
+    let fixture = Fixture::new();
+    fixture.provide_macos_runtimes();
+    fixture.write(
+        "tool.py",
+        "try:\n    import optional\nexcept ImportError: pass\ndef plot():\n    import matplotlib\n",
+    );
+    let arguments = ["release", "tool.py", "--version", "1.0"];
+    let release = [
+        &arguments[..],
+        &["-t", "macos-aarch64", "-t", "macos-x86_64"],
+    ]
+    .concat();
+    for arguments in [&release[..], &[&arguments[..], &["--dry-run"]].concat()] {
+        let output = fixture.kipferl(arguments);
+        let report = success(&output);
+        assert_eq!(
+            report.matches("optional (tool.py:2)").count(),
+            1,
+            "{report}"
+        );
+        let warning = text(&output.stderr);
+        assert_eq!(
+            warning.matches("matplotlib (tool.py:5)").count(),
+            1,
+            "{warning}"
+        );
+    }
+}
+
+#[test]
 fn an_option_is_never_taken_as_the_value_of_another_one() {
     let fixture = Fixture::new();
     fixture.write("tool.py", "print('x')\n");
