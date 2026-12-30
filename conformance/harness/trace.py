@@ -7,6 +7,7 @@ does every branch run under CPython, does Kipferl take the same path, and does t
 import ast
 import re
 
+SAME_OUTPUT = "the output matches, but "
 MARK = re.compile(r"\x1e(\d+)\x1f|\\x1e(\d+)\\x1f|\\u001e(\d+)\\u001f")
 HELPER = '__kf_hit__ = lambda n: print(chr(30) + str(n) + chr(31), end="")'
 KIND_MARK = re.compile(r"\x1e=(\w+)\x1f")
@@ -149,7 +150,7 @@ def instrument(source: bytes, symbols: list[str]) -> tuple[bytes, list[tuple[int
 def other_kind(expected: str, actual: str) -> str:
     for left, right in zip(KIND_MARK.findall(expected), KIND_MARK.findall(actual)):
         if left != right:
-            return f"the output matches, but the claimed symbol gives {left} in CPython and {right} in Kipferl"
+            return f"{SAME_OUTPUT}the claimed symbol gives {left} in CPython and {right} in Kipferl"
     return ""
 
 
@@ -174,4 +175,4 @@ def divergence(points: list[tuple[int, str]], expected: list[int], actual: list[
         return ""
     index = next((i for i, (a, b) in enumerate(zip(expected, actual)) if a != b), min(len(expected), len(actual)))
     say = lambda taken: f"line {points[taken[index]][0] + hidden}, {points[taken[index]][1]}" if index < len(taken) and taken[index] < len(points) else "the end"
-    return f"the output matches, but Kipferl takes another path: step {index + 1} is {say(expected)} in CPython and {say(actual)} in Kipferl"
+    return f"{SAME_OUTPUT}Kipferl takes another path: step {index + 1} is {say(expected)} in CPython and {say(actual)} in Kipferl"

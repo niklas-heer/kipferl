@@ -272,7 +272,26 @@ def _score_lines() -> list[str]:
     ]
 
 
-COMMANDS = {"gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz}
+def command_control(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py control", description="Test the harness itself: CPython plays the runtime, so any difference is a false alarm.")
+    parser.add_argument("--jobs", "-j", type=int, default=4)
+    options = parser.parse_args(arguments)
+    python = find_python()
+    baseline = runner.make_baseline()
+    runtime = runner.Runtime(python, None, "raw", "full")
+    program = Program([runtime.binary, "case.py"])
+    alarms = [f"{result.name}: {result.outcome}\n{result.detail}" for result in runner.run_all(runner.select([])[0], runtime, baseline, options.jobs) if result.outcome not in ("pass", "unexpected-pass", "invalid")]
+    scripts = corpus.score([runtime.binary], jobs=options.jobs)
+    alarms += [f"corpus/{name}: {entry['first_error']}" for name, entry in scripts.items() if not corpus.passes(entry)]
+    judged, _ = inventory.judge_surface(inventory.cpython_surface(python, options.jobs), inventory.Host(program), options.jobs)
+    alarms += [f"{name}: {found.state} {'; '.join(found.reasons)}" for name, found in judged.items() if found.state in ("different", "missing")]
+    alarms += [f"{name}: {entry['example']}" for name, entry in fuzz.fuzz(python_program(python), program, 0, 500, jobs=options.jobs).items() if entry["different"]]
+    print(*alarms, sep="\n")
+    print(f"{len(alarms)} false alarms with CPython as the runtime; the inventory could not decide {sum(found.state == 'unknown' for found in judged.values())} of {len(judged)} names")
+    return int(bool(alarms))
+
+
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz}
 
 
 def use_pinned_python() -> None:

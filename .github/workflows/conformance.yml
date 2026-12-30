@@ -81,8 +81,11 @@ jobs:
       - name: Fuzz with a new seed
         run: |
           seed=$(date -u +%Y%m%d)
-          echo "Seed $seed. Repeat it with: python3 conformance/run.py fuzz --new --seed $seed --count 20000" | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 conformance/run.py fuzz --new --seed "$seed" --count 20000 --runtime target/gate/full --write-cases fuzz-cases | tee fuzz.txt
+          echo "Seed $seed. Repeat it with: python3 conformance/run.py fuzz --new --seed $seed --count 100000" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 conformance/run.py fuzz --new --seed "$seed" --count 100000 --runtime target/gate/full --write-cases fuzz-cases | tee fuzz.txt
+      - name: No false alarms when CPython plays the runtime
+        if: always()
+        run: python3 conformance/run.py control
       - name: Every case in every mode
         if: always()
         run: |

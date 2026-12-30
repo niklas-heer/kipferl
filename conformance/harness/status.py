@@ -74,8 +74,9 @@ def build(surface: dict, runtimes: dict[str, runner.Runtime], baseline: runner.B
     fuzzed = fuzz.fuzz(python_program(baseline.python), Program([runtimes[main].binary, "case.py"]), FUZZ_SEED, FUZZ_COUNT, jobs=jobs)
     tried = {name: {key: entry[key] for key in ("tried", "different", "example") if key in entry} for name, entry in fuzzed.items()}
     for name, entry in tried.items():
-        if entry["different"] and judged.get(name, ("", []))[0] in ("same", "different"):
-            judged[name] = ("different", [*judged[name][1], f"fuzzing: {entry['example']['source'][:80]} gives another result"])
+        before = judged.get(name, inventory.Judgement(""))
+        if entry["different"] and before.state in ("same", "different"):
+            judged[name] = before._replace(state="different", reasons=[*before.reasons, f"fuzzing: {entry['example']['source'][:80]} gives another result"])
     symbols = {name: _symbol(name, judged.get(name), surface.get(name, {}), sorted(by_symbol.get(name, [])), behaviours, case_entries, evidence) for name in judged.keys() | by_symbol.keys()}
 
     scripts = corpus_module.score([runtimes[main].binary], jobs=jobs)
@@ -106,7 +107,7 @@ def _passes(entry: dict) -> bool:
 
 
 def _symbol(name: str, judgement, surface: dict, claimed: list[str], behaviours: dict, cases: dict, evidence: dict) -> dict:
-    state, reasons = judgement or ("unlisted", ["no inventory entry; the behaviours are the only evidence"])
+    state, reasons, rejected = judgement or inventory.Judgement("unlisted", ["no inventory entry; the behaviours are the only evidence"])
     failing = [item for item in claimed if not _passes(behaviours[item]) or cases[behaviours[item]["case"]].get("known_failures")]
     passing = [item for item in claimed if item not in failing]
     if name.startswith("runtime."):
@@ -119,7 +120,7 @@ def _symbol(name: str, judgement, surface: dict, claimed: list[str], behaviours:
         status = "unknown"
     else:
         status = "verified" if passing else "untested"
-    entry: dict = {"status": status}
+    entry: dict = {"status": status, "kind": surface.get("kind", name.partition(".")[0]), **rejected}
     if reasons:
         entry["reasons"] = reasons
     if passing:
@@ -201,7 +202,7 @@ def render(status: dict, surface: dict) -> str:
         note = f" Parameters without a test: {', '.join(untested)}." if untested else ""
         lines.append(f"- `{symbol}` ({symbols[symbol]['status']}): " + ", ".join(f"[{name.rpartition('.')[2]}](cases/{behaviours[name]['case']}.py)" for name in names) + "." + note)
     lines += ["", "## Modules", "", "| Module | Verified | Untested | Different | Unknown | Missing |", "| --- | --- | --- | --- | --- | --- |"]
-    absent, counted = [], {}
+    absent, unlisted, counted = [], [], {}
     for name, entry in symbols.items():
         area = "syntax" if name.startswith("syntax.") else _module_of(name, modules)
         if name != area and area:
@@ -209,9 +210,13 @@ def render(status: dict, surface: dict) -> str:
     for module in ["syntax", *modules]:
         if module != "syntax" and symbols[module]["status"] == "missing":
             absent.append(module)
+        elif module != "syntax" and inventory.UNLISTED in symbols[module].get("reasons", []):
+            unlisted.append(module)
         elif module in counted:
             lines.append(f"| `{module}` | " + " | ".join(str(counted[module][state]) for state in STATES) + " |")
     lines += ["", f"Standard modules that Kipferl does not have ({len(absent)}): " + ", ".join(f"`{name}`" for name in absent) + ".", ""]
+    if unlisted:
+        lines += [f"Modules that exist, but whose names nobody compared yet ({len(unlisted)}): " + ", ".join(f"`{name}`" for name in unlisted) + ". Add them to `DETAILED` in harness/surface_config.py.", ""]
     lines += ["Every name with its status and reasons is in [status.json](status.json).", ""]
     return "\n".join(lines)
 

@@ -40,7 +40,10 @@ class Result:
 
 
 class Runtime:
-    """A private copy of the binaries, so that a rebuild cannot change them during a run."""
+    """The program under test. Any engine works that runs `PROGRAM script.py arguments` like CPython does.
+
+    It runs from a private copy, so that a rebuild cannot change it during a run. A program that needs the files next to it stays in place.
+    """
 
     def __init__(self, runtime: str | None, kipferl: str | None, mode: str, profile: str | None = None):
         self.mode = mode
@@ -50,9 +53,16 @@ class Runtime:
             raise SystemExit(f"no executable for mode {mode}: {source}. Build it, or pass {'--runtime' if mode == 'raw' else '--kipferl'}.")
         self.source = source
         self.binary = shutil.copy2(source, os.path.join(self.directory.name, "pocketpy-kipferl" if mode == "raw" else "kipferl"))
+        if mode == "raw" and not self._starts(self.binary) and self._starts(source):
+            self.binary = os.path.abspath(source)
         self.digest = digest(self.binary)
         self.profile = profile or self._detect_profile()
         self.version = self._version()
+
+    def _starts(self, binary: str) -> bool:
+        script = Path(self.directory.name) / "starts.py"
+        script.write_text("import json\nprint(json.dumps([1]))\n")
+        return subprocess.run([binary, script], capture_output=True, check=False).stdout == b"[1]\n"
 
     def _detect_profile(self) -> str:
         script = "import sqlite3"
@@ -193,8 +203,12 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
         actual_status = _observe(case, program, expected, times, result)
         if not result.signature and runtime.mode == "raw" and lint_case:
             _follow(case, program, proof["path"], proof["marked"], result)
+        if runtime.mode == "built":
+            shutil.rmtree(Path(program.command[0]).parent, ignore_errors=True)  # an app contains a whole runtime
     result.evidence = proof["evidence"]
-    if not result.signature:
+    if not result.signature and known and runtime.mode != "raw" and known.signature.startswith(trace.SAME_OUTPUT):
+        result.outcome = "known"  # only the raw mode looks behind the output
+    elif not result.signature:
         result.outcome = "unexpected-pass" if known else "pass"
         if known:
             result.detail = "  listed as a known failure but it passes now. Run again with --promote."
@@ -244,7 +258,7 @@ def _follow(case: Case, program: Program, expected: list[int], expected_stdout: 
     marked_stdout = normalise(observed, case.volatile, work).stdout
     problem = problem or trace.other_kind(expected_stdout, marked_stdout)
     if not problem and not unordered and trace.without_marks(marked_stdout) != trace.without_marks(expected_stdout):
-        problem = "the output matches, but not when the same code stands in a slightly different file"
+        problem = f"{trace.SAME_OUTPUT}not when the same code stands in a slightly different file"
     if problem:
         result.signature = problem[:200]
         result.detail = f"  {problem}"

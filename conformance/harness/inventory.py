@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 from .case import ROOT, Case
 from .execute import Program, python_program, run
@@ -18,6 +19,7 @@ from .returned import RETURNED
 from .surface_config import DETAILED, FORWARDS, IGNORED, NEVER_CALL, PROTOCOLS, SAMPLES, SYNTAX
 
 SURFACE = ROOT / "conformance" / "surface"
+UNLISTED = "it exists, but its names are not listed, so nobody compared them"
 CALLABLE = ("function", "method", "class-method", "class")
 
 PRELUDE = '''
@@ -136,11 +138,14 @@ def _imports(names: list[str]) -> str:
 def _run_probes(host: Host, names: list[str], surface: dict) -> dict[str, dict]:
     """Run the probes in as few processes as possible. A crash costs one name, not the module."""
     results: dict[str, dict] = {}
-    remaining = list(names)
+    remaining = sorted(names, key=lambda name: surface[name]["kind"] != "constant")  # a call may change a constant such as tempfile.tempdir
     while remaining:
         source = PRELUDE + _imports(remaining) + "\n".join(_probe_line(name, surface) for name in remaining) + '\nout("end", "end", "")\n'
         status, lines = host.execute(source)
         for name, what, detail in lines:
+            if what == "value":  # stays text, because an enum member is no literal
+                results.setdefault(name, {})[what] = detail
+                continue
             try:
                 results.setdefault(name, {})[what] = ast.literal_eval(detail)
             except (ValueError, SyntaxError):
@@ -238,19 +243,25 @@ def dump_lines(entries: dict[str, dict]) -> str:
     return "{\n" + ",\n".join(lines) + "\n}\n"
 
 
-def judge_symbol(name: str, entry: dict, result: dict) -> tuple[str, list[str]]:
-    """Return missing, different, unknown or same, with the reasons."""
+class Judgement(NamedTuple):
+    state: str  # missing, different, unknown or same
+    reasons: list[str] = []
+    rejected: dict[str, list] = {}  # what CPython accepts and the runtime does not: keywords, counts
+
+
+def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
     if not result:
-        return "unknown", ["the probe gave no answer"]
+        return Judgement("unknown", ["the probe gave no answer"])
     if "crash" in result:
-        return "unknown", [f"the probe ended with {result['crash']}"]
+        return Judgement("unknown", [f"the probe ended with {result['crash']}"])
     if "absent" in result:
         message = str(result["absent"])
         last = name.rpartition(".")[2]
         if message.startswith(("AttributeError", "NameError")) and re.search(rf"'{re.escape(last)}'", message):
-            return "missing", []
-        return "unknown", [f"the probe failed: {' '.join(message.split())[:120]}"]
-    reasons = []
+            return Judgement("missing")
+        return Judgement("unknown", [f"the probe failed: {' '.join(message.split())[:120]}"])
+    reasons: list[str] = []
+    refused: dict[str, list] = {}
     expected_kind = {"class": "class", "constant": "constant"}.get(entry["kind"], "function")
     if entry["kind"] in ("class", "function", "constant", "method", "class-method") and result.get("kind") != expected_kind and not (expected_kind == "function" and result.get("kind") == "class"):
         reasons.append(f"is a {result.get('kind')}, not a {expected_kind}")
@@ -261,52 +272,52 @@ def judge_symbol(name: str, entry: dict, result: dict) -> tuple[str, list[str]]:
     if entry["kind"] == "constant":
         if result.get("type") != entry["type"]:
             reasons.append(f"has type {result.get('type')}, not {entry['type']}")
-        elif "value" in entry and repr(result.get("value")) != entry["value"]:
-            reasons.append(f"has the value {str(result.get('value'))[:60]!r}, not {entry['value'][:60]}")
+        elif "value" in entry and result.get("value") != entry["value"]:
+            reasons.append(f"has the value {str(result.get('value'))[:60]}, not {entry['value'][:60]}")
     expected, actual = entry.get("accepts"), calls(entry, result)
     if expected and actual and not reasons:
         rejected = sorted(set(expected["keywords"]) - set(actual["keywords"]))
         if rejected:
             reasons.append("rejects the keywords " + ", ".join(rejected))
+            refused["rejected_keywords"] = rejected
         lost, gained = sorted(set(expected["counts"]) - set(actual["counts"])), sorted(set(actual["counts"]) - set(expected["counts"]))
         if lost:
             reasons.append("rejects calls with " + _numbers(lost))
+            refused["rejected_counts"] = lost
         if gained:
             reasons.append("also accepts calls with " + _numbers(gained))
         if actual["any_keyword"] and not expected["any_keyword"]:
             reasons.append("accepts keywords that do not exist")
     if reasons:
-        return "different", reasons
+        return Judgement("different", reasons, refused)
     if entry["kind"] in CALLABLE and not (expected and actual):
-        return "unknown", ["its parameters could not be compared"]
-    return "same", []
+        return Judgement("unknown", ["its parameters could not be compared"])
+    return Judgement("same")
 
 
-def judge_surface(surface: dict, host: Host, jobs: int = 4) -> tuple[dict[str, tuple[str, list[str]]], dict[str, list[str]]]:
+def judge_surface(surface: dict, host: Host, jobs: int = 4) -> tuple[dict[str, Judgement], dict[str, list[str]]]:
     """Compare every name. Also return the public names that only Kipferl's modules have."""
     modules = [name for name, entry in surface.items() if entry["kind"] == "module"]
     present, names = probe_modules(host, modules)
-    unlisted = sorted(name for name in modules if present.get(name) == "present" and name not in DETAILED)
-    if unlisted:
-        raise SystemExit(f"Kipferl ships {', '.join(unlisted)}, which the inventory does not list name by name. Add them to DETAILED in harness/surface_config.py.")
     wanted = {name: entry for name, entry in surface.items() if entry["kind"] in ("module", "syntax", "returned-type") or present.get(_module(name)) == "present"}
     results = probe(host, wanted, jobs)
     compiled = probe_syntax(host)
-    judged: dict[str, tuple[str, list[str]]] = {}
+    judged: dict[str, Judgement] = {}
     for name in sorted(surface, key=lambda item: (item.count("."), item)):
         entry = surface[name]
         kind = entry["kind"]
         owner, last = _owner(name, surface)
         if kind == "module":
-            state = present.get(name, "unknown")
-            judged[name] = ({"present": "same", "absent": "missing"}.get(state, "unknown"), [])
+            state = {"present": "same", "absent": "missing"}.get(present.get(name, ""), "unknown")
+            listed = state != "same" or name in DETAILED
+            judged[name] = Judgement(state) if listed else Judgement("unknown", [UNLISTED])
         elif kind == "syntax":
             message = compiled.get(last)
-            judged[name] = ("unknown", ["the probe gave no answer"]) if message is None else ("missing", [message[:120]]) if message else ("same", [])
+            judged[name] = Judgement("unknown", ["the probe gave no answer"]) if message is None else Judgement("missing", [message[:120]]) if message else Judgement("same")
         elif kind == "returned-type":
             continue
-        elif name not in wanted or judged.get(owner, ("", []))[0] == "missing":
-            judged[name] = ("missing", [])
+        elif name not in wanted or judged.get(owner, Judgement("")).state == "missing":
+            judged[name] = Judgement("missing")
         else:
             judged[name] = judge_symbol(name, entry, results.get(name, {}))
     extra = {}

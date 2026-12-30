@@ -21,7 +21,7 @@ STATUS = {
 class Inventory(HarnessTest):
     ENTRY = {"kind": "function", "signature": "(a, *, b=1)", "parameters": [["a", "POSITIONAL_OR_KEYWORD"], ["b", "KEYWORD_ONLY"]], "accepts": {"counts": [1], "keywords": ["a", "b"], "any_keyword": False}}
 
-    def judge(self, definition: str) -> tuple[str, list[str]]:
+    def judge(self, definition: str) -> inventory.Judgement:
         surface = {"json": {"kind": "module"}, "json.f": self.ENTRY}
         # Only the definition differs between the runtimes, so CPython can play both.
         source = inventory.PRELUDE + f"import json\n{definition}\n" + inventory._probe_line("json.f", surface)
@@ -31,10 +31,10 @@ class Inventory(HarnessTest):
         return inventory.judge_symbol("json.f", self.ENTRY, {what: ast.literal_eval(detail) for _, what, detail in lines})
 
     def test_same_signature(self):
-        self.assertEqual(self.judge("json.f = lambda a, *, b=1: 0"), ("same", []))
+        self.assertEqual(self.judge("json.f = lambda a, *, b=1: 0"), ("same", [], {}))
 
     def test_missing_keyword(self):
-        self.assertEqual(self.judge("json.f = lambda a: 0"), ("different", ["rejects the keywords b"]))
+        self.assertEqual(self.judge("json.f = lambda a: 0"), ("different", ["rejects the keywords b"], {"rejected_keywords": ["b"]}))
 
     def test_swallow_every_keyword(self):
         self.assertIn("accepts keywords that do not exist", self.judge("json.f = lambda *a, **k: 0")[1])
