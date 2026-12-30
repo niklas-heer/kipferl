@@ -66,6 +66,10 @@ edits. The entries marked "Breaking" name them.
   `replace()` and `asdict()`. `enum` has `IntEnum`, `StrEnum`, `Flag` and
   `IntFlag`.
 - `itertools` and `statistics` have every function of CPython 3.12.
+- `inspect.signature()` shows annotations and follows wrapped functions,
+  `isinstance()` works with `@runtime_checkable` protocols, and
+  `TypedDict("Name", {...})` works. `unittest` assertions say which values
+  failed.
 - Library functions take arguments that they refused before. Examples are
   `uuid.UUID(bytes=...)`, `heapq.nlargest(..., key=...)`, `key` in `bisect`,
   `random.sample(..., counts=...)`, `hashlib.md5(..., usedforsecurity=False)`
