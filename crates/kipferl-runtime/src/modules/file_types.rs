@@ -1812,7 +1812,12 @@ callback!(input, |arguments| {
         return Err(type_error("object.readline() returned non-string"));
     };
     if line.is_empty() {
-        return Err(raise(Error::Eof, "EOF when reading a line"));
+        // CPython reads from a terminal through readline, whose error is empty.
+        return Err(if is_terminal(0) && is_terminal(1) {
+            raise_named(c"EOFError", &[])
+        } else {
+            raise(Error::Eof, "EOF when reading a line")
+        });
     }
     if line.last() == Some(&b'\n') {
         line.pop();
