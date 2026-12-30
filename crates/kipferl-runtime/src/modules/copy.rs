@@ -4,12 +4,10 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::bytearray;
 use super::py_api::{
-    Kept, Obj, Py, PyResult, Raised, attempt, builtin, callback, object_type, type_error,
-    type_object,
+    Kept, Obj, Py, PyResult, Raised, attempt, builtin, callback, module, new_type, object_type,
+    type_error, type_object,
 };
-use crate::native::{
-    NativeModule, NativeModuleKind, NativeSignature, NativeTypeAlias, Value, predefined_type,
-};
+use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value, predefined_type};
 
 const SIGNATURES: &[NativeSignature] = &[
     NativeSignature {
@@ -22,20 +20,25 @@ const SIGNATURES: &[NativeSignature] = &[
     },
 ];
 
-const TYPE_ALIASES: &[NativeTypeAlias] = &[NativeTypeAlias {
-    name: c"Error",
-    value_type: ffi::py_PredefinedType_tp_RuntimeError,
-}];
-
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"copy",
     kind: NativeModuleKind::Create,
     functions: &[],
     signatures: SIGNATURES,
     int_constants: &[],
-    type_aliases: TYPE_ALIASES,
-    initializer: None,
+    type_aliases: &[],
+    initializer: Some(initialize),
 };
+
+fn initialize(_: Value) {
+    let Some(module) = module(c"copy") else {
+        return;
+    };
+    let base = predefined_type(ffi::py_PredefinedType_tp_Exception);
+    let class = type_object(new_type(module, c"Error", base, None));
+    // The old name of the class.
+    let _ = module.set_dict(c"error", &class.to_py());
+}
 
 callback!(copy, |arguments| {
     let object = arguments.get(0)?;

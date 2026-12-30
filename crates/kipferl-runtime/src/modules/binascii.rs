@@ -4,10 +4,10 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::bytearray::buffer;
 use super::encoding_core::{self, HexDecodeError};
-use super::py_api::{self, Py, callback};
+use super::py_api::{self, Py, Raised, callback, new_type};
 use crate::native::{
-    Arguments, NativeFunction, NativeModule, NativeModuleKind, NativeSignature, NativeTypeAlias,
-    RootFrame, Value, return_bytes, return_value, type_error, value_error,
+    Arguments, NativeFunction, NativeModule, NativeModuleKind, NativeSignature, RootFrame, Value,
+    predefined_type, return_bytes, return_value, type_error, value_error,
 };
 
 const FUNCTIONS: &[NativeFunction] = &[
@@ -44,26 +44,40 @@ const SIGNATURES: &[NativeSignature] = &[
     },
 ];
 
-const TYPE_ALIASES: &[NativeTypeAlias] = &[
-    NativeTypeAlias {
-        name: c"Error",
-        value_type: ffi::py_PredefinedType_tp_ValueError,
-    },
-    NativeTypeAlias {
-        name: c"Incomplete",
-        value_type: ffi::py_PredefinedType_tp_ValueError,
-    },
-];
-
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"binascii",
     kind: NativeModuleKind::Create,
     functions: FUNCTIONS,
     signatures: SIGNATURES,
     int_constants: &[],
-    type_aliases: TYPE_ALIASES,
-    initializer: None,
+    type_aliases: &[],
+    initializer: Some(initialize),
 };
+
+fn initialize(_: Value) {
+    let Some(module) = py_api::module(c"binascii") else {
+        return;
+    };
+    for (name, base) in [
+        (c"Error", ffi::py_PredefinedType_tp_ValueError),
+        (c"Incomplete", ffi::py_PredefinedType_tp_Exception),
+    ] {
+        new_type(module, name, predefined_type(base), None);
+    }
+}
+
+/// Raise `binascii.Error`, which `base64` uses as well.
+pub(super) fn error(message: &str) -> Raised {
+    let class = match py_api::import(c"binascii") {
+        Ok(module) => module.dict_attribute(c"Error"),
+        Err(raised) => return raised,
+    };
+    match class.map(|class| class.call(&[Py::from(message)])) {
+        Some(Ok(exception)) => py_api::raise_object(exception),
+        Some(Err(raised)) => raised,
+        None => py_api::value_error(message),
+    }
+}
 
 callback!(hexlify, |arguments| {
     let data = arguments.get(0)?;
@@ -123,7 +137,7 @@ callback!(a2b_base64, |arguments| {
     };
     encoding_core::base64_decode(&input, arguments.get(1)?.truthy()?)
         .map(Py::Bytes)
-        .map_err(|error| py_api::value_error(&error.to_string()))
+        .map_err(|problem| error(&problem.to_string()))
 });
 
 unsafe extern "C" fn unhexlify(argc: c_int, stack: ffi::py_StackRef) -> bool {
@@ -132,8 +146,13 @@ unsafe extern "C" fn unhexlify(argc: c_int, stack: ffi::py_StackRef) -> bool {
     };
     match encoding_core::hex_decode(&input) {
         Ok(output) => return_bytes(&output),
-        Err(HexDecodeError::OddLength) => value_error(c"Odd-length string"),
-        Err(HexDecodeError::InvalidDigit) => value_error(c"Non-hexadecimal digit found"),
+        Err(problem) => {
+            error(match problem {
+                HexDecodeError::OddLength => "Odd-length string",
+                HexDecodeError::InvalidDigit => "Non-hexadecimal digit found",
+            });
+            false
+        }
     }
 }
 
@@ -174,6 +193,10 @@ fn one_bytes_or_string_argument(argc: c_int, stack: ffi::py_StackRef) -> Option<
         return Some(bytes);
     }
     if let Some(string) = value.string() {
+        if !string.is_ascii() {
+            value_error(c"string argument should contain only ASCII characters");
+            return None;
+        }
         return Some(string.into_bytes());
     }
     type_error(c"a bytes-like object is required");

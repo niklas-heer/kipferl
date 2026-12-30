@@ -38,11 +38,11 @@ fn reports_base64_errors() {
         ),
         (
             "import base64; base64.urlsafe_b64decode(b'YWJ')",
-            "ValueError: Incorrect padding",
+            "binascii.Error: Incorrect padding",
         ),
         (
             "import base64; base64.b64decode(b'YWJjY')",
-            "ValueError: Invalid base64-encoded string: number of data characters (5)",
+            "binascii.Error: Invalid base64-encoded string: number of data characters (5)",
         ),
     ] {
         let output = run(source);

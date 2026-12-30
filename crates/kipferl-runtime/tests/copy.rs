@@ -13,7 +13,7 @@ fn passes_the_zig_copy_compatibility_suite() {
 fn preserves_shallow_identity_constructor_fallback_and_bytearray_copying() {
     let output = run(concat!(
         "import copy\n",
-        "assert copy.Error is RuntimeError\n",
+        "assert copy.Error.__bases__ == (Exception,)\n",
         "atomic = (None, True, 3, 4.5, 'x', (1, 2))\n",
         "for value in atomic:\n",
         "    assert copy.copy(value) is value\n",

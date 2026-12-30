@@ -9,7 +9,9 @@ its own internal memo and a fresh dictionary passed to __deepcopy__ hooks.
 
 from typing import Any
 
-Error = RuntimeError
+class Error(Exception): ...
+
+error = Error
 
 def copy(x: Any) -> Any: ...
 def deepcopy(x: Any, memo: Any = None) -> Any: ...

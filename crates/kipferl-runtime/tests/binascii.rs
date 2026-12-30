@@ -12,8 +12,8 @@ fn passes_the_zig_binascii_compatibility_suite() {
 #[test]
 fn exposes_aliases_crc_and_string_decoding() {
     let output = run("import binascii\n\
-assert binascii.Error is ValueError\n\
-assert binascii.Incomplete is ValueError\n\
+assert binascii.Error.__bases__ == (ValueError,)\n\
+assert binascii.Incomplete.__bases__ == (Exception,)\n\
 assert binascii.unhexlify('DeAdBeEf') == b'\\xde\\xad\\xbe\\xef'\n\
 assert binascii.a2b_base64('YQ==\\n') == b'a'\n\
 assert binascii.b2a_base64(b'') == b'\\n'\n\
@@ -36,15 +36,15 @@ fn reports_binascii_errors() {
         ),
         (
             "import binascii; binascii.unhexlify(b'a')",
-            "ValueError: Odd-length string",
+            "binascii.Error: Odd-length string",
         ),
         (
             "import binascii; binascii.unhexlify(b'gg')",
-            "ValueError: Non-hexadecimal digit found",
+            "binascii.Error: Non-hexadecimal digit found",
         ),
         (
             "import binascii; binascii.a2b_base64(b'YWJ')",
-            "ValueError: Incorrect padding",
+            "binascii.Error: Incorrect padding",
         ),
         (
             "import binascii; binascii.crc32(b'x', [])",

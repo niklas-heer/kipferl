@@ -1,8 +1,9 @@
-use super::encoding_core;
 use super::py_api::{
-    Args, Kept, Obj, Py, PyResult, Raised, callback, raise_named, type_error, value_error,
+    self, Args, Kept, Obj, Py, PyResult, Raised, callback, module, raise_named, type_error,
+    value_error,
 };
-use crate::native::{NativeModule, NativeModuleKind, NativeSignature};
+use super::{binascii, encoding_core};
+use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value};
 
 const SIGNATURES: &[NativeSignature] = &[
     NativeSignature {
@@ -30,8 +31,15 @@ pub(super) const MODULE: NativeModule = NativeModule {
     signatures: SIGNATURES,
     int_constants: &[],
     type_aliases: &[],
-    initializer: None,
+    initializer: Some(initialize),
 };
+
+/// Programs reach the error class as `base64.binascii.Error`, too.
+fn initialize(_: Value) {
+    if let (Some(module), Ok(binascii)) = (module(c"base64"), py_api::import(c"binascii")) {
+        let _ = module.set_dict(c"binascii", &binascii.to_py());
+    }
+}
 
 const STANDARD: [u8; 2] = *b"+/";
 const URLSAFE: [u8; 2] = *b"-_";
@@ -74,7 +82,7 @@ callback!(urlsafe_b64decode, |arguments| {
 fn decode(input: &[u8], strict: bool) -> PyResult<Py> {
     encoding_core::base64_decode(input, strict)
         .map(Py::Bytes)
-        .map_err(|error| value_error(&error.to_string()))
+        .map_err(|problem| binascii::error(&problem.to_string()))
 }
 
 /// The bytes of a bytes-like object or of an ASCII string.
