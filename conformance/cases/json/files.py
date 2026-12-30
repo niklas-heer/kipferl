@@ -1,7 +1,5 @@
 # behaviour: json.dump.writes-to-a-file
 # behaviour: json.load.reads-from-a-file
-# known-failure: bytes() cannot convert a str or bytes-like value, so json.load() rejects a binary file
-# known-signature: TypeError: bytes() argument must be a list or tuple
 import io
 import json
 
