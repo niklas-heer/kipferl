@@ -64,7 +64,8 @@ pub const CONSTANTS: &[(&CStr, c_int)] = &[
     (c"PRIO_PROCESS", 0),
     (c"PRIO_PGRP", 1),
     (c"PRIO_USER", 2),
-    (c"O_ACCMODE", libc::O_ACCMODE),
+    // musl adds O_PATH to its O_ACCMODE. Python programs expect the mask 3.
+    (c"O_ACCMODE", libc::O_RDONLY | libc::O_WRONLY | libc::O_RDWR),
     (c"O_DSYNC", libc::O_DSYNC),
     (c"O_NDELAY", libc::O_NDELAY),
     (c"O_ASYNC", libc::O_ASYNC),
