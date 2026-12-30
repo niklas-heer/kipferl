@@ -1,0 +1,205 @@
+"""Run cases under CPython and Kipferl and judge the result."""
+
+import concurrent.futures
+import os
+import platform
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .case import CASES, ROOT, Case, CaseError, discover, load
+from .compare import Difference, compare, normalise, render, signature
+from .execute import Cache, Observation, Program, digest, environment, find_python, python_program, run, to_json
+
+GOOD = {"pass", "known", "skipped"}
+
+
+@dataclass
+class Result:
+    name: str
+    mode: str
+    outcome: str  # pass, known, fail, changed, unexpected-pass, invalid
+    detail: str = ""
+    signature: str = ""
+    reason: str = ""
+    differences: list[Difference] = field(default_factory=list)
+    case: Case | None = None
+
+    @property
+    def good(self) -> bool:
+        return self.outcome in GOOD
+
+
+class Runtime:
+    """A private copy of the binaries, so that a rebuild cannot change them during a run."""
+
+    def __init__(self, runtime: str | None, kipferl: str | None, mode: str, profile: str | None = None):
+        self.mode = mode
+        self.directory = tempfile.TemporaryDirectory(prefix="kfc-bin-")
+        source = runtime if mode == "raw" else kipferl
+        if not source or not os.access(source, os.X_OK):
+            raise SystemExit(f"no executable for mode {mode}: {source}. Build it, or pass {'--runtime' if mode == 'raw' else '--kipferl'}.")
+        self.source = source
+        self.binary = shutil.copy2(source, os.path.join(self.directory.name, "pocketpy-kipferl" if mode == "raw" else "kipferl"))
+        self.digest = digest(self.binary)
+        self.profile = profile or self._detect_profile()
+        self.version = self._version()
+
+    def _detect_profile(self) -> str:
+        script = "import sqlite3"
+        if self.mode == "raw":
+            probe = subprocess.run([self.binary, "-c", script], capture_output=True, check=False)
+            return "full" if probe.returncode == 0 else "core"
+        return "full"
+
+    def _version(self) -> str:
+        found = subprocess.run([self.binary, "--version"], capture_output=True, text=True, check=False)
+        match = re.search(r"\d+\.\d+\.\d+\S*", found.stdout)
+        return match.group() if match else "unknown"
+
+    @property
+    def tags(self) -> set[str]:
+        return {self.mode, self.profile, target_os()}
+
+    def program(self, case: Case) -> Program:
+        if self.mode == "raw":
+            return Program([self.binary, "case.py"])
+        if self.mode == "run":
+            return Program([self.binary, "run", "case.py"])
+        return Program([self._build(case)], argv0="case.py")
+
+    def _build(self, case: Case) -> str:
+        directory = Path(tempfile.mkdtemp(prefix="build-", dir=self.directory.name))
+        for name in ("home", "tmp"):
+            (directory / name).mkdir()
+        for relative, content in case.files.items():
+            (directory / relative).parent.mkdir(parents=True, exist_ok=True)
+            (directory / relative).write_bytes(content)
+        (directory / "case.py").write_bytes(case.source)
+        output = directory / "built-app"
+        environ = {**environment(case, directory), "PATH": os.environ.get("PATH", "")}
+        built = subprocess.run([self.binary, "build", "case.py", "-o", str(output), "--mode", "universal"], cwd=directory, env=environ, capture_output=True, text=True, check=False, timeout=60)
+        if built.returncode or not output.exists():
+            raise BuildError((built.stderr or built.stdout).strip()[-400:])
+        return str(output)
+
+
+class BuildError(RuntimeError):
+    pass
+
+
+def target_os() -> str:
+    return {"Linux": "linux", "Darwin": "macos"}[platform.system()]
+
+
+def target_name() -> str:
+    machine = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    return f"{target_os()}-{machine}"
+
+
+def default_binary(name: str) -> str | None:
+    """The newest local build. Release and debug builds must behave the same."""
+    found = [path for path in (ROOT / "target/debug" / name, ROOT / "target/release" / name) if path.exists()]
+    return str(max(found, key=lambda path: path.stat().st_mtime)) if found else None
+
+
+class Baseline:
+    """What CPython does. Two runs with different hash seeds must agree."""
+
+    def __init__(self, python: str, cache: Cache):
+        self.python = python
+        self.cache = cache
+
+    def observe(self, case: Case) -> tuple[Observation, str]:
+        """Return the normalised observation, or a problem that makes the baseline unusable."""
+        stored = self.cache.get(case, "baseline")
+        if stored is None:
+            first, first_work = run(case, python_program(self.python))
+            second, second_work = run(case, python_program(self.python), hash_seed="7", prefix="kfc-second-run-")
+            raw = [first, second]
+            left = normalise(first, case.volatile, first_work)
+            right = normalise(second, case.volatile, second_work)
+            unused = [name for name in case.volatile if normalise(first, [name], first_work) == first]
+            stored = {"observation": to_json(left), "problem": self._problem(case, left, right, unused), "raw": to_json(raw[0])}
+            if left.status != "timeout":  # a slow machine is no evidence
+                self.cache.put(case, "baseline", stored)
+        return Observation(**stored["observation"]), stored["problem"]
+
+    @staticmethod
+    def _problem(case: Case, left: Observation, right: Observation, unused: list[str]) -> str:
+        if left.status == "timeout" or right.status == "timeout":
+            return f"CPython did not finish within {case.timeout:g} seconds"
+        if left.status in ("signal:SIGSEGV", "signal:SIGABRT", "signal:SIGBUS", "signal:SIGXFSZ"):
+            return f"CPython crashed: {left.status}"
+        if left.empty:
+            return "CPython printed nothing and changed nothing, so there is nothing to compare"
+        different = compare(left, right)
+        if different:
+            return "two CPython runs differ, so the case is not repeatable. Print sorted or fixed values, or declare a volatile field.\n" + render(different)
+        if unused:
+            return f"volatile {', '.join(unused)} is declared but changes nothing; remove it"
+        return ""
+
+
+def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
+    known = case.known_for(runtime.tags)
+    result = Result(case.name, runtime.mode, "invalid", case=case, reason=known.reason if known else "")
+    expected, problem = baseline.observe(case)
+    if problem:
+        result.detail = problem
+        return result
+    try:
+        program = runtime.program(case)
+    except (BuildError, subprocess.TimeoutExpired) as error:
+        text = " ".join(str(error).split())
+        result.signature = f"kipferl build failed: {text}"[:200]
+        result.detail = f"  {result.signature}"
+    else:
+        observed, work = run(case, program)
+        actual = normalise(observed, case.volatile, work)
+        result.differences = compare(expected, actual)
+        if result.differences:
+            result.signature = signature(result.differences, actual, work)
+            result.detail = render(result.differences)
+    if not result.signature:
+        result.outcome = "unexpected-pass" if known else "pass"
+        if known:
+            result.detail = "  listed as a known failure but it passes now. Run again with --promote."
+    elif not known:
+        result.outcome = "fail"
+    elif known.signature == result.signature:
+        result.outcome = "known"
+    else:
+        result.outcome = "changed"
+        result.detail = f"  the known failure changed.\n    -{known.signature}\n    +{result.signature}\n{result.detail}"
+    return result
+
+
+def select(filters: list[str], root: Path = CASES) -> tuple[list[Case], list[Result]]:
+    cases, broken = [], []
+    for path in discover(root):
+        name = path.relative_to(root).with_suffix("").as_posix()
+        wanted = [item.removeprefix("conformance/cases/").removesuffix(".py").rstrip("/") for item in filters]
+        try:
+            case = load(path, root)
+        except CaseError as error:
+            if not wanted or any(item in name for item in wanted):
+                broken.append(Result(name, "raw", "invalid", str(error)))
+            continue
+        if not wanted or any(item in name or any(item in behaviour for behaviour in case.behaviours) for item in wanted):
+            cases.append(case)
+    return cases, broken
+
+
+def run_all(cases: list[Case], runtime: Runtime, baseline: Baseline, jobs: int) -> list[Result]:
+    applicable = [case for case in cases if target_os() in case.targets and runtime.profile in case.profiles and runtime.mode in case.modes]
+    with concurrent.futures.ThreadPoolExecutor(max(1, jobs)) as pool:
+        return list(pool.map(lambda case: judge(case, runtime, baseline), applicable))
+
+
+def make_baseline(cached: bool = True) -> Baseline:
+    python = find_python()
+    return Baseline(python, Cache(python, cached))
