@@ -1,4 +1,4 @@
-# behaviour: argparse.deprecated-calls-warn-and-still-work
+# behaviour: argparse.ArgumentParser.add_argument_group.deprecated-calls-warn-and-still-work
 import argparse
 import warnings
 
