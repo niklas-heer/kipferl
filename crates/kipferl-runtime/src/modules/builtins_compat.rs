@@ -190,10 +190,11 @@ def _kipferl_list_iadd(self, other):
 
 
 def _kipferl_list_imul(self, count):
-    if not isinstance(count, (int, bool)):
-        return NotImplemented
-    # the native repetition accepts an int but not a bool
-    product = self * int(count)
+    if not isinstance(count, int):
+        if not hasattr(type(count), '__index__'):
+            return NotImplemented
+        count = range(count).stop
+    product = self * count
     self.clear()
     self.extend(product)
     return self

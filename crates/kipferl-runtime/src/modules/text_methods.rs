@@ -1033,7 +1033,7 @@ callback!(fromhex, |arguments| {
 // ---------------------------------------------------------------------------
 
 /// `NotImplemented`, so that Python asks the other operand.
-fn not_implemented() -> Py {
+pub(super) fn not_implemented() -> Py {
     // SAFETY: the return register is writable during a callback, and the value
     // written there is a constant.
     unsafe {
@@ -1226,6 +1226,16 @@ callback!(modulo, |arguments| {
     Ok(kind.make(result))
 });
 
+callback!(multiply_reflected, |arguments| {
+    let count = arguments.get(1)?;
+    if !is_number(&count)? {
+        return Ok(not_implemented());
+    }
+    let value = arguments.get(0)?;
+    let (kind, data) = receiver(&value)?;
+    repeated(data, &count).map(|data| kind.make(data))
+});
+
 callback!(multiply, |arguments| {
     let (value, count) = (arguments.get(0)?, arguments.get(1)?);
     let (kind, data) = receiver(&value)?;
@@ -1276,7 +1286,7 @@ const PLAIN: Methods = &[
     (c"__add__", add),
     (c"__mod__", modulo),
     (c"__mul__", multiply),
-    (c"__rmul__", multiply),
+    (c"__rmul__", multiply_reflected),
 ];
 
 /// Those of `PLAIN` that `str` takes from here too.

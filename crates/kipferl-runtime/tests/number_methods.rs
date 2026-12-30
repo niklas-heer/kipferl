@@ -63,3 +63,28 @@ print(error.name, error.path, error.msg, error.args, error)
 ",
     );
 }
+
+#[test]
+fn a_class_named_bytearray_holds_no_bytes() {
+    matches_cpython(
+        r"
+class bytearray:
+    def __bytes__(self):
+        return 5
+    def __add__(self, other):
+        return 'own +'
+    def __mul__(self, other):
+        return 'own *'
+class Right:
+    def __radd__(self, other):
+        return 'right +'
+    __rmul__ = __radd__
+print(bytearray() + Right(), bytearray() * Right())
+for convert in (int, float):
+    try:
+        print(convert(bytearray()))
+    except TypeError as error:
+        print(error)
+",
+    );
+}

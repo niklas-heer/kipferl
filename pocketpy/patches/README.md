@@ -1030,3 +1030,15 @@ lone surrogates. `pocketpy/kipferl/printable.h` holds the ranges of Unicode 15.0
 
 `0068-object-format.patch` raises `TypeError` for `f"{None:>8}"` and every other object without its own `__format__()`. The
 engine formatted `str(value)` before. `complex` has its own `__format__()`.
+
+## 0069: which operand of an operator is asked first
+
+`0069-right-operand.patch` follows CPython for `a + b` with two types:
+
+- A subclass on the right with its own reflected method is asked first. For a comparison it need not have its own one.
+- `bytes`, `bytearray`, `str`, `list` and `tuple` ask `__radd__` and `__rmul__` of the other object before they fail.
+- Arithmetic with two operands of one type asks only the left one.
+- A class without `__ne__` uses the one of `object`, which asks `__eq__`. Creating a class adds no method to it any more.
+- A negative number with a fractional exponent gives a complex number.
+- A class of a program that is called `bytearray` is no longer taken for the built-in one. `int()` of such an object
+  crashed before.

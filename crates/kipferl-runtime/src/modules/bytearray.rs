@@ -593,7 +593,7 @@ fn repr(bytes: &[u8]) -> String {
 callback!(bytearray_eq, |arguments| {
     let (left, right) = (arguments.get(0)?, arguments.get(1)?);
     if !right.is_bytes() && !is_bytearray(right.value()) {
-        return Ok(Py::Bool(false));
+        return Ok(text_methods::not_implemented());
     }
     let equal = receiver(&left)? == &*bytes_like(&right)?;
     Ok(Py::Bool(equal))

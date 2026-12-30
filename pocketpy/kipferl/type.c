@@ -18,6 +18,13 @@ static c11_sv k_module_of_type(py_TypeInfo* ti) {
     return (c11_sv){"builtins", 8};
 }
 
+// Whether this is the built-in `bytearray`. The Rust runtime registers it, so it has no constant. A
+// class of a program can have the same name, but its instances hold no bytes.
+static bool k_is_bytearray(py_Type type) {
+    py_TypeInfo* ti = pk_typeinfo(type);
+    return ti->dtor && ti->base == tp_object && strcmp(py_name2str(ti->name), "bytearray") == 0;
+}
+
 // The name of a type as in its repr: with the module, unless the type is built in. The name of an
 // exception in a traceback has no module either if the class is in the program itself.
 static void k_write_type_name(c11_sbuf* buf, py_TypeInfo* ti, bool in_traceback) {

@@ -298,12 +298,6 @@ static bool k_create_class(VM* self, py_StackRef p, py_Name name, py_Type base, 
     KClassBody ctx = {.cls = &p[4]};
     if(!py_dict_apply(&p[3], k_class_entry, &ctx)) return false;
     if(ti->base != tp_object && ti->base_ti->on_end_subclass) ti->base_ti->on_end_subclass(ti);
-    if(py_getdict(&ti->self, __eq__) && !py_getdict(&ti->self, __ne__)) {
-        // like CPython, != defaults to the negation of __eq__
-        py_TValue ne;
-        py_newnativefunc(&ne, pk_default__ne__);
-        py_setdict(&ti->self, __ne__, &ne);
-    }
     if(p->type == tp_function) {
         Function* body = py_touserdata(p);
         if(body->decl->class_cell) {

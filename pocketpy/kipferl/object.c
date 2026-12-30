@@ -82,11 +82,39 @@ static py_Name k_reflected(py_Name op) {
     return NULL;
 }
 
+static bool k_is_ordering(py_Name op) {
+    return op == __lt__ || op == __le__ || op == __gt__ || op == __ge__;
+}
+
+static bool k_can_concatenate(py_Type type) {
+    return type == tp_str || type == tp_bytes || type == tp_list || type == tp_tuple ||
+           k_is_bytearray(type);
+}
+
+// Whether the right operand is asked before the left one. CPython does that when the right type is
+// a subclass of the left type with its own reflected method. It also does it for `+` and `*` of a
+// built-in sequence, which has no such numeric operator of its own.
+static bool k_asks_right_first(py_Name op, py_Name rop, py_Type left, py_Type right) {
+    if((op == __add__ || op == __mul__) && k_can_concatenate(left)) {
+        return !k_can_concatenate(right) && py_tpfindmagic(right, rop);
+    }
+    if(left == tp_object || pk_typeinfo(left)->is_final || !py_issubclass(right, left)) return false;
+    // a comparison asks the subclass even when it inherits the method
+    if(op == __eq__ || op == __ne__ || k_is_ordering(op)) return true;
+    py_Ref mine = py_tpfindname(right, rop);
+    py_Ref theirs = py_tpfindname(left, rop);
+    return mine && !(theirs && py_isidentical(mine, theirs));
+}
+
 static bool k_divmod(py_Ref argv) {
     py_TValue swapped[2] = {argv[1], argv[0]};
+    py_Name reflected = py_name("__rdivmod__");
+    bool right_first = argv[0].type != argv[1].type &&
+                       k_asks_right_first(__divmod__, reflected, argv[0].type, argv[1].type);
     for(int i = 0; i < 2; i++) {
-        py_Ref operands = i == 0 ? argv : swapped;
-        py_Ref method = py_tpfindmagic(operands->type, i == 0 ? __divmod__ : py_name("__rdivmod__"));
+        bool left = (i == 0) != right_first;
+        py_Ref operands = left ? argv : swapped;
+        py_Ref method = py_tpfindmagic(operands->type, left ? __divmod__ : reflected);
         if(!method) continue;
         if(!py_call(method, 2, operands)) return false;
         if(!py_istype(py_retval(), tp_NotImplementedType)) return true;
@@ -95,17 +123,15 @@ static bool k_divmod(py_Ref argv) {
                      argv[0].type, argv[1].type);
 }
 
-static bool k_can_concatenate(py_Type type) {
-    return type == tp_str || type == tp_bytes || type == tp_list || type == tp_tuple;
-}
-
 // No operand has a method for the arithmetic operator `op`
 static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right, bool is_assignment) {
     if(op == __add__ && k_can_concatenate(left)) {
-        if(left == tp_bytes) return TypeError("can't concat %t to bytes", right);
+        if(left != tp_str && left != tp_list && left != tp_tuple) {
+            return TypeError("can't concat %t to %t", right, left);
+        }
         return TypeError("can only concatenate %t (not \"%t\") to %t", left, right, left);
     }
-    if(op == __mul__ && (k_can_concatenate(left) || k_can_concatenate(right))) {
+    if(op == __mul__ && (k_can_concatenate(left) || (!is_assignment && k_can_concatenate(right)))) {
         return TypeError("can't multiply sequence by non-int of type '%t'",
                          k_can_concatenate(left) ? right : left);
     }

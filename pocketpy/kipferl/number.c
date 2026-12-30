@@ -139,14 +139,30 @@ K_NUMBER_OPERATOR(
         py_newfloat(&pair[1], rest);
     })
 
+// A negative number with a fractional exponent. The class complex knows how.
+static bool k_complex_power(double base, double exponent) {
+    int found = py_import("cmath");
+    if(found < 0) return false;
+    if(found == 0) return ImportError("No module named 'cmath'");
+    py_Ref complex = py_getdict(py_retval(), py_name("complex"));
+    c11__rtassert(complex != NULL);
+    py_TValue number;
+    py_newfloat(&number, base);
+    if(!py_call(complex, 1, &number)) return false;
+    py_push(py_retval());
+    py_newfloat(&number, exponent);
+    bool ok = py_binaryop(py_peek(-1), &number, __pow__, __rpow__);
+    py_pop();
+    return ok;
+}
+
 static bool k_float_power(double base, double exponent) {
     if(base == 0.0 && exponent < 0.0 && isfinite(exponent)) {
         return ZeroDivisionError("0.0 cannot be raised to a negative power");
     }
     bool finite = isfinite(base) && isfinite(exponent);
-    // CPython gives a complex number, which Kipferl does not have
     if(finite && base < 0.0 && exponent != floor(exponent)) {
-        return ValueError("negative number cannot be raised to a fractional power");
+        return k_complex_power(base, exponent);
     }
     double result = dmath_pow(base, exponent);
     if(finite && isinf(result)) {
@@ -590,8 +606,7 @@ static bool k_parse_float(char* text, double* out) {
 static int k_to_bytes(py_Ref value, py_TValue* bytes) {
     *bytes = *value;
     if(value->type == tp_bytes) return 1;
-    // `bytearray` is a type of the Rust runtime
-    if(!k_name_is(pk_typeinfo(value->type)->name, "bytearray")) return 0;
+    if(!k_is_bytearray(value->type)) return 0;
     py_Ref method = py_tpfindname(value->type, py_name("__bytes__"));
     if(!method) return 0;
     if(!py_call(method, 1, value)) return -1;
