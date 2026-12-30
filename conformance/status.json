@@ -7,7 +7,7 @@
     {"kipferl": "0.9.7", "mode": "run", "profile": "full", "sha256": "7bc37e7fbc444105407c1826716a349f9a44bb7b07f93d20202dbbfb0f744efa", "target": "linux-x86_64"},
     {"kipferl": "0.9.7", "mode": "built", "profile": "full", "sha256": "7bc37e7fbc444105407c1826716a349f9a44bb7b07f93d20202dbbfb0f744efa", "target": "linux-x86_64"}
   ],
-  "surface_sha256": "ad4bfeab6cb930f8369b85b60fe921bec013b9e030c02caae17c9c7d39716295",
+  "surface_sha256": "68bc06cef959409cd87ba930449c28b3ea5c8e14027bc5b47fbae7220a543e79",
   "summary": {"behaviours": {"failing": 101, "passing": 1305}, "corpus": {"passing": 37, "scripts": 50}, "differences": {"error": 55, "message": 10, "result": 42}, "forms": {"refused": 68, "tested": 1023, "unchecked": 35, "untested": 6715}, "hooks": {"called": 106, "different": 3, "refused": 16}, "identity": {"exceptions": 2, "others": 127}, "modes": {"built full": {"failing": 99, "not_run": 6, "passing": 1301}, "raw core": {"failing": 59, "not_run": 166, "passing": 1181}, "raw full": {"failing": 75, "not_run": 1, "passing": 1330}, "run full": {"failing": 73, "not_run": 3, "passing": 1330}}, "symbols": {"different": 413, "missing": 3557, "unknown": 184, "untested": 5449, "verified": 670}},
   "cases": {
     "abc/abstract_methods": {"behaviours": ["abc.ABC.refuses-classes-with-missing-methods"], "sha256": "f2e4289b1aa43917727efa73c56537745f2da4589ff38e71311a2649f08dad12"},

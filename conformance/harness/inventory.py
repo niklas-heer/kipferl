@@ -299,6 +299,7 @@ def cpython_surface(python: str, jobs: int = 4) -> dict[str, dict]:
                 accepted["any_keyword"] = False
             if name in COUNTS:  # `unclear` has the numbers where the answer says nothing
                 accepted.update(counts=COUNTS[name], unclear=sorted(set(accepted["counts"]) - set(COUNTS[name])))
+            accepted.pop("limited", None)  # only an error of Kipferl names a limit of Kipferl
             entry["accepts"] = accepted
         if entry.get("signature") is None or accepted:
             entry.pop("required", None)  # calling showed more
