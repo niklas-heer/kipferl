@@ -21,7 +21,7 @@ __all__ = [
     'Enum', 'IntEnum', 'StrEnum', 'Flag', 'IntFlag', 'ReprEnum',
     'auto', 'unique', 'property', 'verify', 'member', 'nonmember',
     'FlagBoundary', 'STRICT', 'CONFORM', 'EJECT', 'KEEP',
-    'EnumCheck', 'CONTINUOUS', 'NAMED_FLAGS', 'UNIQUE', 'show_flag_values',
+    'EnumCheck', 'CONTINUOUS', 'NAMED_FLAGS', 'UNIQUE',
 ]
 
 property = bltns.property
@@ -608,25 +608,44 @@ class StrEnum(ReprEnum):
 _delegate(StrEnum)
 
 
-def _type_iter(cls):
+def _own(cls, name, args):
+    """Call a method through its class: dict.__len__(value) finds `type.__len__` first."""
+    holder = cls
+    while holder is not None:
+        method = holder.__dict__.get(name)
+        if method is not None:
+            return method(*args)
+        holder = holder.__base__
+    raise AttributeError("type object %r has no attribute %r" % (cls.__name__, name))
+
+
+def _type_iter(cls, *args):
+    if args:
+        return _own(cls, '__iter__', args)
     if cls in _classes:
         return iter([cls._member_map_[name] for name in cls._member_names_])
     raise TypeError("'type' object is not iterable")
 
 
-def _type_reversed(cls):
+def _type_reversed(cls, *args):
+    if args:
+        return _own(cls, '__reversed__', args)
     if cls in _classes:
         return iter([cls._member_map_[name] for name in cls._member_names_[::-1]])
     raise TypeError("'type' object is not reversible")
 
 
-def _type_len(cls):
+def _type_len(cls, *args):
+    if args:
+        return _own(cls, '__len__', args)
     if cls in _classes:
         return len(cls._member_names_)
     raise TypeError("object of type 'type' has no len()")
 
 
-def _type_contains(cls, value):
+def _type_contains(cls, value, *args):
+    if args:
+        return _own(cls, '__contains__', (value, *args))
     if cls not in _classes:
         raise TypeError("argument of type 'type' is not iterable")
     if isinstance(value, cls):
@@ -642,13 +661,17 @@ _plain_getitem = type.__getitem__
 _plain_repr = type.__repr__
 
 
-def _type_getitem(cls, name):
+def _type_getitem(cls, name, *args):
+    if args:
+        return _own(cls, '__getitem__', (name, *args))
     if cls in _classes:
         return cls._member_map_[name]
     return _plain_getitem(cls, name)
 
 
-def _type_repr(cls):
+def _type_repr(cls, *args):
+    if args:
+        return _own(cls, '__repr__', args)
     if cls in _classes:
         return "<%s %r>" % ("flag" if cls._is_flag_ else "enum", cls.__name__)
     return _plain_repr(cls)
@@ -660,7 +683,7 @@ type.__len__ = _type_len
 type.__contains__ = _type_contains
 type.__getitem__ = _type_getitem
 type.__repr__ = _type_repr
-type.__bool__ = lambda cls: True
+type.__bool__ = lambda cls, *args: _own(cls, '__bool__', args) if args else True
 
 
 class FlagBoundary(StrEnum):

@@ -26,7 +26,11 @@ def _has(cls, *names):
         # Enum classes are iterable, which `type` has to answer for all classes.
         return names == ("__call__",) or names == ("__hash__",)
     for name in names:
-        if getattr(cls, name, None) is None:
+        # getattr() would also find what classes themselves can do, such as len(Color).
+        holder = cls
+        while holder is not None and name not in holder.__dict__:
+            holder = holder.__base__
+        if holder is None or holder.__dict__.get(name) is None:
             return False
     return True
 
@@ -151,7 +155,8 @@ class Reversible(Iterable):
     @classmethod
     def __subclasshook__(cls, subclass):
         if cls is Reversible:
-            return (subclass in (list, tuple, str, bytes, bytearray, range, dict)
+            return (subclass in (list, tuple, str, bytes, bytearray, range)
+                    or issubclass(subclass, dict)
                     or _has(subclass, "__reversed__", "__iter__"))
         return NotImplemented
 
