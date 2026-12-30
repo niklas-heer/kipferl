@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 61,
+  "patchset_version": 62,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -247,7 +247,9 @@
         "kipferl patch: part of a built program, see kipferl/import.c",
         "kipferl patch: where a packed program came from, and the folders with its modules",
         "kipferl patch: only the packed modules of a built program come from here",
-        "kipferl patch: the one value of `__dict__` and globals()"
+        "kipferl patch: the one value of `__dict__` and globals()",
+        "kipferl patch: whether repr() shows a character as it is",
+        "kipferl patch: escape what cannot be printed, as CPython does"
       ]
     }
   ],
@@ -515,6 +517,10 @@
     {
       "id": "0066-exception-module",
       "file": "pocketpy/patches/0066-exception-module.patch"
+    },
+    {
+      "id": "0067-printable-text",
+      "file": "pocketpy/patches/0067-printable-text.patch"
     }
   ]
 }

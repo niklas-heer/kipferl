@@ -1019,3 +1019,9 @@ see the scope of its caller.
 
 `0066-exception-module.patch` writes `configparser.NoSectionError` instead of `NoSectionError` at the end of a traceback, as
 CPython does. Built-in exceptions and those of the program itself have no module. The names in `repr(type)` did not change.
+
+## 0067: escape what cannot be printed
+
+`0067-printable-text.patch` lets `repr()` escape every character that CPython 3.12 escapes, for example `\x85`, `\u200b` and
+lone surrogates. `pocketpy/kipferl/printable.h` holds the ranges of Unicode 15.0 in 1,500 bytes and is written by
+`scripts/generate_unicode_tables.py`. `str.isprintable()` uses the same table. A test compares all characters with CPython.

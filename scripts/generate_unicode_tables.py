@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the compressed Unicode data of `unicodedata`.
+"""Write the compressed Unicode data of `unicodedata`, and the table that `repr()` uses.
 
 Run it with CPython 3.12, which has Unicode 15.0.0:
 
@@ -24,6 +24,7 @@ import zlib
 from pathlib import Path
 
 TARGET = Path(__file__).parent.parent / "crates/kipferl-runtime/src/modules/unicode_data.bin"
+PRINTABLE = Path(__file__).parent.parent / "pocketpy/kipferl/printable.h"
 CATEGORIES = "Cc Cf Cn Co Cs Ll Lm Lo Lt Lu Mc Me Mn Nd Nl No Pc Pd Pe Pf Pi Po Ps Sc Sk Sm So Zl Zp Zs".split()
 WIDTHS = "A F H N Na W".split()
 TAGS = "circle compat final font fraction initial isolated medial narrow noBreak small square sub super vertical wide".split()
@@ -75,6 +76,25 @@ def decompositions() -> bytes:
     return number(len(codes)) + gaps(codes) + bytes(tags) + bytes(lengths) + b"".join(parts)
 
 
+def printable() -> str:
+    """Where text changes between printable and not, for the core runtime too."""
+    starts, before = [], False
+    for code in range(sys.maxunicode + 1):
+        if chr(code).isprintable() != before:
+            before = not before
+            starts.append(code)
+    data = gaps(starts)
+    lines = [", ".join(map(str, data[at : at + 24])) + "," for at in range(0, len(data), 24)]
+    return "\n".join([
+        "// Unicode 15.0.0: the lengths of the ranges of characters that repr() escapes and shows, in",
+        "// turn, as base 128 numbers. Written by scripts/generate_unicode_tables.py.",
+        "static const unsigned char k_printable_ranges[] = {",
+        *("    " + line for line in lines),
+        "};",
+        "",
+    ])
+
+
 def main() -> None:
     if unicodedata.unidata_version != "15.0.0":
         sys.exit(f"needs Unicode 15.0.0, this Python has {unicodedata.unidata_version}")
@@ -87,6 +107,7 @@ def main() -> None:
     compressor = zlib.compressobj(9, zlib.DEFLATED, -15, 9)
     packed = compressor.compress(data) + compressor.flush()
     TARGET.write_bytes(packed)
+    PRINTABLE.write_text(printable())
     print(f"{TARGET.name}: {len(data)} bytes, {len(packed)} compressed")
 
 

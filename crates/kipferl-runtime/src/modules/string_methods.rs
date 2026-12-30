@@ -150,20 +150,9 @@ pub(super) fn is_space(character: char) -> bool {
     character.is_whitespace() || ('\x1c'..='\x1f').contains(&character)
 }
 
-/// The standard library knows this only as what `escape_debug` leaves alone. A
-/// combining character counts as printable after another character.
-fn is_printable(character: char) -> bool {
-    if character.is_ascii() {
-        return !character.is_ascii_control();
-    }
-    let mut buffer = *b"a\0\0\0\0";
-    if let Some(rest) = buffer.get_mut(1..) {
-        character.encode_utf8(rest);
-    }
-    let text = std::str::from_utf8(&buffer)
-        .unwrap_or("")
-        .trim_end_matches('\0');
-    text.escape_debug().eq(text.chars())
+unsafe extern "C" {
+    /// The engine has the table of Unicode 15.0 for `repr()`.
+    safe fn pk_is_printable(code: u32) -> bool;
 }
 
 callback!(isdigit, |arguments| every(arguments, is_digit));
@@ -175,7 +164,8 @@ callback!(isspace, |arguments| every(arguments, is_space));
 
 callback!(isprintable, |arguments| {
     let text = receiver(arguments)?;
-    let printable = |text: &str| text.chars().all(is_printable);
+    // Text with a lone surrogate is no UTF-8, and a surrogate is not printable.
+    let printable = |text: &str| text.chars().all(|character| pk_is_printable(character.into()));
     Ok(Py::Bool(std::str::from_utf8(&text).is_ok_and(printable)))
 });
 
