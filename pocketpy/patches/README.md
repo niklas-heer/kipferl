@@ -1186,3 +1186,8 @@ Different from CPython: `reversed(x)` does not take a descriptor object as `__re
 
 `0082-with-finds-both.patch` looks up `__enter__` and `__exit__` before it runs the block. A block ran even if the class had no
 `__exit__`, and the error came after it.
+
+## 0083: the names of a class are read-only
+
+`0083-read-only-class-names.patch` refuses every change through `Class.__dict__`. The object is a `mappingproxy` in CPython. `setattr()` still
+changes the class.

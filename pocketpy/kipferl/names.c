@@ -76,7 +76,14 @@ static bool namedict__or__(int argc, py_Ref argv) {
     return true;
 }
 
+// The names of a class are a mappingproxy, which has no methods that change it
+static bool k_is_dict_of_names(py_Ref names, const char* method) {
+    if(py_getslot(names, 0)->type != tp_type) return true;
+    return py_exception(tp_AttributeError, "'mappingproxy' object has no attribute '%s'", method);
+}
+
 static bool namedict_pop(int argc, py_Ref argv) {
+    if(!k_is_dict_of_names(argv, "pop")) return false;
     if(argc < 2) return TypeError("pop expected at least 1 argument, got 0");
     if(argc > 3) return TypeError("pop expected at most 2 arguments, got %d", argc - 1);
     py_Ref object = py_getslot(argv, 0);
@@ -92,6 +99,7 @@ static bool namedict_pop(int argc, py_Ref argv) {
 }
 
 static bool namedict_setdefault(int argc, py_Ref argv) {
+    if(!k_is_dict_of_names(argv, "setdefault")) return false;
     if(argc < 2 || argc > 3) return TypeError("setdefault expected 1 or 2 arguments, got %d", argc - 1);
     PY_CHECK_ARG_TYPE(1, tp_str);
     py_Ref object = py_getslot(argv, 0);
@@ -113,6 +121,7 @@ static bool k_names_set(py_Ref key, py_Ref value, void* object) {
 
 // update(self, *args, **kwargs)
 static bool namedict_update(int argc, py_Ref argv) {
+    if(!k_is_dict_of_names(argv, "update")) return false;
     int count = py_tuple_len(&argv[1]);
     if(count > 1) return TypeError("update expected at most 1 argument, got %d", count);
     py_StackRef added = py_pushtmp();
