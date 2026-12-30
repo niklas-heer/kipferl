@@ -432,17 +432,14 @@ impl Obj {
         if let Some(bytes) = super::bytearray::view(self) {
             return Ok(bytes.to_vec());
         }
-        if self.type_name() == "array" {
-            let mut data = Vec::new();
-            let length = self.call_method(c"__len__", &[])?.index()?;
-            let item = Kept::new(self.attribute(c"__getitem__")?);
-            for index in 0..length {
-                let byte = item.get().call(&[Py::Int(index)])?.index()?;
-                data.push(
-                    u8::try_from(byte).map_err(|_| value_error("byte must be in range(0, 256)"))?,
-                );
-            }
-            return Ok(data);
+        // An array gives its memory, so an item can be more than one byte.
+        if self.type_name() == "array"
+            && let Some(convert) = self.lookup(c"tobytes")?
+        {
+            return convert
+                .call(&[])?
+                .bytes()
+                .ok_or_else(|| type_error("tobytes() returned non-bytes"));
         }
         Err(type_error(&format!(
             "a bytes-like object is required, not '{}'",
