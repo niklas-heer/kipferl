@@ -253,13 +253,16 @@ jobs:
         run: |
           status=0
           GITHUB_ACTIONS='' GITHUB_STEP_SUMMARY='' python3 benchmarks/startup_gate.py \
-            --baseline-release v0.9.7 --candidate-release v0.9.7 || status=$?
+            --baseline-release v0.9.7 --candidate-release v0.9.7 \
+            --download-dir "$RUNNER_TEMP/kipferl-0.9.7" || status=$?
           test "$status" -eq 1 # 2 means that nothing was measured
 
-      - name: Compare startup with Kipferl 0.9.7
+      - name: Compare startup with Kipferl 0.9.7 and with the recorded speed
+        shell: bash
         run: >-
           python3 benchmarks/startup_gate.py
           --baseline-release v0.9.7
+          --download-dir "$RUNNER_TEMP/kipferl-0.9.7"
           --candidate-kipferl target/${{ matrix.target }}/release/kipferl
           --candidate-runtime-dir crates/kipferl-cli/assets
           --rounds 40
@@ -347,10 +350,62 @@ jobs:
           name: release-evidence
           path: release-evidence/
 
+  # The complete compatibility gate on the files that the release publishes. CI runs the same gate on debug builds for glibc, which
+  # proves nothing about the static musl builds that people download.
+  #
+  # What this proves: linux-x86_64, for the full runtime, the core runtime, `kipferl run` and built apps.
+  # What it does not prove: linux-aarch64, macos-aarch64 and macos-x86_64. conformance/status.json holds results for linux-x86_64
+  # only, and CPython itself answers differently on macOS. For those three targets, build-components and build-cli check that the
+  # programs start, build a small app, install packages, run the documented recipes and stay within the size and startup limits.
+  # That is no evidence for compatibility with CPython, and the release notes must not say that it is.
+  conformance:
+    name: Compatibility gate on the release files (linux-x86_64)
+    needs: [build-components, build-cli]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # The ratchet reads older commits and release tags.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@v4
+        with:
+          version: 2026.9.1
+          install_args: "python"
+      - uses: actions/download-artifact@v4
+        with:
+          name: components-linux-x86_64
+          path: gate
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-linux-x86_64
+          path: gate
+      - name: Check that these are the static release files
+        shell: bash
+        run: |
+          cd gate
+          for name in pocketpy-kipferl pocketpy-kipferl-core kipferl; do
+            sha256sum --check "$name-linux-x86_64.sha256"
+            chmod +x "$name-linux-x86_64"
+            if readelf -l "$name-linux-x86_64" | grep -q INTERP; then
+              echo "$name-linux-x86_64 is not static" >&2
+              exit 1
+            fi
+          done
+      - name: Run the gate
+        run: >-
+          python3 conformance/run.py gate
+          --runtime gate/pocketpy-kipferl-linux-x86_64
+          --core-runtime gate/pocketpy-kipferl-core-linux-x86_64
+          --kipferl gate/kipferl-linux-x86_64
+
   release:
     name: Create Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-components, build-cli, release-evidence]
+    needs: [build-components, build-cli, release-evidence, conformance]
     runs-on: ubuntu-latest
 
     steps:
@@ -424,6 +479,7 @@ jobs:
             python3 .github/scripts/generate_release_notes.py > release_notes.md
           fi
           cat release_notes.md
+          python3 conformance/run.py claims --file release_notes.md >&2
           {
             echo "changelog<<EOF"
             cat release_notes.md

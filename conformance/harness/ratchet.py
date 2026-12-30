@@ -36,9 +36,10 @@ def show(reference: str, path: str) -> bytes | None:
 
 
 def last_release() -> str:
-    """The newest reachable release tag that already carries a status file."""
+    """The newest earlier release tag that carries a status file. On a release commit its own tag would compare the release with itself."""
+    own = git("tag", "--points-at", "HEAD").decode().split()
     for tag in git("tag", "--merged", "HEAD", "--sort=-version:refname", "v*").decode().split():
-        if show(tag, "conformance/status.json") is not None:
+        if tag not in own and show(tag, "conformance/status.json") is not None:
             return tag
     return ""
 

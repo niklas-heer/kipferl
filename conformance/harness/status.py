@@ -1,6 +1,8 @@
 """Write status.json and STATUS.md from evidence. README.md documents the format."""
 
 import json
+import sys
+import time
 from pathlib import Path
 
 from . import corpus as corpus_module
@@ -47,7 +49,9 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
             behaviours[behaviour] = {"case": case.name, "results": {}, "modes": {}}
     problems = []
     for runtime in runtimes:
+        started = time.monotonic()
         results = {result.name: result for result in runner.run_all(cases, runtime, baseline, jobs)}
+        print(f"{runtime.mode} {runtime.profile}: {len(results)} cases in {time.monotonic() - started:.0f}s", file=sys.stderr, flush=True)
         for case in cases:
             result = results.get(case.name)
             if result is None:

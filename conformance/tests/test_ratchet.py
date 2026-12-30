@@ -211,6 +211,15 @@ print(done.stdout if hasattr(done, "stdout") else done["stdout"])
         self.commit("new")
         self.assertIn("so the edit weakened it: the output matches, but Kipferl takes another path", self.ratchet())
 
+    def test_a_release_is_compared_with_the_one_before(self):
+        self.git("tag", "v0.1.0")
+        self.status["behaviours"]["pathlib.Path.joinpath.joins-parts"]["results"]["full"] = "fail"
+        self.commit("worse")
+        self.git("tag", "v0.2.0")
+        done = self.run_tool("ratchet", "--runtime", self.runtime.source)
+        self.assertIn("compared with v0.1.0", done.stdout)
+        self.assertIn("passed at v0.1.0 and is now fail", done.stdout)
+
     def test_change_the_harness_together_with_the_runtime(self):
         with (self.root / "conformance/harness/lint.py").open("a") as file:
             file.write("\n\ndef check(case):\n    return []\n")

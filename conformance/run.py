@@ -211,7 +211,7 @@ def command_claims(arguments: list[str]) -> int:
     options = parser.parse_args(arguments)
     current = status.load()
     if options.file:
-        problems = [problem for path in options.file for problem in claims.check_text(path.as_posix(), path.read_text(), current, [])]
+        problems = [problem for path in options.file for problem in claims.check_text(path.as_posix(), path.read_text(), current, [entry for entry in claims.allowed() if entry['file'] == path.as_posix()])]
         print(*problems, sep="\n")
         print(f"{len(problems)} claims to fix" if problems else f"no hand-written claim in {', '.join(map(str, options.file))}")
         return 1 if problems else 0

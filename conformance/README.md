@@ -206,6 +206,9 @@ fails.
    generated notes with `run.py claims --file`. Numbers belong between `<!-- conformance:summary -->` and
    `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.
 
+The release workflow runs the same gate on the files that it is about to publish, which are static musl builds. Nothing is published if it
+fails. It does so for linux-x86_64 only.
+
 The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs
 `run.py ratchet --lock-corpus`. Text that quotes an old number for a good reason, such as a dated blog post, goes into
 `allowed-claims.toml`:
@@ -250,7 +253,8 @@ few seconds. That is why `tests/compat_runner.py` stays as a check, prints no sh
 - The harness follows a claimed function under another name, but not a claimed class: `P = subprocess.Popen; P(...)` does not report what
   kind of object it gives. The output and the path through the file still count.
 - A function that the standard library calls in another thread on behalf of the case is not counted as a use of the claimed name.
-- Only linux-x86_64 is measured. macOS and ARM have no status yet.
+- Only linux-x86_64 is measured. macOS and ARM have no status yet. Their release jobs prove that the programs start, build a small app,
+  install packages and run the documented recipes, and nothing about CPython.
 - For some `runtime.*` behaviours, and for operators of built-in types, the proof that the case tests the claim is weak. The field `proof`
   says `reviewed` or `operator` there.
 - The marked copy runs in the raw mode only.
