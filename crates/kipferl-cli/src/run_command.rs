@@ -107,6 +107,16 @@ pub fn help() -> String {
 }
 
 pub fn prepare_runtime() -> io::Result<PathBuf> {
+    if let Some(directory) = std::env::var_os("KIPFERL_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+        let candidate = PathBuf::from(directory)
+            .join(format!("pocketpy-kipferl-{}", embedded_runtime_target()));
+        if candidate.is_file() {
+            let bytes = fs::read(&candidate)?;
+            if !bytes.is_empty() {
+                return cache_file("pocketpy-kipferl", &bytes, 0o755);
+            }
+        }
+    }
     let runtime = embedded_runtime()?;
     if runtime.is_empty() {
         return Err(io::Error::new(
