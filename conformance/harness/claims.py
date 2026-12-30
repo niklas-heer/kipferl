@@ -32,7 +32,7 @@ NUMBERS = (
     re.compile(rf"\b\d[\d,.]*\s?%[^.\n]{{0,60}}\b(?:c?python|stdlib|standard[ -]library|compatib\w*|parity|conformance)", re.I),
     re.compile(r"\b(?:c?python|stdlib|standard[ -]library|compatib\w*|parity|conformance)\b[^.\n]{0,60}\b\d[\d,.]*\s?%", re.I),
     re.compile(r"\b\d[\d,]*\+?\s+(?:compatibility|conformance|parity)\s+(?:checks?|tests?|cases?)", re.I),
-    re.compile(r"\b\d[\d,]*\+?\s+(?:\w+\s+)?(?:behaviou?rs?|checks?|tests?)\s+(?:pass\w*|match\w*|verified)", re.I),
+    re.compile(r"\b\d[\d,]*\+?\s+(?:\w+\s+)?(?:behaviou?rs?|checks?|tests?)\s+(?:that\s+)?(?:pass\w*|match\w*|verified)", re.I),
 )
 
 

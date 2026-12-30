@@ -18,7 +18,8 @@ def signature(value):
     except (TypeError, ValueError):
         return None, []
     named = [(p.name, p.kind.name) for p in found.parameters.values()]
-    return re.sub(r" at 0x[0-9a-f]+", "", str(found)), named
+    text = re.sub(r" at 0x[0-9a-f]+", "", str(found))
+    return text.replace(repr(sys.executable), "sys.executable"), named  # a default that depends on this machine
 
 
 def kind_of(value):
@@ -102,7 +103,7 @@ def main():
                     entries[path]["same_as"] = owner
             elif kind == "constant":
                 extra = {"type": type(value).__name__}
-                if simple(value) and path not in config["host_facts"]:
+                if simple(value) and path not in config["host_facts"] and "version" not in path.lower() and sys.prefix not in repr(value):
                     extra["value"] = repr(value)
                 add(path, "constant", **extra)
             else:

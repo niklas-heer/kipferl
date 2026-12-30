@@ -126,6 +126,11 @@ def check(base: str, current: dict, runtime: runner.Runtime, baseline: runner.Ba
     for name, entry in old["corpus"].items():
         if entry["passes"] and not current["corpus"].get(name, {"passes": False})["passes"] and f"corpus/{name}" not in waivers:
             problems.append(f"corpus script {name} passed at {base} and fails now")
+    for name, entry in old.get("fuzz", {}).items():
+        now = current["fuzz"].get(name)
+        # Compare shares, because a new generator may try other expressions.
+        if now and now["different"] * entry["tried"] > entry["different"] * now["tried"] and name not in waivers:
+            problems.append(f"{name}: random expressions differ more often than at {base}: {now['different']} of {now['tried']} instead of {entry['different']} of {entry['tried']}, such as {now['example']['source'][:100]}")
     shrunk = sorted(name for name, entry in old["symbols"].items() if name not in current["symbols"] and name not in waivers and not entry.get("passing") and not entry.get("failing"))
     if shrunk:
         problems.append(f"the inventory lost {len(shrunk)} names, such as {', '.join(shrunk[:5])}")

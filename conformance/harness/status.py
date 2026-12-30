@@ -4,13 +4,14 @@ import json
 from pathlib import Path
 
 from . import corpus as corpus_module
-from . import inventory, runner
+from . import fuzz, inventory, runner
 from .case import ROOT, symbol_of
-from .execute import Program, pinned_version
+from .execute import Program, pinned_version, python_program
 
 STATUS = ROOT / "conformance" / "status.json"
 PAGE = ROOT / "conformance" / "STATUS.md"
 SCHEMA = 1
+FUZZ_SEED, FUZZ_COUNT = 0, 500
 STATES = ("verified", "untested", "different", "unknown", "missing")
 
 
@@ -69,6 +70,12 @@ def build(surface: dict, runtimes: dict[str, runner.Runtime], baseline: runner.B
     by_symbol: dict[str, list[str]] = {}
     for behaviour in behaviours:
         by_symbol.setdefault(symbol_of(behaviour), []).append(behaviour)
+    # A fixed seed, so that the same source always gives the same answer. The nightly job tries other seeds.
+    fuzzed = fuzz.fuzz(python_program(baseline.python), Program([runtimes[main].binary, "case.py"]), FUZZ_SEED, FUZZ_COUNT, jobs=jobs)
+    tried = {name: {key: entry[key] for key in ("tried", "different", "example") if key in entry} for name, entry in fuzzed.items()}
+    for name, entry in tried.items():
+        if entry["different"] and judged.get(name, ("", []))[0] in ("same", "different"):
+            judged[name] = ("different", [*judged[name][1], f"fuzzing: {entry['example']['source'][:80]} gives another result"])
     symbols = {name: _symbol(name, judged.get(name), surface.get(name, {}), sorted(by_symbol.get(name, [])), behaviours, case_entries, evidence) for name in judged.keys() | by_symbol.keys()}
 
     scripts = corpus_module.score([runtimes[main].binary], jobs=jobs)
@@ -87,6 +94,7 @@ def build(surface: dict, runtimes: dict[str, runner.Runtime], baseline: runner.B
         "cases": case_entries,
         "behaviours": behaviours,
         "symbols": symbols,
+        "fuzz": tried,
         "corpus": {name: {"passes": corpus_module.passes(entry), "sha256": entry["sha256"]} for name, entry in scripts.items()},
         "only_in_kipferl": extra,
     }
@@ -129,7 +137,7 @@ def dump(status: dict) -> str:
     """Stable JSON with one line per entry."""
     parts = []
     for key, value in status.items():
-        if key in ("cases", "behaviours", "symbols", "corpus", "only_in_kipferl"):
+        if key in ("cases", "behaviours", "symbols", "fuzz", "corpus", "only_in_kipferl"):
             lines = [f"    {json.dumps(name)}: {json.dumps(entry, sort_keys=True, ensure_ascii=False)}" for name, entry in sorted(value.items())]
             text = "{\n" + ",\n".join(lines) + "\n  }" if lines else "{}"
         elif key == "evidence":
@@ -168,6 +176,7 @@ def render(status: dict, surface: dict) -> str:
         f"- Behaviours that match CPython: {summary['behaviours']['passing']}. Known to differ: {summary['behaviours']['failing']}.",
         f"- Whole scripts that run unchanged: {summary['corpus']['passing']} of {summary['corpus']['scripts']}.",
         "- Public names of the listed modules and syntax nodes: " + ", ".join(f"{summary['symbols'][state]:,} {state}" for state in STATES) + ".",
+        f"- Random expressions with the same result: {sum(entry['tried'] - entry['different'] for entry in status['fuzz'].values()):,} of {sum(entry['tried'] for entry in status['fuzz'].values()):,}.",
         "",
         "A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves",
         "the listed behaviours only. `untested` means that it exists and nobody checked what it does.",

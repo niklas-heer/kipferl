@@ -15,8 +15,8 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import corpus, edit, inventory, ratchet, runner, status  # noqa: E402
-from harness.execute import find_python, pinned_version, prepare_process  # noqa: E402
+from harness import claims, corpus, edit, fuzz, inventory, ratchet, runner, status  # noqa: E402
+from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 
 SYMBOLS = {"pass": "ok", "known": "known", "fail": "FAIL", "changed": "CHANGED", "unexpected-pass": "PROMOTE", "invalid": "INVALID"}
 
@@ -190,7 +190,46 @@ def command_ratchet(arguments: list[str]) -> int:
     return 1 if problems else 0
 
 
-COMMANDS = {"lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet}
+def command_claims(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py claims", description="Reject hand-written compatibility claims and generated blocks that are out of date.")
+    parser.add_argument("--write", action="store_true", help="update the generated blocks first")
+    options = parser.parse_args(arguments)
+    current = status.load()
+    if options.write:
+        print(*(f"updated {name}" for name in claims.write(current)), sep="\n")
+    problems = claims.check(current)
+    print(*problems, sep="\n")
+    print(f"{len(problems)} claims to fix" if problems else "every claim comes from the generated data")
+    return 1 if problems else 0
+
+
+def command_fuzz(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py fuzz", description="Compare random small expressions and shrink the ones that differ.")
+    parser.add_argument("domains", nargs="*", help=f"any of {', '.join(fuzz.DOMAINS)}")
+    parser.add_argument("--seed", type=int, default=0, help="the same seed gives the same expressions (default: 0)")
+    parser.add_argument("--count", type=int, default=500, help="expressions per domain (default: 500)")
+    parser.add_argument("--write-cases", type=Path, metavar="DIRECTORY", help="write the smallest example of each symbol as a case")
+    parser.add_argument("--new", action="store_true", help="fail only for symbols without a known difference in status.json")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    unknown = set(options.domains) - set(fuzz.DOMAINS)
+    if unknown:
+        parser.error(f"unknown domain: {', '.join(sorted(unknown))}")
+    started = time.monotonic()
+    runtime = make_runtime(options, "raw")
+    results = fuzz.fuzz(python_program(find_python()), Program([runtime.binary, "case.py"]), options.seed, options.count, tuple(options.domains) or fuzz.DOMAINS, options.jobs)
+    known = {name for name, entry in status.load()["symbols"].items() if entry["status"] in ("different", "missing")} if options.new else set()
+    failing = {symbol: entry for symbol, entry in results.items() if entry["different"] and symbol not in known}
+    for symbol, entry in failing.items():
+        example = entry["example"]
+        print(f"{symbol}: {entry['different']} of {entry['tried']} differ\n  {example['source'][:200]}\n    -{example['cpython']}\n    +{example['kipferl']}")
+        if options.write_cases:
+            print(f"  wrote {fuzz.write_case(entry, symbol, options.write_cases)}")
+    print(f"seed {options.seed}: {sum(entry['tried'] for entry in results.values())} expressions, {len(failing)} symbols differ, {time.monotonic() - started:.1f}s")
+    return 1 if failing else 0
+
+
+COMMANDS = {"lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz}
 
 
 def use_pinned_python() -> None:
