@@ -1,4 +1,5 @@
 # behaviour: builtins.complex.is-not-looked-up-for-literals
+# profiles: full
 import builtins
 
 kind = complex

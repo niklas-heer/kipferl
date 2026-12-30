@@ -3,6 +3,7 @@
 # behaviour: cmath.rect.handles-special-values
 # behaviour: cmath.phase.handles-signed-zeros
 # behaviour: cmath.exp.raises-on-domain-and-overflow
+# profiles: full
 import cmath
 import math
 

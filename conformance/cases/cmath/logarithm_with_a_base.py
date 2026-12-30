@@ -1,5 +1,6 @@
 # behaviour: cmath.log10.divides-the-angle-too
 # behaviour: cmath.log.takes-a-base
+# profiles: full
 import cmath
 
 for number in (-1, 1j, 3 - 4j):

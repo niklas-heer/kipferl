@@ -2,6 +2,7 @@
 # behaviour: cmath.tanh.keeps-small-numbers
 # behaviour: cmath.asinh.keeps-small-numbers
 # behaviour: cmath.atanh.keeps-small-numbers
+# profiles: full
 import cmath
 
 small = 1e-10 + 0j

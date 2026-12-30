@@ -1,5 +1,6 @@
 # behaviour: cmath.isclose.compares-the-distance-of-two-numbers
 # behaviour: cmath.isclose.takes-tolerances
+# profiles: full
 import cmath
 
 inf, nan = float("inf"), float("nan")
