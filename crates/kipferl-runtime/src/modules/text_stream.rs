@@ -425,6 +425,7 @@ mod tests {
         assert_eq!(state.read(&mut stream, Some(5)), more);
         stream.feed(b"");
         assert_eq!(state.read(&mut stream, Some(5)), Ok(b"b".to_vec()));
+        drop(stream);
         assert!(state.seen.both && !state.seen.carriage_return);
     }
 
@@ -440,6 +441,7 @@ mod tests {
         stream.feed("éx€".as_bytes().get(1..).expect("fixture"));
         assert_eq!(state.read(&mut stream, Some(2)), Ok("éx".into()));
         assert_eq!(state.read_line(&mut stream, Some(1)), Ok("€".into()));
+        drop(stream);
     }
 
     #[test]

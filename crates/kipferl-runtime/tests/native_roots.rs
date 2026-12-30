@@ -5,10 +5,6 @@ use std::process::{Command, Output};
 /// middle of a call and collects garbage. A mistake here reads freed memory,
 /// so the sanitized suites run this script too.
 #[test]
-#[expect(
-    clippy::expect_used,
-    reason = "The test fails immediately when its folder or process cannot be set up."
-)]
 fn native_calls_keep_their_values_while_python_code_collects_garbage() {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_roots.py");
     let folder = std::env::temp_dir().join(format!("kipferl-native-roots-{}", std::process::id()));

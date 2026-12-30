@@ -577,17 +577,16 @@ mod tests {
     #[test]
     fn reads_lines_and_writes_at_the_position_the_reader_sees() {
         let (path, stream) = open("update", b"one\ntwo\nthree");
-        {
-            let mut stream = lock(&stream);
-            assert_eq!(stream.read_line(None), Ok(b"one\n".to_vec()));
-            assert_eq!(stream.tell(), Ok(4));
-            assert_eq!(stream.read_line(Some(2)), Ok(b"tw".to_vec()));
-            stream.push(b"O").expect("push");
-            assert_eq!(stream.tell(), Ok(7));
-            assert_eq!(stream.read_line(None), Ok(b"\n".to_vec()));
-            assert_eq!(stream.read_line(None), Ok(b"three".to_vec()));
-            assert_eq!(stream.read_line(None), Ok(Vec::new()));
-        }
+        let mut reader = lock(&stream);
+        assert_eq!(reader.read_line(None), Ok(b"one\n".to_vec()));
+        assert_eq!(reader.tell(), Ok(4));
+        assert_eq!(reader.read_line(Some(2)), Ok(b"tw".to_vec()));
+        reader.push(b"O").expect("push");
+        assert_eq!(reader.tell(), Ok(7));
+        assert_eq!(reader.read_line(None), Ok(b"\n".to_vec()));
+        assert_eq!(reader.read_line(None), Ok(b"three".to_vec()));
+        assert_eq!(reader.read_line(None), Ok(Vec::new()));
+        drop(reader);
         drop(stream);
         assert_eq!(fs::read(&path).expect("read"), b"one\ntwO\nthree");
         fs::remove_file(path).expect("remove fixture");
