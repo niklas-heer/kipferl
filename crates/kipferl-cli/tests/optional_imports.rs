@@ -155,7 +155,7 @@ fn guarded_imports_raise_what_cpython_raises() {
         }
     }
     source.push_str(
-        "try:\n    import nope\nexcept:\n    print('bare')\ntry:\n    from . import x\nexcept ImportError as error:\n    print(error)\n",
+        "try:\n    import nope\nexcept:\n    print('bare')\nfrom contextlib import suppress\nwith suppress(ImportError):\n    import nope\n    print('not reached')\ntry:\n    from . import x\nexcept ImportError as error:\n    print(error)\n",
     );
     expected.push_str("bare\nattempted relative import with no known parent package\n");
     let fixture = Fixture::new(&[

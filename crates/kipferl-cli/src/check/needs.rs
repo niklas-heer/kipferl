@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use ruff_python_ast::statement_visitor::{self, StatementVisitor};
-use ruff_python_ast::{ExceptHandler, Expr, ModModule, Stmt, StmtIf};
+use ruff_python_ast::{ExceptHandler, Expr, ModModule, Stmt, StmtIf, WithItem};
 use ruff_python_parser::{ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
 
@@ -69,6 +69,20 @@ pub fn of_body(body: &[Stmt], names: &Names) -> Needs {
     finder.found
 }
 
+/// Whether an `except` for this class catches the error of a missing module.
+fn catches_absence(class: &Expr, names: &Names, scope: usize) -> bool {
+    matches!(
+        names.resolve(class, scope),
+        Value::Named(name) if matches!(
+            name.as_str(),
+            "builtins.ImportError"
+                | "builtins.ModuleNotFoundError"
+                | "builtins.Exception"
+                | "builtins.BaseException"
+        )
+    )
+}
+
 /// Whether one of the handlers catches the error of a missing module. With
 /// `attributes`, also the error of a missing attribute.
 pub fn handles_absence(
@@ -78,17 +92,10 @@ pub fn handles_absence(
     attributes: bool,
 ) -> bool {
     let caught = |expression: &Expr| {
-        let Value::Named(name) = names.resolve(expression, scope) else {
-            return false;
-        };
-        match name.as_str() {
-            "builtins.ImportError"
-            | "builtins.ModuleNotFoundError"
-            | "builtins.Exception"
-            | "builtins.BaseException" => true,
-            "builtins.AttributeError" => attributes,
-            _ => false,
-        }
+        catches_absence(expression, names, scope)
+            || attributes
+                && names.resolve(expression, scope)
+                    == Value::Named("builtins.AttributeError".to_owned())
     };
     handlers.iter().any(|handler| {
         let ExceptHandler::ExceptHandler(handler) = handler;
@@ -114,6 +121,19 @@ impl Finder<'_> {
         self.need = outer.min(need);
         self.visit_body(body);
         self.need = outer;
+    }
+
+    /// Whether this is `contextlib.suppress(ImportError)` or the like.
+    fn suppresses(&self, item: &WithItem) -> bool {
+        let Expr::Call(call) = &item.context_expr else {
+            return false;
+        };
+        self.names.resolve(&call.func, self.scope) == Value::Named("contextlib.suppress".to_owned())
+            && call
+                .arguments
+                .args
+                .iter()
+                .any(|class| catches_absence(class, self.names, self.scope))
     }
 
     fn branches(&mut self, branch: &StmtIf) {
@@ -169,6 +189,9 @@ impl<'a> StatementVisitor<'a> for Finder<'_> {
                 self.scope = outer;
             }
             Stmt::If(branch) => self.branches(branch),
+            Stmt::With(with) if with.items.iter().any(|item| self.suppresses(item)) => {
+                self.at_most(Need::Handled, &with.body);
+            }
             Stmt::Try(attempt) => {
                 if handles_absence(&attempt.handlers, self.names, self.scope, false) {
                     self.at_most(Need::Handled, &attempt.body);
@@ -260,6 +283,44 @@ mod tests {
             (
                 "try:\n    try:\n        import x\n    finally: pass\nexcept ImportError: pass",
                 Need::Handled,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn suppress_works_like_a_handler() {
+        assert_needs(&[
+            (
+                "from contextlib import suppress\nwith suppress(ImportError):\n    import x",
+                Need::Handled,
+            ),
+            (
+                "import contextlib\nwith contextlib.suppress(OSError, ModuleNotFoundError):\n    import x",
+                Need::Handled,
+            ),
+            (
+                "import contextlib as c\nwith open('a') as f, c.suppress(Exception):\n    from x import y",
+                Need::Handled,
+            ),
+            (
+                "from contextlib import suppress\nwith suppress(ImportError):\n    def f():\n        import x",
+                Need::Later,
+            ),
+            (
+                "from contextlib import suppress\nwith suppress(OSError):\n    import x",
+                Need::Start,
+            ),
+            (
+                "from contextlib import suppress\nwith suppress():\n    import x",
+                Need::Start,
+            ),
+            (
+                "from contextlib import suppress\nwith suppress(ImportError):\n    pass\nimport x",
+                Need::Start,
+            ),
+            (
+                "def suppress(error): return open('a')\nwith suppress(ImportError):\n    import x",
+                Need::Start,
             ),
         ]);
     }
