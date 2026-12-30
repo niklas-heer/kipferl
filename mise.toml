@@ -30,7 +30,7 @@ run = [
 ]
 
 [tasks.check]
-description = "Refresh host runtime assets and check tooling, stubs, formatting, lint, full/core tests, and the musl build"
+description = "Refresh host runtime assets and check tooling, stubs, formatting, lint, and full/core tests"
 run = [
   { task = "doctor" },
   { task = "refresh-runtime-assets" },
@@ -46,7 +46,6 @@ run = [
   { task = "test-rust" },
   { task = "test-core" },
   { task = "test-doc" },
-  { task = "check-musl" },
 ]
 
 [tasks.build]
@@ -252,13 +251,9 @@ tools = { "github:tareqimbasher/cargo-seek" = "0.2.0" }
 raw = true
 run = "cargo-seek"
 
-[tasks.check-musl]
-description = "Build the core runtime for the static Linux target of the releases"
-tools = { "zig" = "0.16.0", "github:rust-cross/cargo-zigbuild" = "0.23.4" }
-run = [
-  "rustup target add x86_64-unknown-linux-musl",
-  "cargo-zigbuild zigbuild --locked -p kipferl-runtime --no-default-features --target x86_64-unknown-linux-musl",
-]
+[tasks.build-like-release]
+description = "Build static Linux files with the C compiler of the releases, in a container (podman or docker)"
+run = "bash scripts/build-like-release.sh"
 
 [tasks.lint-audit]
 description = "Enforce all review lints and inventory justified exceptions"
