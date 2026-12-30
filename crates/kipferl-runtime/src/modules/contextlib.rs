@@ -11,12 +11,24 @@ class _GeneratorContextManager:
         except StopIteration:
             raise RuntimeError("generator didn't yield")
 
-    def __exit__(self, *args):
+    def __exit__(self, typ, value, traceback):
+        if typ is None:
+            try:
+                next(self.gen)
+            except StopIteration:
+                return False
+            raise RuntimeError("generator didn't stop")
+        if value is None:
+            value = typ()
         try:
-            next(self.gen)
-        except StopIteration:
-            return False
-        raise RuntimeError("generator didn't stop")
+            self.gen.throw(value)
+        except StopIteration as exc:
+            return exc is not value
+        except BaseException as exc:
+            if exc is value:
+                return False
+            raise
+        raise RuntimeError("generator didn't stop after throw()")
 
 class _ContextManagerWrapper:
     def __init__(self, func):
