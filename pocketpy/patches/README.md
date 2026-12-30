@@ -794,3 +794,16 @@ build needs so little of it that `repr` of 50000 nested tuples used 4 GB of memo
   overflowed the C stack.
 
 The code is in `kipferl/stack.c`, `kipferl/object.c` and `kipferl/parser.c`.
+
+### Collections for big values
+
+`0049-collect-big-values.patch` lets the garbage collector look at the size of the garbage too. It used to count new
+objects only, and to run only when a function was called.
+
+- Big objects, and the items of lists and dicts, count with their size. A collection starts when they
+  need twice as much as after the last one, and at least 32 MB more. `text += "a"` 60000 times used
+  2 GB of memory and uses 70 MB now. Small objects are still limited by their number.
+- The end of each round of a loop is a place for a collection too. `while` and `for` loops without a
+  call never freed anything.
+- `py_addmemory` is new in the public API. A native object reports memory of its own with it.
+  `bytearray` does.

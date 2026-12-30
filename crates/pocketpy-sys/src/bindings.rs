@@ -237,6 +237,10 @@ unsafe extern "C" {
     pub fn py_leaverecursion(calls: ::core::ffi::c_int, frames: ::core::ffi::c_int);
 }
 unsafe extern "C" {
+    #[doc = " kipferl patch: a native object holds `change` bytes more of its own memory, or fewer if it is\n negative. The garbage collector runs earlier when objects hold a lot."]
+    pub fn py_addmemory(change: i64);
+}
+unsafe extern "C" {
     #[doc = " Call a type to create a new instance."]
     pub fn py_tpcall(type_: py_Type, argc: ::core::ffi::c_int, argv: py_Ref) -> bool;
 }

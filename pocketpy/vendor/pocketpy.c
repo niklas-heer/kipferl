@@ -6043,6 +6043,8 @@ typedef struct ManagedHeap {
     int freed_ma[3];
     int gc_threshold;  // threshold for gc_counter
     int gc_counter;    // objects created since last gc
+    // kipferl patch: big values need a collection earlier than small ones, see k_heap_size()
+    size_t gc_size_limit;
     bool gc_enabled;
     py_TValue debug_callback;
 } ManagedHeap;
@@ -6076,6 +6078,16 @@ ManagedHeapSwpetInfo* ManagedHeapSwpetInfo__new();
 void ManagedHeapSwpetInfo__delete(ManagedHeapSwpetInfo* self);
 
 int ManagedHeap__collect_hint(ManagedHeap* self);
+
+// kipferl patch: collect garbage if there is enough of it. A loop needs this too, because it may
+// make garbage without a call. Test builds collect after K_GC_STRESS allocations and overwrite
+// freed objects.
+static inline void k_collect_garbage(ManagedHeap* self) {
+#ifdef K_GC_STRESS
+    self->gc_threshold = K_GC_STRESS;
+#endif
+    if(self->gc_counter >= self->gc_threshold && self->gc_enabled) ManagedHeap__collect_hint(self);
+}
 int ManagedHeap__collect(ManagedHeap* self);
 int ManagedHeap__sweep(ManagedHeap* self, ManagedHeapSwpetInfo* out_info);
 
@@ -12846,6 +12858,16 @@ void c11_thrdpool__join(c11_thrdpool *pool) {
 #endif  // PK_ENABLE_THREADS
 // src/common\vector.c
 #include <string.h>
+// kipferl patch: the bytes that objects hold outside of the heap. Lists and dicts keep their items
+// in vectors.
+static size_t k_outside_size;
+
+void py_addmemory(int64_t change) { k_outside_size += (size_t)change; }
+
+static size_t k_vector_bytes(const c11_vector* self) {
+    return (size_t)self->elem_size * (size_t)self->capacity;
+}
+
 void c11_vector__ctor(c11_vector* self, int elem_size) {
     self->data = NULL;
     self->length = 0;
@@ -12854,6 +12876,7 @@ void c11_vector__ctor(c11_vector* self, int elem_size) {
 }
 
 void c11_vector__dtor(c11_vector* self) {
+    k_outside_size -= k_vector_bytes(self);
     if(self->data) PK_FREE(self->data);
     self->data = NULL;
     self->length = 0;
@@ -12872,6 +12895,7 @@ c11_vector c11_vector__copy(const c11_vector* self) {
 void c11_vector__reserve(c11_vector* self, int capacity) {
     if(capacity < 4) capacity = 4;
     if(capacity <= self->capacity) return;
+    k_outside_size += (size_t)self->elem_size * (size_t)(capacity - self->capacity);
     // self->elem_size * capacity may overflow
     self->data = PK_REALLOC(self->data, (size_t)self->elem_size * (size_t)capacity);
     if(self->data == NULL) c11__abort("c11_vector__reserve(): out of memory");
@@ -12897,6 +12921,7 @@ bool c11_vector__contains(const c11_vector* self, void* elem) {
 
 void* c11_vector__submit(c11_vector* self, int* length) {
     void* retval = self->data;
+    k_outside_size -= k_vector_bytes(self);
     *length = self->length;
     self->data = NULL;
     self->length = 0;
@@ -14806,7 +14831,11 @@ __NEXT_STEP:
             DISPATCH();
         }
             /*****************************************/
-        case OP_JUMP_FORWARD: DISPATCH_JUMP((int16_t)byte.arg);
+        case OP_JUMP_FORWARD: {
+            // kipferl patch: a comprehension jumps back with this
+            if((int16_t)byte.arg < 0) k_collect_garbage(&self->heap);
+            DISPATCH_JUMP((int16_t)byte.arg);
+        }
         case OP_POP_JUMP_IF_FALSE: {
             int res = py_bool(TOP());
             if(res < 0) goto __ERROR;
@@ -14842,6 +14871,7 @@ __NEXT_STEP:
             }
         }
         case OP_LOOP_CONTINUE: {
+            k_collect_garbage(&self->heap);
             DISPATCH_JUMP((int16_t)byte.arg);
         }
         case OP_LOOP_BREAK: {
@@ -14849,13 +14879,13 @@ __NEXT_STEP:
         }
         /*****************************************/
         case OP_CALL: {
-            if(self->heap.gc_enabled) ManagedHeap__collect_hint(&self->heap);
+            k_collect_garbage(&self->heap);
             vectorcall_opcall(byte.arg & 0xFF, byte.arg >> 8);
             DISPATCH();
         }
         case OP_CALL_EX: {
             // kipferl patch: [callable, NULL, list, dict] -> [result]
-            if(self->heap.gc_enabled) ManagedHeap__collect_hint(&self->heap);
+            k_collect_garbage(&self->heap);
             switch(k_call_ex(self)) {
                 case RES_RETURN: PUSH(&self->last_retval); break;
                 case RES_CALL: frame = self->top_frame; goto __NEXT_FRAME;
@@ -16198,6 +16228,18 @@ static int decode_size_8b(uint8_t byte) {
     return min_val + (int)(gap * ratio);
 }
 
+// kipferl patch: The number of new objects says little about memory. 20000 strings of 100 KB are 2 GB.
+// So collect as well when the heap is twice as big as after the last collection. Small objects do
+// not count, because their number limits them.
+#define K_GC_MIN_SIZE ((size_t)32 * 1024 * 1024)
+
+static size_t k_heap_size(ManagedHeap* self) { return self->large_total_size + k_outside_size; }
+
+static void k_heap_set_limit(ManagedHeap* self) {
+    size_t size = k_heap_size(self);
+    self->gc_size_limit = size + c11__max(size, K_GC_MIN_SIZE);
+}
+
 void ManagedHeap__ctor(ManagedHeap* self) {
     MultiPool__ctor(&self->small_objects);
     c11_vector__ctor(&self->large_objects, sizeof(PyObject*));
@@ -16209,6 +16251,7 @@ void ManagedHeap__ctor(ManagedHeap* self) {
     }
     self->gc_threshold = PK_GC_MIN_THRESHOLD;
     self->gc_counter = 0;
+    self->gc_size_limit = K_GC_MIN_SIZE;
     self->gc_enabled = true;
     self->debug_callback = *py_None();
 }
@@ -16302,11 +16345,8 @@ static void ManagedHeap__fire_debug_callback_stop(ManagedHeap* self,
 }
 
 int ManagedHeap__collect_hint(ManagedHeap* self) {
-#ifdef K_GC_STRESS
-    // kipferl patch: test builds collect after K_GC_STRESS allocations and overwrite freed objects
-    self->gc_threshold = K_GC_STRESS;
-#endif
     if(self->gc_counter < self->gc_threshold) return 0;
+    bool is_big = k_heap_size(self) >= self->gc_size_limit;  // kipferl patch
     self->gc_counter = 0;
 
     ManagedHeapSwpetInfo* out_info = NULL;
@@ -16318,12 +16358,16 @@ int ManagedHeap__collect_hint(ManagedHeap* self) {
     ManagedHeap__mark(self);
     if(out_info) out_info->mark_end_ns = time_ns();
     int freed = ManagedHeap__sweep(self, out_info);
+    k_heap_set_limit(self);
     if(out_info) out_info->swpet_end_ns = time_ns();
 
     // adjust `gc_threshold` based on `freed_ma`
-    self->freed_ma[0] = self->freed_ma[1];
-    self->freed_ma[1] = self->freed_ma[2];
-    self->freed_ma[2] = freed;
+    // kipferl patch: a collection because of the size says nothing about the number of objects
+    if(!is_big) {
+        self->freed_ma[0] = self->freed_ma[1];
+        self->freed_ma[1] = self->freed_ma[2];
+        self->freed_ma[2] = freed;
+    }
     int avg_freed = (self->freed_ma[0] + self->freed_ma[1] + self->freed_ma[2]) / 3;
     const int upper = PK_GC_MIN_THRESHOLD * 8;
     const int lower = PK_GC_MIN_THRESHOLD / 2;
@@ -16340,7 +16384,7 @@ int ManagedHeap__collect_hint(ManagedHeap* self) {
         out_info->auto_thres.avg_freed = avg_freed;
         out_info->auto_thres.free_ratio = free_ratio;
     }
-    self->gc_threshold = c11__min(c11__max(new_threshold, lower), upper);
+    if(!is_big) self->gc_threshold = c11__min(c11__max(new_threshold, lower), upper);
 
     if(!py_isnone(&self->debug_callback)) {
         ManagedHeap__fire_debug_callback_stop(self, out_info);
@@ -16361,6 +16405,7 @@ int ManagedHeap__collect(ManagedHeap* self) {
     ManagedHeap__mark(self);
     if(out_info) out_info->mark_end_ns = time_ns();
     int freed = ManagedHeap__sweep(self, out_info);
+    k_heap_set_limit(self);
     if(out_info) out_info->swpet_end_ns = time_ns();
 
     if(out_info) {
@@ -16437,6 +16482,10 @@ PyObject* ManagedHeap__gcnew(ManagedHeap* self, py_Type type, int slots, int64_t
     }
 
     self->gc_counter++;
+    // kipferl patch: the next check starts a collection
+    if(self->gc_counter < self->gc_threshold && k_heap_size(self) >= self->gc_size_limit) {
+        self->gc_counter = self->gc_threshold;
+    }
     return obj;
 }
 // src/interpreter\line_profiler.c

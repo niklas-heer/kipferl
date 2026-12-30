@@ -40,6 +40,7 @@ impl ByteArrayState {
             length: boxed.len(),
         };
         Box::leak(boxed);
+        count_memory(size_of(state.length));
         state
     }
 
@@ -62,6 +63,16 @@ impl ByteArrayState {
     }
 }
 
+/// Tell the garbage collector about memory that it cannot see.
+fn count_memory(change: i64) {
+    // SAFETY: this only changes a counter of the active VM.
+    unsafe { ffi::py_addmemory(change) };
+}
+
+fn size_of(length: usize) -> i64 {
+    i64::try_from(length).unwrap_or(i64::MAX)
+}
+
 unsafe extern "C" fn bytearray_destructor(userdata: *mut c_void) {
     if userdata.is_null() {
         return;
@@ -73,6 +84,7 @@ unsafe extern "C" fn bytearray_destructor(userdata: *mut c_void) {
         // SAFETY: `from_bytes` leaked this exact boxed slice and ownership is
         // transferred back exactly once by PocketPy's object destructor.
         unsafe { drop(Box::from_raw(allocation)) };
+        count_memory(size_of(state.length).saturating_neg());
     }
     *state = ByteArrayState::EMPTY;
 }

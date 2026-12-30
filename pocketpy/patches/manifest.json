@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 43,
+  "patchset_version": 44,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -137,7 +137,6 @@
         "kipferl patch: a bare `raise` raises the innermost exception being handled, by this",
         "kipferl patch: in the order of the variables, without the values of comprehensions",
         "kipferl patch: an error in an except clause leaves the try statement",
-        "kipferl patch: test builds collect after K_GC_STRESS allocations and overwrite freed objects",
         "kipferl patch: like CPython, exec() and eval() in a function get a copy of its variables",
         "kipferl patch: the compiler gives a method that calls super() the cell of its class",
         "kipferl patch: Kipferl's own compiler and its instructions",
@@ -199,7 +198,14 @@
         "kipferl patch: whether `type` is a subclass of `parent`, which is a class or a tuple of classes",
         "kipferl patch: the levels that CPython counts for a value of this type",
         "kipferl patch: CPython does not count nested hashes, so only the stack limits them",
-        "kipferl patch: see k_repr_append()"
+        "kipferl patch: see k_repr_append()",
+        "kipferl patch: big values need a collection earlier than small ones, see k_heap_size()",
+        "kipferl patch: collect garbage if there is enough of it. A loop needs this too, because it may",
+        "kipferl patch: the bytes that objects hold outside of the heap. Lists and dicts keep their items",
+        "kipferl patch: a comprehension jumps back with this",
+        "kipferl patch: The number of new objects says little about memory. 20000 strings of 100 KB are 2 GB.",
+        "kipferl patch: a collection because of the size says nothing about the number of objects",
+        "kipferl patch: the next check starts a collection"
       ]
     }
   ],
@@ -395,6 +401,10 @@
     {
       "id": "0048-nested-call-limit",
       "file": "pocketpy/patches/0048-nested-call-limit.patch"
+    },
+    {
+      "id": "0049-collect-big-values",
+      "file": "pocketpy/patches/0049-collect-big-values.patch"
     }
   ]
 }

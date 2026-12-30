@@ -772,6 +772,9 @@ PK_API bool py_call(py_Ref f, int argc, py_Ref argv) PY_RAISE PY_RETURN;
 /// for example " in comparison". Undo every success with `py_leaverecursion`.
 PK_API bool py_enterrecursion(int calls, int frames, const char* activity) PY_RAISE;
 PK_API void py_leaverecursion(int calls, int frames);
+/// kipferl patch: a native object holds `change` bytes more of its own memory, or fewer if it is
+/// negative. The garbage collector runs earlier when objects hold a lot.
+PK_API void py_addmemory(int64_t change);
 /// Call a type to create a new instance.
 PK_API bool py_tpcall(py_Type type, int argc, py_Ref argv) PY_RAISE PY_RETURN;
 
