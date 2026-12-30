@@ -905,7 +905,6 @@ fn ignored(source: &str) -> Vec<String> {
             [
                 "del-method-runs-when-the-object-goes",
                 "slots-refuse-other-attributes",
-                "built-in-functions-are-not-bound",
                 "precision-of-whole-numbers",
             ]
             .contains(&name)
@@ -975,36 +974,6 @@ fn slots_are_a_difference_where_python_refuses_other_attributes() {
     ] {
         assert_eq!(ignored(source), Vec::<String>::new(), "{source}");
     }
-}
-
-#[test]
-fn a_built_in_function_is_reported_when_an_object_calls_it() {
-    let method = "    def go(self): self.show('x')\n";
-    // This fixture does not know the kind of `print`, so use the real data.
-    let support = super::embedded().expect("data");
-    let found = |source: &str| {
-        analyze(source, &support, &|_| Origin::Elsewhere)
-            .findings
-            .iter()
-            .filter(|finding| finding.name == super::ignored::BOUND_FUNCTION)
-            .count()
-    };
-    assert_eq!(found(&format!("class A:\n    show = print\n{method}")), 1);
-    for body in [
-        "    show = staticmethod(print)\n",
-        "    show = str\n",
-        "    show: object = print\n",
-        "    show = print\n    show = None\n",
-        "    show = print\n    def __init__(self, show): self.show = show\n",
-        "    show = lambda self, x: x\n",
-    ] {
-        assert_eq!(found(&format!("class A:\n{body}{method}")), 0, "{body}");
-    }
-    assert_eq!(
-        found("class A:\n    show = print\n    @classmethod\n    def go(cls): cls.show('x')\n"),
-        0
-    );
-    assert_eq!(found("class A:\n    show = print\nA.show('x')\n"), 0);
 }
 
 #[test]

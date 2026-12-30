@@ -6741,6 +6741,7 @@ typedef struct BaseException {
 char* safe_stringify_exception(py_Ref exc);
 static char* k_safe_text(py_Ref exc, bool (*convert)(py_Ref), const char* message);
 static void k_new_traceback(py_OutRef out, py_Ref exc);  // kipferl patch
+static bool k_wrap_builtin_function(py_Ref value, py_OutRef out);  // kipferl patch
 static void k_traceback_register(void);  // kipferl patch
 static void k_complex_register(void);  // kipferl patch
 static void k_new_complex(py_OutRef out, double real, double imag);  // kipferl patch
@@ -30421,6 +30422,8 @@ bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
     if(self->is_ptr && self->_obj->slots == -1) {
         // kipferl patch: every reference to an object carries its type
         if(k_name_is(name, "__class__")) return TypeError("__class__ assignment is not supported");
+        py_TValue wrapped;
+        if(self->type == tp_type && k_wrap_builtin_function(val, &wrapped)) val = &wrapped;
         py_setdict(self, name, val);
         return true;
     }

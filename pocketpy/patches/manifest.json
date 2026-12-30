@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 67,
+  "patchset_version": 68,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -551,6 +551,10 @@
     {
       "id": "0072-complex-class",
       "file": "pocketpy/patches/0072-complex-class.patch"
+    },
+    {
+      "id": "0073-unbound-builtins",
+      "file": "pocketpy/patches/0073-unbound-builtins.patch"
     }
   ]
 }

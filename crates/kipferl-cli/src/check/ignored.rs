@@ -10,11 +10,9 @@ use ruff_text_size::TextRange;
 use super::analysis::Verdict;
 use super::classes::Classes;
 use super::names::{Names, Value};
-use super::support::Support;
 
 pub const FINALIZER: &str = "syntax.ClassDef.del-method-runs-when-the-object-goes";
 pub const SLOTS: &str = "syntax.ClassDef.slots-refuse-other-attributes";
-pub const BOUND_FUNCTION: &str = "syntax.ClassDef.built-in-functions-are-not-bound";
 const PRECISION: &str = "builtins.str.__mod__.precision-of-whole-numbers";
 
 /// What to write instead of `__del__`.
@@ -32,13 +30,11 @@ pub fn in_class<'a>(
     class: &'a StmtClassDef,
     classes: &Classes<'a>,
     names: &Names<'a>,
-    support: &Support,
     scope: usize,
 ) -> Vec<Ignored> {
     let body = Body::of(class);
     let mut found: Vec<_> = body.finalizers().collect();
     found.extend(slots(class, &body, classes, names, scope));
-    found.extend(body.bound_functions(names, support));
     found
 }
 
@@ -129,85 +125,6 @@ impl<'a> Body<'a> {
             name: FINALIZER,
             reason: "Kipferl never calls __del__, so this clean-up does not happen.".to_owned(),
         })
-    }
-
-    /// A built-in function that is an attribute of the class and called on an
-    /// object: `show = print` and `self.show()`.
-    fn bound_functions(&self, names: &Names<'a>, support: &Support) -> Vec<Ignored> {
-        let scope = names.scope_of(self.scope_range);
-        self.values
-            .iter()
-            .filter_map(|(target, value)| {
-                let name = target.id.as_str();
-                let Value::Named(function) = names.resolve(value, scope) else {
-                    return None;
-                };
-                let short = function.strip_prefix("builtins.")?;
-                let bound = self.values.iter().filter(|(other, _)| other.id == target.id);
-                (support.is(&function, "function")
-                    && bound.count() == 1
-                    && !self.methods.iter().any(|method| method.name.as_str() == name)
-                    && self.calls_on_object(name))
-                .then(|| Ignored {
-                    range: target.range,
-                    verdict: Verdict::Unsupported,
-                    name: BOUND_FUNCTION,
-                    reason: format!(
-                        "Kipferl passes the object to {short} as the first argument when a method calls {name}. Python does not."
-                    ),
-                })
-            })
-            .collect()
-    }
-
-    /// Whether a method calls `self.name(...)` and none gives `self` another
-    /// value for the name.
-    fn calls_on_object(&self, name: &str) -> bool {
-        struct Calls<'a> {
-            object: &'a str,
-            name: &'a str,
-            called: bool,
-            replaced: bool,
-        }
-        impl Calls<'_> {
-            fn is_it(&self, expression: &Expr) -> bool {
-                matches!(expression, Expr::Attribute(attribute)
-                    if attribute.attr.as_str() == self.name
-                        && matches!(&*attribute.value, Expr::Name(object) if object.id.as_str() == self.object))
-            }
-        }
-        impl<'a> Visitor<'a> for Calls<'_> {
-            fn visit_expr(&mut self, expression: &'a Expr) {
-                if let Expr::Call(call) = expression {
-                    self.called |= self.is_it(&call.func);
-                }
-                self.replaced |= self.is_it(expression)
-                    && matches!(expression, Expr::Attribute(attribute) if !attribute.ctx.is_load());
-                visitor::walk_expr(self, expression);
-            }
-        }
-        let mut called = false;
-        for method in &self.methods {
-            let Some(object) = method.parameters.iter_non_variadic_params().next() else {
-                continue;
-            };
-            // `cls.show()` gets no object, and neither does a static method.
-            if !method.decorator_list.is_empty() {
-                continue;
-            }
-            let mut calls = Calls {
-                object: object.name().as_str(),
-                name,
-                called: false,
-                replaced: false,
-            };
-            calls.visit_body(&method.body);
-            if calls.replaced {
-                return false;
-            }
-            called |= calls.called;
-        }
-        called
     }
 
     /// Where the class asks for objects without a `__dict__`.

@@ -351,14 +351,12 @@ fn the_engine_ignores_what_check_says_it_ignores() {
         "\
 class A:
     __slots__ = ('x',)
-    show = print
     def __del__(self): print('removed')
     def __str__(self): return 'A'
-    def go(self): self.show('x')
 def work():
     a = A()
     a.other = 1
-    a.go()
+    print(a)
 work()
 print('%.3d' % 5)
 ",
@@ -369,8 +367,8 @@ print('%.3d' % 5)
         .env("KIPFERL_CACHE_DIR", fixture.0.join("cache"))
         .output()
         .expect("kipferl");
-    // Python gives "x", "removed" and "005", and refuses `a.other`.
-    assert_eq!(text(&output.stdout), "A x\n5\n", "{}", text(&output.stderr));
+    // Python gives "A", "removed" and "005", and refuses `a.other`.
+    assert_eq!(text(&output.stdout), "A\n5\n", "{}", text(&output.stderr));
 }
 
 #[test]

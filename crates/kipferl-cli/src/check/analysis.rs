@@ -777,8 +777,7 @@ impl<'a> Checker<'a> {
 
     /// Report what a class asks for and Kipferl ignores.
     fn ignored_in_class(&mut self, class: &'a StmtClassDef) {
-        for found in ignored::in_class(class, &self.classes, &self.names, self.support, self.scope)
-        {
+        for found in ignored::in_class(class, &self.classes, &self.names, self.scope) {
             self.report(
                 found.range,
                 found.verdict,

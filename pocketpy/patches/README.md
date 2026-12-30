@@ -1079,3 +1079,14 @@ unused `array2d.get()` did the same. They count their arguments first now, with 
 - `(-8) ** 0.5` and literals such as `2j` no longer look up the name `complex`.
 - `cmath.isclose` takes its options by name.
 - Modules in Rust use `pk_newcomplex` and `pk_castcomplex`.
+
+## 0073: built-in functions as class attributes
+
+`0073-unbound-builtins.patch` stops a class from turning a built-in function into a method. `length = len` in a class body, `Tools.length = len`
+and `setattr(Tools, "length", len)` keep a plain function, as in CPython. `pocketpy/kipferl/method.c` stores it as a
+`staticmethod`.
+
+CPython decides this by the language of a function: functions in C never bind. Some functions are in the other language here,
+so two lists in `method.c` name them. A new library function that is not in the language of CPython belongs in a list.
+
+Different from CPython: `Tools.__dict__["length"]` is the `staticmethod` object.

@@ -1,6 +1,4 @@
 # behaviour: logging.Formatter.converter.can-be-replaced-for-all-formatters
-# known-failure: a built-in function that is an attribute of a class is bound to the instance and gets it as an argument
-# known-signature: TypeError: gmtime() takes from 0 to 1 positional arguments but 2 were given
 import logging
 import time
 

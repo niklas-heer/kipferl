@@ -135,10 +135,14 @@ static bool k_class_entry(py_Ref key, py_Ref value, void* ctx) {
        c11__sveq(py_tosv(value), k_module_of_type(ti)) && !py_tpfindname(ti->index, name)) {
         return true;
     }
+    py_TValue wrapped;
+    if(k_wrap_builtin_function(value, &wrapped)) {
+        py_setdict(body->cls, name, &wrapped);
+        return true;
+    }
     k_adopt(value, body->cls->_obj);
     if(value->type == tp_function &&
        (k_name_is(name, "__init_subclass__") || k_name_is(name, "__class_getitem__"))) {
-        py_TValue wrapped;
         py_newobject(&wrapped, tp_classmethod, 1, 0);
         py_setslot(&wrapped, 0, value);
         py_setdict(body->cls, name, &wrapped);

@@ -5,7 +5,7 @@ from typing import Optional, Union
 
 numbers = (int, float, complex)
 print(complex, type(1j) is complex, isinstance("a", numbers), isinstance(1j, numbers), isinstance(1, complex))
-print(issubclass(int, complex), issubclass(complex, object))
+print(issubclass(int, complex), issubclass(complex, float), complex.__mro__)
 print(int | complex, complex | None, Union[int, complex], Optional[complex])
 
 

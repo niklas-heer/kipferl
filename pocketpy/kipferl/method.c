@@ -316,3 +316,96 @@ static void k_callable_iterator_register(void) {
     py_bindmagic(type, __iter__, callable_iterator__iter__);
     py_bindmagic(type, __next__, callable_iterator__next__);
 }
+
+/************ built-in functions as class attributes ************/
+
+// Functions of a module that are written in the other language than in CPython. NULL stands for
+// every function of the module.
+typedef struct {
+    const char* module;
+    const char* name;
+} KFunctionName;
+
+static bool k_is_listed(const KFunctionName* list, int count, const char* module, py_Name name) {
+    for(int i = 0; i < count; i++) {
+        if(strcmp(list[i].module, module) != 0) continue;
+        if(list[i].name == NULL || k_name_is(name, list[i].name)) return true;
+    }
+    return false;
+}
+
+// Whether CPython has `function` as a built-in function, which is no method when a class has it as
+// an attribute. The methods of built-in types become methods.
+static bool k_is_builtin_function(py_Ref function) {
+    // written in Python here
+    static const KFunctionName python[] = {
+        {"builtins", NULL}, {"_operator", NULL}, {"operator", NULL}, {"time", NULL},
+        {"sys", NULL}, {"struct", NULL}, {"cmath", NULL}, {"bisect", NULL}, {"stat", NULL},
+        {"atexit", NULL}, {"grp", NULL}, {"pwd", NULL}, {"functools", "reduce"},
+        {"functools", "cmp_to_key"}, {"abc", "get_cache_token"}, {"csv", NULL}, {"hashlib", "md5"},
+        {"hashlib", "sha1"}, {"hashlib", "sha256"}, {"hashlib", "sha512"}, {"io", "open_code"},
+        {"io", "text_encoding"}, {"keyword", NULL}, {"os", "WCOREDUMP"}, {"os", "WEXITSTATUS"},
+        {"os", "WIFCONTINUED"}, {"os", "WIFEXITED"}, {"os", "WIFSIGNALED"},
+        {"os", "WIFSTOPPED"}, {"os", "WSTOPSIG"}, {"os", "WTERMSIG"}, {"os", "device_encoding"},
+        {"os", "execve"}, {"os", "fspath"}, {"os", "scandir"}, {"os", "sched_getaffinity"},
+        {"os", "wait"}, {"os", "waitstatus_to_exitcode"}, {"secrets", "choice"},
+        {"sqlite3", "connect"}, {"statistics", "fsum"}, {"statistics", "sumprod"},
+        {"warnings", "warn"}, {"warnings", "warn_explicit"},
+    };
+    // written in C or Rust here
+    static const KFunctionName native[] = {
+        {"base64", NULL}, {"copy", NULL}, {"fnmatch", NULL}, {"os.path", NULL},
+        {"posixpath", NULL}, {"re", NULL}, {"secrets", NULL}, {"traceback", NULL},
+        {"typing", NULL}, {"heapq", "nlargest"}, {"heapq", "nsmallest"}, {"os", "fsdecode"},
+        {"os", "fsencode"}, {"inspect", "isgeneratorfunction"},
+    };
+    if(function->type == tp_nativefunc) {
+        if(function->extra != 0) return false;  // it belongs to a type
+    } else if(function->type == tp_function) {
+        Function* data = py_touserdata(function);
+        if(data->receiver != 0 || data->clazz != NULL) return false;
+        if(data->cfunc == NULL) {
+            const char* name = data->decl->code.name->data;
+            if(data->module == NULL || name[0] == '<') return false;
+            const char* module = ((py_ModuleInfo*)py_touserdata(data->module))->path->data;
+            return k_is_listed(python, c11__count_array(python), module, py_name(name));
+        }
+    } else {
+        return false;
+    }
+    for(int i = 0; i < (int)c11__count_array(native); i++) {
+        py_Ref module = py_getmodule(native[i].module);
+        if(module == NULL) continue;
+        if(native[i].name) {
+            py_Ref entry = py_getdict(module, py_name(native[i].name));
+            if(entry && py_isidentical(entry, function)) return false;
+        } else {
+            KNativeName search = {.function = function};
+            if(py_applydict(module, k_is_other_entry, &search)) continue;
+            // os.path has two that are built in: `normpath` and its private name of os.fspath
+            return k_name_is(search.name, "normpath") || py_name2str(search.name)[0] == '_';
+        }
+    }
+    return true;
+}
+
+// Whether the running code is a module that Kipferl contains. Its classes use native functions as
+// their methods.
+static bool k_runs_embedded_module(void) {
+    py_Frame* frame = pk_current_vm->top_frame;
+    if(frame == NULL || frame->module == NULL) return true;
+    const char* path = ((py_ModuleInfo*)py_touserdata(frame->module))->path->data;
+    if(strcmp(path, "__main__") == 0) return false;
+    if(load_kPythonLib(path) != NULL) return true;
+    return py_getdict(frame->module, py_name("__file__")) == NULL;  // no file: made in Rust
+}
+
+// A built-in function in a class gets the wrapper of a static method, so finding an attribute
+// costs nothing more. False for every other value.
+static bool k_wrap_builtin_function(py_Ref value, py_OutRef out) {
+    if(value->type != tp_nativefunc && value->type != tp_function) return false;
+    if(k_runs_embedded_module() || !k_is_builtin_function(value)) return false;
+    py_newobject(out, tp_staticmethod, 1, 0);
+    py_setslot(out, 0, value);
+    return true;
+}
