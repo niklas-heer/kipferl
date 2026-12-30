@@ -20,8 +20,9 @@ edits. The entries marked "Breaking" name them.
   folders that the program adds to `sys.path`.
 - `tarfile` has the extraction filters of CPython 3.12. Pass `filter="data"`
   for every archive that you did not make yourself. As in CPython 3.12,
-  extraction without a filter trusts the archive and prints a
-  `DeprecationWarning`: such an archive can write outside the target folder.
+  extraction without a filter trusts the archive, which can then write outside
+  the target folder. The only sign is a `DeprecationWarning`, and Python hides
+  it when the call is in an imported module.
 
 ### Added
 
