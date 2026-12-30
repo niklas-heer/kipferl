@@ -795,21 +795,6 @@ fn a_branch_that_kipferl_takes_is_not_guarded() {
 }
 
 #[test]
-fn special_methods_that_are_never_called_are_reported() {
-    assert_eq!(
-        check(
-            "class A:\n    def __setattr__(self, name, value): pass\n    def __get__(self, a, b): pass\n    def __set__(self, a, b): pass\n    def __init__(self): pass\n"
-        ),
-        [
-            "2:9 unsupported builtins.object.__setattr__.override-is-called",
-            "3:9 unsupported syntax.Attribute.calls-get-of-a-descriptor",
-            "4:9 unsupported syntax.Attribute.calls-get-set-and-delete-of-a-descriptor",
-        ]
-    );
-    assert_eq!(check("def __setattr__(name): pass\n"), Vec::<String>::new());
-}
-
-#[test]
 fn large_whole_numbers_are_found_in_every_spelling() {
     for source in [
         "x = (-1) << 64\n",

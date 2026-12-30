@@ -759,22 +759,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Report special methods that Kipferl never calls. Such a program does
-    /// something else without any error.
-    fn special_methods(&mut self, class: &'a StmtClassDef) {
-        for statement in &class.body {
-            if let Stmt::FunctionDef(method) = statement
-                && let Some(behaviour) = uncalled_method(method.name.as_str())
-            {
-                self.behaviour(
-                    behaviour,
-                    &format!("{} in a class", method.name),
-                    method.name.range,
-                );
-            }
-        }
-    }
-
     /// Report what a class asks for and Kipferl ignores.
     fn ignored_in_class(&mut self, class: &'a StmtClassDef) {
         for found in ignored::in_class(class, &self.classes, &self.names, self.scope) {
@@ -888,7 +872,6 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     self.visit_arguments(arguments);
                     self.class_header(class, arguments);
                 }
-                self.special_methods(class);
                 self.ignored_in_class(class);
                 let around = std::mem::replace(&mut self.in_function, false);
                 let outer = std::mem::replace(&mut self.scope, self.names.scope_of(class.range));
@@ -1078,38 +1061,11 @@ fn keeps_annotations(body: &[Stmt]) -> bool {
 const BIG_INTEGERS: &str = "builtins.int.keeps-values-over-64-bits";
 const DEBUG_SPECIFIER: &str = "syntax.FormattedValue.equals-sign-shows-expression";
 const MAPPING_CAPTURES: &str = "syntax.MatchMapping.captures-values";
-const SETATTR: &str = "builtins.object.__setattr__.override-is-called";
-const DELATTR: &str = "builtins.object.__delattr__.override-is-called";
-const GETATTRIBUTE: &str = "builtins.object.__getattribute__.override-is-called";
-const GET: &str = "syntax.Attribute.calls-get-of-a-descriptor";
-const GET_AND_SET: &str = "syntax.Attribute.calls-get-set-and-delete-of-a-descriptor";
 
 /// Behaviours that are reported where they occur, so not for every use of the
 /// name they belong to.
 pub fn is_located(behaviour: &str) -> bool {
-    matches!(
-        behaviour,
-        BIG_INTEGERS
-            | DEBUG_SPECIFIER
-            | MAPPING_CAPTURES
-            | SETATTR
-            | DELATTR
-            | GETATTRIBUTE
-            | GET
-            | GET_AND_SET
-    )
-}
-
-/// The behaviour that says whether a special method is called.
-fn uncalled_method(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "__setattr__" => SETATTR,
-        "__delattr__" => DELATTR,
-        "__getattribute__" => GETATTRIBUTE,
-        "__get__" => GET,
-        "__set__" | "__delete__" => GET_AND_SET,
-        _ => return None,
-    })
+    matches!(behaviour, BIG_INTEGERS | DEBUG_SPECIFIER | MAPPING_CAPTURES)
 }
 
 /// The value of a whole number that the source spells out.
