@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -39,6 +40,22 @@ class Result:
         return self.outcome in GOOD
 
 
+MUSL = "musl"  # the C library of the Linux release files
+
+
+def is_static(path: str) -> bool:
+    """Whether a Linux program brings its own C library. The release files do, and theirs is musl. Such a file names no dynamic loader."""
+    with open(path, "rb") as file:
+        head = file.read(64)
+        if head[:5] != b"\x7fELF\x02":
+            return False
+        order = "<" if head[5] == 1 else ">"
+        start, size, count = *struct.unpack_from(f"{order}Q", head, 32), *struct.unpack_from(f"{order}HH", head, 54)
+        file.seek(start)
+        table = file.read(size * count)
+    return all(struct.unpack_from(f"{order}I", table, index * size)[0] != 3 for index in range(count))  # 3 is PT_INTERP
+
+
 class Runtime:
     """The program under test. Any engine works that runs `PROGRAM script.py arguments` like CPython does.
 
@@ -58,6 +75,7 @@ class Runtime:
         self.digest = digest(self.binary)
         self.profile = profile or self._detect_profile()
         self.version = self._version()
+        self.static = is_static(self.binary)
 
     def _starts(self, binary: str) -> bool:
         script = Path(self.directory.name) / "starts.py"
@@ -78,7 +96,12 @@ class Runtime:
 
     @property
     def tags(self) -> set[str]:
-        return {self.mode, self.profile, target_os()}
+        return {self.mode, self.profile, target_os(), *([MUSL] if self.static else [])}
+
+    @property
+    def release_tags(self) -> set[str]:
+        """The tags of the published file with this mode and profile. The Linux files are static."""
+        return self.tags | ({MUSL} if target_os() == "linux" else set())
 
     def program(self, case: Case) -> Program:
         if self.mode == "raw":

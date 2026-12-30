@@ -17,7 +17,7 @@ VOLATILE = {
     "tmp-names": "random names made by tempfile, such as tmpab12cd_9",
     "address": "object addresses such as 0x7f12ab34cd56",
 }
-TAGS = {"core", "full", "raw", "run", "built", "linux", "macos"}
+TAGS = {"core", "full", "raw", "run", "built", "linux", "macos", "musl"}
 MODES = ("raw", "run", "built")
 # Behaviour of the program as a whole, which has no Python symbol to point at.
 RUNTIME_TOPICS = {"traceback", "exit-status", "argv", "stdin", "stdout", "stderr", "signals", "imports"}
