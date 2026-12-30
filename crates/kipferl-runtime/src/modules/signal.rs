@@ -304,7 +304,9 @@ fn time_value(seconds: f64) -> libc::timeval {
     }
     libc::timeval {
         tv_sec: whole,
-        tv_usec: micros as libc::suseconds_t,
+        // 32 bits on macOS, 64 on Linux. The `libc` name for it is deprecated
+        // on musl.
+        tv_usec: micros as _,
     }
 }
 

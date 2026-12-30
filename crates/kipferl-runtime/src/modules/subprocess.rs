@@ -505,7 +505,7 @@ callback!(wait, |arguments| {
 /// Sleep until the time is over or a signal arrives.
 fn rest(duration: Duration) {
     let request = libc::timespec {
-        tv_sec: duration.as_secs().try_into().unwrap_or(libc::time_t::MAX),
+        tv_sec: duration.as_secs().try_into().unwrap_or(i64::MAX),
         tv_nsec: duration.subsec_nanos().into(),
     };
     // SAFETY: `request` is initialized, and the remainder is not wanted.

@@ -231,9 +231,10 @@ callback!(reload_zone, |_| {
 
 #[expect(
     clippy::as_conversions,
+    clippy::cast_possible_truncation,
     reason = "The range check comes first, so nothing is cut off."
 )]
-fn timestamp(value: Option<Obj>) -> PyResult<libc::time_t> {
+fn timestamp(value: Option<Obj>) -> PyResult<i64> {
     let Some(value) = value else {
         return Ok(read_clock(libc::CLOCK_REALTIME)?.div_euclid(NANOSECONDS));
     };
@@ -250,12 +251,14 @@ fn timestamp(value: Option<Obj>) -> PyResult<libc::time_t> {
             "timestamp out of range for platform time_t",
         ));
     }
-    Ok(seconds as libc::time_t)
+    Ok(seconds as i64)
 }
 
-type Convert = unsafe extern "C" fn(*const libc::time_t, *mut libc::tm) -> *mut libc::tm;
+/// `time_t` has 64 bits on every supported platform. The `libc` name for it is
+/// deprecated on musl.
+type Convert = unsafe extern "C" fn(*const i64, *mut libc::tm) -> *mut libc::tm;
 
-fn civil(convert: Convert, time: libc::time_t) -> PyResult<libc::tm> {
+fn civil(convert: Convert, time: i64) -> PyResult<libc::tm> {
     let mut fields = MaybeUninit::<libc::tm>::uninit();
     // SAFETY: both pointers are valid, and success initializes `fields`.
     unsafe {
