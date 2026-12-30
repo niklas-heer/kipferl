@@ -23,6 +23,8 @@ import _datetime as _native
 class ZoneInfoNotFoundError(KeyError):
     """Exception raised when a ZoneInfo key is not found."""
 
+    __module__ = "zoneinfo._common"
+
     def __str__(self):
         # The engine shows a KeyError like this, but not its subclasses.
         return repr(self.args[0]) if len(self.args) == 1 else super().__str__()
@@ -30,6 +32,8 @@ class ZoneInfoNotFoundError(KeyError):
 
 class InvalidTZPathWarning(RuntimeWarning):
     """Warning raised if an invalid path is specified in PYTHONTZPATH."""
+
+    __module__ = "zoneinfo._tzpath"
 
 
 _DEFAULT_PATH = (
