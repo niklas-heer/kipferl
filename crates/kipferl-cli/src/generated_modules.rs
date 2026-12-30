@@ -104,6 +104,7 @@ pub const MODULES: &[(&str, Option<&str>)] = &[
     ("warnings", None),
     ("xml", None),
     ("xml.etree", None),
+    ("xml.etree.ElementPath", None),
     ("xml.etree.ElementTree", None),
     ("yaml", Some("formats")),
     ("zipfile", Some("archives")),

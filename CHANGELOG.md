@@ -91,6 +91,10 @@ edits. The entries marked "Breaking" name them.
   `base64.b64decode(..., validate=True)` refuses every foreign character.
 - kipferl.dev has a [changelog](https://www.kipferl.dev/changelog) with an Atom
   feed.
+- `xml.etree.ElementTree` can search and change documents: `find()`,
+  `findall()` and `findtext()` with paths and namespaces, `iter()`, `get()`,
+  `set()`, `remove()`, slices, `indent()`, `iterparse()`, `register_namespace()`
+  and parsers with your own target.
 
 ### Performance
 
@@ -131,6 +135,10 @@ edits. The entries marked "Breaking" name them.
   iterator too.
 - **Breaking: `xml.etree.ElementTree.tostring()` returns bytes.** Pass
   `encoding="unicode"` for text. `ElementTree.write()` writes bytes too.
+- **Breaking: `xml.etree.ElementTree` puts the namespace into names.** The tag
+  of `<a xmlns="urn:one"/>` is `{urn:one}a`. It was `a`, with no sign that
+  the namespace was gone. Malformed XML raises `ParseError`, a `SyntaxError`
+  with `code` and `position`. It was a `ValueError`.
 - **Breaking: `tomllib` and `toml` return dates and times as objects** instead
   of text. `tomllib.load()` needs a file opened with `"rb"`.
 - **Breaking: `configparser` ignores the case of option names** and fills in

@@ -119,6 +119,8 @@ mod unittest;
 mod urllib_parse;
 mod uuid;
 mod xml_etree;
+mod xml_parser;
+mod xml_scan;
 #[cfg(feature = "formats")]
 mod yaml;
 #[cfg(feature = "archives")]
