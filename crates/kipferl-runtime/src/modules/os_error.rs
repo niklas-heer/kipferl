@@ -6,8 +6,8 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::codec::CodecError;
 use super::py_api::{
-    Error, Obj, Py, PyResult, Raised, bind, builtin, callback, method, module, new_type, raise,
-    raise_named, raise_object, type_object,
+    Error, Kept, Obj, Py, PyResult, Raised, bind, builtin, callback, method, module, new_type,
+    raise, raise_named, raise_object, type_error, type_object,
 };
 use crate::native::predefined_type;
 
@@ -97,8 +97,25 @@ fn base_method(name: &CStr) -> PyResult<Obj> {
     type_object(predefined_type(ffi::py_PredefinedType_tp_BaseException)).attribute(name)
 }
 
+/// Whether instances of `class` go through the `__init__` below.
+fn has_own_initializer(class: Obj) -> PyResult<bool> {
+    let standard = Kept::new(type_object(os_error_type()).attribute(c"__init__")?);
+    let own = Kept::new(class.attribute(c"__init__")?);
+    Ok(!own.get().value().is_identical(standard.get().value()))
+}
+
 callback!(new_error, |arguments| {
     let class = arguments.get(0)?;
+    if arguments.get(2)?.truthy()? && !has_own_initializer(class)? {
+        let name = class
+            .attribute(c"__name__")?
+            .str_bytes()
+            .unwrap_or_default();
+        return Err(type_error(&format!(
+            "{}() takes no keyword arguments",
+            String::from_utf8_lossy(&name)
+        )));
+    }
     let given = arguments.get(1)?.sequence().unwrap_or_default();
     let mapped = if class.as_type() == Some(os_error_type())
         && (2..=5).contains(&given.len())
