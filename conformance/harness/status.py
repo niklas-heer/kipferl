@@ -16,6 +16,7 @@ SCHEMA = 1
 FUZZ_SEED, FUZZ_COUNT = 0, 500
 OUTCOMES = {"passing": "pass", "failing": "fail", "not_run": "not-applicable"}
 STATES = ("verified", "untested", "different", "unknown", "missing")
+UNMEASURED = "not measured"  # the effect of a failure that only the published files have, in a run with other files. Never written
 
 
 def load() -> dict:
@@ -37,13 +38,49 @@ def label(tags: tuple[str, ...]) -> str:
     return "+".join(tags) or "all"
 
 
+def _entry_of(entries: dict, case, known) -> dict:
+    return entries[next(label(key) for key, item in case.known.items() if item is known)]
+
+
 def _add_effect(entries: dict, case, tags: set[str], result) -> None:
     """The worst effect in any mode. A person cannot write it down, so nobody can hide a wrong result behind the exception that follows it."""
-    known = case.known_for(tags)
-    entry = entries[next(label(key) for key, item in case.known.items() if item is known)]
-    entry["effect"] = compare.worst([entry.get("effect", result.effect), result.effect])
+    entry = _entry_of(entries, case, case.known_for(tags))
+    before = entry.get("effect", UNMEASURED)
+    entry["effect"] = result.effect if before == UNMEASURED else compare.worst([before, result.effect])
     if result.wrong_before:
         entry.setdefault("wrong_before", result.wrong_before)
+
+
+def _note_effect(entries: dict, case, runtime, result) -> None:
+    """Add what this run shows about the failure that the published file has here, or note that it cannot show it."""
+    published = case.known_for(runtime.release_tags)
+    if published is None:
+        return
+    if published is case.known_for(runtime.tags):
+        if result.outcome == "known":
+            _add_effect(entries, case, runtime.tags, result)
+    else:
+        _entry_of(entries, case, published).setdefault("effect", UNMEASURED)
+
+
+def keep_measured(entries: dict, committed: dict) -> None:
+    """Take the effect of a failure that this run cannot show from the committed status. A run with the static files measured it there.
+
+    It has to be about the same program and the same failure. Without such an effect there is no status, because nobody has measured it.
+    """
+    problems = []
+    for name, entry in entries.items():
+        for tags, known in entry.get("known_failures", {}).items():
+            if known.get("effect") != UNMEASURED:
+                continue
+            before = committed.get(name, {})
+            old = before.get("known_failures", {}).get(tags, {})
+            if before.get("sha256") == entry["sha256"] and old.get("fails_as") == known["fails_as"] and old.get("effect") in (compare.RESULT, compare.ERROR, compare.MESSAGE):
+                known.update({key: old[key] for key in ("effect", "wrong_before") if key in old})
+            else:
+                problems.append(f"{name}: known-failure[{tags}] happens only in the static Linux files, and the committed status has no effect that they measured for it")
+    if problems:
+        raise SystemExit("\n".join([*problems, "Write the status with the static files, see conformance/README.md."]))
 
 
 def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Baseline, jobs: int) -> tuple[dict, dict, dict]:
@@ -75,8 +112,7 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
             else:
                 # The status is about the published files. A failure that only they have counts, also when this run used another build.
                 outcome = "pass" if result.outcome == "pass" and not case.known_for(runtime.release_tags) else "fail"
-                if result.outcome == "known":
-                    _add_effect(case_entries[case.name]["known_failures"], case, runtime.tags, result)
+                _note_effect(case_entries[case.name].get("known_failures", {}), case, runtime, result)
                 for symbol, proof in result.evidence.items():
                     evidence.setdefault(symbol, {"parameters": set(), "forms": set(), "unchecked": set(), "proof": proof["proof"]})
                     if outcome == "pass":
@@ -103,6 +139,7 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
     if broken:
         raise SystemExit("\n".join(result.detail for result in broken))
     behaviours, case_entries, evidence = run_cases(cases, runtimes, baseline, jobs)
+    keep_measured(case_entries, load()["cases"] if STATUS.exists() else {})
 
     raw = {runtime.profile: runtime for runtime in runtimes if runtime.mode == "raw"}
     main = (raw.get("full") or raw["core"]).binary

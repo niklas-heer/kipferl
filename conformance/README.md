@@ -379,6 +379,13 @@ Those files are static and use the C library musl, while pull requests test glib
 gates have to produce the same one. A difference that only the published files have is a `known-failure[musl]`. A glibc build passes such a
 case, and the status still says `fail`. If the published files pass it one day, the release gate asks to remove the line.
 
+A glibc run cannot see what such a failure does, so it keeps the `effect` in `status.json` that a run with the static files measured. The
+program and the signature of the failure have to be the same as there. A missing effect fails in every run. A wrong one fails in the release
+gate, which measures it again. So write the status with static files when you add such a failure or edit its case.
+
+Take the static files from the CI job that builds them for a release (`musl-gcc` on Ubuntu 24.04). A static file from another toolchain, such
+as Zig, rounds the last digit of `exp` and `gamma` differently, and its status is not that of the published files.
+
 The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs
 `run.py ratchet --lock-corpus`.
 

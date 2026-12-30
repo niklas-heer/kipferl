@@ -10,7 +10,7 @@ from unittest import mock
 
 from .support import HarnessTest  # First, because it makes `harness` importable.
 
-from harness import claims, edit, fuzz, inventory, lint, runner, status  # isort: skip
+from harness import claims, compare, edit, fuzz, inventory, lint, runner, status  # isort: skip
 from harness.case import CaseError, parse
 from harness.execute import Program, python_program
 
@@ -48,6 +48,83 @@ class ReleaseFiles(HarnessTest):
                 self.assertEqual("musl" in self.runtime.tags, static)
                 found.append(status.run_cases([case], [self.runtime], self.baseline, 1)[0]["math.sin.last-digit"]["results"])
         self.assertEqual(found, [{"full": "fail"}] * 2)
+
+    SIGNATURE = "stdout line 1: expected '1', got '2'"
+
+    def entry(self, static: bool, committed: dict | None = None, header: str = "", effect: str = compare.ERROR, wrong: str = "", tags: str = "musl") -> dict:
+        """What a run puts into the status for the case. Only the static file fails. With `committed` it is the finished entry."""
+        source = (self.CASE % self.SIGNATURE.encode()).replace(b"[musl]", f"[{tags}]".encode())
+        case = parse(header.encode() + source, Path("a.py"), "math/a")
+        with mock.patch.object(self.runtime, "static", static):
+            known = case.known_for(self.runtime.tags)
+            result = runner.Result(case.name, "raw", "known" if known else "pass", case=case, effect=effect if known else compare.RESULT, wrong_before=wrong if known else "")
+            with mock.patch.object(runner, "run_all", return_value=[result]):
+                entries = status.run_cases([case], [self.runtime], self.baseline, 1)[1]
+        if committed is not None:
+            status.keep_measured(entries, {"math/a": committed})
+        return entries["math/a"]
+
+    @staticmethod
+    def changed(entry: dict, tags: str = "musl", **changes) -> dict:
+        """The entry with other values for its failure. None removes one."""
+        copy = json.loads(json.dumps(entry))
+        copy["known_failures"][tags] = {key: value for key, value in (copy["known_failures"][tags] | changes).items() if value is not None}
+        return copy
+
+    @unittest.skipUnless(runner.target_os() == "linux", "only the Linux files are static")
+    def test_a_glibc_run_keeps_the_effect_that_the_static_files_showed(self):
+        for effect, wrong in ((compare.RESULT, ""), (compare.ERROR, ""), (compare.MESSAGE, ""), (compare.RESULT, "stdout line 1: a")):
+            with self.subTest(effect=effect, wrong=wrong):
+                committed = self.entry(True, effect=effect, wrong=wrong)
+                self.assertEqual(committed["known_failures"]["musl"]["effect"], effect)
+                self.assertEqual(self.entry(False, committed), committed)
+
+    @unittest.skipUnless(runner.target_os() == "linux", "only the Linux files are static")
+    def test_the_static_files_measure_the_effect_again(self):
+        measured = self.entry(True)
+        for changes in ({"effect": compare.MESSAGE}, {"effect": None}, {"wrong_before": "stdout line 1: a"}):
+            with self.subTest(changes):
+                committed = self.changed(measured, **changes)
+                self.assertEqual(self.entry(True, committed), measured)
+                self.assertNotEqual(measured, committed)  # which is what the check reports
+
+    @unittest.skipUnless(runner.target_os() == "linux", "only the Linux files are static")
+    def test_a_glibc_run_takes_no_effect_that_nobody_measured_for_this_failure(self):
+        measured = self.entry(True)
+        for committed in (
+            {},
+            {**measured, "sha256": "0" * 64},
+            self.changed(measured, effect=None),
+            self.changed(measured, effect="harmless"),
+            self.changed(measured, effect=compare.ACCEPTS),
+            self.changed(measured, effect=compare.UNKNOWN),
+            self.changed(measured, effect=status.UNMEASURED),
+            self.changed(measured, fails_as="stdout line 1: expected '1', got '3'"),
+        ):
+            with self.subTest(committed), self.assertRaisesRegex(SystemExit, "math/a: known-failure.musl. happens only in the static Linux files"):
+                self.entry(False, committed)
+
+    @unittest.skipUnless(runner.target_os() == "linux", "only the Linux files are static")
+    def test_a_failure_that_no_published_file_has_gets_no_effect(self):
+        # The runtime under test is the full one in the raw mode on Linux, so neither of these can happen in any build of it.
+        for tags in ("macos,musl", "core,musl"):
+            label = "+".join(tags.split(","))
+            measured = self.entry(True, tags=tags)
+            committed = self.changed(measured, label, effect=compare.RESULT)
+            for static in (False, True):
+                with self.subTest(tags, static=static):
+                    found = self.entry(static, committed, tags=tags)
+                    self.assertNotIn("effect", found["known_failures"][label])
+                    self.assertEqual(found, measured)
+                    self.assertNotEqual(found, committed)
+
+    @unittest.skipUnless(runner.target_os() == "linux", "only the Linux files are static")
+    def test_both_builds_agree_when_the_static_file_fails_in_another_way(self):
+        """glibc has a failure of its own there. The status is about the other one."""
+        header = "# known-failure: it gives another result in every build\n# known-signature: y\n"
+        committed = self.entry(True, header=header)
+        self.assertNotIn("effect", committed["known_failures"]["all"])
+        self.assertEqual(self.entry(False, committed, header, effect=compare.MESSAGE), committed)
 
 
 class Inventory(HarnessTest):
