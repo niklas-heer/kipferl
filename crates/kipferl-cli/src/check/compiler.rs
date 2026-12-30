@@ -63,6 +63,7 @@ fn compile<'a>(sources: impl IntoIterator<Item = &'a str>) -> io::Result<Option<
     let sources = sources
         .into_iter()
         .map(|source| (Path::new("source.py"), source));
+    // Python gives the same warnings, so they are no gap of Kipferl.
     let Err(error) = syntax_check::check_sources(sources) else {
         return Ok(None);
     };

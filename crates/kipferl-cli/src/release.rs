@@ -343,6 +343,7 @@ fn run(plan: &Plan, stdout: &mut dyn Write, stderr: &mut dyn Write) -> io::Resul
     let contents = bundle::contents(&plan.script, &plan.options.assets)?;
     placement::check(plan, &contents, license.as_deref())?;
     build_command::report_left_out(&contents.left_out, stdout, stderr)?;
+    build_command::report_syntax_warnings(&contents.syntax_warnings, stderr)?;
     if plan.options.dry_run {
         if plan.options.github
             && let Some(repository) = &plan.metadata.repository

@@ -113,12 +113,12 @@ pub fn execute(
     build(arguments, current_directory, true, stdout, stderr)
 }
 
-/// Build without `reports_missing` when the caller has already named the
-/// missing modules, as `kipferl release` does once for all platforms.
+/// Build without `reports_source` when the caller has already said what is
+/// wrong with the source, as `kipferl release` does once for all platforms.
 pub fn build(
     arguments: &[String],
     current_directory: &Path,
-    reports_missing: bool,
+    reports_source: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<u8> {
@@ -214,7 +214,7 @@ pub fn build(
             target,
             full_runtime,
             assume_yes,
-            reports_missing,
+            reports_source,
         },
         current_directory,
         stdout,
@@ -230,7 +230,7 @@ struct BuildOptions {
     target: Option<Target>,
     full_runtime: bool,
     assume_yes: bool,
-    reports_missing: bool,
+    reports_source: bool,
 }
 
 fn finish_build(
@@ -247,7 +247,7 @@ fn finish_build(
         target,
         full_runtime,
         assume_yes,
-        reports_missing,
+        reports_source,
     } = options;
     let Some(script) = script else {
         writeln!(stderr, "{RED}Error:{RESET}  No input script specified")?;
@@ -301,8 +301,9 @@ fn finish_build(
         "{GREEN}✓{RESET} Bundled {} Python modules and {} assets",
         bundle.module_count, bundle.asset_count
     )?;
-    if reports_missing {
+    if reports_source {
         report_left_out(&bundle.left_out, stdout, stderr)?;
+        report_syntax_warnings(&bundle.syntax_warnings, stderr)?;
     }
     if let Some(warning) = &bundle.preflight_warning {
         writeln!(
@@ -378,6 +379,21 @@ pub fn report_left_out(
             stderr,
             "{YELLOW}Warning:{RESET} a module is missing. The app fails if it gets to this import:\n  {}\n  Use 'kipferl add <distribution>' for a PyPI package, or catch ImportError around the import.",
             list(&needed, "\n  ")
+        )?;
+    }
+    Ok(())
+}
+
+/// Show the warnings of the compiler as Python shows them.
+pub fn report_syntax_warnings(
+    warnings: &[bundle::SyntaxWarning],
+    stderr: &mut dyn Write,
+) -> io::Result<()> {
+    for warning in warnings {
+        writeln!(
+            stderr,
+            "{}: SyntaxWarning: {}\n  {}",
+            warning.place, warning.message, warning.code
         )?;
     }
     Ok(())

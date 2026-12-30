@@ -567,6 +567,34 @@ fn missing_modules_are_named_once_for_all_platforms() {
 }
 
 #[test]
+fn syntax_warnings_are_shown_once_for_all_platforms() {
+    let fixture = Fixture::new();
+    fixture.provide_macos_runtimes();
+    fixture.write("tool.py", "print('\\d')\n");
+    let arguments = ["release", "tool.py", "--version", "1.0"];
+    let release = [
+        &arguments[..],
+        &["-t", "macos-aarch64", "-t", "macos-x86_64"],
+    ]
+    .concat();
+    for arguments in [&[&arguments[..], &["--dry-run"]].concat(), &release] {
+        let output = fixture.kipferl(arguments);
+        success(&output);
+        let warning = text(&output.stderr);
+        assert_eq!(
+            warning
+                .matches(
+                    "tool.py:1: SyntaxWarning: invalid escape sequence '\\d'\n  print('\\d')\n"
+                )
+                .count(),
+            1,
+            "{warning}"
+        );
+        assert_eq!(warning.matches("SyntaxWarning").count(), 1, "{warning}");
+    }
+}
+
+#[test]
 fn an_option_is_never_taken_as_the_value_of_another_one() {
     let fixture = Fixture::new();
     fixture.write("tool.py", "print('x')\n");

@@ -16,6 +16,8 @@ const MAX_FILES: usize = 1024;
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 const HELPER: &str = "__kipferl_bundle_runtime";
+/// Installed packages, below the project.
+const PACKAGES: &str = ".kipferl/packages";
 /// Python files that `build` writes may meet an older runtime.
 const RUNTIME_CHECK: &str = concat!(
     "if not hasattr(__import__('sys'), '_kipferl_packed_program'):\n    raise SystemExit('Error: this file needs the pocketpy-kipferl runtime of Kipferl ",
@@ -37,6 +39,17 @@ pub struct Bundle {
     /// Reason build-time syntax checking was skipped (for example, `noexec` or
     /// unwritable cache/temp directories). Actual syntax errors still fail the build.
     pub(crate) preflight_warning: Option<String>,
+    pub(crate) syntax_warnings: Vec<SyntaxWarning>,
+}
+
+/// What the compiler says about a line of the user's own code. The finished
+/// program does not compile that code again, so only `build` can show it.
+pub struct SyntaxWarning {
+    /// `file.py:3`.
+    pub(crate) place: String,
+    pub(crate) message: String,
+    /// The line itself.
+    pub(crate) code: String,
 }
 
 /// An import whose module is not in the bundle.
@@ -60,6 +73,8 @@ pub struct Contents {
     pub(crate) problems: Vec<Problem>,
     /// The same as in the bundle. `inspect` gives problems instead.
     pub(crate) left_out: Vec<LeftOut>,
+    /// The same as in the bundle. `inspect` leaves them out.
+    pub(crate) syntax_warnings: Vec<SyntaxWarning>,
     pub(crate) resolver: Resolver,
 }
 
@@ -109,6 +124,13 @@ struct Missing {
 /// Where an import statement is: the module with it, or `None` for the entry
 /// script, and the offset in its source.
 type Place = (Option<String>, usize);
+
+impl Module {
+    /// Its path, and its source before and after the preparation.
+    fn sources(&self) -> (&Path, &str, &str) {
+        (&self.path, &self.raw_source, &self.source)
+    }
+}
 
 struct AssetEntry {
     data: Vec<u8>,
@@ -160,8 +182,8 @@ struct Gathered {
 }
 
 impl Gathered {
-    fn contents(self) -> Contents {
-        self.collector.contents(self.left_out)
+    fn contents(self, syntax_warnings: Vec<SyntaxWarning>) -> Contents {
+        self.collector.contents(self.left_out, syntax_warnings)
     }
 }
 
@@ -171,13 +193,19 @@ pub fn build(script: &Path, assets: &[PathBuf]) -> io::Result<Bundle> {
 
 /// The files that `build` would pack and read. Nothing is written.
 pub fn contents(script: &Path, assets: &[PathBuf]) -> io::Result<Contents> {
-    Ok(gather(script, assets, Purpose::Build)?.contents())
+    let gathered = gather(script, assets, Purpose::Build)?;
+    // An error is for the build, which explains it.
+    let warnings = gathered
+        .collector
+        .preflight(&gathered.raw_entry_source, &gathered.entry_source, None)
+        .unwrap_or_default();
+    Ok(gathered.contents(warnings))
 }
 
 /// The Python files that `build` would pack, also when it would refuse some of
 /// their imports.
 pub fn inspect(script: &Path) -> io::Result<Contents> {
-    Ok(gather(script, &[], Purpose::Inspect)?.contents())
+    Ok(gather(script, &[], Purpose::Inspect)?.contents(Vec::new()))
 }
 
 pub fn development_source(script: &Path) -> io::Result<String> {
@@ -299,14 +327,19 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
     let python = collector.bootstrap(&entry_source)?;
     let v2_payload = collector.build_v2_payload(&raw_entry_source)?;
     let mut preflight_warning = None;
-    if !development && let Err(error) = collector.preflight(&entry_source, &python) {
-        if matches!(
-            error.kind(),
-            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-        ) {
-            preflight_warning = Some(error.to_string());
-        } else {
-            return Err(error);
+    let mut syntax_warnings = Vec::new();
+    if !development {
+        match collector.preflight(&raw_entry_source, &entry_source, Some(&python)) {
+            Ok(warnings) => syntax_warnings = warnings,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                preflight_warning = Some(error.to_string());
+            }
+            Err(error) => return Err(error),
         }
     }
     Ok(Bundle {
@@ -318,6 +351,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
         has_dependencies,
         left_out,
         preflight_warning,
+        syntax_warnings,
         asset_count: collector
             .assets
             .len()
@@ -326,7 +360,7 @@ fn collect(script: &Path, explicit_assets: &[PathBuf], development: bool) -> io:
 }
 
 fn packages_directory(root: &Path) -> PathBuf {
-    root.join(".kipferl/packages")
+    root.join(PACKAGES)
 }
 
 impl Resolver {
@@ -425,7 +459,7 @@ impl Collector {
         self.read_paths.iter().map(absolute).collect()
     }
 
-    fn contents(self, left_out: Vec<LeftOut>) -> Contents {
+    fn contents(self, left_out: Vec<LeftOut>, syntax_warnings: Vec<SyntaxWarning>) -> Contents {
         let absolute = |path: &PathBuf| self.root.join(path);
         // Two names can lead to one file.
         let sources: BTreeSet<_> = std::iter::once(&self.entry)
@@ -438,6 +472,7 @@ impl Collector {
             asset_directories: self.asset_directories.iter().map(absolute).collect(),
             problems: self.problems.unwrap_or_default(),
             left_out,
+            syntax_warnings,
             resolver: self.resolver,
         }
     }
@@ -868,19 +903,46 @@ impl Collector {
         Ok(())
     }
 
-    fn preflight(&self, entry_source: &str, bootstrap: &str) -> io::Result<()> {
-        crate::syntax_check::check_sources(
-            std::iter::once((self.entry.as_path(), entry_source))
-                .chain(
-                    self.modules
-                        .values()
-                        .map(|module| (module.path.as_path(), module.source.as_str())),
-                )
-                .chain(std::iter::once((
-                    Path::new("<kipferl bootstrap>"),
-                    bootstrap,
-                ))),
-        )
+    /// Compile everything without running it. Returns the warnings about the
+    /// user's own files. Installers hide those about packages, and nobody can
+    /// change a package in its place.
+    fn preflight(
+        &self,
+        raw_entry_source: &str,
+        entry_source: &str,
+        bootstrap: Option<&str>,
+    ) -> io::Result<Vec<SyntaxWarning>> {
+        let packages = Path::new(PACKAGES);
+        let (installed, own): (Vec<_>, Vec<_>) = self
+            .modules
+            .values()
+            .partition(|module| module.path.starts_with(packages));
+        // Own files come first, so a position below their number is one of them.
+        let own: Vec<_> = std::iter::once((self.entry.as_path(), raw_entry_source, entry_source))
+            .chain(own.into_iter().map(Module::sources))
+            .collect();
+        let warnings = crate::syntax_check::check_sources(
+            own.iter()
+                .copied()
+                .chain(installed.into_iter().map(Module::sources))
+                .map(|(path, _, source)| (path, source))
+                .chain(bootstrap.map(|bootstrap| (Path::new("<kipferl bootstrap>"), bootstrap))),
+        )?;
+        // Two strings on one line can have the same fault.
+        let mut seen = BTreeSet::new();
+        Ok(warnings
+            .into_iter()
+            .filter(|warning| seen.insert((warning.file, warning.line, warning.message.clone())))
+            .filter_map(|warning| {
+                let (path, raw_source, _) = own.get(warning.file)?;
+                let code = raw_source.lines().nth(warning.line.saturating_sub(1));
+                Some(SyntaxWarning {
+                    place: format!("{}:{}", path.display(), warning.line),
+                    message: warning.message,
+                    code: code.unwrap_or("").trim().to_owned(),
+                })
+            })
+            .collect())
     }
 
     fn bootstrap_files(&self, entry_source: &str) -> io::Result<String> {

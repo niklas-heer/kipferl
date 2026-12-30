@@ -118,6 +118,8 @@ edits. The entries marked "Breaking" name them.
   function, the build gives a warning instead of an error.
 - After a build, Kipferl names up to five things in the program that it does
   not support. `kipferl check` shows all of them.
+- `kipferl build` shows each `SyntaxWarning` of your own files, for example for
+  the escape in `"\d"`. The finished app does not show it again.
 
 ### Fixed
 
