@@ -193,7 +193,12 @@ unsafe fn ensure_os_path_attached(os_object: ffi::py_GlobalRef, modules: &'stati
     // SAFETY: caller guarantees `os_object` is the active VM's `os` module.
     unsafe {
         let existing_attr = ffi::py_getdict(os_object, ffi::py_name(c"path".as_ptr()));
-        if !existing_attr.is_null() {
+        if !existing_attr.is_null()
+            && ffi::py_istype(
+                existing_attr,
+                predefined_type(ffi::py_PredefinedType_tp_module),
+            )
+        {
             if ffi::py_getmodule(c"os.path".as_ptr()).is_null() {
                 py_alias_module(c"os.path".as_ptr(), existing_attr);
             }
