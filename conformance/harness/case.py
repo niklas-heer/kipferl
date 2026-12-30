@@ -97,6 +97,11 @@ def split_header(source: bytes) -> tuple[list[bytes], bytes]:
     return lines[:end], b"".join(lines[end:])
 
 
+def sentence(text: str) -> bool:
+    """People have to say why. One letter, or one word four times, says nothing."""
+    return len({word.lower() for word in re.findall(r"[^\W\d_]{2,}", text)}) >= 4
+
+
 def symbol_of(behaviour: str) -> str:
     return behaviour.rpartition(".")[0]
 

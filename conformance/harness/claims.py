@@ -4,15 +4,20 @@ Text may contain generated blocks. Everything between the two markers is replace
 
     <!-- conformance:summary -->     or, in MDX,   {/* conformance:summary */}
     <!-- /conformance -->                          {/* /conformance */}
+
+Two checks work on everything else. Patterns find the usual boasts in every file of the repository. But nobody can list every way to boast, so
+for the text that people read about Kipferl it is the other way round: a sentence about compatibility fails until a person has checked it and
+written it down in reviewed-claims.toml with a reason. A changed sentence is a new one. public_text.py says which files and sentences count.
 """
 
+import json
 import re
 import subprocess
 import tomllib
 from pathlib import Path
 
-from . import differences, effects
-from .case import ROOT
+from . import differences, effects, public_text
+from .case import ROOT, sentence
 
 PLACES = ("docs", "website/content", "website/src", "website/public", "stubs", "examples", "crates", "scripts")
 # Every other Markdown file, manifest and shell script counts too, except vendored text and the text that explains this check.
@@ -21,6 +26,7 @@ EVERYWHERE = ("*.md", "*.mdx", "*Cargo.toml", "*pyproject.toml", "*package.json"
 SUFFIXES = {".md", ".mdx", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".html", ".txt", ".json", ".xml", ".svg", ".py", ".pyi", ".rs", ".toml", ".yml", ".yaml", ".sh", ".rb"}
 SKIP = {"node_modules", "target", ".next", "out", ".source", "__pycache__"}
 ALLOWED = ROOT / "conformance" / "allowed-claims.toml"
+REVIEWED = ROOT / "conformance" / "reviewed-claims.toml"
 
 BLOCK = re.compile(r"(?P<open>(?:<!--|\{/\*)\s*conformance:(?P<kind>[a-z-]+)\s*(?:-->|\*/\}))(?P<body>.*?)(?P<close>(?:<!--|\{/\*)\s*/conformance\s*(?:-->|\*/\}))", re.S)
 TOPIC = r"(?:c?python|stdlib|standard[ -]library|compatib\w*|parity|conformance|modules?|behaviou?rs?|checks?|tests?)"
@@ -81,7 +87,7 @@ def allowed() -> list[dict]:
         return []
     entries = tomllib.loads(ALLOWED.read_text()).get("allowed", [])
     for entry in entries:
-        if set(entry) != {"file", "text", "reason"} or len(entry["text"]) < 20 or len(entry["reason"].split()) < 4:
+        if set(entry) != {"file", "text", "reason"} or len(entry["text"]) < 20 or not sentence(entry["reason"]):
             raise SystemExit(f"{ALLOWED.name}: each entry needs file, at least 20 characters of the exact text, and a reason in words: {entry}")
     return entries
 
@@ -139,9 +145,42 @@ def check_text(name: str, text: str, status: dict, exceptions: list[dict]) -> li
     return problems
 
 
-def check(status: dict) -> list[str]:
-    exceptions, records = allowed(), corrected()
+def reviewed(path: Path = REVIEWED) -> dict[str, dict[str, str]]:
+    """For each file, the sentences that a person has checked, with the reason why each is true."""
+    found: dict[str, dict[str, str]] = {}
+    for entry in tomllib.loads(path.read_text()).get("reviewed", []):
+        if set(entry) != {"file", "reason", "sentences"} or not entry["sentences"] or not sentence(entry["reason"]):
+            raise SystemExit(f"{path.name}: each entry needs file, sentences, and a reason in words: {entry}")
+        for text in entry["sentences"]:
+            if text in found.setdefault(entry["file"], {}):
+                raise SystemExit(f"{path.name}: {entry['file']} has this sentence twice: {text}")
+            found[entry["file"]][text] = entry["reason"]
+    return found
+
+
+def check_sentences(name: str, text: str, status: dict, known: dict[str, str], whole: bool = True) -> list[str]:
+    """Every sentence about compatibility that nobody has checked. With `whole`, also the checked ones that are gone."""
+    modules = [module for module, entry in status["symbols"].items() if entry.get("kind") == "module"]
+    missing = {module for module in modules if status["symbols"][module]["status"] == "missing"}
+    present = [found for found in public_text.sentences(name, BLOCK.sub("\n\n", text)) if public_text.about_compatibility(found, modules)]
     problems = []
+    for found in present:
+        if absent := public_text.supports_missing(found, modules, missing):
+            problems.append(f"{name}: Kipferl has no module {', '.join(absent)}: {found[:160]!r}")
+        elif found not in known:
+            problems.append(f"{name}: nobody has checked this sentence about compatibility. If it is true, add it to {REVIEWED.name} under file = {json.dumps(name)}, with the reason:\n    {json.dumps(found, ensure_ascii=False)},")
+    if whole:
+        problems += [f"{REVIEWED.name}: {name} no longer says this, remove it: {json.dumps(text, ensure_ascii=False)}" for text in known if text not in present]
+    return problems
+
+
+def check(status: dict) -> list[str]:
+    exceptions, records, known = allowed(), corrected(), reviewed()
+    problems = []
+    public = {path.relative_to(ROOT).as_posix(): path for path in public_text.paths()}
+    for name, path in public.items():
+        problems += check_sentences(name, path.read_text(encoding="utf-8", errors="replace"), status, known.get(name, {}))
+    problems += [f"{REVIEWED.name} names a file that nobody checks: {name}" for name in known if name not in public]
     for path in files():
         name = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
