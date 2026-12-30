@@ -11,6 +11,14 @@ sentences = [
 ]
 
 [[reviewed]]
+file = ".github/release-notes/v0.10.0.md"
+reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
+sentences = [
+    "Kipferl VERSION follows Python 3.12 much more closely and starts apps faster.",
+    "Now a public list shows what matches CPython 3.12, what differs and what nobody has tested yet.",
+]
+
+[[reviewed]]
 file = "CHANGELOG.md"
 reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
 sentences = [
@@ -33,13 +41,6 @@ sentences = [
     "cmath gives the results of CPython. cmath.log10(-1), for example, was wrong, and cmath.sqrt(4) returned a float.",
     "operator follows CPython. operator.abs() calls __abs__, countOf() and indexOf() accept every iterable, concat() accepts tuples, and length_hint() works for sets, dicts, bytes and ranges.",
     "An uncaught exception prints only its traceback, and error texts match those of CPython in many more places.",
-]
-
-[[reviewed]]
-file = "CHANGELOG.md"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
-sentences = [
-    "The CLI, runtime, and loader are unchanged from 0.9.6.",
 ]
 
 [[reviewed]]
@@ -408,6 +409,7 @@ sentences = [
 file = "website/content/docs/guides/packages.mdx"
 reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
 sentences = [
+    "Version 0.10.0 follows Python 3.12 much more closely, so scripts that worked around the old behaviour need small edits.",
     "Version 0.9.0 closes everyday CPython gaps: try/else/finally, generator expressions, the format-specification mini-language, in-place operators and more.",
     "round() rounds halves to even, as in CPython: round(2.5) is 2.",
     "Floats print with full round-trip precision, as in CPython: 0.1 + 0.2 prints 0.30000000000000004 instead of 0.3, and json.dumps and f-strings follow.",

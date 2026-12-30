@@ -2,7 +2,7 @@
 
 All notable user-facing changes are documented here.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-31
 
 Kipferl now follows CPython 3.12 much more closely, and tests that check this
 with every change. Some scripts that worked around the old behaviour need small
@@ -829,3 +829,5 @@ they are rebuilt.
 [0.9.6]: https://github.com/niklas-heer/kipferl/compare/v0.9.5...v0.9.6
 
 [0.9.7]: https://github.com/niklas-heer/kipferl/compare/v0.9.6...v0.9.7
+
+[0.10.0]: https://github.com/niklas-heer/kipferl/compare/v0.9.7...v0.10.0

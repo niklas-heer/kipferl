@@ -37,9 +37,6 @@ kipferl build hello.py -o hello
 [Documentation](https://kipferl.dev/docs) ·
 [Changelog](CHANGELOG.md) · [Releases](https://github.com/niklas-heer/kipferl/releases)
 
-> This page describes the coming version 0.10. The stable release is 0.9.7. It
-> has no `check` and no `release` yet, and it starts more slowly.
-
 ## Does my script work?
 
 Often, but not always. Kipferl runs Python 3.12 code on its own small runtime, not
@@ -72,14 +69,14 @@ differs, and what no test covers yet.
 
 ## Quickstart
 
-Install [Kipferl v0.9.7](https://github.com/niklas-heer/kipferl/releases/tag/v0.9.7)
+Install [Kipferl v0.10.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.10.0)
 with Homebrew:
 
 ```bash
 brew install niklas-heer/tap/kipferl
 ```
 
-`kipferl --version` then reports `v0.9.7`. [Installation](#installation) has the
+`kipferl --version` then reports `v0.10.0`. [Installation](#installation) has the
 other ways. Now create a project, run it and build it:
 
 ```bash
@@ -371,16 +368,17 @@ has the details for each one.
 
 ## Installation
 
-### Stable v0.9.7: Homebrew (macOS/Linux)
+### Stable v0.10.0: Homebrew (macOS/Linux)
 
 ```bash
 brew install niklas-heer/tap/kipferl
 ```
 
 For an existing installation, run `brew update && brew upgrade kipferl` and
-verify `kipferl --version` reports `v0.9.7`. If you added an RC directory to your
+verify `kipferl --version` reports `v0.10.0`. If you added an RC directory to your
 `PATH`, remove that entry so it does not shadow Homebrew. Read the
-[upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-091)
+[upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-0100)
+for the changes that can affect your scripts and
 for dependency-lock changes. Users with the old μcharm 0.5 formula should replace
 it once:
 
@@ -422,10 +420,10 @@ The flake builds the latest `main` from source, which may be ahead of the
 stable release. Run `nix run github:niklas-heer/kipferl -- --version` to try it
 without installing.
 
-### v0.9.7: direct download
+### v0.10.0: direct download
 
 Download the stable binary explicitly from its
-[GitHub release](https://github.com/niklas-heer/kipferl/releases/tag/v0.9.7).
+[GitHub release](https://github.com/niklas-heer/kipferl/releases/tag/v0.10.0).
 Choose the release asset for the machine running Kipferl:
 
 | Platform | Asset |
@@ -440,7 +438,7 @@ matches the filename inside the `.sha256` file. For example, on Apple Silicon:
 
 ```bash
 asset=kipferl-macos-aarch64
-release=https://github.com/niklas-heer/kipferl/releases/download/v0.9.7
+release=https://github.com/niklas-heer/kipferl/releases/download/v0.10.0
 release_dir=$(mktemp -d)
 cd "$release_dir"
 curl -fLO "$release/$asset"
