@@ -142,7 +142,9 @@ SAMPLES = {
     "functools.singledispatchmethod": "functools.singledispatchmethod(len)",
     "grp.struct_group": "grp.getgrgid(0)",
     "gzip.GzipFile": "gzip.GzipFile(fileobj=io.BytesIO(), mode='wb')",
-    "http.client.HTTPResponse": "http.client.HTTPResponse(type('S', (), {'makefile': lambda self, mode: io.BytesIO(b'')})())",
+    "pickle.Pickler": "pickle.Pickler(io.BytesIO())", "pickle.Unpickler": "pickle.Unpickler(io.BytesIO(b'a'))",
+    # Kipferl makes a response only from a request. This is the function that does it.
+    "http.client.HTTPResponse": "http.client._response(200, 'OK', {}, b'') if hasattr(http.client, '_response') else http.client.HTTPResponse(type('S', (), {'makefile': lambda self, mode: io.BytesIO(b'')})())",
     **{f"io.{name}": f"io.{name}()" for name in ("BufferedIOBase", "IOBase", "RawIOBase", "TextIOBase")},
     "logging.BufferingFormatter": "logging.BufferingFormatter()",
     "logging.FileHandler": "logging.FileHandler('a.log', delay=True)",
@@ -375,6 +377,7 @@ REFUSED = {
     "functools.singledispatchmethod.register": ("method=", "a script uses it as a decorator, or passes the method by position"),
     "gzip.GzipFile.flush": ("1 zlib_mode=", "flush() without it works. The other modes of zlib are for programs that build a stream by hand"),
     "gzip.GzipFile.peek": ("n=", "the number works by position"),
+    "http.client.HTTPResponse.readinto": ("b=", "the buffer works by position"),
     "inspect.Signature": ("__validate_parameters__=", "a private argument that CPython passes to itself"),
     "json.JSONDecoder.decode": ("2 _w=", "a private argument for the pattern that skips spaces"),
     "os.mkfifo": ("dir_fd=", "paths relative to an open folder are rare for a pipe"),
