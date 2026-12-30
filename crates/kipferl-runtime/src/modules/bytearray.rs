@@ -15,6 +15,10 @@ use crate::native::{
     Callback, Value, bind_type_signature, create_type_with_destructor, type_object,
 };
 
+unsafe extern "C" {
+    fn py_tpsetfinal(value_type: ffi::py_Type);
+}
+
 static BYTEARRAY_TYPE: AtomicU16 = AtomicU16::new(0);
 
 /// The content is `data` without its first `start` bytes. Programs often take
@@ -98,6 +102,9 @@ pub(super) fn register() {
     let value_type =
         create_type_with_destructor(builtins, c"bytearray", Some(bytearray_destructor));
     BYTEARRAY_TYPE.store(value_type, Ordering::Release);
+    // `bytearray_new` makes no instances of a subclass, so nobody can have one.
+    // SAFETY: the type was just registered.
+    unsafe { py_tpsetfinal(value_type) };
     bind_type_signature(
         value_type,
         c"__new__(cls, source=b'', encoding=None, errors=None)",

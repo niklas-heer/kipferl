@@ -22,6 +22,30 @@ fn assert_refused(source: &str, message: &str) {
     assert!(errors.contains(message), "{source}\n{errors}");
 }
 
+/// `bytearray` was accepted, but `B(b"x")` was a plain bytearray without the
+/// methods of `B`.
+#[test]
+fn built_in_values_have_no_subclasses() {
+    for base in [
+        "bytearray",
+        "bytes",
+        "str",
+        "int",
+        "float",
+        "complex",
+        "tuple",
+        "list",
+        "bool",
+        "range",
+        "slice",
+    ] {
+        assert_refused(
+            &format!("class B({base}): pass"),
+            &format!("TypeError: type '{base}' is not an acceptable base type"),
+        );
+    }
+}
+
 #[test]
 fn several_bases_are_refused() {
     let several = "TypeError: Kipferl does not support classes with several bases yet";
