@@ -18,6 +18,7 @@ from .prove import prove
 
 BUILD_FAILED = "kipferl build failed: "
 REPEATS = {"raw": 4, "run": 1, "built": 1}
+UNSTABLE = "gives another result from run to run"
 GOOD = {"pass", "known", "skipped"}
 
 
@@ -188,17 +189,10 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
         result.signature = f"{BUILD_FAILED}{text}"[:200]
         result.detail = f"  {result.signature}"
     else:
-        observed, work = run(case, program)
-        actual = normalise(observed, case.volatile, work)
-        actual_status = actual.status
-        result.differences = compare(expected, actual)
-        if result.differences:
-            result.signature = signature(result.differences, observed, work)
-            result.detail = render(result.differences)
-        else:
-            _repeat(case, program, expected, REPEATS[runtime.mode], result)
-            if not result.signature and runtime.mode == "raw" and lint_case:
-                _follow(case, program, proof["path"], proof["marked"], result)
+        times = 20 if known and known.signature == UNSTABLE else REPEATS[runtime.mode]
+        actual_status = _observe(case, program, expected, times, result)
+        if not result.signature and runtime.mode == "raw" and lint_case:
+            _follow(case, program, proof["path"], proof["marked"], result)
     result.evidence = proof["evidence"]
     if not result.signature:
         result.outcome = "unexpected-pass" if known else "pass"
@@ -219,16 +213,26 @@ def _same_gap(case: Case, known: Known, result: Result, status: str) -> bool:
     return result.mode != "raw" and known is case.known.get(()) and status != "timeout" and not status.startswith("signal:")
 
 
-def _repeat(case: Case, program: Program, expected: Observation, times: int, result: Result) -> None:
-    """The output matches. Run again, because an order that depends on addresses matches CPython by luck now and then."""
-    for _ in range(times):
+def _observe(case: Case, program: Program, expected: Observation, times: int, result: Result) -> str:
+    """Run the case and then up to `times` more. An order that depends on addresses matches CPython by luck now and then."""
+    first = None
+    for _ in range(times + 1):
         observed, work = run(case, program)
-        differences = compare(expected, normalise(observed, case.volatile, work))
-        if differences:
-            result.differences = differences
-            result.signature = "passes only sometimes"
-            result.detail = f"  {result.signature}. Another run of the same file gave:\n{render(differences)}"
-            return
+        actual = normalise(observed, case.volatile, work)
+        differences = compare(expected, actual)
+        found = signature(differences, observed, work) if differences else ""
+        if differences and not result.differences:
+            result.differences, result.detail = differences, render(differences)
+        if first is None:
+            first, status = found, actual.status
+        elif found != first:
+            result.signature = UNSTABLE
+            result.detail = f"  {UNSTABLE}. One of the results:\n{result.detail}"
+            return status
+        if status == "timeout":
+            break
+    result.signature = first
+    return status
 
 
 def _follow(case: Case, program: Program, expected: list[int], expected_stdout: str, result: Result) -> None:

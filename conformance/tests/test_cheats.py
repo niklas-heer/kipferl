@@ -238,7 +238,7 @@ class Runtimes(HarnessTest):
         counter = Path(self.folder.name) / "runs"
         flaky = self.runtime_with(f"""echo x >> {counter}; if [ $(($(wc -l < {counter}) % 3)) = 0 ]; then echo "b'HELLO'"; exit; fi; exec {self.python} "$@\"""")
         result = runner.judge(self.case(self.CASE), flaky, self.baseline)
-        self.assertEqual((result.outcome, result.signature), ("fail", "passes only sometimes"))
+        self.assertEqual((result.outcome, result.signature), ("fail", runner.UNSTABLE))
 
 
 if __name__ == "__main__":
