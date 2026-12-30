@@ -2,6 +2,12 @@
 // errors; implicit unwraps and process exits bypass that boundary.
 #![deny(clippy::unwrap_used, clippy::exit, clippy::panic_in_result_fn)]
 
+#[cfg(any(
+    all(target_arch = "x86_64", target_env = "musl", not(kipferl_sanitizer)),
+    all(test, target_arch = "x86_64", target_os = "linux")
+))]
+mod fast_mem;
+
 #[cfg(all(target_env = "musl", not(kipferl_sanitizer)))]
 mod mimalloc_allocator {
     use std::alloc::{GlobalAlloc, Layout};
