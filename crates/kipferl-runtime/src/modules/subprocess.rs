@@ -4,7 +4,7 @@
 //! One thread serves all pipes of a child with `poll`, so neither side can
 //! block the other however much each of them writes. Captured output grows in
 //! memory and is never cut off.
-use std::ffi::{CString, c_int, c_short, c_uint};
+use std::ffi::{CString, c_int, c_short};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -184,6 +184,8 @@ impl Plan {
 fn close_at_exec() {
     #[cfg(target_os = "linux")]
     {
+        use std::ffi::c_uint;
+
         const CLOSE_RANGE_CLOEXEC: c_uint = 4;
         const LOWEST: c_uint = 3;
         // SAFETY: the call only takes integers and only changes flags.

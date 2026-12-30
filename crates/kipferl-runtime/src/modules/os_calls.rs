@@ -1,7 +1,7 @@
 //! The less common system calls of the `os` module.
-use std::ffi::{CStr, CString, c_int};
+use std::ffi::{CStr, c_int};
 
-use super::filesystem_core::{c_integer, name_result, path_argument};
+use super::filesystem_core::{c_integer, path_argument};
 use super::os::{identifier, number, plain};
 use super::os_error::raise_errno;
 use super::py_api::{Args, Error, Py, PyResult, bind, callback, raise, value_error};
@@ -288,10 +288,10 @@ callback!(device_minor, |arguments| Ok(number(libc::minor(device(
 /// Extended attributes, which `CPython` offers on Linux only.
 #[cfg(target_os = "linux")]
 mod attributes {
-    use super::{
-        CStr, CString, Py, PyResult, bind, callback, last_error, name_result, path_argument,
-    };
-    use crate::modules::filesystem_core::PathArgument;
+    use std::ffi::CString;
+
+    use super::{CStr, Py, PyResult, bind, callback, last_error, path_argument};
+    use crate::modules::filesystem_core::{PathArgument, name_result};
     use crate::modules::py_api::{Args, Obj};
 
     pub fn register(module: Obj) {

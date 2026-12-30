@@ -313,6 +313,10 @@ fn time_value(seconds: f64) -> libc::timeval {
     clippy::cast_precision_loss,
     reason = "Timer values stay far below 2^53."
 )]
+#[cfg_attr(
+    target_os = "macos",
+    expect(clippy::cast_lossless, reason = "The field is 64 bits wide on Linux.")
+)]
 fn timer_result(timer: &libc::itimerval) -> Py {
     let seconds = |value: libc::timeval| (value.tv_usec as f64).mul_add(1e-6, value.tv_sec as f64);
     Py::Tuple(vec![
