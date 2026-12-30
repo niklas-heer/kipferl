@@ -122,7 +122,7 @@ def generate_release_notes_with_ai(
 
     commits_text = "\n\n".join(commits_context)
 
-    prompt = f"""You are writing release notes for "kipferl" (Kipferl), a CLI toolkit for building beautiful, fast command-line applications with Python syntax. The production CLI, universal loader, native modules, and PocketPy host are implemented in Rust. PocketPy itself is vendored C. Supported release targets are macOS ARM64, macOS x86_64, Linux ARM64 musl, and Linux x86_64 musl. Profile-based tree shaking chooses a 1.13-1.35 MB core runtime or a 4.50-5.45 MB full runtime without requiring a Rust toolchain. The measured minimal Apple Silicon app is 1.451 MB and starts in 7.679 ms median.
+    prompt = f"""You are writing release notes for "kipferl" (Kipferl), a CLI toolkit for building beautiful, fast command-line applications with Python syntax. The production CLI, universal loader, native modules, and PocketPy host are implemented in Rust. PocketPy itself is vendored C. Supported release targets are macOS ARM64, macOS x86_64, Linux ARM64 musl, and Linux x86_64 musl. A build takes the smaller of two runtimes if it is enough, without requiring a Rust toolchain.
 
 # Commits:
 
@@ -149,8 +149,8 @@ Generate polished, engaging release notes in markdown. Follow the style of polis
 - **Tone**: Friendly and approachable, like talking to a fellow developer
 - **Bullets**: Use `-` with concise descriptions (one line each, ~10-20 words max)
 - **Emphasis**: Use `**bold**` for module names, commands, and key terms
-- **Metrics**: Include performance numbers when available (e.g., "6.6x faster than CPython")
-- **Accuracy**: Do not invent targets, metrics, compatibility counts, size claims, or installation methods. Never claim Windows support. Only use numbers present in the commits or the product facts above.
+- **Metrics**: Include performance numbers when available only if a commit states them
+- **Accuracy**: Say nothing about how compatible kipferl is with CPython in general. Do not invent targets, metrics, compatibility counts, size claims, or installation methods. Never claim Windows support. Only use numbers present in the commits or the product facts above.
 - **No commit hashes** in the output
 - **Present tense**: "Add" not "Added"
 - **Scope**: Do not write installation commands, download links, asset names, or a full changelog link. The generator appends those facts deterministically.
