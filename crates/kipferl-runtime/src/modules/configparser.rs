@@ -7,8 +7,6 @@ class ConfigParser:
         self._order = []
 
     def read_string(self, text):
-        self._sections = {}
-        self._order = []
         self._read_text(text)
 
     def _read_text(self, text):
@@ -26,7 +24,7 @@ class ConfigParser:
             if '=' not in line or current is None:
                 raise ValueError('invalid configuration line')
             index = line.index('=')
-            key = line[:index].strip()
+            key = line[:index].strip().lower()
             value = line[index + 1:].strip()
             self._sections[current][key] = value
 
@@ -56,7 +54,7 @@ class ConfigParser:
         return list(self._order)
 
     def get(self, section, option):
-        return self._sections[section][option]
+        return self._sections[section][option.lower()]
 
     def getint(self, section, option):
         return int(self.get(section, option))
@@ -76,7 +74,7 @@ class ConfigParser:
         return section in self._sections
 
     def has_option(self, section, option):
-        return section in self._sections and option in self._sections[section]
+        return section in self._sections and option.lower() in self._sections[section]
 ";
 
 pub(super) const MODULE: NativeModule = NativeModule {
