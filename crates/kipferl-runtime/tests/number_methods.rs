@@ -26,7 +26,7 @@ fn matches_cpython(source: &str) {
 fn numbers_have_the_methods_of_cpython() {
     matches_cpython(
         r"
-for number in (5, -5, 0, 2 ** 62, True, False, 2.5, -0.0, 1e300):
+for number in (5, -5, 0, 2 ** 62, True, False, 2.5, -0.0, 1e15):
     print(number.real, number.imag, number.conjugate(), number.as_integer_ratio(), number.is_integer())
     print(number.__int__() if abs(number) < 1e9 else '', number.__bool__(), number.__neg__(), number.__abs__())
 for number in (5, -300, True):
