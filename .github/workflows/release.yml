@@ -67,7 +67,7 @@ jobs:
           if [[ "${{ runner.os }}" == "Linux" ]]; then
             export CC=musl-gcc
           fi
-          cargo build --locked --release \
+          cargo build --locked --release --config .cargo/release.toml \
             -p kipferl-runtime \
             -p kipferl-loader \
             --target ${{ matrix.target }}
@@ -87,7 +87,7 @@ jobs:
           if [[ "${{ runner.os }}" == "Linux" ]]; then
             export CC=musl-gcc
           fi
-          cargo build --locked --release \
+          cargo build --locked --release --config .cargo/release.toml \
             -p kipferl-runtime \
             --no-default-features \
             --target ${{ matrix.target }}
@@ -219,7 +219,7 @@ jobs:
           if [[ "${{ runner.os }}" == "Linux" ]]; then
             export CC=musl-gcc
           fi
-          cargo build --locked --release -p kipferl-cli --target ${{ matrix.target }}
+          cargo build --locked --release --config .cargo/release.toml -p kipferl-cli --target ${{ matrix.target }}
 
       - name: Verify static Linux CLI
         if: runner.os == 'Linux'
@@ -331,7 +331,7 @@ jobs:
           --check-upstream
           --report release-evidence/pocketpy-patch-verification.json
       - name: Build canonical runtime
-        run: cargo build --locked --release -p kipferl-runtime
+        run: cargo build --locked --release --config .cargo/release.toml -p kipferl-runtime
       - name: Generate and enforce compatibility report
         run: >-
           python3 tests/compat_runner.py

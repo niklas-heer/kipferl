@@ -13,6 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../../.cargo/release-link.rs"]
+mod release_link;
+
 const PK_PRECOMPILE_C: &str = r#"
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,6 +186,7 @@ fn run() -> Result<(), String> {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-headerpad,0x100");
     }
+    release_link::configure_release_binary_linking();
 
     let mut extra_sources = Vec::new();
     if kipferl_c_dir.is_dir() {

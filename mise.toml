@@ -52,7 +52,7 @@ run = [
 [tasks.build]
 description = "Build the release CLI, runtime, and loader"
 depends = ["refresh-runtime-assets"]
-run = "cargo build --locked --release --workspace"
+run = "cargo build --locked --release --config .cargo/release.toml --workspace"
 
 [tasks.refresh-runtime-assets]
 description = "Build, verify, and refresh the full/core runtime and loader embedded for this host"
@@ -64,7 +64,7 @@ run = "cargo build --locked --workspace"
 
 [tasks.build-runtime]
 description = "Build only the release runtime"
-run = "cargo build --locked --release -p kipferl-runtime"
+run = "cargo build --locked --release --config .cargo/release.toml -p kipferl-runtime"
 
 [tasks.compat]
 description = "Run the adapted CPython tests and write their report"
@@ -129,7 +129,7 @@ description = "Reaudit the pinned top 1,000 PyPI projects and embed fresh result
 depends = ["refresh-runtime-assets"]
 run = [
   "python3 scripts/release_popularity_audit.py --embedded-runtime --output target/release-popularity-audit --canonical-output compatibility/packages/popularity-audit.json --cache target/package-audit/wheels",
-  "cargo build --locked --release -p kipferl-cli",
+  "cargo build --locked --release --config .cargo/release.toml -p kipferl-cli",
 ]
 
 [tasks.sanitize-suites]

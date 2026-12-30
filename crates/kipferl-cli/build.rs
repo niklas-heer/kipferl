@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use flate2::{Compression, GzBuilder};
 use serde_json::Value;
 
+#[path = "../../.cargo/release-link.rs"]
+mod release_link;
+
 const DELTA_MAGIC: &[u8; 8] = b"KPFRLD1\0";
 const DELTA_MODE_RAW: u8 = 0;
 const DELTA_MODE_COPY: u8 = 1;
@@ -27,6 +30,7 @@ const DELTA_BRIDGE_MATCH: usize = 5;
 const DELTA_MAX_CANDIDATES: usize = 4;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    release_link::configure_release_binary_linking();
     let operating_system = env::var("CARGO_CFG_TARGET_OS")?;
     let architecture = env::var("CARGO_CFG_TARGET_ARCH")?;
     let suffix = match (operating_system.as_str(), architecture.as_str()) {

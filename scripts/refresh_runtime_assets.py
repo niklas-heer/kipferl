@@ -42,8 +42,8 @@ def main() -> None:
     # directories preserve the full runtime during core builds.
     full = ROOT / "target"
     core = ROOT / "target/runtime-core"
-    run("cargo", "build", "--locked", "--release", "--target", host, "--target-dir", str(full), "-p", "kipferl-runtime", "-p", "kipferl-loader")
-    run("cargo", "build", "--locked", "--release", "--target", host, "--target-dir", str(core), "-p", "kipferl-runtime", "--no-default-features")
+    run("cargo", "build", "--locked", "--release", "--config", ".cargo/release.toml", "--target", host, "--target-dir", str(full), "-p", "kipferl-runtime", "-p", "kipferl-loader")
+    run("cargo", "build", "--locked", "--release", "--config", ".cargo/release.toml", "--target", host, "--target-dir", str(core), "-p", "kipferl-runtime", "--no-default-features")
     full_binary = full / host / "release"
     core_binary = core / host / "release"
     with tempfile.TemporaryDirectory(prefix="kipferl-asset-probe-") as temporary:
