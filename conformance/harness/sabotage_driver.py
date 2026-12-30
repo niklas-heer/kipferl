@@ -30,7 +30,7 @@ def _start():
     assert harness
 
     symbol, mode = config["symbol"], config["mode"]
-    record = {"used": 0, "parameters": [], "all_parameters": [], "kind": "", "foreign": [], "unwatched": 0}
+    record = {"used": 0, "parameters": [], "forms": [], "all_parameters": [], "kind": "", "foreign": [], "unwatched": 0}
     # These functions look at their caller, so a wrapper would change them.
     caller_sensitive = {"locals", "globals", "vars", "dir", "super", "eval", "exec", "_getframe"}
 
@@ -184,12 +184,26 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
             return lambda *args, **keywords: None
         return Broken()
 
-    def recorder(value):
+    def recorder(value, unbound):
         if not callable(value) or not watchable(value):
             return value
 
         @functools.wraps(value)
         def call(*args, **keywords):
+            try:
+                result = value(*args, **keywords)
+            except TypeError:
+                raise  # the call may not have fitted
+            except BaseException:
+                note(len(args) - unbound, keywords)
+                raise
+            else:
+                note(len(args) - unbound, keywords)
+                return result
+            finally:
+                note_parameters(args, keywords)
+
+        def note_parameters(args, keywords):
             passed = set(keywords)
             try:
                 bound = inspect.signature(value).bind(*args, **keywords)
@@ -198,19 +212,24 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
             except (TypeError, ValueError):
                 pass
             record["parameters"] = sorted(set(record["parameters"]) | passed)
-            return value(*args, **keywords)
 
         return call
+
+    def note(count, keywords):
+        """Remember the form of a call: the number of arguments, or the names of the keywords. See forms.py."""
+        record["forms"] = sorted({*record["forms"], *([f"{name}=" for name in keywords] or [str(count)])})
 
     def watchable(value):
         module = getattr(value, "__module__", None) or getattr(owner, "__module__", None) or ""
         return getattr(value, "__name__", "") not in caller_sensitive and module.partition(".")[0] not in ("warnings", "_warnings", "logging", "inspect", "traceback")
 
-    def answer(value, called):
+    def answer(value, called, form, unbound=0):
         record["used"] += 1
         if mode in ("break", "imitate"):
             return broken(value)
-        return recorder(value) if called is True or called is False and inspect.isroutine(value) else value
+        if form and not watchable(value):  # only the text of the call can tell
+            note(form[0] - unbound, form[1:])
+        return recorder(value, unbound) if called is True or called is False and inspect.isroutine(value) else value
 
     folder = os.getcwd() + os.sep
     code = getattr(getattr(target, "__func__", target), "__code__", None)
@@ -230,12 +249,14 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
     if inspect.isroutine(target) and watchable(target) and not (code and (code.co_freevars or code.co_flags & inspect.CO_GENERATOR)):
         names["watch"] = watch
 
-    def get(value, called):
+    def get(value, called, form):
         found = getattr(value, name)
-        return answer(found, called) if is_target(value, found) else found
+        # `str.upper('a')` passes the object as an argument, and `'a'.upper()` does not.
+        unbound = isinstance(value, type) and inspect.isroutine(found) and getattr(found, "__self__", None) is None and not isinstance(inspect.getattr_static(value, name), staticmethod)
+        return answer(found, called, form, int(unbound)) if is_target(value, found) else found
 
-    def by_name(value, called):
-        return answer(value, called) if value is target else value
+    def by_name(value, called, form):
+        return answer(value, called, form) if value is target else value
 
     aliases = {name} if owner.__class__ is type(inspect) and owner.__name__ == "builtins" else set()
     for node in ast.walk(tree):
@@ -245,13 +266,13 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
     untouched = set()
 
     class Attach(ast.NodeTransformer):
-        def lookup(self, node, called):
+        def lookup(self, node, called, form=None):
             called = "identity" if id(node) in untouched else called
             if isinstance(node, ast.Attribute) and node.attr == name and isinstance(node.ctx, ast.Load):
-                arguments = [self.visit(node.value), ast.Constant(called)]
+                arguments = [self.visit(node.value), ast.Constant(called), ast.Constant(form)]
                 return ast.copy_location(ast.Call(ast.Name("__kf_get__", ast.Load()), arguments, []), node)
             if isinstance(node, ast.Name) and node.id in aliases and isinstance(node.ctx, ast.Load):
-                return ast.copy_location(ast.Call(ast.Name("__kf_name__", ast.Load()), [node, ast.Constant(called)], []), node)
+                return ast.copy_location(ast.Call(ast.Name("__kf_name__", ast.Load()), [node, ast.Constant(called), ast.Constant(form)], []), node)
             return None
 
         def visit(self, node):
@@ -266,7 +287,8 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
             return self.lookup(node, False) or node
 
         def visit_Call(self, node):
-            function = self.lookup(node.func, True)
+            unknown = any(isinstance(item, ast.Starred) for item in node.args) or any(item.arg is None for item in node.keywords)
+            function = self.lookup(node.func, True, None if unknown else (len(node.args), *(item.arg for item in node.keywords)))
             if function is None:
                 return self.generic_visit(node)
             node.func = function

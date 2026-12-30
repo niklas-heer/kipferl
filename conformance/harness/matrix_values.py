@@ -147,6 +147,67 @@ CALLS = [
     "int | 5",
 ]
 
+# The forms of the built-in names that the generated calls leave out: NEVER, more than three arguments, and keywords of any name.
+# forms.gaps() compares this with CPython, so a form without a call stops the status.
+FORMS = [
+    # They look at their caller. The first ones run in a function, the ones with exec at the top of a module.
+    "dir()", "a = 1\nb = 2\ndir()", "def f(p, *q, r=1):\n    s = 2\n    return dir()\nf(1)", "def f():\n    a = 1\n    def g():\n        b = a\n        return dir()\n    return g()\nf()", "a = 1\n[dir() for b in [1]]",
+    "class A:\n    a = 1\n    names = dir()\n[name for name in A.names if name[0] != '_']", "space = {}\nexec('b = 1\\na = dir()', space)\n[name for name in space['a'] if name[0] != '_']",
+    "a = 1\ndel a\ndir()", "dir(Plain()) == sorted(dir(Plain()))", "'upper' in dir('a')", "'attr' in dir(Plain)", "class A:\n    def __dir__(self): return ['b', 'a']\ndir(A())",
+    "vars()", "a = 1\nb = 2\nvars()", "class A:\n    a = 1\n    names = vars()\n[name for name in A.names if name[0] != '_' and name != 'names']", "space = {}\nexec('b = 1\\na = vars()', space)\nspace['a'] is space", "class A:\n    a = 1\nvars(A)['a']",
+    "locals()", "a = 1\nlocals()", "def f(p, *q, r=1):\n    s = 2\n    return locals()\nf(1)", "space = {}\nexec('a = locals()', space)\nspace['a'] is space", "def f():\n    a = 1\n    locals()['a'] = 2\n    return a\nf()",
+    "type(globals())", "'func' in globals()", "globals()['func'](1)", "space = {}\nexec('a = globals()', space)\nspace['a'] is space",
+    "class A(Plain):\n    def method(self): return ['A', super().method()]\nA().method()", "class A(Plain):\n    def method(self): return ['A', super(A, self).method()]\nA().method()", "class A(Plain): pass\nsuper(A, A()).method()", "class A(Plain): pass\nsuper(A, A).method(A())", "type(super(Plain)).__name__",
+    "class A:\n    @classmethod\n    def make(cls): return cls.__name__\nclass B(A):\n    @classmethod\n    def make(cls): return ['B', super().make()]\nB.make()", "super()",
+    # Code
+    "exec('a = 1')", "space = {}\nexec('a = 1', space)\nspace['a']", "all_of, own = {}, {}\nexec('a = 1', all_of, own)\n['a' in all_of, own]", "exec('a = b', {'b': 1}, None)", "def f():\n    a = []\n    def g(): a.append(1)\n    return a, g\na, g = f()\nexec(g.__code__, {}, closure=g.__closure__)\na",
+    "eval('[x, y]', {'x': 5}, {'y': 6})", "eval('x', None, {'x': 6})", "x = 3\neval('x')", "eval(' 1 + 2 ')", "eval('dir()', {'__builtins__': {'dir': dir}, 'a': 1})",
+    "eval(compile('1 + 2', 'name', 'eval'))", "space = {}\nexec(compile('a = 1', 'name', 'exec'), space)\nspace['a']", "exec(compile('a = 1', 'name', 'single'), {})", "compile('1', 'name', 'other')", "eval(compile('1', 'name', 'eval', 0))", "eval(compile('1', 'name', 'eval', 0, True))", "eval(compile('1', 'name', 'eval', 0, True, 1))",
+    "eval(compile(source='1', filename='name', mode='eval'))", "eval(compile('1', 'name', 'eval', flags=0, dont_inherit=True, optimize=0))", "eval(compile('1', 'name', 'eval', _feature_version=12))", "eval(compile('1', filename='name', mode='eval'))", "eval(compile('1', 'name', mode='eval'))", "compile('1', 'name', 'eval').co_filename",
+    # Objects
+    "type('T', (), {})()", "type('T', (), {}).__name__", "class A:\n    def __init_subclass__(cls, **named): cls.named = named\ntype('T', (A,), {}, a=1).named", "type()", "type('T', ())", "type(object())", "object()", "object(1)", "[type(id(1)), id(func) == id(func)]", "hash(func) == hash(func)",
+    "it = Plain()\nsetattr(it, 'attr', 5)\nit.attr", "it = Plain()\ndelattr(it, 'attr')\nhasattr(it, 'attr')", "setattr(Plain(), 'b')", "p = property(func, func, func, 'text')\n[p.fget is func, p.fset is func, p.fdel is func, p.__doc__]", "p = property(fget=func, fset=None, fdel=None, doc='text')\n[p.fget is func, p.fset, p.fdel, p.__doc__]", "[property().fget, property(func).fset, property(func, len).fset is len, property(func, len, None).fdel]",
+    "p = property(func)\n[p.getter(len).fget is len, p.setter(len).fset is len, p.deleter(len).fdel is len, p.fset]",
+    # Iterators
+    "async def count():\n    yield 1\nstep = anext(aiter(count()))\ntry: step.send(None)\nexcept StopIteration as error: result = error.value\nresult", "async def count():\n    if False: yield 1\nstep = anext(aiter(count()), 'end')\ntry: step.__await__().send(None)\nexcept StopIteration as error: result = error.value\nresult", "aiter([1])", "anext([1])",
+    # Text that goes to the output or a file. The result is None, and a case compares what arrives.
+    "print()", "print(1)", "print(1, 'a')", "print(1, 'a', None)", "print(1, sep='-', end='.', flush=False, file=out); out",
+    "f = open('/dev/null')\nseen = [f.name, f.mode, f.read(), f.closed]\nf.close()\n[seen, f.closed]", "f = open('/dev/null', 'rb')\nseen = [f.mode, f.read()]\nf.close()\nseen", "f = open('/dev/null', 'rb', 0)\nseen = f.read()\nf.close()\nseen", "f = open('/dev/null', 'w', -1, 'utf-8')\nseen = [f.encoding, f.write('ab')]\nf.close()\nseen",
+    "f = open('/dev/null', 'w', -1, 'ascii', 'replace')\nseen = [f.errors, f.write('\\xe9')]\nf.close()\nseen", "f = open('/dev/null', 'r', -1, 'utf-8', 'strict', '')\nseen = f.read()\nf.close()\nseen", "f = open('/dev/null', 'r', -1, 'utf-8', 'strict', None, True)\nseen = f.read()\nf.close()\nseen", "f = open('/dev/null', 'r', -1, 'utf-8', 'strict', None, True, None)\nseen = f.read()\nf.close()\nseen",
+    "f = open(file='/dev/null', mode='w', buffering=-1, encoding='utf-8', errors='strict', newline='\\n', closefd=True, opener=None)\nseen = [f.mode, f.encoding, f.errors]\nf.close()\nseen", "import os\nf = open('/dev/null', opener=lambda path, flags: os.open(path, flags))\nseen = f.read()\nf.close()\nseen", "open('/dev/null', 'q')", "open('/dev/null', 'rb', encoding='utf-8')", "open('/nowhere/at/all')",
+    # Keywords of any name, and forms with more arguments
+    "dict(a=1, b=2)", "d = {'a': 1}\nd.update(b=2)\nd", "d = {}\nd.update([('a', 1)], b=2)\nd", "'{a} {b}'.format(a=1, b=2)", "'{} {a}'.format(1, a=2)",
+    "import sys\nold = sys.breakpointhook\nsys.breakpointhook = func\ntry: result = [breakpoint(), breakpoint(1), breakpoint(1, 2), breakpoint(a=1)]\nfinally: sys.breakpointhook = old\nresult",
+    "memoryview(object=b'ab').tolist()", "memoryview(b'abcd').cast('B', [2, 2]).tolist()", "memoryview(b'abcd').cast('H').itemsize", "memoryview(b'abcd').cast(format='B', shape=[2, 2]).shape", "memoryview(b'ab').hex()", "memoryview(b'ab').hex(':')", "memoryview(b'abcd').hex(':', 2)", "memoryview(b'abcd').hex(sep=':', bytes_per_sep=2)",
+    # Exceptions with a constructor or a method of their own
+    "e = UnicodeDecodeError('utf-8', b'\\xff', 0, 1, 'why')\n[e.args, str(e), e.encoding, e.object, e.start, e.end, e.reason]", "e = UnicodeEncodeError('ascii', '\\xe9', 0, 1, 'why')\n[e.args, str(e), e.encoding, e.object, e.start, e.end, e.reason]", "e = UnicodeTranslateError('\\xe9', 0, 1, 'why')\n[e.args, str(e), e.object, e.start, e.end, e.reason]",
+    "e = ImportError('m', name='n', path='p')\n[e.args, str(e), e.msg, e.name, e.path]", "e = ModuleNotFoundError('m', name='n', path='p')\n[e.args, e.name, e.path]", "e = NameError('m', name='n')\n[e.args, e.name]", "e = UnboundLocalError('m', name='n')\n[e.args, e.name]", "e = AttributeError('m', name='n', obj=5)\n[e.args, e.name, e.obj]",
+    "e = OSError(2, 'm', 'file')\n[type(e), e.args, str(e), e.errno, e.strerror, e.filename]", "e = OSError(2, 'm', 'one', None, 'two')\n[type(e), str(e), e.filename, e.filename2]", "e = OSError(13, 'm')\n[type(e), str(e), e.filename]", "e = StopIteration(5)\n[e.value, e.args]", "e = StopIteration()\ne.value", "[SystemExit().code, SystemExit(3).code, SystemExit(1, 2).code]", "e = KeyError('a')\n[str(e), repr(e)]",
+    "e = SyntaxError('m', ('file', 1, 2, 'text'))\n[str(e), e.msg, e.filename, e.lineno, e.offset, e.text]", "ValueError(a=1)",
+    "e = ExceptionGroup('m', [ValueError(1), KeyError(2)])\n[str(e), e.message, e.exceptions]", "e = BaseExceptionGroup('m', [ValueError(1)])\n[type(e), e.exceptions]", "e = BaseExceptionGroup('m', [KeyboardInterrupt(1)])\n[type(e), e.exceptions]", "ExceptionGroup('m', [])", "ExceptionGroup('m', [KeyboardInterrupt()])", "ExceptionGroup('m')",
+    "g = ExceptionGroup('m', [ValueError(1), KeyError(2)])\n[g.split(KeyError)[0].exceptions, g.split(KeyError)[1].exceptions, g.subgroup(KeyError).exceptions, g.subgroup(TypeError), g.derive([ValueError(3)]).exceptions]", "ExceptionGroup('m', [ValueError(1)]).split(ValueError)[1]", "ExceptionGroup('m', [ValueError(1)]).subgroup(ValueError).exceptions", "ExceptionGroup('m', [ValueError(1)]).derive([KeyError(2)]).exceptions",
+    "BaseExceptionGroup('m', [ValueError(1)]).split(ValueError)[1]", "BaseExceptionGroup('m', [ValueError(1)]).subgroup(ValueError).exceptions", "BaseExceptionGroup('m', [ValueError(1)]).derive([KeyError(2)]).exceptions",
+    "e = IndentationError('m', ('file', 1, 2, 'text'))\n[str(e), e.msg, e.lineno]", "e = TabError('m', ('file', 1, 2, 'text'))\n[str(e), e.msg, e.lineno]",
+    # Methods whose arguments have to fit together
+    "'a\\xe9'.encode('utf-8')", "'a\\xe9'.encode('ascii', 'replace')", "'a\\xe9'.encode(encoding='utf-8')", "'a\\xe9'.encode('ascii', errors='ignore')", "'a\\xe9'.encode(encoding='ascii', errors='xmlcharrefreplace')", "b'a\\xc3\\xa9'.decode(encoding='utf-8')", "b'a\\xe9'.decode('utf-8', errors='replace')",
+    "bytes('a\\xe9', 'ascii', errors='ignore')", "bytes(source='a', encoding='utf-8', errors='strict')", "bytes(source=[1])", "bytearray('a\\xe9', 'ascii', 'ignore')", "bytearray('a', encoding='utf-8', errors='strict')", "bytearray(source=[1])",
+    *(f"{value}.{call}" for value in ("b'a'", "bytearray(b'a')") for call in ("center(4, b'-')", "ljust(4, b'-')", "rjust(4, b'-')", "index(b'a', 0)", "rindex(b'a', 0)")), "b = bytearray(b'aba')\nb.remove(97)\nb", "bytearray(b'a').remove(97)",
+    "(258).to_bytes(4, 'little')", "(258).to_bytes(4, byteorder='little')", "(258).to_bytes(length=4, byteorder='big', signed=True)", "(-2).to_bytes(2, 'big', signed=True)", "int.from_bytes(b'\\x01\\x02', byteorder='little')", "int.from_bytes(bytes=b'\\xff', byteorder='big', signed=True)", "True.to_bytes(2, 'little')", "True.to_bytes(2, byteorder='little')", "bool.from_bytes(b'\\x01', byteorder='little')",
+    "view = memoryview(b'ab')\nview.release()\nview.tolist()", "memoryview(b'ab').release()", "[item.__name__ for item in bool.mro()]", "type.mro(int)",
+    "def f():\n    try: yield 1\n    except KeyError as e: yield ['caught', e.args]\ng = f()\nnext(g)\ng.throw(KeyError('a'))", "def f():\n    try: yield 1\n    except KeyError as e: yield ['caught', e.args]\ng = f()\nnext(g)\ng.throw(KeyError)", "gen(1).throw(KeyError('a'))", "def f():\n    try: yield 1\n    except KeyError as e: yield ['caught', e.args]\ng = f()\nnext(g)\ng.throw(KeyError, 'a')", "def f():\n    try: yield 1\n    except KeyError as e: yield ['caught', e.args]\ng = f()\nnext(g)\ng.throw(KeyError, KeyError('a'), None)",
+    # The input is empty. exit() closes it, so these come last.
+    "input()", "input('text')", "exit()", "exit(3)", "exit(code=3)", "quit()", "quit(3)", "quit(code=3)",
+]
+# These cannot give a result, but they have to end like this.
+ENDS_WITH = {"input": "EEOFError", "exit": "ESystemExit", "quit": "ESystemExit"}
+# There is nothing to compare.
+NOT_CALLED = {
+    "help": "it prints the documentation of CPython itself",
+    "copyright": "it prints a text about CPython",
+    "credits": "it prints a text about CPython",
+    "license": "it prints a text about CPython and waits for a key",
+}
+
 # The example of each cause in STATUS.md. Both engines run it, so the page shows real results. The last line is the value.
 # Errors that an ordinary mistake raises. STATUS.md shows the first one whose text differs.
 TEXT_EXAMPLES = {
@@ -154,6 +215,16 @@ TEXT_EXAMPLES = {
     ("int(x)", ("[]",)): "int([])", ("x < y", ("1", "'a'")): "1 < 'a'", ("next(x)", ("[]",)): "next([])",
 }
 EXAMPLES = {
+    "dir-in-comprehension": "[dir() for b in [1]]",
+    "syntax-error-fields": "e = SyntaxError('text', ('file', 1, 2, 'code'))\n[e.msg, e.lineno]",
+    "exception-fields": "e = UnicodeDecodeError('utf-8', b'a', 0, 1, 'why')\n[e.start, e.reason]",
+    "os-error-none": "OSError(2, 'text', None).args",
+    "id-of-value": "type(id(1))",
+    "code-fields": "func.__code__.co_name",
+    "breakpoint-hook": "import sys\ncallable(sys.breakpointhook)",
+    "globals-type": "type(globals())",
+    "locals-order": "def f(p, *q, r=1): return list(locals())\nf(1)",
+    "exit-keyword": "exit(code=3)",
     "big-int": "2 ** 64",
     "subclass-of-built-in": "class Stack(list): pass\nlen(Stack([1, 2]))",
     "async": "async def main(): return 1\nmain().close()",

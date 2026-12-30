@@ -83,6 +83,14 @@ json.f = f
 """
         self.assertEqual(self.judge(rude), ("different", ["rejects the keywords b"], {"rejected_keywords": ["b"], "not_compared": ["a"]}))
 
+    def test_a_number_that_the_type_check_hides(self):
+        """date(value) complains about the type of the year and not about the missing month. So a runtime may do both."""
+        entry = {"kind": "function", "signature": None, "parameters": [], "accepts": {"counts": [3], "keywords": [], "any_keyword": False, "unclear": [1, 2]}}
+        answers = {"kind": "function", f"keyword {inventory.BOGUS} 3": "TypeError: f() got an unexpected keyword argument"}
+        for taken, reasons in ([1, 2, 3], []), ([3], []), ([2], ["rejects calls with 3 arguments"]), ([0, 3], ["also accepts calls with 0 arguments"]):
+            counts = {f"count {count}": "" if count in taken else "TypeError: f() takes exactly 3 arguments" for count in range(5)}
+            self.assertEqual(inventory.judge_symbol("json.f", entry, answers | counts).reasons, reasons, taken)
+
     def test_cpython_itself_takes_no_invented_keyword(self):
         surface = json.loads(inventory.surface_path("linux").read_text())
         wrong = [

@@ -18,10 +18,11 @@ def signature(value):
     try:
         found = inspect.signature(value)
     except (TypeError, ValueError):
-        return None, []
+        return None, [], []
+    required = [p.name for p in found.parameters.values() if p.default is p.empty and p.name != "self" and not p.kind.name.startswith("VAR_")]
     named = [(p.name, p.kind.name) for p in found.parameters.values()]
     text = re.sub(r" at 0x[0-9a-f]+", "", str(found))
-    return text.replace(repr(sys.executable), "sys.executable"), named  # a default that depends on this machine
+    return text.replace(repr(sys.executable), "sys.executable"), named, required  # a default that depends on this machine
 
 
 def kind_of(value):
@@ -80,7 +81,7 @@ def main():
     def add(name, kind, value=None, /, **extra):
         entry = {"kind": kind, **extra}
         if kind in ("function", "method", "class-method", "class"):
-            entry["signature"], entry["parameters"] = signature(value)
+            entry["signature"], entry["parameters"], entry["required"] = signature(value)
         entries[name] = entry
 
     def members(prefix, cls):

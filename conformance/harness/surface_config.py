@@ -89,6 +89,8 @@ SAMPLES = {
     "array.array": "array.array('i', [1])",
     "builtins.BaseException": "BaseException('m')",
     "builtins.Exception": "Exception('m')",
+    "builtins.BaseExceptionGroup": "BaseExceptionGroup('m', [ValueError(1)])",
+    "builtins.ExceptionGroup": "ExceptionGroup('m', [ValueError(1)])",
     "builtins.OSError": "OSError(2, 'm')",
     "builtins.bool": "True",
     "builtins.bytearray": "bytearray(b'a')",
@@ -99,6 +101,8 @@ SAMPLES = {
     "builtins.frozenset": "frozenset([1])",
     "builtins.int": "7",
     "builtins.list": "[1]",
+    "builtins.memoryview": "memoryview(b'ab')",
+    "builtins.property": "property(len)",
     "builtins.range": "range(3)",
     "builtins.set": "set([1])",
     "builtins.slice": "slice(1, 2)",
@@ -168,6 +172,67 @@ NEVER_CALL = {
 
 # These pass their extra keywords on, so inspect does not show them.
 FORWARDS = {name: "subprocess.Popen" for name in ("subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output")}
+
+# CPython has no signature for these, so inspect does not show their keywords. A test looks for more in their documentation.
+KEYWORDS = {
+    **dict.fromkeys(("binascii.b2a_hex", "binascii.hexlify"), ("bytes_per_sep", "data", "sep")),
+    **dict.fromkeys(("builtins.AttributeError", "dataclasses.FrozenInstanceError"), ("name", "obj")),
+    **dict.fromkeys(("builtins.ImportError", "builtins.ModuleNotFoundError"), ("name", "path")),
+    **dict.fromkeys(("builtins.NameError", "builtins.UnboundLocalError"), ("name",)),
+    **dict.fromkeys(("builtins.bytes", "builtins.bytearray", "uuid.bytes_"), ("encoding", "errors", "source")),
+    **dict.fromkeys(("builtins.bytes.hex", "builtins.bytearray.hex", "builtins.memoryview.hex"), ("bytes_per_sep", "sep")),
+    **dict.fromkeys(("builtins.int", "uuid.int_"), ("base",)),
+    **dict.fromkeys(("builtins.max", "builtins.min"), ("default", "key")),
+    **dict.fromkeys(("builtins.str", "typing.Text"), ("encoding", "errors", "object")),
+    "builtins.memoryview.cast": ("format", "shape"),
+    "builtins.zip": ("strict",),
+    "collections.OrderedDict.pop": ("default", "key"),
+    "collections.deque": ("iterable", "maxlen"),
+    **dict.fromkeys(("datetime.date", "datetime.date.replace", "sqlite3.Date"), ("day", "month", "year")),
+    **dict.fromkeys(("datetime.datetime", "datetime.datetime.replace", "sqlite3.Timestamp"), ("day", "fold", "hour", "microsecond", "minute", "month", "second", "tzinfo", "year")),
+    **dict.fromkeys(("datetime.time", "datetime.time.replace", "sqlite3.Time"), ("fold", "hour", "microsecond", "minute", "second", "tzinfo")),
+    "datetime.datetime.astimezone": ("tz",),
+    "datetime.datetime.combine": ("date", "time", "tzinfo"),
+    "datetime.datetime.fromtimestamp": ("timestamp", "tz"),
+    "datetime.datetime.isoformat": ("sep", "timespec"),
+    "datetime.time.isoformat": ("timespec",),
+    "datetime.timedelta": ("days", "hours", "microseconds", "milliseconds", "minutes", "seconds", "weeks"),
+    "datetime.timezone": ("name", "offset"),
+    "itertools.product": ("repeat",),
+    "itertools.repeat": ("object", "times"),
+    "itertools.zip_longest": ("fillvalue",),
+    **dict.fromkeys(("os.posix_spawn", "os.posix_spawnp"), ("file_actions", "resetids", "scheduler", "setpgroup", "setsid", "setsigdef", "setsigmask")),
+    "os.register_at_fork": ("after_in_child", "after_in_parent", "before"),
+    "os.utime": ("dir_fd", "follow_symlinks", "ns", "path", "times"),
+    **dict.fromkeys(("sqlite3.Connection", "sqlite3.connect"), ("autocommit", "cached_statements", "check_same_thread", "database", "detect_types", "factory", "isolation_level", "timeout", "uri")),
+    "sqlite3.Connection.cursor": ("factory",),
+    "sys.getsizeof": ("default", "object"),
+    "sys.set_asyncgen_hooks": ("finalizer", "firstiter"),
+    "typing.ParamSpec": ("bound", "contravariant", "covariant", "infer_variance", "name"),
+    "typing.TypeAliasType": ("name", "type_params", "value"),
+    "typing.TypeVar": ("bound", "contravariant", "covariant", "infer_variance"),  # and name, but its error does not show that
+    "warnings.warn": ("category", "message", "skip_file_prefixes", "source", "stacklevel"),
+    "warnings.warn_explicit": ("category", "filename", "lineno", "message", "module", "module_globals", "registry", "source"),
+    "xml.etree.ElementTree.XMLParser": ("encoding", "target"),
+}
+
+# CPython has no signature for these either, and calling them does not show how many arguments they take: they look at the type of the first
+# argument before they miss the others, or the probe stops too early.
+COUNTS = {
+    **dict.fromkeys(("datetime.date", "sqlite3.Date", "datetime.date.fromisocalendar", "datetime.datetime.fromisocalendar", "struct.pack_into"), [3]),
+    **dict.fromkeys(("datetime.datetime", "sqlite3.Timestamp"), [3, 4, 5, 6, 7, 8]),
+    **dict.fromkeys(("datetime.time", "datetime.time.replace", "sqlite3.Time"), [0, 1, 2, 3, 4, 5]),
+    **dict.fromkeys(("sqlite3.Connection", "sqlite3.connect"), [1, 2, 3, 4, 5, 6, 7, 8]),
+    "datetime.datetime.combine": [2, 3],
+    "datetime.datetime.replace": [0, 1, 2, 3, 4, 5, 6, 7, 8],
+    "datetime.timedelta": [0, 1, 2, 3, 4, 5, 6, 7],
+    "datetime.tzinfo": [0],
+    "os.DirEntry": [],
+    "struct.Struct.pack_into": [2, 3],
+    "threading.local": [0],
+    "typing.TypeVar": [1, 3],
+    "warnings.warn_explicit": [4, 5, 6, 7, 8],
+}
 
 # Public dunder methods that programs rely on through syntax or built-in functions.
 PROTOCOLS = """

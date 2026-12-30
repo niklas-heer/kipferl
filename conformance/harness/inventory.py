@@ -16,7 +16,7 @@ from .case import ROOT, Case
 from .execute import Program, python_program, run
 from .lint import RUNTIME_FACTS
 from .returned import RETURNED
-from .surface_config import ALSO_PUBLIC, DETAILED, FORWARDS, IGNORED, INSTANCES, NEVER_CALL, PROTOCOLS, SAMPLES, SYNTAX
+from .surface_config import ALSO_PUBLIC, COUNTS, DETAILED, FORWARDS, IGNORED, INSTANCES, KEYWORDS, NEVER_CALL, PROTOCOLS, SAMPLES, SYNTAX
 
 SURFACE = ROOT / "conformance" / "surface"
 UNLISTED = "it exists, but its names are not listed, so nobody compared them"
@@ -87,6 +87,7 @@ def probe(name, get, counts, keywords, bases):
 '''
 WRONG_COUNT = re.compile(r"^TypeError: (?!.*Zq)(?=.*argument).*(takes|expected|missing|require|too few|too many|at least|at most|given|no arguments|not found)", re.S)
 WRONG_KEYWORD = re.compile(r"^TypeError: .*((invalid|unexpected) keyword argument|(no|not accept|not support) keyword arguments?|positional-only arguments? passed|unexpected keyword)", re.S)
+NAMED_TWICE = re.compile(r"^TypeError: .*(given by name|multiple values for)", re.S)  # so the callable knows the name
 BOGUS = "kf_no_such_parameter"
 
 
@@ -115,10 +116,10 @@ def _module(name: str) -> str:
     return max((module for module in DETAILED if name == module or name.startswith(module + ".")), key=len, default=name)
 
 
-def _counts(entry: dict) -> list[int]:
+def _counts(name: str, entry: dict) -> list[int]:
     kinds = [kind for _, kind in entry.get("parameters", [])]
     if entry.get("signature") is None:
-        return list(range(6))
+        return list(range(max([5, *COUNTS.get(name, [])]) + 1))
     if "VAR_POSITIONAL" in kinds:
         return [0, 1, 2]
     return list(range(min(sum(kind.startswith("POSITIONAL") for kind in kinds) + 2, 10)))
@@ -139,9 +140,10 @@ def _probe_line(name: str, surface: dict) -> str:
     counts, keywords = [], []
     bound = not owner or entry["kind"] in ("class", "class-method") or owner in SAMPLES
     if entry["kind"] in CALLABLE and name not in NEVER_CALL and bound:
-        counts = _counts(entry)
+        counts = _counts(name, entry)
         parameters = entry["parameters"] + surface.get(FORWARDS.get(name, ""), {}).get("parameters", [])
         named = {parameter: kind for parameter, kind in parameters if kind in ("POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY") and parameter != "self"}
+        named |= dict.fromkeys(KEYWORDS.get(name, ()), "KEYWORD_ONLY")
         # A runtime may ask for a missing argument before it looks at the keyword, so the arguments in front of it are passed too.
         places = [parameter for parameter, kind in entry["parameters"] if kind.startswith("POSITIONAL") and parameter != "self"]
         keywords = [(name, [places.index(name)] if name in places else counts) for name in sorted(named)] + [(BOGUS, counts)]
@@ -215,8 +217,10 @@ def probe_syntax(host: Host) -> dict[str, str]:
     return {name: ast.literal_eval(detail) for name, _, detail in lines}
 
 
-def _keyword(answers: list[str]) -> bool | None:
-    """Does the callable take this keyword? None if every answer is about something else."""
+def _keyword(answers: list[str], bogus: list[str]) -> bool | None:
+    """Does the callable take this keyword? `bogus` has the answers of the same calls with an invented one. None if every answer is about something else."""
+    if any(NAMED_TWICE.match(answer) or WRONG_KEYWORD.match(other) and not WRONG_KEYWORD.match(answer) and not WRONG_COUNT.match(answer) for answer, other in zip(answers, bogus)):
+        return True
     if any(WRONG_KEYWORD.match(answer) for answer in answers):
         return False
     return True if any(not WRONG_COUNT.match(answer) for answer in answers) else None
@@ -225,16 +229,17 @@ def _keyword(answers: list[str]) -> bool | None:
 def calls(entry: dict, result: dict) -> dict:
     """Turn raw probe answers into what the callable accepts."""
     counts = [int(what.split()[1]) for what, message in result.items() if what.startswith("count ") and not WRONG_COUNT.match(message)]
-    answers: dict[str, list[str]] = {}
+    answers: dict[str, dict[str, str]] = {}
     for what, message in result.items():
         if what.startswith("keyword "):
-            answers.setdefault(what.split()[1], []).append(message)
+            answers.setdefault(what.split()[1], {})[what.split()[2]] = message
     if not answers:
         return {}
-    bogus = answers.pop(BOGUS)
+    invented = answers.pop(BOGUS)
+    bogus = list(invented.values())
     # Only a call that works proves that an invented keyword is accepted. An error about a value may come before the look at the keywords.
     any_keyword = False if any(WRONG_KEYWORD.match(answer) for answer in bogus) else True if "" in bogus else None
-    taken = {name: _keyword(found) for name, found in answers.items()}
+    taken = {name: _keyword(list(found.values()), [invented.get(count, "") for count in found]) for name, found in answers.items()}
     return {
         "counts": sorted(counts),
         "keywords": sorted(name for name, accepted in taken.items() if accepted is not False),
@@ -272,7 +277,11 @@ def cpython_surface(python: str, jobs: int = 4) -> dict[str, dict]:
             del accepted["undecided"]  # inspect knows these parameters
             if entry["signature"] is not None and not any(kind == "VAR_KEYWORD" for _, kind in entry["parameters"]):
                 accepted["any_keyword"] = False
+            if name in COUNTS:  # `unclear` has the numbers where the answer says nothing
+                accepted.update(counts=COUNTS[name], unclear=sorted(set(accepted["counts"]) - set(COUNTS[name])))
             entry["accepts"] = accepted
+        if entry.get("signature") is None or accepted:
+            entry.pop("required", None)  # calling showed more
     for name, code in SYNTAX.items():
         if not any(type(node).__name__ == name for node in ast.walk(ast.parse(code))):
             raise SystemExit(f"the example for syntax.{name} does not contain that node")
@@ -330,7 +339,7 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
         if rejected:
             reasons.append("rejects the keywords " + ", ".join(rejected))
             refused["rejected_keywords"] = rejected
-        lost, gained = sorted(set(expected["counts"]) - set(actual["counts"])), sorted(set(actual["counts"]) - set(expected["counts"]))
+        lost, gained = sorted(set(expected["counts"]) - set(actual["counts"])), sorted(set(actual["counts"]) - set(expected["counts"]) - set(expected.get("unclear", [])))
         if lost:
             reasons.append("rejects calls with " + _numbers(lost))
             refused["rejected_counts"] = lost

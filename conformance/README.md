@@ -54,6 +54,7 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `python3 conformance/run.py claims` | Refuse hand-written compatibility claims in public text |
 | `python3 conformance/run.py fuzz [domain ...]` | Compare random small expressions |
 | `python3 conformance/run.py matrix [construct ...]` | Compare operators, built-in functions and methods for every combination of values |
+| `python3 conformance/run.py forms [name ...]` | List the forms of a call that no case checks, for a module, a class or a function |
 | `python3 conformance/run.py control` | Test the harness: CPython plays the runtime, so every difference is a false alarm |
 | `mise run conformance-gate` | Build everything and run all checks of a pull request |
 | `python3 conformance/run.py lint [filter ...]` | Check the cases themselves, without Kipferl |
@@ -222,8 +223,26 @@ A symbol has one of five states:
 - `missing`: it is not there. For an attribute, that means neither on the class nor on an instance.
 
 The inventory compares arguments by calling, because Kipferl has no `inspect`. It does not compare default values. `not_compared` lists the
-keywords that got no clear answer. A standard module that Kipferl ships has to be in `DETAILED` in `harness/surface_config.py`, or `status`
+keywords that got no clear answer. CPython has no signature for some functions, such as `min` and `itertools.product`. Their keywords are in
+`KEYWORDS` in `harness/surface_config.py`, and a test looks in CPython's documentation for forgotten ones. A standard module that Kipferl ships has to be in `DETAILED` in `harness/surface_config.py`, or `status`
 fails.
+
+### Forms of a call
+
+A form is a number of arguments, such as `dir()` and `dir(value)`, or a keyword, such as `sorted(values, key=...)`. The inventory asks CPython
+for the forms of every callable and tries each one in Kipferl. It passes a meaningless object, so it finds a form that Kipferl refuses, and
+says nothing about the result. STATUS.md lists every refused form.
+
+For the result, somebody has to call the form with real values:
+
+- **Built-in functions, classes and methods:** the matrix has a call for every form. `status` fails if one is missing. The calls that cannot
+  be generated, such as `dir()` and `print(file=...)`, are in `FORMS` in `harness/matrix_values.py`.
+- **Modules:** a form is tested if a case that claims the name calls it that way under CPython and the call fits. The field `forms` of a symbol
+  has these forms. Everything else is in the list that `run.py forms` prints, and STATUS.md has the number for each module. The ratchet
+  refuses to lose a tested form, to forget a form and to refuse a form that was accepted. So the list grows only by names that are new.
+
+A form says nothing about combinations: `f(a, key=k)` and `f(a, b, key=k)` both count as `key=`. A function that takes any number of arguments
+is called with up to three.
 
 ## What a pull request must pass
 
@@ -231,7 +250,8 @@ fails.
 
 1. **Status.** The committed files match a fresh run of every case in every mode, the inventory, the fuzzer with seed 0 and the corpus.
 2. **Ratchet.** Compared with the target branch and the last release that has a status file, nothing gets worse: no behaviour in any mode or
-   profile, no verified symbol, no corpus script, no larger share of fuzz differences, no smaller inventory. The old text of an edited or
+   profile, no verified symbol, no corpus script, no larger share of fuzz differences, no smaller inventory, no
+   [form of a call](#forms-of-a-call). The old text of an edited or
    deleted case runs again wherever it ran before. It has to pass where it passed, and take the same way through the program. Where it is a
    known failure, it has to fail as before or get a new reason. A combination of the matrix that matched has to match for ever. If the
    generator of the matrix changed, the old generator runs again on the new runtime. So nobody can weaken a case until it passes. The corpus and the harness may

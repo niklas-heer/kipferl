@@ -13,7 +13,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from . import corpus, matrix_status, runner
+from . import corpus, forms, inventory, matrix_status, runner
 from .case import ROOT, CaseError, parse
 from .status import places
 
@@ -202,6 +202,7 @@ def check(base: str, current: dict, runtimes: Runtimes, baseline: runner.Baselin
         if now and now["different"] * entry["tried"] > entry["different"] * now["tried"] and name not in waivers:
             problems.append(f"{name}: random expressions differ more often than at {base}: {now['different']} of {now['tried']} instead of {entry['different']} of {entry['tried']}, such as {now['example']['source'][:100]}")
     problems += check_matrix(base, old.get("matrix"), current.get("matrix"), runtimes, jobs, waivers)
+    problems += check_forms(base, old, current, waivers)
     shrunk = sorted(name for name, entry in old["symbols"].items() if name not in current["symbols"] and name not in waivers and not entry.get("passing") and not entry.get("failing"))
     if shrunk:
         problems.append(f"the inventory lost {len(shrunk)} names, such as {', '.join(shrunk[:5])}")
@@ -218,6 +219,15 @@ def check(base: str, current: dict, runtimes: Runtimes, baseline: runner.Baselin
             changed.append((name, entry))
     problems += _replay(base, old, changed, current, runtimes, baseline, jobs, waivers)
     return problems
+
+
+def check_forms(base: str, old: dict, current: dict, waivers: dict[str, str]) -> list[str]:
+    """A form of a call that had a case needs one for ever, and the inventory may not forget a form. So the list of untested forms only shrinks."""
+    path = inventory.surface_path(runner.target_os())
+    before = show(base, path.relative_to(runner.ROOT).as_posix())
+    if before is None or "forms" not in old.get("summary", {}):
+        return []
+    return [f"{name} was better at {base}: {problem}" for name, problem in forms.lost(old, json.loads(before), current, json.loads(path.read_text())) if name not in waivers]
 
 
 def _replay(base: str, old: dict, changed: list, current: dict, runtimes: Runtimes, baseline: runner.Baseline, jobs: int, waivers: dict[str, str]) -> list[str]:

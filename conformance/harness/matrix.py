@@ -189,7 +189,7 @@ class Table(NamedTuple):
         return size
 
 
-def _function(table: Table) -> str:
+def function_source(table: Table) -> str:
     lines = table.template.replace("; out", "\nout").split("\n")
     lines[-1] = f"return ({lines[-1]})"
     if "out" in table.template:
@@ -256,12 +256,24 @@ def tables(surface: dict) -> list[Table]:
         owner, _, attribute = name.removeprefix("builtins.").partition(".")
         if name.startswith("builtins.") and entry["kind"] == "attribute" and owner in data.RECEIVERS and not attribute.startswith("_"):
             found.append(Table(f"x.{attribute}", (tuple(data.RECEIVERS[owner]),), "methods"))
-    found.append(Table("CALL", tuple([tuple(dict.fromkeys([*data.CALLS, *data.EXAMPLES.values()]))]), "functions"))
+    found.append(Table("CALL", (tuple(dict.fromkeys([*data.CALLS, *_exceptions(surface), *data.FORMS, *data.EXAMPLES.values()])),), "functions"))
     found += [Table(name, axes, "syntax") for name, axes in syntax.axes()]
     merged: dict[tuple, Table] = {}
     for table in found:  # str.count and bytes.count share a template, and the receivers tell them apart
         merged.setdefault((table.template, table.axes), table)
     return list(merged.values())
+
+
+def _exceptions(surface: dict) -> list[str]:
+    """Make each built-in exception with no argument and with one to three."""
+    found = []
+    for name, entry in surface.items():
+        path = name.removeprefix("builtins.")
+        if path == "BaseException" or path != name and entry["kind"] == "class" and entry.get("bases", [None])[-1:] == ["BaseException"]:
+            for given in ("", "'a'", "'a', 2", "'a', 2, None"):
+                if given.count(",") + bool(given) in entry["accepts"]["counts"]:
+                    found.append(f"e = {path}({given})\n[e.args, str(e), repr(e)]")
+    return found
 
 
 def _calls(path: str, entry: dict, receivers: tuple, values: tuple, small: tuple, tiny: tuple, group: str) -> list[Table]:
@@ -319,10 +331,10 @@ def _program(all_tables: list[Table], rows: list[tuple[Row, int, int]], loud: bo
         axes_text = ", ".join(f"A{axes.setdefault(axis, len(axes))}" for axis in rest)
         if table.template == "CALL":  # each label is a program of its own
             for column in range(start, stop):
-                code = _function(Table(table.axes[0][column], (), table.group))
+                code = function_source(Table(table.axes[0][column], (), table.group))
                 lines.append(f"row('{number}.{column}', {code!r}, [], [], (), 0, 1, {loud})" if not loud else f"row({number}, {code!r}, [], [], (), 0, 1, True)")
             continue
-        lines.append(f"row({number}, {_function(table)!r}, [{first_text}], [{axes_text}], {skip or '()'}, {start}, {stop}, {loud})")
+        lines.append(f"row({number}, {function_source(table)!r}, [{first_text}], [{axes_text}], {skip or '()'}, {start}, {stop}, {loud})")
     full = "\n".join(f"    def __{name}__(self, other): return ['{name}', type(other).__name__]\n    def __r{name}__(self, other): return ['r{name}', type(other).__name__]" for name in data.SPECIAL.values())
     makers = "\n".join(f"M[{label!r}] = maker({_maker(label)!r})" for label in sorted(used))
     source = [

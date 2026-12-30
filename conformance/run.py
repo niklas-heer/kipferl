@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import claims, corpus, edit, fuzz, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
+from harness import claims, corpus, edit, forms, fuzz, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 
 # A case may hold a wrong escape on purpose. The harness parses it several times, and Python would warn here each time.
@@ -286,6 +286,29 @@ def command_matrix(arguments: list[str]) -> int:
     return 1 if shown else 0
 
 
+def command_forms(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py forms", description="List the forms of a call that no case checks, from the committed status.")
+    parser.add_argument("names", nargs="*", help="modules, classes or functions, such as json or pathlib.Path (default: the number for each module)")
+    parser.add_argument("--status", type=Path, default=status.STATUS, help="another status.json")
+    options = parser.parse_args(arguments)
+    symbols, surface = json.loads(options.status.read_text())["symbols"], json.loads(inventory.surface_path(runner.target_os()).read_text())
+    if not options.names:
+        for module, found in sorted(forms.by_module(symbols, surface).items()):
+            counts = {word: sum(len(getattr(row, word)) for row in found) for word in ("tested", "refused", "untested")}
+            if any(counts.values()):
+                print(f"{module:26}" + "".join(f"{count:6} {word}" for word, count in counts.items()))
+        print(", ".join(f"{count} {word}" for word, count in forms.total(symbols, surface).items()))
+        return 0
+    chosen = [row for row in forms.rows(symbols, surface) if any(row.name == name or row.name.startswith(name + ".") for name in options.names)]
+    for row in chosen:
+        parts = [f"{word}: {forms.said(found)}" for word, found in (("no case", row.untested), ("refused", row.refused), ("tested", row.tested)) if found]
+        if parts:
+            print(f"{row.name}  " + ". ".join(parts))
+    if not chosen:
+        print("Kipferl has no such name outside the built-in ones, which the matrix calls in every form")
+    return 0 if chosen else 2
+
+
 def command_gate(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py gate", description="Run every check that a pull request must pass, and go on after a failure.")
     parser.add_argument("--core-runtime", required=True, help="the core runtime of the same commit")
@@ -347,7 +370,7 @@ def command_control(arguments: list[str]) -> int:
     return int(bool(alarms))
 
 
-COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix}
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms}
 
 
 def use_pinned_python() -> None:

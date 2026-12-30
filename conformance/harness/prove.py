@@ -87,7 +87,7 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
     for symbol in case.symbols:
         if symbol.startswith("runtime."):
             kind, problem = _prove_topic(case, python, symbol.removeprefix("runtime."), plain, "Traceback (most recent call last)" in observed.stderr)
-            evidence[symbol] = {"proof": kind, "parameters": []}
+            evidence[symbol] = {"proof": kind, "parameters": [], "forms": []}
             if problem:
                 problems.append(problem)
             _, record = _drive(case, python, "syntax.Module", "record")
@@ -102,7 +102,7 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
         if record["kind"] == "missing":
             problems.append(f"{symbol} does not exist in CPython")
             continue
-        evidence[symbol] = {"proof": record["kind"], "parameters": record["parameters"]}
+        evidence[symbol] = {"proof": record["kind"], "parameters": record["parameters"], "forms": record["forms"]}
         if not record["used"]:
             problems.append(f"the case never uses {symbol}. Name the symbol the way the case reaches it, for example the class of the object")
             continue

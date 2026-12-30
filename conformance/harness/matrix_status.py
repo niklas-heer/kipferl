@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from . import inventory, matrix, matrix_causes, matrix_compare, matrix_values, syntax
+from . import forms, inventory, matrix, matrix_causes, matrix_compare, matrix_values, syntax
 from .execute import Program, python_program
 
 SURFACE = inventory.SURFACE / "cpython-3.12-linux.json"
@@ -168,9 +168,13 @@ def _alone_fails(tables: list[matrix.Table], answers: dict, label: str) -> bool:
 def measure(python: str, full: str, core: str | None, jobs: int) -> dict:
     if gaps := syntax.gaps():
         raise SystemExit("harness/syntax_values.py does not cover the grammar of this Python:\n" + "\n".join(gaps))
-    tables = matrix.tables(json.loads(SURFACE.read_text()))
+    surface = json.loads(SURFACE.read_text())
+    tables = matrix.tables(surface)
     hosts = [python_program(python), *(Program([str(Path(binary).resolve()), "case.py"]) for binary in (full, core) if binary)]
-    return section(tables, *(matrix.answers(host, tables, jobs) for host in hosts))
+    found = [matrix.answers(host, tables, jobs) for host in hosts]
+    if missing := forms.gaps(surface, tables, found[0]):
+        raise SystemExit("The matrix does not call these built-in names in every form. Add a call to FORMS in harness/matrix_values.py:\n" + "\n".join(missing))
+    return section(tables, *found)
 
 
 def _differing(status: dict) -> Iterator[tuple[str, tuple[str, ...], str]]:

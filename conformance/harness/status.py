@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from . import corpus as corpus_module
-from . import fuzz, inventory, matrix_status, runner
+from . import forms, fuzz, inventory, matrix_status, runner
 from .case import MODES, ROOT, symbol_of
 from .execute import Program, pinned_version, python_program
 
@@ -63,9 +63,10 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
                 # The status is about the published files. A failure that only they have counts, also when this run used another build.
                 outcome = "pass" if result.outcome == "pass" and not case.known_for(runtime.release_tags) else "fail"
                 for symbol, proof in result.evidence.items():
-                    evidence.setdefault(symbol, {"parameters": set(), "proof": proof["proof"]})
+                    evidence.setdefault(symbol, {"parameters": set(), "forms": set(), "proof": proof["proof"]})
                     if outcome == "pass":
                         evidence[symbol]["parameters"] |= set(proof["parameters"])
+                        evidence[symbol]["forms"] |= set(proof["forms"])
             for behaviour in case.behaviours:
                 if runtime.mode == "raw":
                     behaviours[behaviour]["results"][runtime.profile] = outcome
@@ -117,6 +118,7 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
                 for place in ((runtime.mode, runtime.profile) for runtime in runtimes)
             },
             "symbols": {state: sum(entry["status"] == state for entry in symbols.values()) for state in STATES},
+            "forms": forms.total(symbols, surface),
             "corpus": {"passing": sum(map(corpus_module.passes, scripts.values())), "scripts": len(scripts)},
         },
         "cases": case_entries,
@@ -162,6 +164,9 @@ def _symbol(name: str, judgement, surface: dict, claimed: list[str], behaviours:
         untested = sorted(named - evidence.get(name, {"parameters": set()})["parameters"])
         if untested:
             entry["parameters_untested"] = untested
+        # The matrix calls the built-in names in every form.
+        if surface and not forms.in_core(name) and (tested := forms.known(surface, evidence.get(name, {"forms": set()})["forms"])):
+            entry["forms"] = tested
     if failing:
         entry["failing"] = failing
     return entry
@@ -246,6 +251,7 @@ def render(status: dict, surface: dict) -> str:
             lines.append(f"| [`{name}`](cases/{entry['case']}.py) | {cell(known['reason'])}{where} | `` {cell(known['fails_as'][:110])} `` |")
     if "matrix" in status:
         lines += ["", *matrix_status.render(status["matrix"])[:-1]]
+    lines += ["", *forms.render(symbols, surface)]
     skipped = {name: [" ".join(place) for place, result in sorted(places(entry).items()) if result == "not-applicable"] for name, entry in sorted(behaviours.items())}
     if any(skipped.values()):
         lines += ["", "## Behaviours that some modes do not test", ""]
