@@ -240,3 +240,30 @@ fn the_check_never_runs_the_program() {
     assert!(!fixture.0.join("RAN").exists());
     assert!(Path::new(STATUS).is_file());
 }
+
+#[test]
+fn a_build_names_what_will_fail_and_still_succeeds() {
+    let fixture = Fixture::new();
+    // The compiler and the names of Kipferl's own modules need no status file.
+    fixture.write(
+        "app.py",
+        "import tui\nif tui.visible_len(''):\n    tui.no_such_name()\nprint('hi')\n",
+    );
+    fixture.write("good.py", "print('hi')\n");
+    let build = |script: &str| {
+        Command::new(env!("CARGO_BIN_EXE_kipferl"))
+            .args(["build", "-o", "out", "--mode", "single", script])
+            .current_dir(&fixture.0)
+            .output()
+            .expect("run kipferl build")
+    };
+    let output = build("app.py");
+    assert!(output.status.success());
+    let note = text(&output.stderr);
+    assert!(
+        note.contains("app.py:3:9 Kipferl's module tui has no name no_such_name."),
+        "{note}"
+    );
+    assert!(note.contains("kipferl check"), "{note}");
+    assert!(build("good.py").stderr.is_empty());
+}

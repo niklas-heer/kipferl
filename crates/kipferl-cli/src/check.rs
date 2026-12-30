@@ -32,6 +32,8 @@ const JSON_VERSION: u32 = 1;
 const MAX_FILES: usize = 2000;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const FAILED: u8 = 1;
+/// How many findings follow a build.
+const NOTED: usize = 5;
 /// The check itself could not run.
 const NOT_CHECKED: u8 = 2;
 
@@ -141,6 +143,60 @@ pub fn execute(
             .saturating_add(summary.unknown);
     }
     Ok(if problems == 0 { 0 } else { FAILED })
+}
+
+/// Tell somebody who just built a program what will fail in it. The program may
+/// never reach that code, so this does not stop a build.
+pub fn note_after_build(
+    script: &str,
+    current_directory: &Path,
+    stderr: &mut dyn Write,
+) -> io::Result<()> {
+    let options = Options {
+        path: Some(script.to_owned()),
+        ..Options::default()
+    };
+    let report = match check(&options, current_directory) {
+        Ok(report) => report,
+        Err(error) => {
+            return writeln!(
+                stderr,
+                "{YELLOW}Note:{RESET} kipferl check could not run: {error}"
+            );
+        }
+    };
+    let mut names = BTreeMap::new();
+    for finding in &report.findings {
+        if finding.status == Verdict::Unsupported && !finding.guarded {
+            names
+                .entry((&finding.name, &finding.reason))
+                .or_insert(finding);
+        }
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        stderr,
+        "{YELLOW}Note:{RESET} this program uses something that Kipferl does not support:"
+    )?;
+    let mut findings: Vec<_> = names.into_values().collect();
+    findings.sort_by_key(|finding| (&finding.file, finding.line, finding.column));
+    for finding in findings.iter().take(NOTED) {
+        writeln!(
+            stderr,
+            "  {}:{}:{} {}",
+            finding.file, finding.line, finding.column, finding.reason
+        )?;
+    }
+    if findings.len() > NOTED {
+        writeln!(
+            stderr,
+            "  and {} more",
+            findings.len().saturating_sub(NOTED)
+        )?;
+    }
+    writeln!(stderr, "  Run {BOLD}kipferl check{RESET} for the details.")
 }
 
 fn failure(stderr: &mut dyn Write, message: &str) -> io::Result<u8> {

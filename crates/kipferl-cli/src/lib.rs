@@ -393,8 +393,32 @@ fn run_project_command(
     match command {
         ProjectCommand::Run => run_command::execute(&args, current_directory, stdout, stderr),
         ProjectCommand::Dev => dev_command::execute(&args, current_directory, stdout, stderr),
-        ProjectCommand::Build => build_command::execute(&args, current_directory, stdout, stderr),
+        ProjectCommand::Build => {
+            let status = build_command::execute(&args, current_directory, stdout, stderr)?;
+            if status == 0
+                && !informational
+                && let Some(script) = build_script(&args)
+            {
+                check::note_after_build(script, current_directory, stderr)?;
+            }
+            Ok(status)
+        }
     }
+}
+
+/// The script among the arguments of `kipferl build`.
+fn build_script(arguments: &[String]) -> Option<&str> {
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "-o" | "--output" | "-m" | "--mode" | "-t" | "--target" | "--asset" => {
+                arguments.next();
+            }
+            option if option.starts_with('-') => {}
+            script => return Some(script),
+        }
+    }
+    None
 }
 
 fn usage_error(stderr: &mut dyn Write, message: &str) -> io::Result<u8> {
