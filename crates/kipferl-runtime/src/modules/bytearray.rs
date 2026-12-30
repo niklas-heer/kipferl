@@ -191,16 +191,19 @@ fn zeros(count: i64) -> PyResult<Vec<u8>> {
 /// The content for `bytearray(source, encoding, errors)`.
 fn source_bytes(arguments: &Args) -> PyResult<Vec<u8>> {
     let source = arguments.get(1)?;
-    let encoded = arguments.some(2).is_some() || arguments.some(3).is_some();
+    let encoded = arguments.some(2).is_some();
     if source.is_str() {
         return if encoded {
-            encode_argument(arguments, 1)
+            encode_argument(arguments, 1, "bytearray")
         } else {
             Err(wrong_type("string argument without an encoding"))
         };
     }
     if encoded {
         return Err(wrong_type("encoding without a string argument"));
+    }
+    if arguments.some(3).is_some() {
+        return Err(wrong_type("errors without a string argument"));
     }
     if is_number(&source)? {
         return zeros(source.index()?);
