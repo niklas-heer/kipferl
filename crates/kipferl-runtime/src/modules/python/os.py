@@ -6,6 +6,7 @@
 import posix as _posix
 import sys as _sys
 import stat as _stat
+from abc import ABC as _ABC, abstractmethod as _abstractmethod
 from _structseq import StructSequence as _StructSequence
 from posix import (
     abort, access, chdir, chmod, chown, close, closerange, cpu_count, dup,
@@ -80,11 +81,23 @@ class terminal_size(_StructSequence):
     _fields = ("columns", "lines")
 
 
-class PathLike:
+class PathLike(_ABC):
     """Base class for objects that represent a file system path."""
 
+    @_abstractmethod
     def __fspath__(self):
         raise NotImplementedError
+
+    @classmethod
+    def __subclasshook__(cls, subclass):
+        if cls is not PathLike:
+            return NotImplemented
+        while subclass is not None:
+            method = subclass.__dict__.get("__fspath__", cls)
+            if method is not cls:
+                return NotImplemented if method is None else True
+            subclass = subclass.__base__
+        return NotImplemented
 
 
 # ---------------------------------------------------------------------------
