@@ -1,3 +1,4 @@
+use super::py_api::{self, Obj, Py, bind, builtin, callback};
 use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module};
 
 #[cfg(not(kipferl_precompiled_stdlib))]
@@ -11,18 +12,6 @@ def pos(a, /):
 
 def abs(a, /):
     return _abs(a)
-
-
-def index(a, /):
-    if isinstance(a, int):
-        return int(a)
-    ask = _kipferl_special(a, "__index__")
-    if ask is None:
-        raise TypeError("'%s' object cannot be interpreted as an integer" % type(a).__name__)
-    result = ask()
-    if not isinstance(result, int):
-        raise TypeError("__index__ returned non-int (type %s)" % type(result).__name__)
-    return int(result)
 
 
 inv = invert
@@ -170,17 +159,13 @@ def length_hint(obj, default=0):
     if not isinstance(default, int):
         raise TypeError("'%s' object cannot be interpreted as an integer" % type(default).__name__)
     default = int(default)
-    cls = type(obj)
-    if hasattr(cls, "__len__"):
+    if hasattr(type(obj), "__len__"):
         try:
             return len(obj)
         except TypeError:
             pass
-    ask = _kipferl_special(obj, "__length_hint__")
-    if ask is None:
-        return default
     try:
-        hint = ask()
+        hint = _ask_for_hint(obj)
     except TypeError:
         return default
     if hint is NotImplemented:
@@ -206,7 +191,19 @@ pub(super) const MODULE: NativeModule = NativeModule {
     initializer: Some(initialize),
 };
 
+callback!(index, |arguments| arguments.get(0)?.index().map(Py::Int));
+
+callback!(ask_for_hint, |arguments| {
+    let answer = arguments.get(0)?.special(c"__length_hint__", &[])?;
+    let missing = || builtin(c"NotImplemented").map_or(Py::None, Obj::to_py);
+    Ok(answer.map_or_else(missing, Obj::to_py))
+});
+
 fn initialize(module: Value) {
+    if let Some(operator) = py_api::module(c"operator") {
+        bind(operator, c"index(a, /)", index);
+        bind(operator, c"_ask_for_hint(obj)", ask_for_hint);
+    }
     assert!(
         execute_inline_module!(
             module,

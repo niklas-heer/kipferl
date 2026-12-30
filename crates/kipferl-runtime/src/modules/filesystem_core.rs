@@ -40,10 +40,9 @@ pub fn fspath(value: Obj) -> PyResult<Obj> {
             value.type_name()
         ))
     };
-    let Some(method) = value.lookup(c"__fspath__")? else {
+    let Some(path) = value.special(c"__fspath__", &[])? else {
         return Err(unsupported(value));
     };
-    let path = method.call(&[])?;
     if path.is_str() || path.is_bytes() {
         return Ok(path);
     }

@@ -40,6 +40,7 @@ unsafe extern "C" {
     fn py_vectorcall(argc: u16, kwargc: u16) -> bool;
     fn py_totype(value: ffi::py_Ref) -> ffi::py_Type;
     fn py_tpname(value_type: ffi::py_Type) -> *const c_char;
+    fn pk_find_special(value: ffi::py_Ref, name: ffi::py_Name) -> c_int;
     fn py_issubclass(derived: ffi::py_Type, base: ffi::py_Type) -> bool;
     fn py_bindproperty(
         value_type: ffi::py_Type,
@@ -485,8 +486,7 @@ impl Obj {
         if let Some(value) = self.value().boolean() {
             return Ok(i64::from(value));
         }
-        if let Some(method) = self.lookup(c"__index__")? {
-            let result = method.call(&[])?;
+        if let Some(result) = self.special(c"__index__", &[])? {
             let value = result.value();
             return value
                 .integer()
@@ -653,7 +653,7 @@ impl Obj {
 
     /// Whether the value has an attribute dictionary. Numbers, strings and
     /// containers have none.
-    fn has_dict(&self) -> bool {
+    pub fn has_dict(&self) -> bool {
         // SAFETY: the value is initialized.
         unsafe { ffi::py_hasdict(self.raw()) }
     }
@@ -703,6 +703,20 @@ impl Obj {
 
     pub fn call_method(&self, name: &CStr, arguments: &[Py]) -> PyResult<Self> {
         self.attribute(name)?.call(arguments)
+    }
+
+    /// Call a special method the way an operator does: the class has it, and
+    /// an attribute of the object with the same name does not count.
+    pub fn special(&self, name: &CStr, arguments: &[Self]) -> PyResult<Option<Self>> {
+        // SAFETY: the VM is active, the value is initialized, and the name is
+        // NUL-terminated.
+        let found = unsafe { pk_find_special(self.raw(), ffi::py_name(name.as_ptr())) };
+        if found == 0 {
+            return Ok(None);
+        }
+        let method = Kept::new(returned(found > 0)?);
+        let given: Vec<Py> = arguments.iter().map(|argument| argument.to_py()).collect();
+        method.get().call(&given).map(Some)
     }
 
     /// Native state stored in this object.
