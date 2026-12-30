@@ -274,3 +274,12 @@ description = "Count the corpus scripts that run in Kipferl exactly as in CPytho
 depends = ["build-runtime-debug"]
 usage = 'arg "[scripts]" var=#true help="Only these scripts"'
 run = 'python conformance/run.py corpus ${usage_scripts?}'
+
+[tasks.conformance-builds]
+description = "Build the debug full and core runtimes and a CLI that contains them into target/gate"
+run = "bash conformance/build.sh"
+
+[tasks.conformance-gate]
+description = "Run every conformance check of a pull request against origin/main"
+depends = ["conformance-builds"]
+run = "python conformance/run.py gate --base origin/main --runtime target/gate/full --core-runtime target/gate/core --kipferl target/gate/kipferl"

@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import platform
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -229,7 +230,49 @@ def command_fuzz(arguments: list[str]) -> int:
     return 1 if failing else 0
 
 
-COMMANDS = {"lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz}
+def command_gate(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py gate", description="Run every check that a pull request must pass, and go on after a failure.")
+    parser.add_argument("--core-runtime", required=True, help="the core runtime of the same commit")
+    parser.add_argument("--base", action="append", default=[], help="commit to compare with, may repeat")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    if not options.runtime or not options.kipferl:
+        parser.error("name the exact files with --runtime and --kipferl, so that the gate cannot test an old build")
+    shared = ["--jobs", str(options.jobs), *(["--no-cache"] if options.no_cache else [])]
+    runtime = ["--runtime", options.runtime]
+    steps = {
+        "The committed status matches a fresh run": ["status", "--check", *runtime, "--core-runtime", options.core_runtime, *shared],
+        "Cases through kipferl run and as built apps": ["--mode", "run,built", "--kipferl", options.kipferl, *shared],
+        "Nothing was lost": ["ratchet", *(part for base in options.base for part in ("--base", base)), *runtime, *shared],
+        "Claims come from the data": ["claims"],
+    }
+    rows = []
+    for title, step in steps.items():
+        print(f"\n== {title}: run.py {' '.join(step)}", flush=True)
+        started = time.monotonic()
+        code = subprocess.run([sys.executable, __file__, *step], check=False).returncode
+        rows.append((title, "ok" if code == 0 else "FAILED", f"{time.monotonic() - started:.1f}s"))
+    lines = ["| Check | Result | Time |", "| --- | --- | --- |", *(f"| {' | '.join(row)} |" for row in rows)]
+    print("", *lines, sep="\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as file:
+            file.write("\n".join(["## Conformance", "", *lines, "", *_score_lines()]) + "\n")
+    return int(any(row[1] != "ok" for row in rows))
+
+
+def _score_lines() -> list[str]:
+    """The numbers of the committed status. The corpus is a score of its own and never part of the behaviours."""
+    if not status.STATUS.exists():
+        return ["There is no committed status."]
+    numbers = status.load()["summary"]
+    return [
+        f"- Behaviours: {numbers['behaviours']['passing']} match CPython, {numbers['behaviours']['failing']} are known to differ",
+        f"- Script corpus, a separate score: {numbers['corpus']['passing']} of {numbers['corpus']['scripts']} scripts",
+    ]
+
+
+COMMANDS = {"gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz}
 
 
 def use_pinned_python() -> None:

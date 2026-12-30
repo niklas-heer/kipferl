@@ -1,0 +1,102 @@
+name: Conformance
+
+# conformance/README.md explains the checks. Nothing here uses a cached result: CPython runs again every time.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# This shell sets pipefail, so `| tee` cannot hide a failure.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gate:
+    name: Gate
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # The ratchet reads older commits and release tags.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@v4
+        with:
+          version: 2026.9.1
+          install_args: "rust python"
+      - name: Try to cheat the harness
+        run: python3 -m unittest discover -s conformance/tests -t conformance
+      - name: Build the runtimes and the CLI
+        run: bash conformance/build.sh
+      - name: Run the gate
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^1' }}
+        run: >-
+          python3 conformance/run.py gate
+          --base "$BASE"
+          --runtime target/gate/full
+          --core-runtime target/gate/core
+          --kipferl target/gate/kipferl
+      # A score of its own. It fails nothing here: the gate already rejects a script that stops working.
+      - name: Script corpus
+        if: always()
+        run: |
+          python3 conformance/run.py corpus --runtime target/gate/full --output corpus.json | tee corpus.txt
+          { echo '## Script corpus'; echo '```'; tail -n 1 corpus.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: script-corpus
+          path: |
+            corpus.json
+            corpus.txt
+          if-no-files-found: warn
+
+  # Other random expressions every night, and many more of them than a pull request can wait for.
+  nightly:
+    name: Nightly fuzzing
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@v4
+        with:
+          version: 2026.9.1
+          install_args: "rust python"
+      - name: Build the runtimes and the CLI
+        run: bash conformance/build.sh
+      - name: Fuzz with a new seed
+        run: |
+          seed=$(date -u +%Y%m%d)
+          echo "Seed $seed. Repeat it with: python3 conformance/run.py fuzz --new --seed $seed --count 20000" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 conformance/run.py fuzz --new --seed "$seed" --count 20000 --runtime target/gate/full --write-cases fuzz-cases | tee fuzz.txt
+      - name: Every case in every mode
+        if: always()
+        run: |
+          python3 conformance/run.py --mode all --runtime target/gate/full --kipferl target/gate/kipferl
+          python3 conformance/run.py --mode raw --runtime target/gate/core
+      - name: Script corpus through the CLI
+        if: always()
+        run: python3 conformance/run.py corpus --mode run --kipferl target/gate/kipferl --output corpus.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-conformance
+          path: |
+            fuzz.txt
+            fuzz-cases/
+            corpus.json
+          if-no-files-found: warn
