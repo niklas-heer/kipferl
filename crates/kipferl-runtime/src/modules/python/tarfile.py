@@ -599,56 +599,16 @@ class LinkFallbackError(FilterError):
 
 _FILTER_ERRORS = (FilterError, OSError, ExtractError)
 
-# os.path.realpath(path, strict=os.path.ALLOW_MISSING): only a missing file is
-# no error. A path that cannot be resolved must never pass a filter.
-def _real_path(path):
-    return os.path.abspath(_join_real_path('', os.fspath(path), {}))
-
-def _join_real_path(path, rest, seen):
-    if os.path.isabs(rest):
-        rest = rest[1:]
-        path = '/'
-    while rest:
-        name, _, rest = rest.partition('/')
-        if not name or name == '.':
-            continue
-        if name == '..':
-            if path:
-                path, name = os.path.split(path)
-                if name == '..':
-                    path = os.path.join(path, '..', '..')
-            else:
-                path = '..'
-            continue
-        newpath = os.path.join(path, name)
-        try:
-            is_link = stat.S_ISLNK(os.lstat(newpath).st_mode)
-        except FileNotFoundError:
-            is_link = False
-        if not is_link:
-            path = newpath
-            continue
-        if newpath in seen:
-            path = seen[newpath]
-            if path is not None:
-                continue
-            # A loop of links is an error.
-            os.stat(newpath)
-            raise OSError("a link leads to itself: %r" % newpath)
-        seen[newpath] = None
-        path = _join_real_path(path, os.readlink(newpath), seen)
-        seen[newpath] = path
-    return path
-
 def _get_filtered_attrs(member, dest_path, for_data=True):
     new_attrs = {}
     name = member.name
-    dest_path = _real_path(dest_path)
+    dest_path = os.path.realpath(dest_path, strict=os.path.ALLOW_MISSING)
     if name.startswith(('/', os.sep)):
         name = new_attrs['name'] = member.path.lstrip('/' + os.sep)
     if os.path.isabs(name):
         raise AbsolutePathError(member)
-    target_path = _real_path(os.path.join(dest_path, name))
+    target_path = os.path.realpath(os.path.join(dest_path, name),
+                                   strict=os.path.ALLOW_MISSING)
     if os.path.commonpath([target_path, dest_path]) != dest_path:
         raise OutsideDestinationError(member, target_path)
     mode = member.mode
@@ -687,7 +647,7 @@ def _get_filtered_attrs(member, dest_path, for_data=True):
                 target_path = os.path.join(dest_path, link_dir, normalized)
             else:
                 target_path = os.path.join(dest_path, normalized)
-            target_path = _real_path(target_path)
+            target_path = os.path.realpath(target_path, strict=os.path.ALLOW_MISSING)
             if os.path.commonpath([target_path, dest_path]) != dest_path:
                 raise LinkOutsideDestinationError(member, target_path)
     return new_attrs
@@ -1999,7 +1959,8 @@ class TarFile(object):
                 return
             else:
                 if os.path.exists(tarinfo._link_target):
-                    os.link(tarinfo._link_target, targetpath)
+                    # A link to a symbolic link links the link itself, not its target
+                    os.link(tarinfo._link_target, targetpath, follow_symlinks=False)
                     return
         except symlink_exception:
             keyerror_to_extracterror = True
