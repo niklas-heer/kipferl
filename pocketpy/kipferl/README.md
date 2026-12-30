@@ -24,6 +24,8 @@ the result:
 | `generator.c` | Generators: `send`, `throw`, `close`, `yield from`. |
 | `function.c` | Function attributes and the cell type. |
 | `object.c` | `__qualname__`, `__doc__` and `super()` for types. |
+| `namedict.c` | The attributes of instances, types and modules, in insertion order. |
+| `sort.c` | `list.sort()`. |
 
 ## Rules
 

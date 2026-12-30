@@ -633,3 +633,12 @@ Deduplicate `py_Name` strings per serialized `CodeObject` tree (bumping
 `CODEOBJECT_VER_MINOR` to 5) so each identifier is stored and interned once
 per module instead of once per reference across nested functions, and
 pre-reserve `FuncDecl.kw_to_index` during deserialization.
+
+### List sorting
+
+`0039-list-sort.patch` moves `list.sort()` to `pocketpy/kipferl/sort.c`.
+`reverse=True` reversed the sorted list, which also reversed equal items. The
+new code sorts the reversed list and reverses the result, like CPython, so
+equal items keep their order. `Counter.most_common` depends on it. The key
+function runs once per item, and a list that changes during its own sort raises
+`ValueError` instead of leaving the sort with freed memory.

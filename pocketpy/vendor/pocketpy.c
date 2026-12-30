@@ -31235,51 +31235,7 @@ static bool list_insert(int argc, py_Ref argv) {
     return true;
 }
 
-static int lt_with_key(const void* a_, const void* b_, void* extra) {
-    py_TValue* a = (py_TValue*)a_;
-    py_TValue* b = (py_TValue*)b_;
-    py_TValue* key = (py_TValue*)extra;
-    if(!key) return py_less(a, b);
-    VM* vm = pk_current_vm;
-    // project a
-    py_push(key);
-    py_pushnil();
-    py_push(a);
-    if(!py_vectorcall(1, 0)) return -1;
-    py_push(py_retval());
-    // project b
-    py_push(key);
-    py_pushnil();
-    py_push(b);
-    if(!py_vectorcall(1, 0)) return -1;
-    py_push(py_retval());
-    // binary op
-    bool ok = pk_stack_binaryop(vm, __lt__, __gt__);
-    if(!ok) return -1;
-    py_shrink(2);
-    return py_bool(py_retval());
-}
-
-// sort(self, key=None, reverse=False)
-static bool list_sort(int argc, py_Ref argv) {
-    List* self = py_touserdata(py_arg(0));
-
-    py_Ref key = py_arg(1);
-    if(py_isnone(key)) key = NULL;
-
-    bool ok = c11__stable_sort(self->data,
-                               self->length,
-                               sizeof(py_TValue),
-                               lt_with_key,
-                               key);
-    if(!ok) return false;
-
-    PY_CHECK_ARG_TYPE(2, tp_bool);
-    bool reverse = py_tobool(py_arg(2));
-    if(reverse) c11__reverse(py_TValue, self);
-    py_newnone(py_retval());
-    return true;
-}
+#include "../kipferl/sort.c"
 
 static bool list__iter__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
