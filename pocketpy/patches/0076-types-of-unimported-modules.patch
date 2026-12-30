@@ -1,0 +1,86 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 39c53d6..4933590 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -21638,6 +21638,8 @@ static bool pkl__read_int(const unsigned char** p, const unsigned char* end, py_
+ 
+ #undef PKL_READ_FIXED
+ 
++static void k_need_module(const char* name);  // kipferl patch
++
+ static bool pickle_loads(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(1);
+     PY_CHECK_ARG_TYPE(0, tp_bytes);
+@@ -22226,6 +22228,7 @@ static bool py_pickle_loads_body(const unsigned char* p,
+                 break;
+             }
+             case PKL_VEC2: {
++                k_need_module("vmath");  // kipferl patch: it owns the type
+                 c11_vec2 val;
+                 NEED(sizeof(val));
+                 UNALIGNED_READ(&val, p);
+@@ -22233,6 +22236,7 @@ static bool py_pickle_loads_body(const unsigned char* p,
+                 break;
+             }
+             case PKL_VEC3: {
++                k_need_module("vmath");  // kipferl patch: it owns the type
+                 c11_vec3 val;
+                 NEED(sizeof(val));
+                 UNALIGNED_READ(&val, p);
+@@ -22240,6 +22244,7 @@ static bool py_pickle_loads_body(const unsigned char* p,
+                 break;
+             }
+             case PKL_VEC2I: {
++                k_need_module("vmath");  // kipferl patch: it owns the type
+                 py_i64 x, y;
+                 READ_INT(x);
+                 READ_INT(y);
+@@ -22250,6 +22255,7 @@ static bool py_pickle_loads_body(const unsigned char* p,
+                 break;
+             }
+             case PKL_VEC3I: {
++                k_need_module("vmath");  // kipferl patch: it owns the type
+                 py_i64 x, y, z;
+                 READ_INT(x);
+                 READ_INT(y);
+@@ -22268,6 +22274,7 @@ static bool py_pickle_loads_body(const unsigned char* p,
+                 break;
+             }
+             case PKL_ARRAY2D: {
++                k_need_module("array2d");  // kipferl patch: it owns the type
+                 py_i64 n_cols, n_rows;
+                 READ_INT(n_cols);
+                 READ_INT(n_rows);
+@@ -25066,7 +25073,7 @@ py_i64 cpy312__int_mod(py_i64 a, py_i64 b);
+ 
+ #define DEFINE_BOOL_NE(name, f_eq)                                                                 \
+     static bool name##__ne__(int argc, py_Ref argv) {                                              \
+-        f_eq(argc, argv);                                                                          \
++        if(!f_eq(argc, argv)) return false; /* kipferl patch */                                    \
+         py_Ref ret = py_retval();                                                                  \
+         if(ret->type == tp_NotImplementedType) return true;                                        \
+         ret->_bool = !ret->_bool;                                                                  \
+@@ -25353,6 +25360,7 @@ DEF_VECTOR_OPS(3)
+         PY_CHECK_ARG_TYPE(1, tp_int);                                                              \
+         c11_vec##D##i a = py_tovec##D##i(&argv[0]);                                                \
+         py_i64 b = py_toint(&argv[1]);                                                             \
++        if(b == 0) return ZeroDivisionError("division by zero"); /* kipferl patch */               \
+         for(int i = 0; i < D; i++)                                                                 \
+             a.data[i] = cpy312__int_floordiv(a.data[i], b);                                       \
+         py_newvec##D##i(py_retval(), a);                                                           \
+@@ -25363,6 +25371,7 @@ DEF_VECTOR_OPS(3)
+         PY_CHECK_ARG_TYPE(1, tp_int);                                                              \
+         c11_vec##D##i a = py_tovec##D##i(&argv[0]);                                                \
+         py_i64 b = py_toint(&argv[1]);                                                             \
++        if(b == 0) return ZeroDivisionError("division by zero"); /* kipferl patch */               \
+         for(int i = 0; i < D; i++)                                                                 \
+             a.data[i] = cpy312__int_mod(a.data[i], b);                                             \
+         py_newvec##D##i(py_retval(), a);                                                           \
+@@ -28245,6 +28254,7 @@ static py_GlobalRef pk_load_c_builtin_module(const char* name) {
+         pk_lazy_type_cursor = 0;
+         pk_lazy_type_limit = 0;
+     } else if(strcmp(name, "array2d") == 0) {
++        pk_load_c_builtin_module("vmath");  // the positions in a grid are vec2i values
+         pk_lazy_type_cursor = tp_array2d_like;
+         pk_lazy_type_limit = tp_chunked_array2d + 1;
+         pk__add_module_array2d();

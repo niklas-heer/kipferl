@@ -192,3 +192,6 @@ static void k_program_free(VM* vm) {
         c11_string__delete(c11__getitem(c11_string*, &vm->packed_folders, i));
     c11_vector__dtor(&vm->packed_folders);
 }
+
+// Load a C module for its types, without importing it into a program
+static void k_need_module(const char* name) { pk_load_c_builtin_module(name); }

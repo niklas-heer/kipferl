@@ -19,9 +19,8 @@ static bool k_is_complex(py_Ref value) { return value->type == pk_current_vm->tp
 
 static void k_new_complex(py_OutRef out, double real, double imag) {
     KComplex value = {real, imag};
+    memset(out, 0, sizeof(*out));  // no byte of the value keeps old memory
     out->type = pk_current_vm->tp_complex;
-    out->is_ptr = false;
-    out->extra = 0;
     memcpy(out->_chars, &value, sizeof(value));
 }
 

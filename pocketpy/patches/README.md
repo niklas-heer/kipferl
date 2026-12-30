@@ -1122,3 +1122,14 @@ messages for uncommon mistakes differ, and with them their position.
 - `from math import nothing` is an `ImportError` that names the module and its file. It was a `ModuleNotFoundError`.
 
 Different from CPython: some errors about `__debug__` end at a different column.
+
+## 0076: types of modules that were not imported
+
+`0076-types-of-unimported-modules.patch` fixes crashes of the modules that only PocketPy has. Modules load at their first import, so a type of `vmath`
+or `array2d` does not exist before that.
+
+- `array2d` loads `vmath`, because the positions in a grid are `vec2i` values. The reader of the C pickle loads the module
+  of each value that it makes.
+- `!=` of vectors and matrices passes on an error of the comparison. It returned the pending exception as its result.
+- `vec2i // 0` and `vec2i % 0` are a `ZeroDivisionError`. They stopped the process.
+- `k_new_complex()` writes all bytes of the value, so that a pickle of it is always the same.
