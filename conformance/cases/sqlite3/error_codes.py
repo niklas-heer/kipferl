@@ -1,6 +1,7 @@
 # behaviour: sqlite3.Error.has-the-code-of-sqlite
 # profiles: full
 # known-failure: errors of sqlite3 have no sqlite_errorcode and no sqlite_errorname
+# known-about: sqlite3.Error
 # known-signature: AttributeError: 'IntegrityError' object has no attribute 'sqlite_errorcode'
 import sqlite3
 
