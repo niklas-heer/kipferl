@@ -32,6 +32,8 @@ the result:
 | `sort.c` | `list.sort()`. |
 | `list.c` | Assigning and deleting slices of a list. Joining, repeating and searching lists and tuples. |
 | `names.c` | The dict methods of `__dict__`, `vars()` and `globals()`. |
+| `super.c` | `super()` in methods and class methods, and `super(Class, object)`. |
+| `property.c` | The type `property`. |
 | `union.c` | The type of `int \| str`, `Union[...]` and `Optional[...]`, and the names of types. |
 | `math.c` | The `math` module. Special values, errors, `gamma()`, `fsum()`, `hypot()` and `sumprod()` follow CPython's own C code. |
 

@@ -461,4 +461,9 @@ def cached_property(func):
     def put(self, value):
         self.__dict__[name] = value
 
-    return property(get, put)
+    def remove(self):
+        if name not in self.__dict__:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        del self.__dict__[name]
+
+    return property(get, put, remove)

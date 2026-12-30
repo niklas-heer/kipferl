@@ -109,8 +109,8 @@ static void k_adopt(py_Ref value, PyObject* cls) {
         case tp_staticmethod:
         case tp_classmethod: k_adopt(py_getslot(value, 0), cls); break;
         case tp_property:
-            k_adopt(py_getslot(value, 0), cls);
-            k_adopt(py_getslot(value, 1), cls);
+            for(int i = K_GETTER; i <= K_DELETER; i++)
+                k_adopt(py_getslot(value, i), cls);
             break;
         default: break;
     }

@@ -916,3 +916,18 @@ of functions in modules skip a search that never found anything.
   are the two parts of it, as in CPython.
 - Not covered: `list[int]` still is `list`, so its arguments are lost.
 - The Python part of `typing` is compiled when Kipferl is built, not at each `import typing`.
+
+## 0058: super() and property
+
+`super()` in a class method gave the parent class itself, so `super().create()` ran with the parent as
+`cls`. `0058-super-and-property.patch`, `pocketpy/kipferl/super.c` and `pocketpy/kipferl/property.c` correct this.
+
+- `super()` always is an object that remembers the class or object it was called for. Class methods,
+  `__new__` and `__init_subclass__` of the parents get that class. `super(Class, cls)` works too.
+- `super().__init_subclass__()` ends at `object`, which accepts no keywords.
+- `property` has `getter()`, `deleter()`, `fdel`, `__doc__` and four arguments, also by name. The
+  decorators make a new property. `@Base.name.setter` in a subclass changed the property of `Base`.
+- A missing getter, setter or deleter is an `AttributeError`, and so is setting an attribute of an
+  object without a `__dict__`.
+- `dict.fromkeys()` is a class method, so a subclass of `dict` makes its own objects.
+- `Class[key]` calls `__class_getitem__()`.

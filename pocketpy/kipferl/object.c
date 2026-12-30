@@ -32,35 +32,6 @@ static bool k_object_init(int argc, py_Ref argv) {
     return true;
 }
 
-// The attribute `name` of super(): from the classes after the current one, bound to the object
-static bool super__getattribute(py_Ref self, py_Name name) {
-    py_Type type = *(py_Type*)py_touserdata(self);
-    py_Ref object = py_getslot(self, 0);
-    py_Ref found = py_tpfindname(type, name);
-    if(found == NULL) {
-        if(name != __init__) return AttributeError(self, name);
-        py_TValue init;
-        py_newnativefunc(&init, k_object_init);
-        py_newboundmethod(py_retval(), object, &init);
-        return true;
-    }
-    switch(found->type) {
-        case tp_function:
-        case tp_nativefunc:
-            if(name == __new__) break;
-            py_newboundmethod(py_retval(), object, found);
-            return true;
-        case tp_staticmethod: found = py_getslot(found, 0); break;
-        case tp_classmethod:
-            py_newboundmethod(py_retval(), py_tpobject(object->type), py_getslot(found, 0));
-            return true;
-        case tp_property: return py_call(py_getslot(found, 0), 1, object);
-        default: break;
-    }
-    py_assign(py_retval(), found);
-    return true;
-}
-
 // What len(), bool(), hash() and the other built-ins do when a type has no fitting method, or when
 // the method gives a value of the wrong type.
 
@@ -152,6 +123,7 @@ static bool k_unsupported_operands(py_Name op, py_Type left, py_Type right) {
 
 static bool int__new__(int argc, py_Ref argv);
 static bool builtins_round(int argc, py_Ref argv);
+static bool k_no_init_subclass(int argc, py_Ref argv);
 
 // Move the only keyword argument at `p1`, a pair of name and value, to the end of the positional
 // arguments, or raise TypeError
@@ -170,6 +142,11 @@ static bool k_native_keyword(py_CFunction function, py_Ref argv, py_Ref p1, int 
         if(p1 - argv != keywords[i].position) break;
         p1[0] = p1[1];
         return true;
+    }
+    if(function == k_no_init_subclass && py_istype(argv, tp_type)) {
+        py_TypeInfo* ti = py_touserdata(argv);
+        return TypeError("%n.__init_subclass__() takes no keyword arguments",
+                         ti->qualname ? ti->qualname : ti->name);
     }
     return TypeError("nativefunc does not accept keyword arguments");
 }

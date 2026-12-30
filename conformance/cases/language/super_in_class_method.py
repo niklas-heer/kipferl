@@ -1,6 +1,4 @@
 # behaviour: builtins.super.passes-on-the-class-in-a-class-method
-# known-failure: super() in a class method passes the parent class on instead of the class it was called for
-# known-signature: stdout line 3: expected 'Child Grandchild', got 'Base Base'
 class Base:
     @classmethod
     def create(cls):
