@@ -31,6 +31,7 @@ BuiltinMethodType = type(len)
 ModuleType = type(sys)
 NoneType = type(None)
 NotImplementedType = type(NotImplemented)
+UnionType = type(int | str)
 EllipsisType = type(...)
 CodeType = type(compile("0", "<types>", "eval"))
 try:
@@ -142,6 +143,6 @@ def DynamicClassAttribute(fget=None, fset=None):
 
 __all__ = ["FunctionType", "LambdaType", "GeneratorType", "MethodType",
            "BuiltinFunctionType", "BuiltinMethodType", "ModuleType", "NoneType",
-           "NotImplementedType", "EllipsisType", "CodeType", "GenericAlias",
+           "NotImplementedType", "EllipsisType", "CodeType", "GenericAlias", "UnionType",
            "SimpleNamespace", "MappingProxyType", "new_class",
            "DynamicClassAttribute"]

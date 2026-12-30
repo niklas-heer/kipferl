@@ -665,7 +665,8 @@ impl Value {
         unsafe { ffi::py_hasdict(self.raw) }
     }
 
-    pub fn attribute(self, name: &'static CStr) -> Option<Self> {
+    #[cfg(test)]
+    fn attribute(self, name: &'static CStr) -> Option<Self> {
         if !self.has_dict() {
             return None;
         }
@@ -887,14 +888,6 @@ impl RootFrame {
         let root = self.push();
         // SAFETY: `root` is writable VM stack storage.
         unsafe { ffi::py_newdict(root.raw) };
-        root
-    }
-
-    pub fn object(&mut self, value_type: ffi::py_Type) -> Value {
-        let root = self.push();
-        // SAFETY: `root` is writable VM stack storage. A slot count of -1 gives
-        // the object a normal attribute dictionary and no userdata is needed.
-        unsafe { ffi::py_newobject(root.raw, value_type, -1, 0) };
         root
     }
 

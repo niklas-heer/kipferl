@@ -3,7 +3,8 @@
 static bool type__qualname__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_TypeInfo* ti = py_touserdata(argv);
-    py_assign(py_retval(), py_name2ref(ti->qualname ? ti->qualname : ti->name));
+    if(ti->qualname) *py_retval() = *py_name2ref(ti->qualname);
+    else k_type_name(ti);
     return true;
 }
 

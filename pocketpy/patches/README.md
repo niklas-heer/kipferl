@@ -902,3 +902,17 @@ of functions in modules skip a search that never found anything.
   Release builds for Linux use musl. There the last digit differs from glibc in about 4 % of the
   results. `acosh()` of musl gives a number for some values below 1, so the domain is checked first.
 - Results that do not fit into 64 bits raise `OverflowError`.
+
+## 0057: union types
+
+`int | str` returned `int`, so `isinstance("a", int | str)` was false without an error, and
+`None | int` raised `TypeError`. `0057-union-types.patch` and `pocketpy/kipferl/union.c` add a union type.
+
+- `int | None` is an object of `types.UnionType` with `__args__`, a repr, `==` in any order and a hash.
+  `isinstance()` and `issubclass()` accept it, also inside a tuple.
+- `Union[...]` and `Optional[...]` of the `typing` module give unions too. They print as in CPython.
+- `int | 5` raises `TypeError`.
+- A built-in type can have a name with a module, such as `types.UnionType`. `__name__` and `__module__`
+  are the two parts of it, as in CPython.
+- Not covered: `list[int]` still is `list`, so its arguments are lost.
+- The Python part of `typing` is compiled when Kipferl is built, not at each `import typing`.

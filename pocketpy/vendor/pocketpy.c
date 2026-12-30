@@ -6560,6 +6560,7 @@ typedef struct VM {
     py_Type tp_OverflowError;
     // kipferl patch: input() raises EOFError when input ends before a line starts
     py_Type tp_EOFError;
+    py_Type tp_union;  // kipferl patch: the type of `int | str`
     
     TraceInfo trace_info;
     WatchdogInfo watchdog_info;
@@ -7359,19 +7360,16 @@ static bool object__dict__(int argc, py_Ref argv) {
     return true;
 }
 
+#include "../kipferl/union.c"
+
 static bool type__repr__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     c11_sbuf buf;
     c11_sbuf__ctor(&buf);
     // kipferl patch: with the module, unless the type is built in
-    py_TypeInfo* ti = py_touserdata(argv);
     c11_sbuf__write_cstr(&buf, "<class '");
-    if(ti->module && !py_isnil(ti->module) && ti->module->_obj != pk_current_vm->builtins->_obj) {
-        py_ModuleInfo* mi = py_touserdata(ti->module);
-        c11_sbuf__write_sv(&buf, c11_string__sv(mi->path));
-        c11_sbuf__write_char(&buf, '.');
-    }
-    pk_sprintf(&buf, "%n'>", ti->qualname ? ti->qualname : ti->name);
+    k_write_type_name(&buf, py_touserdata(argv));
+    c11_sbuf__write_cstr(&buf, "'>");
     return c11_sbuf__py_submit(&buf, py_retval());
 }
 
@@ -7395,8 +7393,7 @@ static bool type__base__(int argc, py_Ref argv) {
 
 static bool type__name__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
-    py_TypeInfo* ti = py_touserdata(argv);
-    py_assign(py_retval(), py_name2ref(ti->name));
+    k_type_name(py_touserdata(argv));  // kipferl patch
     return true;
 }
 
@@ -7405,17 +7402,15 @@ static bool type__getitem__(int argc, py_Ref argv) {
     return true;
 }
 
-static bool type__or__(int argc, py_Ref argv) {
-    py_assign(py_retval(), argv);
-    return true;
-}
-
 static bool type__module__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_TypeInfo* ti = py_touserdata(argv);
-    // kipferl patch: a type without a module is built in
+    // kipferl patch: a type without a module is built in, unless its name has one
     if(ti->module == NULL || py_isnil(ti->module)) {
-        py_newstr(py_retval(), "builtins");
+        c11_sv name = py_name2sv(ti->name);
+        int dot = c11_sv__index(name, '.');
+        if(dot >= 0) py_newstrv(py_retval(), (c11_sv){name.data, dot});
+        else py_newstr(py_retval(), "builtins");
     } else {
         py_ModuleInfo* mi = py_touserdata(ti->module);
         py_newstrv(py_retval(), c11_string__sv(mi->path));
@@ -7469,7 +7464,6 @@ void pk_object__register() {
     py_bindmagic(tp_type, __repr__, type__repr__);
     py_bindmagic(tp_type, __new__, type__new__);
     py_bindmagic(tp_type, __getitem__, type__getitem__);
-    py_bindmagic(tp_type, __or__, type__or__);
     py_bindproperty(tp_type, "__module__", type__module__, NULL);
 
     py_bindproperty(tp_type, "__base__", type__base__, NULL);
@@ -16652,6 +16646,7 @@ void VM__ctor(VM* self) {
     // Only `sys` is eager; every other builtin C module loads lazily on first import.
     pk__add_module_sys();
 
+    k_union_register();  // kipferl patch
     // kipferl patch: integers are 64-bit, so results beyond that raise OverflowError
     self->tp_OverflowError =
         pk_newtype("OverflowError", tp_Exception, self->builtins, NULL, false, false);
@@ -19454,6 +19449,7 @@ static bool builtins_format(int argc, py_Ref argv) {
 // and tuples. Returns -1 on error.
 static int k_matches_class(py_Type type, py_Ref parent, const char* error, const char* activity) {
     if(py_istype(parent, tp_type)) return k_issubclass(type, py_totype(parent));
+    if(k_is_union(parent)) parent = k_union_members(parent);
     if(!py_istype(parent, tp_tuple)) {
         TypeError("%s", error);
         return -1;

@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 51,
+  "patchset_version": 52,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -222,7 +222,9 @@
         "kipferl patch: an object with only __getitem__ gives its items up to an IndexError",
         "kipferl patch: a module can define a function for the names that it lacks",
         "kipferl patch: a bool and an object with __float__ or __index__ are real numbers as well",
-        "kipferl patch: replaced by kipferl/math.c"
+        "kipferl patch: replaced by kipferl/math.c",
+        "kipferl patch: the type of `int | str`",
+        "kipferl patch: a type without a module is built in, unless its name has one"
       ]
     }
   ],
@@ -450,6 +452,10 @@
     {
       "id": "0056-math",
       "file": "pocketpy/patches/0056-math.patch"
+    },
+    {
+      "id": "0057-union-types",
+      "file": "pocketpy/patches/0057-union-types.patch"
     }
   ]
 }
