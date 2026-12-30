@@ -1,6 +1,4 @@
 # behaviour: argparse.ArgumentParser.add_subparsers.runs-commands
-# known-failure: vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted
-# known-signature: gives another result from run to run
 import argparse
 
 
