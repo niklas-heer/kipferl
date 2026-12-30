@@ -440,6 +440,9 @@ def _process_class(cls, options):
             function.__qualname__ = f'{_qualname(cls)}.{name}'
             if name == '__repr__':
                 function.__wrapped__ = function
+            elif name == '__init__':
+                function.__annotations__ = {f.name: f.type for f in std_fields + kw_only_fields}
+                function.__annotations__['return'] = None
             setattr(cls, name, function)
     if set_none:
         cls.__hash__ = None

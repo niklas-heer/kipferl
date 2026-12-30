@@ -44,8 +44,10 @@ mod heapq;
 mod hmac;
 #[cfg(feature = "http")]
 mod http_client;
+mod importlib;
 #[cfg(feature = "interactive")]
 mod input;
+mod inspect;
 mod io;
 mod iso_time;
 mod itertools;
@@ -161,6 +163,8 @@ const MODULES: &[NativeModule] = &[
     typing::MODULE,
     configparser::MODULE,
     contextlib::MODULE,
+    importlib::MODULE,
+    inspect::MODULE,
     io::MODULE,
     csv::MODULE,
     csv::CORE,
