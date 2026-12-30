@@ -150,6 +150,12 @@ edits. The entries marked "Breaking" name them.
   was a relative name, so programs that used it looked in the current folder.
   `sys.path[0]` is the folder of the script or the executable. `sys.path` was
   empty.
+- **Breaking: a folder that your program puts before its own one wins over
+  packed modules.** After `sys.path.insert(0, "plugins")`, `import config` takes
+  `plugins/config.py`. A packed `config.py` won before.
+- **Breaking: a class cannot extend `bytearray`.** `class B(bytearray)` raises
+  `TypeError`, as for `bytes`. It was accepted, but `B()` gave a plain
+  `bytearray` without your methods.
 - **Breaking: small differences in built-ins are gone.** `dict.pop(key)` raises
   `KeyError` for a missing key. `True == 1` is true. `set(None)` raises
   `TypeError`. `|`, `&`, `-` and `^` of sets accept only sets. `copy.deepcopy()`
@@ -164,12 +170,11 @@ edits. The entries marked "Breaking" name them.
 - `kipferl build` accepts a missing module if the program handles it, for
   example with `try` and `except ImportError`. If the import is inside a
   function, the build gives a warning instead of an error.
-- `kipferl build` and `kipferl release` show each `SyntaxWarning` in your own
-  files once, for example for the invalid escape in `"\d"`.
 - After a build, Kipferl names up to five things in the program that it does
   not support. `kipferl check` shows all of them.
-- `kipferl build` shows each `SyntaxWarning` of your own files, for example for
-  the escape in `"\d"`. The finished app does not show it again.
+- `kipferl build` and `kipferl release` show each `SyntaxWarning` of your own
+  files, for example for the escape in `"\d"`. The finished app does not show it
+  again.
 - `kipferl build`, `kipferl release` and `kipferl check` name each `__del__`
   method of your own classes, because Kipferl never calls it. `kipferl check`
   also names `__slots__`, which has no effect.
@@ -204,6 +209,14 @@ edits. The entries marked "Breaking" name them.
 - `kipferl add` accepts packages that need Python 3.12. It counted as 3.11.
 - `kipferl dev` starts a script exactly like `kipferl run`. `sys.path[0]` is the
   folder of the script.
+- Text with a NUL character is compared as a whole. `"a\0b" in ["a\0c"]` was
+  true. Source code with a NUL raises `SyntaxError`. It was cut there before.
+- Two different NaNs are two keys of a dict.
+- Special methods can be properties, class methods, static methods or other
+  descriptors.
+- Attributes with names such as `_items` in your own subclass of `deque` or `set`
+  no longer break the object.
+- `signal.Handlers(0)` gives `signal.SIG_DFL`.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.
 - `dir()` without an argument lists the names of the current scope.
 - `os.link()` links a symbolic link itself. It followed the link before.
