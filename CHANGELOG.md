@@ -52,6 +52,11 @@ edits. The entries marked "Breaking" name them.
   every frame and the module of the exception. `__traceback__`, `__context__`
   and `sys.exc_info()` work, and `traceback` has `print_exception()` and
   `format_tb()`.
+- Errors carry their details: `SyntaxError` has `lineno`, `offset` and `text`,
+  `AttributeError` has `name` and `obj`, and Unicode errors have `start` and
+  `end`.
+- `complex` is a class, so `isinstance(x, (int, float, complex))` works. It
+  raised `TypeError` if `x` was, for example, text.
 - `int | str` works in `isinstance()`, and `typing.get_args()` and
   `typing.get_type_hints()` return what you wrote.
 - New modules: `abc`, `collections.abc`, `difflib`, `keyword`, `linecache`,
@@ -146,6 +151,10 @@ edits. The entries marked "Breaking" name them.
   one used 2 GB and now uses 70 MB.
 - `contextlib.contextmanager` passes exceptions to the generator, so its
   `except` and `finally` blocks run.
+- A built-in function that a class keeps stays a function. So
+  `logging.Formatter.converter = time.gmtime` works, the usual way to log in
+  UTC.
+- `super(Class)`, `exit(code=3)` and `__debug__` work.
 - `dir()` without an argument lists the names of the current scope.
 - `os.link()` links a symbolic link itself. It followed the link before.
 - `list.sort(reverse=True)` keeps the order of equal items, and `vars(obj)`
