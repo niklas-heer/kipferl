@@ -85,6 +85,20 @@ fn count(result: isize) -> Result<usize, Fail> {
     usize::try_from(result).map_err(|_| failure())
 }
 
+/// For calls that only tell an error through `errno`.
+pub fn set_error(errno: c_int) {
+    #[cfg(target_os = "linux")]
+    // SAFETY: the C library returns this thread's own `errno`.
+    unsafe {
+        *libc::__errno_location() = errno;
+    }
+    #[cfg(not(target_os = "linux"))]
+    // SAFETY: the C library returns this thread's own `errno`.
+    unsafe {
+        *libc::__error() = errno;
+    }
+}
+
 /// One `read` system call into a new vector.
 pub fn read_descriptor(fd: c_int, size: usize) -> Result<Vec<u8>, Fail> {
     let mut data = Vec::<u8>::new();
@@ -282,7 +296,15 @@ impl ByteStream {
         while !self.pending.is_empty() {
             let written = match self.target {
                 Target::Descriptor => write_descriptor(self.fd, &self.pending)?,
-                Target::StandardOutput => console::write(&self.pending)?,
+                Target::StandardOutput => match console::write(&self.pending) {
+                    Ok(written) => written,
+                    Err(fail) => {
+                        if fail != Fail::Interrupted {
+                            self.pending.clear();
+                        }
+                        return Err(fail);
+                    }
+                },
                 Target::Object => return Ok(()),
             };
             self.pending.drain(..written.min(self.pending.len()));
@@ -427,21 +449,26 @@ pub fn flush_all() {
 /// buffer, so sharing it keeps all output in order.
 pub mod console {
     use std::ffi::c_int;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
 
-    use super::{BUFFER_SIZE, Fail, c_void, failure};
+    use super::{BUFFER_SIZE, Fail, c_void, failure, identity};
 
     unsafe extern "C" {
         #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
         static stdout: *mut libc::FILE;
+        #[cfg_attr(target_os = "macos", link_name = "fpurge")]
+        fn __fpurge(stream: *mut libc::FILE);
     }
 
     /// `_IOFBF`, which the libc crate does not declare; zero in glibc, musl
     /// and macOS.
     const FULLY_BUFFERED: c_int = 0;
 
-    /// A write failed and its data was lost or still sits in the buffer.
-    static BROKEN: AtomicBool = AtomicBool::new(false);
+    /// The `errno` of a failed flush and the file it wrote to.
+    type LostOutput = (c_int, Option<(u64, u64)>);
+
+    /// The last failed flush.
+    static BROKEN: Mutex<Option<LostOutput>> = Mutex::new(None);
 
     fn handle() -> *mut libc::FILE {
         // SAFETY: C stdio sets this pointer before `main` and never changes it.
@@ -472,7 +499,14 @@ pub mod console {
         let written =
             unsafe { libc::fwrite(data.as_ptr().cast::<c_void>(), 1, data.len(), handle()) };
         if written < data.len() {
-            return Err(report());
+            let fail = report();
+            if fail != Fail::Interrupted {
+                // Like CPython, drop what the program knows is lost, so that
+                // the exit does not fail on it a second time.
+                // SAFETY: the stream is open.
+                unsafe { __fpurge(handle()) };
+            }
+            return Err(fail);
         }
         Ok(written)
     }
@@ -480,10 +514,15 @@ pub mod console {
     pub fn flush() -> Result<(), Fail> {
         // SAFETY: the stream is open for the life of the process.
         if unsafe { libc::fflush(handle()) } == 0 {
-            Ok(())
-        } else {
-            Err(report())
+            return Ok(());
         }
+        let fail = report();
+        if let Fail::Os(errno) = fail
+            && let Ok(mut broken) = BROKEN.lock()
+        {
+            *broken = Some((errno, identity(libc::STDOUT_FILENO)));
+        }
+        Err(fail)
     }
 
     fn report() -> Fail {
@@ -491,25 +530,22 @@ pub mod console {
         // SAFETY: the stream is open; clearing its error flag lets the
         // program write again after it redirected the descriptor.
         unsafe { libc::clearerr(handle()) };
-        if fail != Fail::Interrupted {
-            BROKEN.store(true, Ordering::Relaxed);
-        }
         fail
     }
 
-    /// Whether output was lost and the reader is still gone.
-    pub fn is_broken() -> bool {
-        if !BROKEN.load(Ordering::Relaxed) {
-            return false;
+    /// The error that lost output for good, or zero when its cause is unknown.
+    ///
+    /// A failed `write` does not count, because the program saw its exception.
+    /// Neither does a failed flush after which the program pointed standard
+    /// output at another file, which is how programs silence a closed pipe.
+    pub fn lost_output() -> Option<c_int> {
+        // SAFETY: the stream is open. Its flag is only set when code outside
+        // this module flushed it, because `report` clears the flag.
+        if unsafe { libc::ferror(handle()) } != 0 {
+            return Some(0);
         }
-        let mut entry = libc::pollfd {
-            fd: libc::STDOUT_FILENO,
-            events: libc::POLLOUT,
-            revents: 0,
-        };
-        // SAFETY: `entry` is one valid descriptor entry; zero does not wait.
-        let ready: c_int = unsafe { libc::poll(&raw mut entry, 1, 0) };
-        ready > 0 && entry.revents & libc::POLLERR != 0
+        let (errno, file) = (*BROKEN.lock().ok()?)?;
+        (file == identity(libc::STDOUT_FILENO)).then_some(errno)
     }
 }
 

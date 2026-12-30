@@ -6,7 +6,7 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::codec::{Encoding, Errors};
 use super::filesystem_core::{c_integer, path_argument, settle};
-use super::os_error::{raise_decode, raise_encode, raise_errno, raise_unsupported};
+use super::os_error::{raise_decode, raise_encode, raise_errno, raise_unsupported, strerror};
 use super::py_api::{
     Args, Error, Obj, Py, PyResult, Raised, attempt, bind, callback, collect, drop_state,
     is_subclass, method, module, new_module, new_object, new_type, object_type, property,
@@ -1822,11 +1822,19 @@ callback!(input, |arguments| {
 
 /// Runs when the process exits, however it does so.
 extern "C" fn finish_streams() {
+    let _ = console::flush();
     stream::flush_all();
     super::temporary::remove_all();
-    if console::is_broken() {
-        let message = b"Exception ignored in: <_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'>\nBrokenPipeError: [Errno 32] Broken pipe\n";
-        let _ = write_descriptor(libc::STDERR_FILENO, message);
+    if let Some(errno) = console::lost_output() {
+        let error = match errno {
+            0 => "OSError: could not write to standard output".to_owned(),
+            libc::EPIPE => format!("BrokenPipeError: [Errno {errno}] {}", strerror(errno)),
+            _ => format!("OSError: [Errno {errno}] {}", strerror(errno)),
+        };
+        let message = format!(
+            "Exception ignored in: <_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'>\n{error}\n"
+        );
+        let _ = write_descriptor(libc::STDERR_FILENO, message.as_bytes());
         // SAFETY: every stream is flushed, and CPython reports lost output
         // with this status.
         unsafe { libc::_exit(120) };
