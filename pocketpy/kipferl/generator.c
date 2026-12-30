@@ -16,6 +16,8 @@ void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* e
     Generator* ud = py_newobject(&generator, tp_generator, 1, sizeof(Generator));
     ud->frame = frame;
     ud->state = KG_CREATED;
+    ud->is_registered = false;
+    ud->is_finalized = false;
     py_Ref stack = py_getslot(&generator, 0);
     py_newlist(stack);
     for(py_TValue* p = begin; p != end; p++)
@@ -25,6 +27,11 @@ void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* e
 
 void Generator__dtor(Generator* ud) {
     if(ud->frame) Frame__delete(ud->frame);
+}
+
+// Whether close() has to run a `finally` or `with` block
+static inline bool k_needs_close(const Generator* ud) {
+    return ud->state == KG_SUSPENDED && ud->frame->exc_stack.length > 0 && !ud->is_finalized;
 }
 
 typedef enum KResume { KR_ERROR, KR_YIELDED, KR_RETURNED } KResume;
@@ -72,9 +79,21 @@ static KResume k_generator_resume(py_Ref self, py_Ref sent, bool skip_yield_from
         vm->top_frame = vm->top_frame->f_back;
         vm->recursion_depth--;
         ud->state = KG_SUSPENDED;
+        if(!ud->is_registered && k_needs_close(ud)) {
+            c11_vector__push(PyObject*, &vm->suspended_generators, self->_obj);
+            ud->is_registered = true;
+        }
         return KR_YIELDED;
     }
     ud->state = KG_FINISHED;
+    if(ud->is_registered) {
+        // mostly the last one, such as the generator of a context manager
+        c11_vector* suspended = &vm->suspended_generators;
+        if(c11_vector__back(PyObject*, suspended) == self->_obj) {
+            c11_vector__pop(suspended);
+            ud->is_registered = false;
+        }
+    }
     if(res == RES_RETURN) return KR_RETURNED;
     if(py_matchexc(tp_StopIteration)) {
         // PEP 479: it would end the loop around the generator without a trace
@@ -175,7 +194,7 @@ static KResume k_generator_throw(py_Ref self, py_Ref exception) {
         if(!ok) {
             if(!py_matchexc(tp_StopIteration)) return k_generator_resume(self, NULL, false);
             BaseException* stop = py_touserdata(&vm->unhandled_exc);
-            py_TValue value = py_isnil(&stop->args) ? *py_None() : stop->args;
+            py_TValue value = *k_stop_value(stop);
             py_clearexc(base);
             py_push(&value);
             KResume result = k_generator_resume(self, base, true);
@@ -228,6 +247,157 @@ static bool generator_close(int argc, py_Ref argv) {
     return true;
 }
 
+/************ generators that nobody finishes ************/
+
+// CPython closes a generator when the last reference to it goes away. Here a collection finds out
+// that it is unreachable, see k_mark_generators(), and the end of the program closes the rest.
+
+static void c11_sbuf__write_exc(c11_sbuf* self, py_Ref exc);
+
+// Print the current exception like CPython does for errors in a finalizer.
+static void k_report_ignored(py_StackRef base, c11_string* name) {
+    c11_sbuf buf;
+    c11_sbuf__ctor(&buf);
+    pk_sprintf(&buf, "Exception ignored in: %v\n", c11_string__sv(name));
+    c11_sbuf__write_exc(&buf, &pk_current_vm->unhandled_exc);
+    c11_sbuf__write_char(&buf, '\n');
+    py_clearexc(base);
+    py_StackRef text = py_pushtmp();
+    c11_sbuf__py_submit(&buf, text);
+    py_GlobalRef sys = py_getmodule("sys");
+    bool ok = sys != NULL && py_getattr(sys, py_name("stderr"));
+    if(ok && !py_isnone(py_retval())) {
+        py_push(py_retval());
+        ok = py_pushmethod(py_name("write"));
+        if(ok) {
+            py_push(text);
+            ok = py_vectorcall(1, 0);
+        }
+    }
+    if(!ok) {
+        fputs(py_tostr(text), stderr);
+        fflush(stderr);
+    }
+    py_clearexc(base);
+}
+
+// Close a generator that nobody can reach. Errors have no caller to go to.
+static void k_finalize_generator(PyObject* object) {
+    VM* vm = pk_current_vm;
+    py_StackRef base = vm->stack.sp;
+    py_TValue* values = base;
+    vm->stack.sp += 3;
+    values[0] = vm->last_retval;
+    values[1] = vm->unhandled_exc;
+    values[2] = (py_TValue){.type = tp_generator, .is_ptr = true, ._obj = object};
+    py_newnil(&vm->unhandled_exc);
+
+    char address[32];
+    snprintf(address, sizeof(address), "%p", (void*)object);
+    Generator* ud = PyObject__userdata(object);
+    ud->is_finalized = true;
+    c11_string* name = NULL;
+    if(ud->frame) {
+        c11_sbuf buf;
+        c11_sbuf__ctor(&buf);
+        pk_sprintf(&buf, "<generator object %s at %s>", ud->frame->co->name->data, address);
+        name = c11_sbuf__submit(&buf);
+    }
+    if(!generator_close(1, &values[2]) && name) k_report_ignored(base + 3, name);
+    if(name) c11_string__delete(name);
+
+    vm->last_retval = values[0];
+    vm->unhandled_exc = values[1];
+    vm->stack.sp = base;
+}
+
+// Close what the last collection has found; false if there was nothing.
+static bool k_close_dying_generators(void) {
+    VM* vm = pk_current_vm;
+    if(vm->dying_generators.length == 0 || vm->is_closing_generators) return false;
+    // the blocks need room to run, so close to a limit they wait for the next collection
+    if(k_stack_low(vm) || vm->recursion_depth + 20 > vm->max_recursion_depth) return false;
+    vm->is_closing_generators = true;
+    while(vm->dying_generators.length > 0) {
+        PyObject* object = c11_vector__back(PyObject*, &vm->dying_generators);
+        c11_vector__pop(&vm->dying_generators);
+        k_finalize_generator(object);
+    }
+    vm->is_closing_generators = false;
+    return true;
+}
+
+// The blocks of a generator may leave new ones behind.
+#define K_CLOSING_ROUNDS 1000
+
+static int k_collect_all(ManagedHeap* heap) {
+    int freed = ManagedHeap__collect(heap);
+    for(int i = 0; i < K_CLOSING_ROUNDS && k_close_dying_generators(); i++)
+        freed += ManagedHeap__collect(heap);
+    return freed;
+}
+
+// Whether a suspended generator of `batch` has this one among its variables or loops
+static bool k_is_held(const PyObject* object, py_Ref batch) {
+    for(int i = 0; i < py_list_len(batch); i++) {
+        py_Ref other = py_list_getitem(batch, i);
+        if(other->_obj == object || !k_needs_close(py_touserdata(other))) continue;
+        py_Ref values = py_getslot(other, 0);
+        for(int j = 0; j < py_list_len(values); j++) {
+            py_Ref value = py_list_getitem(values, j);
+            if(value->type == tp_generator && value->_obj == object) return true;
+        }
+    }
+    return false;
+}
+
+void py_closegenerators(void) {
+    VM* vm = pk_current_vm;
+    c11_vector* suspended = &vm->suspended_generators;
+    if(suspended->length + vm->dying_generators.length == 0) return;
+    k_collect_all(&vm->heap);
+    vm->is_closing_generators = true;
+    for(int round = 0; round < K_CLOSING_ROUNDS && suspended->length > 0; round++) {
+        // the entries move to the value stack, as they are only weak references
+        py_StackRef base = vm->stack.sp;
+        py_StackRef batch = py_pushtmp();
+        py_newlist(batch);
+        c11__foreach(PyObject*, suspended, it) {
+            Generator* ud = PyObject__userdata(*it);
+            ud->is_registered = false;
+            if(!k_needs_close(ud)) continue;
+            py_TValue generator = {.type = tp_generator, .is_ptr = true, ._obj = *it};
+            py_list_append(batch, &generator);
+        }
+        suspended->length = 0;
+        int count = py_list_len(batch);
+        // a generator that holds another one closes first: [batch, held]
+        py_StackRef held = py_pushtmp();
+        py_newlist(held);
+        for(int i = 0; i < count; i++) {
+            PyObject* object = py_list_getitem(batch, i)->_obj;
+            if(k_is_held(object, batch)) {
+                py_list_append(held, py_list_getitem(batch, i));
+            } else {
+                k_finalize_generator(object);
+            }
+        }
+        bool is_circle = py_list_len(held) == count;
+        for(int i = 0; i < py_list_len(held); i++) {
+            PyObject* object = py_list_getitem(held, i)->_obj;
+            Generator* ud = PyObject__userdata(object);
+            if(is_circle && i == 0) {
+                k_finalize_generator(object);
+            } else if(k_needs_close(ud) && !ud->is_registered) {
+                c11_vector__push(PyObject*, suspended, object);
+                ud->is_registered = true;
+            }
+        }
+        vm->stack.sp = base;
+    }
+    vm->is_closing_generators = false;
+}
+
 // `yield from`: [iterator, sent] -> the yielded value, or [result] when the iterator is done
 static KResume k_yield_from(VM* self) {
     py_StackRef sp = self->stack.sp;
@@ -260,7 +430,7 @@ static KResume k_yield_from(VM* self) {
         return KR_YIELDED;
     }
     BaseException* stop = py_touserdata(&self->last_retval);
-    *iterator = py_isnil(&stop->args) ? *py_None() : stop->args;
+    *iterator = *k_stop_value(stop);
     self->stack.sp = sp - 1;
     return KR_RETURNED;
 }

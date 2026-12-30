@@ -1,6 +1,6 @@
 # behaviour: syntax.Attribute.dict-of-an-instance-is-a-dict
-# known-failure: __dict__ gives a namedict, which is no dict and never equals one
-# known-signature: stdout line 1: expected 'dict True', got 'namedict False'
+# known-failure: vars() and __dict__ give a view of the names that works like a dict but is a class of its own
+# known-signature: stdout line 1: expected 'dict True', got 'namedict True'
 class Point:
     def __init__(self):
         self.x = 1

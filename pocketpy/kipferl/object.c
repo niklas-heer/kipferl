@@ -102,7 +102,8 @@ static bool k_unary(py_Name name, const char* operation, py_Ref value) {
 // bool is a subclass of int for programs. The runtime stores the two differently, so
 // py_issubclass() keeps them apart.
 static bool k_issubclass(py_Type derived, py_Type base) {
-    return py_issubclass(derived, base) || (derived == tp_bool && base == tp_int);
+    return py_issubclass(derived, base) || (derived == tp_bool && base == tp_int) ||
+           (derived == tp_namedict && base == tp_dict);
 }
 
 // The reflected method of the operators that PocketPy never reflected. They are looked up only

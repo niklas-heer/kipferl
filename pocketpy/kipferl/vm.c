@@ -443,18 +443,35 @@ static bool k_call_long(VM* self, py_StackRef p) {
     }
 }
 
-// [callable, NULL or self, list, dict]
-static FrameResult k_call_ex(VM* self) {
+static bool k_list_extend(VM* self, py_Ref callable);
+
+// Replace the iterable at sp[-2] with a new list of its items.
+static bool k_unpack_star(VM* self) {
     py_StackRef sp = self->stack.sp;
-    int count = py_list_len(&sp[-2]);
+    py_newlist(py_pushtmp());
+    py_push(&sp[-2]);
+    if(!k_list_extend(self, &sp[-4])) return false;
+    sp[-2] = sp[0];
+    self->stack.sp = sp;
+    return true;
+}
+
+// [callable, NULL or self, list, dict]; `star` means any iterable in place of the list
+static FrameResult k_call_ex(VM* self, bool star) {
+    py_StackRef sp = self->stack.sp;
+    py_TValue* items;
+    int count = pk_arrayview(&sp[-2], &items);
     int keywords = py_dict_len(&sp[-1]);
+    if(star && (count < 0 || count + keywords * 2 > K_STACK_ARGUMENTS)) {
+        if(!k_unpack_star(self)) return RES_ERROR;
+        count = pk_arrayview(&sp[-2], &items);
+    }
     if(count + keywords * 2 > K_STACK_ARGUMENTS) {
         return k_call_long(self, sp - 4) ? RES_RETURN : RES_ERROR;
     }
-    py_TValue list = sp[-2];
     py_TValue dict = sp[-1];
     sp -= 2;
-    memcpy(sp, py_list_data(&list), (size_t)count * sizeof(py_TValue));
+    memcpy(sp, items, (size_t)count * sizeof(py_TValue));
     sp += count;
     if(!py_dict_apply(&dict, unpack_dict_to_buffer, &sp)) return RES_ERROR;
     self->stack.sp = sp;
@@ -490,7 +507,7 @@ static bool k_merge_keyword(py_Ref key, py_Ref value, void* ctx) {
     char name[256];
     if(!py_isstr(key)) {
         k_callable_name(k->call, name, sizeof(name));
-        return TypeError("%s keywords must be strings", name);
+        return TypeError("keywords must be strings");
     }
     int found = py_dict_getitem(&k->call[3], key);
     if(found == -1) return false;
@@ -530,7 +547,7 @@ static bool k_dict_merge(VM* self, bool single) {
 }
 
 // [list, iterable] -> [list]; `call`: these are arguments: [callable, NULL, list, iterable]
-static bool k_list_extend(VM* self, bool call) {
+static bool k_list_extend(VM* self, py_Ref callable) {
     py_StackRef sp = self->stack.sp;
     py_TValue* items;
     int count = pk_arrayview(&sp[-1], &items);
@@ -544,9 +561,9 @@ static bool k_list_extend(VM* self, bool call) {
         bool iterable = py_tpfindmagic(sp[-1].type, __iter__) != NULL;
         if(iterable || !py_matchexc(tp_TypeError)) return false;
         py_clearexc(NULL);
-        if(!call) return TypeError("Value after * must be an iterable, not %t", sp[-1].type);
+        if(!callable) return TypeError("Value after * must be an iterable, not %t", sp[-1].type);
         char name[256];
-        k_callable_name(&sp[-4], name, sizeof(name));
+        k_callable_name(callable, name, sizeof(name));
         return TypeError("%s argument after * must be an iterable, not %t", name, sp[-1].type);
     }
     sp[-1] = *py_retval();
@@ -600,28 +617,84 @@ static bool k_format_value(VM* self, int arg) {
 
 /************ pattern matching ************/
 
-static bool k_is_named(py_Type type, const char* const* names) {
-    for(py_TypeInfo* ti = pk_typeinfo(type); ti; ti = ti->base_ti) {
-        for(int i = 0; names[i]; i++) {
-            if(k_name_is(ti->name, names[i])) return true;
-        }
+// isinstance() as a program sees it: the abc module replaces the built-in function with one that
+// knows virtual subclasses. Gives 1, 0, or -1 with an exception.
+static int k_isinstance(py_Ref value, py_Ref cls) {
+    if(k_issubclass(value->type, py_totype(cls))) return 1;
+    py_Ref function = py_getbuiltin(py_name("isinstance"));
+    if(function == NULL || function->type == tp_nativefunc) return 0;
+    py_TValue args[2] = {*value, *cls};
+    if(!py_call(function, 2, args)) return -1;
+    return py_bool(py_retval());
+}
+
+// The same for a class that a module defines. A program without that module has no instances.
+static int k_is_kind(py_Ref value, const char* module_name, const char* name) {
+    py_Ref module = py_getmodule(module_name);
+    if(module == NULL) return 0;
+    py_Ref cls = py_getdict(module, py_name(name));
+    return cls != NULL && cls->type == tp_type ? k_isinstance(value, cls) : 0;
+}
+
+typedef struct KModuleClass {
+    const char* module;
+    const char* name;
+} KModuleClass;
+
+static int k_is_any_kind(py_Ref value, const KModuleClass* kinds, int count) {
+    for(int i = 0; i < count; i++) {
+        int found = k_is_kind(value, kinds[i].module, kinds[i].name);
+        if(found) return found;
+    }
+    return 0;
+}
+
+// Whether a sequence pattern accepts the value: 1, 0, or -1 with an exception
+static int k_is_sequence(py_Ref value) {
+    py_Type type = value->type;
+    if(type == tp_list || type == tp_tuple || type == tp_range) return 1;
+    if(type == tp_str || type == tp_bytes || type == tp_dict || type < tp_object) return 0;
+    if(py_issubclass(type, tp_list) || py_issubclass(type, tp_tuple)) return 1;
+    // named tuples hold a tuple instead of being one
+    py_Ref held = py_tpfindname(type, py_name("_kipferl_base"));
+    if(held && held->type == tp_type) return py_totype(held) == tp_tuple;
+    int is_bytes = k_is_kind(value, "builtins", "bytearray");
+    if(is_bytes) return is_bytes < 0 ? -1 : 0;
+    static const KModuleClass kinds[] = {
+        {"collections.abc", "Sequence"},
+        {"array", "array"},
+        {"_structseq", "StructSequence"},
+    };
+    return k_is_any_kind(value, kinds, c11__count_array(kinds));
+}
+
+// The same for a mapping pattern
+static int k_is_mapping(py_Ref value) {
+    py_Type type = value->type;
+    if(type == tp_dict || type == tp_namedict) return 1;
+    if(type == tp_list || type == tp_tuple || type == tp_str || type < tp_object) return 0;
+    if(py_issubclass(type, tp_dict)) return 1;
+    static const KModuleClass kinds[] = {
+        {"collections.abc", "Mapping"},
+        {"types", "MappingProxyType"},
+        {"os", "_Environ"},
+    };
+    return k_is_any_kind(value, kinds, c11__count_array(kinds));
+}
+
+// Whether `case type(x)` matches the whole value, as for the classes that CPython marks so
+static bool k_matches_itself(py_Type type) {
+    static const py_Type plain[] = {tp_bool, tp_bytes, tp_dict, tp_float,
+                                    tp_int,  tp_list,  tp_str,  tp_tuple};
+    for(size_t i = 0; i < sizeof(plain) / sizeof(plain[0]); i++) {
+        if(py_issubclass(type, plain[i])) return true;
+    }
+    static const char* const names[] = {"bytearray", "frozenset", "set"};
+    for(size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        py_Ref cls = py_getbuiltin(py_name(names[i]));
+        if(cls && cls->type == tp_type && py_issubclass(type, py_totype(cls))) return true;
     }
     return false;
-}
-
-static bool k_is_sequence(py_Type type) {
-    if(type == tp_list || type == tp_tuple || type == tp_range) return true;
-    if(type == tp_str || type == tp_bytes || type == tp_dict) return false;
-    static const char* const names[] = {"list",     "tuple",           "range", "deque",
-                                        "Sequence", "MutableSequence", "array", NULL};
-    return k_is_named(type, names);
-}
-
-static bool k_is_mapping(py_Type type) {
-    if(type == tp_dict) return true;
-    if(type == tp_list || type == tp_tuple || type == tp_str) return false;
-    static const char* const names[] = {"dict", "Mapping", "MutableMapping", "namedict", NULL};
-    return k_is_named(type, names);
 }
 
 // The number of items of `value`, or -1 with an exception
@@ -630,13 +703,22 @@ static int k_length(py_Ref value) {
     int length = pk_arrayview(value, &items);
     if(length >= 0) return length;
     if(!py_len(value)) return -1;
-    return (int)py_toint(py_retval());
+    return k_clamp_index(py_toint(py_retval()));
+}
+
+// Whether the value is a mapping with at least `keys` items: 1, 0, or -1 with an exception
+static int k_match_mapping(py_Ref value, int keys) {
+    int ok = k_is_mapping(value);
+    if(ok <= 0 || keys == 0) return ok;
+    int length = k_length(value);
+    return length < 0 ? -1 : length >= keys;
 }
 
 // [value] -> [value, matches]
 static bool k_match_sequence(VM* self, int arg) {
     py_Ref value = self->stack.sp - 1;
-    bool ok = k_is_sequence(value->type);
+    int ok = k_is_sequence(value);
+    if(ok < 0) return false;
     if(ok) {
         int length = k_length(value);
         if(length < 0) return false;
@@ -670,14 +752,25 @@ static bool k_match_star(VM* self, int before, int after) {
 // Look up `key`: 1 found, 0 missing, -1 error
 static int k_mapping_get(py_Ref mapping, py_Ref key) {
     if(mapping->type == tp_dict) return py_dict_getitem(mapping, key);
-    py_Ref contains = py_tpfindmagic(mapping->type, __contains__);
-    if(contains) {
+    if(mapping->type == tp_namedict) {
         py_TValue args[2] = {*mapping, *key};
-        if(!py_call(contains, 2, args)) return -1;
+        if(!py_call(py_tpfindmagic(tp_namedict, __contains__), 2, args)) return -1;
         int found = py_bool(py_retval());
         if(found <= 0) return found;
+        return py_getitem(mapping, key) ? 1 : -1;
     }
-    return py_getitem(mapping, key) ? 1 : -1;
+    // get() with a default that no mapping contains
+    py_StackRef missing = py_pushtmp();
+    py_newobject(missing, tp_object, 0, 0);
+    if(!py_getattr(mapping, py_name("get"))) return -1;
+    py_push(py_retval());
+    py_pushnil();
+    py_push(key);
+    py_push(missing);
+    if(!py_vectorcall(2, 0)) return -1;
+    int found = !py_isidentical(py_retval(), missing);
+    py_pop();
+    return found;
 }
 
 // [value, key] -> [value, item, found]
@@ -723,7 +816,9 @@ static bool k_match_class(VM* self, int positional, int keywords) {
     py_Ref cls = &names[-1];
     if(cls->type != tp_type) return TypeError("called match pattern must be a class");
     py_Type type = py_totype(cls);
-    bool ok = k_issubclass(value->type, type);
+    int accepted = k_isinstance(value, cls);
+    if(accepted < 0) return false;
+    bool ok = accepted;
     py_StackRef attributes = self->stack.sp++;
     py_newnone(attributes);
     if(ok) {
@@ -733,10 +828,7 @@ static bool k_match_class(VM* self, int positional, int keywords) {
         int first = 0;
         py_Ref args = positional ? py_tpfindname(type, py_name("__match_args__")) : NULL;
         if(positional && args == NULL) {
-            static const char* const plain[] = {"bool", "bytearray", "bytes", "dict",  "float",
-                                                "frozenset", "int", "list", "set", "str",
-                                                "tuple", NULL};
-            int accepted = k_is_named(type, plain);
+            accepted = k_matches_itself(type);
             if(positional > accepted) {
                 return TypeError("%t() accepts %d positional sub-pattern%s (%d given)", type, accepted,
                                  accepted == 1 ? "" : "s", positional);
@@ -750,7 +842,7 @@ static bool k_match_class(VM* self, int positional, int keywords) {
                 return TypeError("%t.__match_args__ must be a tuple (got %t)", type, args->type);
             }
             if(positional > py_tuple_len(args)) {
-                int accepted = py_tuple_len(args);
+                accepted = py_tuple_len(args);
                 return TypeError("%t() accepts %d positional sub-pattern%s (%d given)", type, accepted,
                                  accepted == 1 ? "" : "s", positional);
             }

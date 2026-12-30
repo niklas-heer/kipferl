@@ -213,6 +213,8 @@ def NewType(name, tp):
 
 
 class NamedTuple:
+    _kipferl_base = tuple  # for isinstance() and `match`
+
     def __init__(self, *args, **kwargs):
         fields = self._fields
         if len(args) > len(fields):

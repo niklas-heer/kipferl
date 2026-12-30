@@ -820,3 +820,27 @@ keys of all its bases.
 `f"{value!a}"` share its code. `py_str` and `py_repr` now refuse a
 `__str__` or `__repr__` result that is not text. Before, callers read the
 memory of a list or a number as text.
+
+### Suspended generators, slices, ranges and real types in `match`
+
+`0052-suspended-generators.patch` closes several gaps:
+
+- A generator that stops inside a `try` or `with` block registers itself in the
+  VM. A collection that finds it unreachable keeps it, and `close()` runs its
+  blocks right after. `py_closegenerators()` does the same for the rest at the
+  end of the program, after the `atexit` functions. An error goes to
+  `sys.stderr`, as in CPython. CPython closes a generator as soon as nobody
+  refers to it, here it happens at the next collection.
+- `OP_FOR_ITER` checks for garbage, so that rounds a comprehension filters out
+  count too. `OP_JUMP_FORWARD` no longer does.
+- `f(*items, option=value)` unpacks `items` after the keywords.
+- `match` recognises sequences and mappings by their real type and by
+  `collections.abc`, not by the name of the class.
+- `StopIteration.value` and `yield from` use the first argument.
+- `list[slice] = value` and `del list[slice]` with any step.
+- `range` has a length, items, slices, `index()`, `count()`, `start`, `stop`,
+  `step` and a constant time `in`.
+- `vars()`, and dict methods for `__dict__`. `locals()` at the top of a module
+  is `globals()`.
+- `py_pushtmp()` clears its slot. A collection followed what an earlier value
+  had left there.

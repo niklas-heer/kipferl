@@ -700,7 +700,7 @@ static bool k_has_star(const KList* list) {
 }
 
 // Push the elements of `list` as one list object.
-static void k_gen_list_object(KUnit* u, const KList* list, bool call) {
+static void k_gen_list_object(KUnit* u, const KList* list) {
     int i = 0;
     while(i < list->n && i < K_STACK_ITEMS && list->v[i]->kind != KE_STARRED)
         k_gen(u, list->v[i++]);
@@ -709,7 +709,7 @@ static void k_gen_list_object(KUnit* u, const KList* list, bool call) {
         KNode* item = list->v[i];
         if(item->kind == KE_STARRED) {
             k_gen(u, item->a);
-            k_emit(u, OP_LIST_EXTEND, call);
+            k_emit(u, OP_LIST_EXTEND, 0);
         } else {
             k_gen(u, item);
             k_emit(u, OP_LIST_APPEND, 1);
@@ -727,7 +727,7 @@ static void k_gen_display(KUnit* u, KNode* n) {
         k_emit(u, op, n->l.n);
         return;
     }
-    k_gen_list_object(u, &n->l, false);
+    k_gen_list_object(u, &n->l);
     if(n->kind == KE_TUPLE) k_emit(u, OP_LIST_TO_TUPLE, 0);
     if(n->kind == KE_SET) k_emit(u, OP_LIST_TO_SET, 0);
 }
@@ -778,8 +778,13 @@ static void k_gen_call(KUnit* u, KNode* n) {
         k_emit(u, OP_CALL, n->l.n | n->m.n << 8);
         return;
     }
-    // [callable, NULL, list, dict]
-    k_gen_list_object(u, &n->l, true);
+    // [callable, NULL, list, dict]; a single `*items` is unpacked last, by OP_CALL_EX
+    bool only_star = n->l.n == 1 && n->l.v[0]->kind == KE_STARRED;
+    if(only_star) {
+        k_gen(u, n->l.v[0]->a);
+    } else {
+        k_gen_list_object(u, &n->l);
+    }
     k_emit(u, OP_BUILD_DICT, 0);
     for(int i = 0; i < n->m.n; i++) {
         KNode* keyword = n->m.v[i];
@@ -794,7 +799,7 @@ static void k_gen_call(KUnit* u, KNode* n) {
         }
     }
     u->line = line;
-    k_emit(u, OP_CALL_EX, 0);
+    k_emit(u, OP_CALL_EX, only_star);
 }
 
 static void k_gen_fstring(KUnit* u, KNode* n) {
@@ -1170,7 +1175,8 @@ static void k_gen_loop(KUnit* u, KNode* n) {
     k_gen_statements(u, &n->l);
     k_pop_block(u);
     u->line = n->line;
-    k_jump(u, OP_LOOP_CONTINUE, start);
+    // OP_FOR_ITER checks for garbage, a `while` loop does it here
+    k_jump(u, is_for ? OP_JUMP_FORWARD : OP_LOOP_CONTINUE, start);
     k_place(u, done);
     k_gen_statements(u, &n->m);
     k_place(u, end);
@@ -1395,7 +1401,7 @@ static void k_gen_class(KUnit* u, KNode* n) {
             k_gen(u, bases->v[i]);
         k_emit(u, OP_BUILD_TUPLE, bases->n);
     } else {
-        k_gen_list_object(u, bases, true);
+        k_gen_list_object(u, bases);
         k_emit(u, OP_LIST_TO_TUPLE, 0);
     }
     if(n->a && n->a->m.n) {
@@ -1564,7 +1570,7 @@ static void k_match_pattern(KMatch* m, KNode* p) {
             break;
         }
         case KP_MAPPING:
-            k_emit(u, OP_MATCH_MAPPING, 0);
+            k_emit(u, OP_MATCH_MAPPING, p->l.n);
             k_match_fail(m, OP_POP_JUMP_IF_FALSE);
             for(int i = 0; i < p->l.n; i++) {
                 // [value] -> [value, item, found]
@@ -1753,7 +1759,11 @@ static void k_gen_statement(KUnit* u, KNode* n) {
             KBlock block = u->blocks[loop];
             k_gen_unwind(u, is_break ? loop : loop + 1, false);
             u->line = n->line;
-            k_jump(u, is_break ? OP_LOOP_BREAK : OP_LOOP_CONTINUE, is_break ? block.end : block.next);
+            if(is_break) {
+                k_jump(u, OP_LOOP_BREAK, block.end);
+            } else {
+                k_jump(u, block.kind == KB_FOR ? OP_JUMP_FORWARD : OP_LOOP_CONTINUE, block.next);
+            }
             break;
         }
         case KS_IF: k_gen_if(u, n); break;

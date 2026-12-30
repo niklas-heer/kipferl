@@ -33,10 +33,11 @@ static bool k_check_index(py_Ref value, py_i64* index) {
     return found == 1;
 }
 
-// Lengths fit an int. A number beyond that means "past the end" on its side.
+// Lengths fit an int. A number beyond that means "past the end" on its side: INT_MIN stays
+// negative when a length is added.
 static int k_clamp_index(py_i64 index) {
     if(index > INT_MAX) return INT_MAX;
-    if(index < -INT_MAX) return -INT_MAX;
+    if(index < INT_MIN) return INT_MIN;
     return (int)index;
 }
 
@@ -50,27 +51,37 @@ static bool k_check_subscript(py_Ref value, const char* kind, int* index) {
     return true;
 }
 
+// The numbers of a slice in the order in which CPython asks for them. A bound that is not given is
+// the end where the slice starts or stops.
+static bool k_slice_numbers(py_Ref slice, py_i64* start, py_i64* stop, py_i64* step) {
+    py_i64* numbers[3] = {start, stop, step};
+    static const int order[3] = {2, 0, 1};
+    *step = 1;
+    for(int i = 0; i < 3; i++) {
+        py_Ref bound = py_getslot(slice, order[i]);
+        if(!py_isnone(bound)) {
+            int found = k_to_index(bound, numbers[order[i]]);
+            if(found == 0) {
+                TypeError("slice indices must be integers or None or have an __index__ method");
+            }
+            if(found != 1) return false;
+        } else if(i > 0) {
+            // INT64_MIN stays negative when a length is added
+            bool low = (order[i] == 0) == (*step > 0);
+            *numbers[order[i]] = !low ? INT64_MAX : *step > 0 ? 0 : INT64_MIN;
+        }
+        if(*step == 0) return ValueError("slice step cannot be zero");
+    }
+    return true;
+}
+
 // The bounds of a slice before the length is known, because `__index__` may change a list
 static bool k_slice_unpack(py_Ref slice, int* start, int* stop, int* step) {
-    int* numbers[3] = {start, stop, step};
-    bool given[3];
-    for(int i = 0; i < 3; i++) {
-        py_Ref bound = py_getslot(slice, i);
-        given[i] = !py_isnone(bound);
-        if(!given[i]) continue;
-        py_i64 number;
-        int found = k_to_index(bound, &number);
-        if(found == 0) {
-            TypeError("slice indices must be integers or None or have an __index__ method");
-        }
-        if(found != 1) return false;
-        *numbers[i] = k_clamp_index(number);
-    }
-    if(!given[2]) *step = 1;
-    if(*step == 0) return ValueError("slice step cannot be zero");
-    // INT_MIN stays negative when a length is added
-    if(!given[0]) *start = *step > 0 ? 0 : INT_MAX;
-    if(!given[1]) *stop = *step > 0 ? INT_MAX : INT_MIN;
+    py_i64 numbers[3];
+    if(!k_slice_numbers(slice, &numbers[0], &numbers[1], &numbers[2])) return false;
+    *start = k_clamp_index(numbers[0]);
+    *stop = k_clamp_index(numbers[1]);
+    *step = k_clamp_index(numbers[2]);
     return true;
 }
 

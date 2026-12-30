@@ -28,6 +28,7 @@ pub type TraceFunction = unsafe extern "C" fn(*mut c_void, c_int);
 unsafe extern "C" {
     fn py_callbacks() -> *mut Callbacks;
     fn py_gc_collect() -> c_int;
+    fn py_closegenerators();
     fn py_newnil(out: ffi::py_OutRef);
     fn py_newlistn(out: ffi::py_OutRef, length: c_int);
     fn py_str(value: ffi::py_Ref) -> bool;
@@ -296,6 +297,14 @@ pub fn import(name: &CStr) -> PyResult<Obj> {
 pub fn collect() {
     // SAFETY: every live value of the caller is rooted by its callback stack.
     unsafe { py_gc_collect() };
+}
+
+/// Run the `finally` and `with` blocks of generators that are still suspended,
+/// as `CPython` does at the end of a program. Without such generators this
+/// compares two lengths.
+pub fn close_generators() {
+    // SAFETY: the VM is active, the program has ended and no callback runs.
+    unsafe { py_closegenerators() };
 }
 
 pub fn set_trace(function: Option<TraceFunction>, reset: bool) {

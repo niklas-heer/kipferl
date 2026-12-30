@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 46,
+  "patchset_version": 47,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -130,7 +130,6 @@
         "kipferl patch: Kipferl's own compiler replaces PocketPy's single-pass one",
         "kipferl patch: throw() resumes a generator with an exception",
         "kipferl patch: [item, container] -> [item in container]",
-        "kipferl patch: [callable, NULL, list, dict] -> [result]",
         "kipferl patch: resuming the generator pushes the value of the expression",
         "kipferl patch: the argument is the distance from the value to its container",
         "kipferl patch: the first value ends on top, so targets are assigned left to right",
@@ -202,11 +201,21 @@
         "kipferl patch: big values need a collection earlier than small ones, see k_heap_size()",
         "kipferl patch: collect garbage if there is enough of it. A loop needs this too, because it may",
         "kipferl patch: the bytes that objects hold outside of the heap. Lists and dicts keep their items",
-        "kipferl patch: a comprehension jumps back with this",
         "kipferl patch: The number of new objects says little about memory. 20000 strings of 100 KB are 2 GB.",
         "kipferl patch: a collection because of the size says nothing about the number of objects",
         "kipferl patch: the next check starts a collection",
-        "kipferl patch: callers read the result as text"
+        "kipferl patch: callers read the result as text",
+        "kipferl patch: generators that may have to run a `finally` or `with` block when they die.",
+        "kipferl patch: [callable, NULL, list or iterable, dict] -> [result]",
+        "kipferl patch: every round of a `for` loop or a comprehension comes here",
+        "kipferl patch: the argument is the number of keys in the pattern",
+        "kipferl patch: called when everything that is still in use has been marked",
+        "kipferl patch: a function of its own, because k_mark_generators() needs it too",
+        "kipferl patch: at the top of a module, locals() is globals()",
+        "kipferl patch: a module",
+        "kipferl patch: the first argument, which may be a tuple itself",
+        "kipferl patch: an error without a message ends with its name",
+        "kipferl patch: a collection reads the slot, which holds an old value until it is set"
       ]
     }
   ],
@@ -414,6 +423,10 @@
     {
       "id": "0051-ascii-builtin",
       "file": "pocketpy/patches/0051-ascii-builtin.patch"
+    },
+    {
+      "id": "0052-suspended-generators",
+      "file": "pocketpy/patches/0052-suspended-generators.patch"
     }
   ]
 }

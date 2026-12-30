@@ -221,6 +221,7 @@ pub fn flush_console() {
 
 pub fn shutdown_all() {
     atexit::run_exitfuncs();
+    py_api::close_generators();
     stream::flush_all();
     temporary::remove_all();
     #[cfg(feature = "interactive")]

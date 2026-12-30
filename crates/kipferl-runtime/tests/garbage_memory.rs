@@ -49,6 +49,11 @@ fn a_loop_without_calls_is_collected() {
         format!("i = 0\nwhile i < 700000:\n    row = {row}\n    i += 1"),
         format!("for i in range(700000): row = {row}"),
         format!("count = len({{{row}[0] % 7 for i in range(700000)}})"),
+        // rounds that a condition skips
+        format!("rows = [i for i in range(700000) if {row}[0] < 0]"),
+        format!("rows = list(i for i in range(700000) if {row}[0] < 0)"),
+        format!("rows = {{i: j for i in range(700) for j in range(1000) if {row}[0] < 0}}"),
+        format!("for i in range(700000):\n    if {row}: continue"),
     ] {
         assert_finishes(&source);
     }
