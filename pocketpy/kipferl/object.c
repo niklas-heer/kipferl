@@ -184,7 +184,12 @@ static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int 
     int n = 0;
     while(n < length && natives[n].function != function) n++;
     if(n == length) {
-        if(function == k_no_init_subclass && py_istype(argv, tp_type)) {
+        // the `__init__` of an exception names the class of the new object
+        py_Ref init = p1 > argv && py_isinstance(argv, tp_BaseException)
+                          ? py_tpfindname(argv->type, __init__) : NULL;
+        if(init && init->type == tp_nativefunc && init->_cfunc == function) {
+            TypeError("%t() takes no keyword arguments", argv->type);
+        } else if(function == k_no_init_subclass && py_istype(argv, tp_type)) {
             py_TypeInfo* ti = py_touserdata(argv);
             TypeError("%n.__init_subclass__() takes no keyword arguments",
                       ti->qualname ? ti->qualname : ti->name);

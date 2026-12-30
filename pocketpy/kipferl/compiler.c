@@ -13,6 +13,7 @@ static void k_compile(KC* c, CodeObject* out) {
     c->toks = k_tokenize(c, source, source + c->src->source->size, 1, false);
     KList body = {0};
     k_parse_file(c, &body);
+    c->is_parsed = true;
     KUnit unit;
     KUnit* u = &unit;
     k_open_unit(u, NULL, c, out, NULL, k_build_symtable(c, &body));

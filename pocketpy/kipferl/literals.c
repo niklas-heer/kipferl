@@ -120,10 +120,10 @@ static void k_decode_text(KC* c, const char* p, const char* end, bool raw, bool 
             int found = k_hex_digits(p, end, digits, &code);
             if(found < digits) {
                 if(bytes) {
-                    k_error(c, line, "(value error) invalid \\x escape at position %d",
+                    k_error(c, K_AT(c->literal), "(value error) invalid \\x escape at position %d",
                             (int)(escape - begin));
                 }
-                k_error(c, line,
+                k_error(c, K_AT(c->literal),
                         "(unicode error) 'unicodeescape' codec can't decode bytes in position "
                         "%d-%d: truncated \\%s escape",
                         (int)(escape - begin), (int)(escape - begin) + 1 + found,
@@ -131,13 +131,13 @@ static void k_decode_text(KC* c, const char* p, const char* end, bool raw, bool 
             }
             p += digits;
             if(code > 0x10FFFF) {
-                k_error(c, line,
+                k_error(c, K_AT(c->literal),
                         "(unicode error) 'unicodeescape' codec can't decode bytes in position "
                         "%d-%d: illegal Unicode character",
                         (int)(escape - begin), (int)(escape - begin) + 9);
             }
         } else if(ch == 'N' && !bytes) {
-            k_error(c, line,
+            k_error(c, K_AT(c->literal),
                     "\\N{...} escapes are not supported by Kipferl yet; use \\u or \\U instead");
         } else {
             // unknown escapes stay as they are

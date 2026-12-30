@@ -8,32 +8,53 @@ static KNode* k_parse_binary(KC* c, int min_level);
 static KNode* k_parse_targets(KC* c);
 static void k_parse_block(KC* c, KList* out, const char* what, int line);
 static KNode* k_parse_statement_yield(KC* c);
+_Noreturn static void k_missing_comma(KC* c, const KNode* before);
+
+// `*a b`: only a whole expression can miss a comma after it
+static KNode* k_unstarred(KNode* n) { return n && n->kind == KE_STARRED ? NULL : n; }
 
 #define K_TOK(c) (&(c)->toks[(c)->pos])
 #define K_KIND(c) ((KT)(c)->toks[(c)->pos].kind)
 #define K_PEEK(c) ((KT)((c)->toks[(c)->pos].kind == KT_EOF ? KT_EOF : (c)->toks[(c)->pos + 1].kind))
 
 _Noreturn static void k_raise_lex_error(KC* c) {
-    k_raise(c, c->lex_error_kind, c->lex_error_line, c->lex_error);
+    k_raise(c, c->lex_error_kind, c->lex_error_line, c->lex_error_from, c->lex_error_to,
+            c->lex_error_newline, c->lex_error);
+}
+
+// CPython shows a line without its end when it has read more lines than that
+static bool k_is_last_line(const KC* c, int line) {
+    return c->toks == NULL || c->is_parsed || line >= K_TOK(c)->line;
 }
 
 // A bracket that never closes explains an error on a later line better than the error itself.
-_Noreturn static void k_syntax_error(KC* c, int line, const char* fmt, ...) {
+_Noreturn static void k_syntax_error(KC* c, int line, const char* from, const char* to,
+                                     const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
     char* msg = k_vformat(c, fmt, args);
     va_end(args);
-    if(c->lex_error_unclosed && line > c->lex_error_line) k_raise_lex_error(c);
-    k_raise(c, ErrorKind_SYNTAX, line, msg);
+    if(c->lex_error_unclosed && c11__max(line, K_TOK(c)->line) > c->lex_error_line) k_raise_lex_error(c);
+    k_raise(c, ErrorKind_SYNTAX, line, from, to, k_is_last_line(c, line), msg);
 }
 
+// CPython finds some errors only after parsing. They have no source line in exec().
+#define k_late_error(c, ...)                                                                       \
+    do {                                                                                           \
+        (c)->is_parsed = true;                                                                     \
+        k_syntax_error((c), __VA_ARGS__);                                                          \
+    } while(0)
+
 _Noreturn static void k_invalid_syntax(KC* c) {
-    if(c->lex_error) k_raise_lex_error(c);
     KTok* tok = K_TOK(c);
-    if(tok->kind == KT_INDENT) k_raise(c, ErrorKind_INDENTATION, tok->line, "unexpected indent");
+    if(tok->kind == KT_INDENT) {
+        k_raise(c, ErrorKind_INDENTATION, tok->line, tok->s - 1, k_no_end, true, "unexpected indent");
+    }
+    bool in_line = c->lex_error_unclosed && tok->kind != KT_ERROR && tok->line <= c->lex_error_line;
+    if(c->lex_error && !in_line) k_raise_lex_error(c);
     int line = tok->line;
     if((tok->kind == KT_EOF || tok->kind == KT_DEDENT) && c->pos > 0) line = c->toks[c->pos - 1].line;
-    k_error(c, line, c->in_fstring ? "f-string: invalid syntax" : "invalid syntax");
+    k_error(c, line, tok->s, tok->e, c->in_fstring ? "f-string: invalid syntax" : "invalid syntax");
 }
 
 static bool k_accept(KC* c, KT kind) {
@@ -48,7 +69,7 @@ static KTok* k_expect(KC* c, KT kind) {
 }
 
 static void k_enter(KC* c) {
-    if(++c->depth > K_MAX_DEPTH) k_error(c, K_TOK(c)->line, "too many nested expressions");
+    if(++c->depth > K_MAX_DEPTH) k_error(c, K_AT(K_TOK(c)), "too many nested expressions");
 }
 
 static void k_leave(KC* c) { c->depth--; }
@@ -120,7 +141,7 @@ static const char* k_parse_field(KC* c, const char* p, const char* end, char quo
     const char* begin = p;
     int first_line = *line;
     const char* stop = k_scan_field(&k, p, quote, quotes, true);
-    if(stop == NULL) k_error(c, first_line, "%s", k.error);
+    if(stop == NULL) k_error(c, first_line, k.at, k.at, "%s", k.error);
     const char* e = stop;
     while(e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\f'))
         e--;
@@ -128,7 +149,7 @@ static const char* k_parse_field(KC* c, const char* p, const char* end, char quo
     while(s < e && (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\f'))
         s++;
     char after[2] = {*stop, 0};
-    if(s == e) k_error(c, first_line, "f-string: valid expression required before '%s'", after);
+    if(s == e) k_error(c, first_line, stop, stop + 1, "f-string: valid expression required before '%s'", after);
 
     // parse the expression with its own tokens
     KTok* toks = c->toks;
@@ -140,7 +161,7 @@ static const char* k_parse_field(KC* c, const char* p, const char* end, char quo
     if(K_KIND(c) == KT_EQUAL) k_invalid_syntax(c);
     if(K_KIND(c) != KT_EOF) {
         if(K_KIND(c) != KT_ERROR && k_starts_expression(K_KIND(c))) {
-            k_error(c, first_line, "invalid syntax. Perhaps you forgot a comma?");
+            k_missing_comma(c, k_unstarred(value));
         }
         k_invalid_syntax(c);
     }
@@ -172,10 +193,10 @@ static const char* k_parse_field(KC* c, const char* p, const char* end, char quo
         while(p < end && (k_is_ident_start(p) || k_is_digit(*p)))
             p++;
         if(p == conversion) {
-            k_error(c, *line, "f-string: missing conversion character");
+            k_error(c, *line, p, p + 1, "f-string: missing conversion character");
         }
         if(p - conversion != 1 || (*conversion != 's' && *conversion != 'r' && *conversion != 'a')) {
-            k_error(c, *line,
+            k_error(c, *line, conversion, p,
                     "f-string: invalid conversion character '%.*s': expected 's', 'r', or 'a'",
                     (int)(p - conversion), conversion);
         }
@@ -186,14 +207,14 @@ static const char* k_parse_field(KC* c, const char* p, const char* end, char quo
         KScan spec = {.end = end};
         // scan from the colon to find the closing brace
         const char* close = k_scan_field(&spec, p - 1, quote, quotes, false);
-        if(close == NULL) k_error(c, *line, "%s", spec.error);
+        if(close == NULL) k_error(c, *line, spec.at, spec.at, "%s", spec.error);
         field->b = k_parse_fstring_text(c, p, close, quote, quotes, raw, true, *line, tok);
         *line += spec.lines;
         p = close;
     } else if(field->flag && field->op == 0) {
         field->op = 'r';
     }
-    if(p >= end || *p != '}') k_error(c, *line, "f-string: expecting '}'");
+    if(p >= end || *p != '}') k_error(c, *line, p, p + 1, "f-string: expecting '}'");
     k_append(c, &out->l, field);
     return p + 1;
 }
@@ -223,7 +244,7 @@ static KNode* k_parse_fstring_text(KC* c, const char* p, const char* end, char q
             }
             if(*p == '}') {
                 if(p + 1 == end || p[1] != '}') {
-                    k_error(c, line, "f-string: single '}' is not allowed");
+                    k_raise(c, ErrorKind_SYNTAX, line, p, p, false, "f-string: single '}' is not allowed");
                 }
                 p += 2;
                 continue;
@@ -232,6 +253,7 @@ static KNode* k_parse_fstring_text(KC* c, const char* p, const char* end, char q
         }
         if(p > s) {
             KText text = {0};
+            c->literal = tok;
             k_decode_text(c, s, p, raw, false, !spec, line, &text);
             for(const char* q = s; q < p; q++)
                 line += *q == '\n';
@@ -263,14 +285,16 @@ static KNode* k_parse_strings(KC* c) {
         KTok* tok = K_TOK(c);
         if(tok->kind != KT_STRING && tok->kind != KT_BYTES && tok->kind != KT_FSTRING) break;
         if((tok->kind == KT_BYTES) != bytes) {
-            k_syntax_error(c, first->line, "cannot mix bytes and nonbytes literals");
+            while(K_KIND(c) == KT_STRING || K_KIND(c) == KT_BYTES || K_KIND(c) == KT_FSTRING)
+                c->pos++;
+            k_syntax_error(c, K_AT(K_TOK(c)), "cannot mix bytes and nonbytes literals");
         }
         const char* s = tok->s + tok->quote;
         const char* e = tok->e - tok->quotes;
         if(bytes) {
             for(const char* p = s; p < e; p++) {
                 if((unsigned char)*p >= 0x80) {
-                    k_error(c, tok->line, "bytes can only contain ASCII literal characters");
+                    k_error(c, K_AT(tok), "bytes can only contain ASCII literal characters");
                 }
             }
         }
@@ -299,6 +323,7 @@ static KNode* k_parse_strings(KC* c) {
                 text_line = tok->line;
             }
         } else {
+            c->literal = tok;
             k_decode_text(c, s, e, tok->raw, bytes, false, tok->line, &text);
         }
         c->pos++;
@@ -323,7 +348,7 @@ static KNode* k_parse_strings(KC* c) {
 }
 
 _Noreturn static void k_cannot_assign(KC* c, const KNode* n) {
-    k_syntax_error(c, n->line, "cannot assign to %s", k_describe(n));
+    k_syntax_error(c, K_AT(n), "cannot assign to %s", k_describe(n));
 }
 
 // Check an assignment target. `verb` is "assign to" or "delete".
@@ -344,13 +369,13 @@ static void k_check_target(KC* c, KNode* n, const char* verb) {
                 stars += n->l.v[i]->kind == KE_STARRED;
             }
             if(stars > 1) {
-                k_syntax_error(c, n->line, "multiple starred expressions in assignment");
+                k_late_error(c, K_AT(n), "multiple starred expressions in assignment");
             }
             return;
         }
         default: break;
     }
-    k_syntax_error(c, n->line, "cannot %s %s", verb, k_describe(n));
+    k_syntax_error(c, K_AT(n), "cannot %s %s", verb, k_describe(n));
 }
 
 // The `for ... in ... if ...` clauses of a comprehension
@@ -358,7 +383,7 @@ static void k_parse_comp_for(KC* c, KList* out) {
     while(K_KIND(c) == KT_for || K_KIND(c) == KT_async) {
         KTok* start = K_TOK(c);
         if(start->kind == KT_async) {
-            k_syntax_error(c, start->line,
+            k_syntax_error(c, K_AT(start),
                            "asynchronous comprehensions are not supported by Kipferl yet");
         }
         c->pos++;
@@ -386,13 +411,67 @@ static KNode* k_parse_star_named(KC* c) {
     return k_parse_named_expression(c);
 }
 
+// The end of the expression that follows, for the place of an error. The parser stays where it is.
+static const char* k_end_of_expression(KC* c, KNode* (*parse)(KC*)) {
+    KC saved = *c;
+    const char* end = K_TOK(c)->e;
+    if(setjmp(c->on_error) == 0) {
+        parse(c);
+        end = c->toks[c->pos - 1].e;
+    } else {
+        PK_DECREF(c->error->src);
+        PK_FREE(c->error);
+    }
+    saved.arena = c->arena;
+    *c = saved;
+    return end;
+}
+
+static KNode* k_parse_or_test(KC* c) { return k_parse_binary(c, 0); }
+
+// Not a comparison, `not`, `and`, `or`, a lambda or a conditional expression
+static bool k_is_operand(const KNode* n) {
+    if(n->parens) return true;
+    switch(n->kind) {
+        case KE_COMPARE:
+        case KE_BOOLOP:
+        case KE_LAMBDA:
+        case KE_IFEXP: return false;
+        case KE_UNARY: return n->op != KU_NOT;
+        default: return true;
+    }
+}
+
+// `if x = 3:` and `[x = 3]`: an assignment where a value is expected
+static void k_reject_assignment(KC* c, const KNode* n) {
+    if(n->kind == KE_NAME) {
+        c->pos++;
+        const char* end = k_end_of_expression(c, k_parse_or_test);
+        k_syntax_error(c, n->line, n->s, end,
+                       "invalid syntax. Maybe you meant '==' or ':=' instead of '='?");
+    }
+    if(n->kind != KE_TUPLE && n->kind != KE_LIST && k_is_operand(n)) {
+        k_syntax_error(c, K_AT(n), "cannot assign to %s here. Maybe you meant '==' instead of '='?",
+                       k_describe(n));
+    }
+}
+
 // After an element of a bracketed list: the separator, or the most helpful error.
-static void k_missing_comma(KC* c, const KNode* before) {
-    if(K_KIND(c) == KT_ERROR) k_invalid_syntax(c);
+_Noreturn static void k_missing_comma(KC* c, const KNode* before) {
+    if(K_KIND(c) == KT_ERROR || before == NULL) k_invalid_syntax(c);
+    if(K_KIND(c) == KT_EQUAL) k_reject_assignment(c, before);
+    // the comma is missing after the last part
+    while(!before->parens) {
+        if(before->kind == KE_IFEXP) before = before->c;
+        else if(before->kind == KE_LAMBDA) before = before->a;
+        else if(before->kind == KE_TUPLE && before->l.n) before = before->l.v[before->l.n - 1];
+        else break;
+    }
     bool name_string = before->kind == KE_NAME && !before->parens &&
                        (K_KIND(c) == KT_STRING || K_KIND(c) == KT_BYTES || K_KIND(c) == KT_FSTRING);
     if(k_starts_expression(K_KIND(c)) && !name_string) {
-        k_syntax_error(c, before->line, "invalid syntax. Perhaps you forgot a comma?");
+        const char* end = k_end_of_expression(c, k_parse_expression);
+        k_syntax_error(c, before->line, before->s, end, "invalid syntax. Perhaps you forgot a comma?");
     }
     k_invalid_syntax(c);
 }
@@ -412,12 +491,12 @@ static KNode* k_parse_group(KC* c) {
         first = k_parse_star_named(c);
         if(K_KIND(c) == KT_for || K_KIND(c) == KT_async) {
             if(first->kind == KE_STARRED) {
-                k_syntax_error(c, first->line, "iterable unpacking cannot be used in comprehension");
+                k_syntax_error(c, K_AT(first), "iterable unpacking cannot be used in comprehension");
             }
             KNode* n = k_node(c, KE_GENEXP, start);
             n->a = first;
             k_parse_comp_for(c, &n->l);
-            if(K_KIND(c) != KT_RPAR) k_missing_comma(c, first);
+            if(K_KIND(c) != KT_RPAR) k_invalid_syntax(c);
             c->pos++;
             n->e = c->toks[c->pos - 1].e;
             n->parens = true;
@@ -431,7 +510,7 @@ static KNode* k_parse_group(KC* c) {
                 first = k_parse_star_named(c);
                 k_append(c, &n->l, first);
             }
-            if(K_KIND(c) != KT_RPAR) k_missing_comma(c, first);
+            if(K_KIND(c) != KT_RPAR) k_missing_comma(c, k_unstarred(first));
             c->pos++;
             n->e = c->toks[c->pos - 1].e;
             n->parens = true;
@@ -440,11 +519,18 @@ static KNode* k_parse_group(KC* c) {
     }
     if(K_KIND(c) != KT_RPAR) k_missing_comma(c, first);
     if(first->kind == KE_STARRED) {
-        k_syntax_error(c, first->line, "cannot use starred expression here");
+        k_syntax_error(c, K_AT(first), "cannot use starred expression here");
     }
     c->pos++;
     first->parens = true;
     return first;
+}
+
+// `[a, b for a in c]`
+static void k_reject_bare_target(KC* c, const KList* items) {
+    if(K_KIND(c) != KT_for) return;
+    k_syntax_error(c, items->v[0]->line, items->v[0]->s, K_TOK(c)[-1].e,
+                   "did you forget parentheses around the comprehension target?");
 }
 
 static KNode* k_parse_list(KC* c) {
@@ -455,20 +541,23 @@ static KNode* k_parse_list(KC* c) {
         KNode* item = k_parse_star_named(c);
         if(K_KIND(c) == KT_for || K_KIND(c) == KT_async) {
             if(item->kind == KE_STARRED) {
-                k_syntax_error(c, item->line, "iterable unpacking cannot be used in comprehension");
+                k_syntax_error(c, K_AT(item), "iterable unpacking cannot be used in comprehension");
             }
             n->kind = KE_LISTCOMP;
             n->a = item;
             k_parse_comp_for(c, &n->l);
+            item = NULL;
         } else {
             k_append(c, &n->l, item);
             while(k_accept(c, KT_COMMA)) {
                 if(K_KIND(c) == KT_RSQB) break;
+                k_reject_bare_target(c, &n->l);
                 item = k_parse_star_named(c);
                 k_append(c, &n->l, item);
             }
+            k_reject_bare_target(c, &n->l);
         }
-        if(K_KIND(c) != KT_RSQB) k_missing_comma(c, item);
+        if(K_KIND(c) != KT_RSQB) k_missing_comma(c, k_unstarred(item));
         c->pos++;
     }
     n->e = c->toks[c->pos - 1].e;
@@ -487,21 +576,24 @@ static KNode* k_parse_braces(KC* c) {
                 n->kind = KE_SET;
                 if(K_KIND(c) == KT_for || K_KIND(c) == KT_async) {
                     if(last->kind == KE_STARRED) {
-                        k_syntax_error(c, last->line,
+                        k_syntax_error(c, K_AT(last),
                                        "iterable unpacking cannot be used in comprehension");
                     }
                     n->kind = KE_SETCOMP;
                     n->a = last;
                     k_parse_comp_for(c, &n->l);
+                    last = NULL;
                 } else {
                     k_append(c, &n->l, last);
                     while(k_accept(c, KT_COMMA)) {
                         if(K_KIND(c) == KT_RBRACE) break;
+                        k_reject_bare_target(c, &n->l);
                         last = k_parse_star_named(c);
                         k_append(c, &n->l, last);
                     }
+                    k_reject_bare_target(c, &n->l);
                 }
-                if(K_KIND(c) != KT_RBRACE) k_missing_comma(c, last);
+                if(K_KIND(c) != KT_RBRACE) k_missing_comma(c, k_unstarred(last));
                 c->pos++;
                 n->e = c->toks[c->pos - 1].e;
                 return n;
@@ -512,10 +604,11 @@ static KNode* k_parse_braces(KC* c) {
         }
         while(true) {
             KNode* value;
+            KTok* stars = K_TOK(c);
             if(k_accept(c, KT_DSTAR)) {
                 value = k_parse_binary(c, 4);
                 if(K_KIND(c) == KT_for) {
-                    k_syntax_error(c, value->line,
+                    k_syntax_error(c, K_AT(stars),
                                    "dict unpacking cannot be used in dict comprehension");
                 }
                 k_append(c, &n->l, NULL);
@@ -523,14 +616,16 @@ static KNode* k_parse_braces(KC* c) {
                 if(last == NULL) last = k_parse_expression(c);
                 if(!k_accept(c, KT_COLON)) {
                     if(K_KIND(c) == KT_ERROR) k_invalid_syntax(c);
-                    k_syntax_error(c, last->line, "':' expected after dictionary key");
+                    // CPython counts from the last character
+                    k_syntax_error(c, last->line, last->e - 1, NULL, "':' expected after dictionary key");
                 }
                 if(K_KIND(c) == KT_RBRACE || K_KIND(c) == KT_COMMA) {
-                    k_syntax_error(c, last->line,
+                    k_syntax_error(c, K_AT(K_TOK(c) - 1),
                                    "expression expected after dictionary key and ':'");
                 }
                 if(K_KIND(c) == KT_STAR) {
-                    k_syntax_error(c, last->line,
+                    k_syntax_error(c, K_TOK(c)->line, K_TOK(c)->s,
+                                   k_end_of_expression(c, k_parse_star_named),
                                    "cannot use a starred expression in a dictionary value");
                 }
                 value = k_parse_expression(c);
@@ -539,13 +634,13 @@ static KNode* k_parse_braces(KC* c) {
                     n->a = last;
                     n->b = value;
                     k_parse_comp_for(c, &n->l);
-                    last = value;
+                    last = NULL;
                     break;
                 }
                 k_append(c, &n->l, last);
             }
             k_append(c, &n->m, value);
-            last = value;
+            last = stars->kind == KT_DSTAR ? NULL : value;
             if(!k_accept(c, KT_COMMA) || K_KIND(c) == KT_RBRACE) break;
             last = NULL;
         }
@@ -591,7 +686,7 @@ static KNode* k_parse_atom(KC* c) {
         case KT_False: kind = KE_FALSE; break;
         case KT_ELLIPSIS: kind = KE_ELLIPSIS; break;
         case KT_await:
-            k_syntax_error(c, tok->line, "'await' is not supported by Kipferl yet");
+            k_syntax_error(c, K_AT(tok), "'await' is not supported by Kipferl yet");
         default: k_invalid_syntax(c);
     }
     c->pos++;
@@ -602,17 +697,18 @@ static KNode* k_parse_atom(KC* c) {
 static void k_parse_arguments(KC* c, KNode* call, bool is_class) {
     bool keyword_seen = false;
     bool dstar_seen = false;
+    KTok* comma = NULL;  // after the last `**a`
     KNode* last = NULL;
     while(K_KIND(c) != KT_RPAR) {
         KTok* start = K_TOK(c);
         if(start->kind == KT_STAR) {
             c->pos++;
             if(K_KIND(c) == KT_RPAR || K_KIND(c) == KT_COMMA) {
-                k_syntax_error(c, start->line, "Invalid star expression");
+                k_syntax_error(c, K_AT(K_TOK(c)), "Invalid star expression");
             }
             KNode* value = k_parse_expression(c);
             if(dstar_seen) {
-                k_syntax_error(c, start->line,
+                k_syntax_error(c, K_SPAN(comma, value),
                                "iterable argument unpacking follows keyword argument unpacking");
             }
             KNode* n = k_node(c, KE_STARRED, start);
@@ -626,23 +722,23 @@ static void k_parse_arguments(KC* c, KNode* call, bool is_class) {
             n->a = value;
             k_append(c, &call->m, n);
             dstar_seen = true;
+            comma = K_TOK(c);
             last = value;
         } else if(start->kind == KT_NAME && K_PEEK(c) == KT_EQUAL) {
             c->pos += 2;
             KNode* n = k_node(c, KE_KEYWORD, start);
             n->name = k_tok_name(start);
             if(K_KIND(c) == KT_COMMA || K_KIND(c) == KT_RPAR) {
-                k_syntax_error(c, start->line, "expected argument value expression");
+                k_syntax_error(c, K_SPAN(start, start + 1), "expected argument value expression");
             }
             n->a = k_parse_expression(c);
             for(int i = 0; i < call->m.n; i++) {
                 if(call->m.v[i]->name == n->name) {
-                    k_syntax_error(c, start->line, "keyword argument repeated: %s",
-                                   py_name2str(n->name));
+                    k_late_error(c, K_SPAN(start, n->a), "keyword argument repeated: %s", py_name2str(n->name));
                 }
             }
             if(K_KIND(c) == KT_for) {
-                k_syntax_error(c, start->line,
+                k_syntax_error(c, K_SPAN(start, start + 1),
                                "invalid syntax. Maybe you meant '==' or ':=' instead of '='?");
             }
             k_append(c, &call->m, n);
@@ -652,9 +748,9 @@ static void k_parse_arguments(KC* c, KNode* call, bool is_class) {
             KNode* value = k_parse_named_expression(c);
             if(K_KIND(c) == KT_EQUAL) {
                 if(value->kind == KE_TRUE || value->kind == KE_FALSE || value->kind == KE_NONE) {
-                    k_cannot_assign(c, value);
+                    k_syntax_error(c, K_SPAN(value, K_TOK(c)), "cannot assign to %s", k_describe(value));
                 }
-                k_syntax_error(c, value->line,
+                k_syntax_error(c, K_SPAN(value, K_TOK(c)),
                                "expression cannot contain assignment, perhaps you meant \"==\"?");
             }
             if(K_KIND(c) == KT_for || K_KIND(c) == KT_async) {
@@ -666,17 +762,17 @@ static void k_parse_arguments(KC* c, KNode* call, bool is_class) {
                 if(call->l.n || call->m.n || K_KIND(c) == KT_COMMA) {
                     bool trailing = !call->l.n && !call->m.n && K_PEEK(c) == KT_RPAR;
                     if(!trailing || K_KIND(c) != KT_COMMA) {
-                        k_syntax_error(c, value->line, "Generator expression must be parenthesized");
+                        k_syntax_error(c, K_AT(n), "Generator expression must be parenthesized");
                     }
                 }
                 value = n;
             }
             if(dstar_seen) {
-                k_syntax_error(c, value->line,
+                k_syntax_error(c, K_AT(K_TOK(c)),
                                "positional argument follows keyword argument unpacking");
             }
             if(keyword_seen) {
-                k_syntax_error(c, value->line, "positional argument follows keyword argument");
+                k_syntax_error(c, K_AT(K_TOK(c)), "positional argument follows keyword argument");
             }
             k_append(c, &call->l, value);
             last = value;
@@ -684,7 +780,7 @@ static void k_parse_arguments(KC* c, KNode* call, bool is_class) {
         if(!k_accept(c, KT_COMMA)) break;
     }
     if(K_KIND(c) != KT_RPAR) {
-        if(last == NULL) k_invalid_syntax(c);
+        if(last == NULL || K_KIND(c) == KT_EQUAL) k_invalid_syntax(c);
         k_missing_comma(c, last);
     }
     c->pos++;
@@ -919,31 +1015,34 @@ static KParams* k_parse_params(KC* c, KT end) {
     while(K_KIND(c) != end) {
         KTok* tok = K_TOK(c);
         if(p->dstar.name) {
-            k_syntax_error(c, tok->line, "arguments cannot follow var-keyword argument");
+            k_syntax_error(c, K_AT(tok), "arguments cannot follow var-keyword argument");
         }
-        KParam param = {.line = tok->line};
+        KParam param = {.line = tok->line, .s = tok->s};
         if(tok->kind == KT_SLASH) {
             c->pos++;
-            if(slash) k_syntax_error(c, tok->line, "/ may appear only once");
-            if(p->kwonly >= 0) k_syntax_error(c, tok->line, "/ must be ahead of *");
-            if(p->n == 0) k_syntax_error(c, tok->line, "at least one argument must precede /");
+            if(slash) k_syntax_error(c, K_AT(tok), "/ may appear only once");
+            if(p->kwonly >= 0) k_syntax_error(c, K_AT(tok), "/ must be ahead of *");
+            if(p->n == 0) k_syntax_error(c, K_AT(tok), "at least one argument must precede /");
             slash = true;
             p->posonly = p->n;
         } else if(tok->kind == KT_STAR || tok->kind == KT_DSTAR) {
             bool dstar = tok->kind == KT_DSTAR;
             c->pos++;
             if(!dstar && p->kwonly >= 0) {
-                k_syntax_error(c, tok->line, "* argument may appear only once");
+                k_syntax_error(c, K_AT(tok), "* argument may appear only once");
             }
             if(K_KIND(c) == KT_NAME) {
-                param.name = k_tok_name(K_TOK(c));
+                KTok* name = K_TOK(c);
+                param.name = k_tok_name(name);
                 c->pos++;
                 if(!lambda && k_accept(c, KT_COLON)) {
                     param.annotation = !dstar && K_KIND(c) == KT_STAR ? k_parse_star_named(c)
                                                                       : k_parse_expression(c);
                 }
+                param.s = name->s;
+                param.e = K_TOK(c)[-1].e;
                 if(K_KIND(c) == KT_EQUAL) {
-                    k_syntax_error(c, tok->line,
+                    k_syntax_error(c, K_AT(K_TOK(c)),
                                    dstar ? "var-keyword argument cannot have default value"
                                          : "var-positional argument cannot have default value");
                 }
@@ -955,7 +1054,7 @@ static KParams* k_parse_params(KC* c, KT end) {
                 bare_star = tok;
                 if(K_KIND(c) != KT_COMMA) {
                     if(K_KIND(c) != end) k_invalid_syntax(c);
-                    k_syntax_error(c, tok->line, "named arguments must follow bare *");
+                    k_syntax_error(c, K_AT(lambda ? K_TOK(c) : tok), "named arguments must follow bare *");
                 }
             }
             if(!dstar) p->kwonly = p->n;
@@ -964,14 +1063,15 @@ static KParams* k_parse_params(KC* c, KT end) {
             c->pos++;
             param.name = k_tok_name(tok);
             if(!lambda && k_accept(c, KT_COLON)) param.annotation = k_parse_expression(c);
+            param.e = K_TOK(c)[-1].e;
             if(k_accept(c, KT_EQUAL)) {
                 if(K_KIND(c) == KT_COMMA || K_KIND(c) == end) {
-                    k_syntax_error(c, tok->line, "expected default value expression");
+                    k_syntax_error(c, K_AT(K_TOK(c) - 1), "expected default value expression");
                 }
                 param.value = k_parse_expression(c);
                 if(p->kwonly < 0) default_seen = true;
             } else if(default_seen && p->kwonly < 0) {
-                k_syntax_error(c, tok->line,
+                k_syntax_error(c, K_AT(tok),
                                "parameter without a default follows parameter with a default");
             }
             K_PUSH(c, p->v, p->n, p->capacity, param);
@@ -979,10 +1079,9 @@ static KParams* k_parse_params(KC* c, KT end) {
         if(!k_accept(c, KT_COMMA)) break;
     }
     if(bare_star && p->kwonly == p->n) {
-        k_syntax_error(c, bare_star->line, "named arguments must follow bare *");
+        k_syntax_error(c, K_AT(bare_star), "named arguments must follow bare *");
     }
     if(K_KIND(c) != end) {
-        if(lambda && K_KIND(c) != KT_ERROR) k_syntax_error(c, K_TOK(c)->line, "expected ':'");
         k_invalid_syntax(c);
     }
     return p;
@@ -1007,7 +1106,7 @@ static KNode* k_parse_expression(KC* c) {
             KNode* condition = k_parse_binary(c, 0);
             if(K_KIND(c) != KT_else) {
                 if(K_KIND(c) == KT_ERROR || K_KIND(c) == KT_COLON) k_invalid_syntax(c);
-                k_syntax_error(c, n->line, "expected 'else' after 'if' expression");
+                k_syntax_error(c, K_SPAN(n, condition), "expected 'else' after 'if' expression");
             }
             c->pos++;
             KNode* other = k_parse_expression(c);
@@ -1027,7 +1126,7 @@ static KNode* k_parse_named_expression(KC* c) {
     if(K_KIND(c) == KT_WALRUS) {
         if(n->kind != KE_NAME || n->parens) {
             if(n->kind == KE_NAME) k_invalid_syntax(c);
-            k_syntax_error(c, n->line, "cannot use assignment expressions with %s", k_describe(n));
+            k_syntax_error(c, K_AT(n), "cannot use assignment expressions with %s", k_describe(n));
         }
         c->pos++;
         KNode* value = k_parse_expression(c);
@@ -1039,20 +1138,9 @@ static KNode* k_parse_named_expression(KC* c) {
     return n;
 }
 
-// `if x = 3:`: an assignment where a condition is expected
 static KNode* k_parse_condition(KC* c) {
     KNode* n = k_parse_named_expression(c);
-    if(K_KIND(c) == KT_EQUAL) {
-        if(n->kind == KE_NAME) {
-            k_syntax_error(c, n->line,
-                           "invalid syntax. Maybe you meant '==' or ':=' instead of '='?");
-        }
-        if(n->kind != KE_TUPLE && n->kind != KE_LIST) {
-            k_syntax_error(c, n->line,
-                           "cannot assign to %s here. Maybe you meant '==' instead of '='?",
-                           k_describe(n));
-        }
-    }
+    if(K_KIND(c) == KT_EQUAL) k_reject_assignment(c, n);
     return n;
 }
 
@@ -1092,7 +1180,7 @@ static KNode* k_parse_star_expressions(KC* c) {
 
 static void k_reject_star(KC* c, const KNode* n) {
     if(n->kind == KE_STARRED) {
-        k_syntax_error(c, n->line, "can't use starred expression here");
+        k_late_error(c, K_AT(n), "can't use starred expression here");
     }
 }
 
@@ -1136,7 +1224,12 @@ static void k_parse_simple_statements(KC* c, KList* out);
 
 static void k_parse_block(KC* c, KList* out, const char* what, int line) {
     if(!k_accept(c, KT_COLON)) {
-        if(K_KIND(c) == KT_NEWLINE) k_syntax_error(c, K_TOK(c)->line, "expected ':'");
+        // after these words only a colon can follow
+        KT before = (KT)K_TOK(c)[-1].kind;
+        bool alone = before == KT_else || before == KT_try || before == KT_finally;
+        if(K_KIND(c) == KT_NEWLINE || (alone && K_KIND(c) != KT_ERROR)) {
+            k_syntax_error(c, K_AT(K_TOK(c)), "expected ':'");
+        }
         k_invalid_syntax(c);
     }
     if(!k_accept(c, KT_NEWLINE)) {
@@ -1146,10 +1239,11 @@ static void k_parse_block(KC* c, KList* out, const char* what, int line) {
     if(!k_accept(c, KT_INDENT)) {
         if(K_KIND(c) == KT_ERROR && !c->lex_error_unclosed) k_invalid_syntax(c);
         KTok* tok = K_TOK(c);
-        int at = tok->kind == KT_EOF || tok->kind == KT_DEDENT ? c->toks[c->pos - 1].line : tok->line;
+        bool at_end = tok->kind == KT_EOF || tok->kind == KT_DEDENT;
+        if(at_end) tok = &c->toks[c->pos - 1];
         char* msg = k_alloc(c, 128);
         snprintf(msg, 128, "expected an indented block after %s on line %d", what, line);
-        k_raise(c, ErrorKind_INDENTATION, at, msg);
+        k_raise(c, ErrorKind_INDENTATION, tok->line, tok->s, at_end ? k_no_end : tok->e, true, msg);
     }
     k_enter(c);
     while(K_KIND(c) != KT_DEDENT && K_KIND(c) != KT_EOF)
@@ -1200,8 +1294,8 @@ static void k_check_future(KC* c, const KNode* from) {
         bool known = false;
         for(int j = 0; j < (int)c11__count_array(features); j++)
             known = known || strcmp(name, features[j]) == 0;
-        if(strcmp(name, "braces") == 0) k_syntax_error(c, from->line, "not a chance");
-        if(!known) k_syntax_error(c, from->line, "future feature %s is not defined", name);
+        if(strcmp(name, "braces") == 0) k_late_error(c, K_AT(from->l.v[i]), "not a chance");
+        if(!known) k_late_error(c, K_AT(from->l.v[i]), "future feature %s is not defined", name);
         if(strcmp(name, "annotations") == 0) c->future_annotations = true;
     }
 }
@@ -1221,6 +1315,7 @@ static KNode* k_parse_from(KC* c) {
     k_expect(c, KT_import);
     if(k_accept(c, KT_STAR)) {
         n->flag = true;
+        k_append(c, &n->m, k_node(c, KE_ALIAS, K_TOK(c) - 1));
         return n;
     }
     bool parens = k_accept(c, KT_LPAR);
@@ -1238,11 +1333,12 @@ static KNode* k_parse_from(KC* c) {
         if(!k_accept(c, KT_COMMA)) break;
         if(K_KIND(c) == KT_RPAR && parens) break;
         if(K_KIND(c) == KT_NEWLINE && !parens) {
-            k_syntax_error(c, start->line,
+            k_syntax_error(c, K_AT(K_TOK(c)),
                            "trailing comma not allowed without surrounding parentheses");
         }
     }
     if(parens) k_expect(c, KT_RPAR);
+    n->e = K_TOK(c)[-1].e;
     if(dots == 0 && strcmp(n->str, "__future__") == 0) k_check_future(c, n);
     return n;
 }
@@ -1256,24 +1352,28 @@ static KNode* k_parse_expression_statement(KC* c) {
         KNode* value = first;
         while(k_accept(c, KT_EQUAL)) {
             if(value->kind == KE_YIELD || value->kind == KE_YIELDFROM) {
-                k_syntax_error(c, value->line, "assignment to yield expression not possible");
+                k_syntax_error(c, K_AT(value), "assignment to yield expression not possible");
             }
-            bool simple = value->kind != KE_TUPLE && value->kind != KE_LIST &&
-                          value->kind != KE_GENEXP && value->kind != KE_TRUE &&
-                          value->kind != KE_FALSE && value->kind != KE_NONE &&
-                          value->kind != KE_NAME && value->kind != KE_ATTR &&
-                          value->kind != KE_SUBSCR && value->kind != KE_STARRED;
+            // CPython looks at the operand just before `=`
+            const KNode* operand = value;
+            while(operand->kind == KE_TUPLE && !operand->parens && operand->l.n) {
+                operand = operand->l.v[operand->l.n - 1];
+            }
+            bool simple = k_is_operand(operand) && operand->kind != KE_TUPLE && operand->kind != KE_LIST &&
+                          operand->kind != KE_GENEXP && operand->kind != KE_TRUE &&
+                          operand->kind != KE_FALSE && operand->kind != KE_NONE &&
+                          operand->kind != KE_NAME && operand->kind != KE_ATTR &&
+                          operand->kind != KE_SUBSCR && operand->kind != KE_STARRED;
             KNode* next =
                 K_KIND(c) == KT_yield ? k_parse_statement_yield(c) : k_parse_star_expressions(c);
             if(simple && n->l.n == 0 && K_KIND(c) != KT_EQUAL) {
-                k_syntax_error(c, value->line,
+                k_syntax_error(c, K_AT(operand),
                                "cannot assign to %s here. Maybe you meant '==' instead of '='?",
-                               k_describe(value));
+                               k_describe(operand));
             }
             k_check_target(c, value, "assign to");
             if(value->kind == KE_STARRED) {
-                k_syntax_error(c, value->line,
-                               "starred assignment target must be in a list or tuple");
+                k_late_error(c, K_AT(value), "starred assignment target must be in a list or tuple");
             }
             k_append(c, &n->l, value);
             value = next;
@@ -1284,7 +1384,7 @@ static KNode* k_parse_expression_statement(KC* c) {
     }
     if(kind >= KT_PLUSEQ && kind <= KT_ATEQ) {
         if(first->kind != KE_NAME && first->kind != KE_ATTR && first->kind != KE_SUBSCR) {
-            k_syntax_error(c, first->line, "'%s' is an illegal expression for augmented assignment",
+            k_syntax_error(c, K_AT(first), "'%s' is an illegal expression for augmented assignment",
                            k_describe(first));
         }
         c->pos++;
@@ -1299,12 +1399,12 @@ static KNode* k_parse_expression_statement(KC* c) {
     }
     if(kind == KT_COLON) {
         if(first->kind == KE_TUPLE || first->kind == KE_LIST) {
-            k_syntax_error(c, first->line, "only single target (not %s) can be annotated",
+            k_syntax_error(c, K_AT(first->kind == KE_TUPLE && !first->parens ? first->l.v[0] : first), "only single target (not %s) can be annotated",
                            k_describe(first));
         }
         if(first->kind != KE_NAME && first->kind != KE_ATTR && first->kind != KE_SUBSCR) {
             if(k_starts_expression(K_PEEK(c))) {
-                k_syntax_error(c, first->line, "illegal target for annotation");
+                k_syntax_error(c, K_AT(first), "illegal target for annotation");
             }
             k_invalid_syntax(c);
         }
@@ -1322,7 +1422,8 @@ static KNode* k_parse_expression_statement(KC* c) {
     k_reject_star(c, first);
     if(first->kind == KE_NAME && !first->parens && k_starts_expression(kind) &&
        (k_tok_is(start, "print") || k_tok_is(start, "exec"))) {
-        k_syntax_error(c, start->line, "Missing parentheses in call to '%s'. Did you mean %s(...)?",
+        k_syntax_error(c, start->line, start->s, k_end_of_expression(c, k_parse_star_expressions),
+                       "Missing parentheses in call to '%s'. Did you mean %s(...)?",
                        py_name2str(first->name), py_name2str(first->name));
     }
     KNode* n = k_node(c, KS_EXPR, start);
@@ -1349,6 +1450,7 @@ static KNode* k_parse_simple_statement(KC* c) {
             if(!k_ends_tuple(K_KIND(c))) {
                 n->a = k_parse_star_expressions(c);
                 k_reject_star(c, n->a);
+                n->e = K_TOK(c)[-1].e;
             }
             return n;
         case KT_raise:
@@ -1385,6 +1487,7 @@ static KNode* k_parse_simple_statement(KC* c) {
                 name->name = k_tok_name(tok);
                 k_append(c, &n->l, name);
             } while(k_accept(c, KT_COMMA));
+            n->e = K_TOK(c)[-1].e;
             return n;
         case KT_import: return k_parse_import(c);
         case KT_from: return k_parse_from(c);
@@ -1396,7 +1499,7 @@ static KTypeParams* k_parse_type_params(KC* c) {
     if(!k_accept(c, KT_LSQB)) return NULL;
     KTypeParams* p = k_alloc(c, sizeof(KTypeParams));
     if(K_KIND(c) == KT_RSQB) {
-        k_syntax_error(c, K_TOK(c)->line, "Type parameter list cannot be empty");
+        k_syntax_error(c, K_AT(K_TOK(c)), "Type parameter list cannot be empty");
     }
     while(K_KIND(c) != KT_RSQB) {
         KTok* start = K_TOK(c);
@@ -1565,7 +1668,7 @@ static void k_check_stars(KC* c, const KNode* n) {
     int stars = 0;
     for(int i = 0; i < n->l.n; i++)
         stars += n->l.v[i]->kind == KP_STAR;
-    if(stars > 1) k_syntax_error(c, n->line, "multiple starred names in sequence pattern");
+    if(stars > 1) k_late_error(c, K_SPAN(n, K_TOK(c) - 1), "multiple starred names in sequence pattern");
 }
 
 static KNode* k_value_pattern(KC* c, KNode* value) {
@@ -1629,7 +1732,7 @@ static KNode* k_parse_closed_pattern(KC* c) {
         case KT_STRING:
         case KT_BYTES: return k_value_pattern(c, k_parse_strings(c));
         case KT_FSTRING:
-            k_syntax_error(c, start->line,
+            k_syntax_error(c, K_AT(start),
                            "patterns may only match literals and attribute lookups");
         case KT_LBRACE: return k_parse_mapping_pattern(c);
         case KT_LSQB:
@@ -1671,18 +1774,18 @@ static KNode* k_parse_closed_pattern(KC* c) {
                 c->pos += 2;
                 KNode* keyword = k_node(c, KE_KEYWORD, tok);
                 keyword->name = k_tok_name(tok);
+                keyword->a = k_parse_pattern(c);
                 for(int i = 0; i < n->m.n; i++) {
                     if(n->m.v[i]->name == keyword->name) {
-                        k_syntax_error(c, tok->line, "attribute name repeated in class pattern: %s",
-                                       py_name2str(keyword->name));
+                        k_late_error(c, K_AT(keyword->a), "attribute name repeated in class pattern: %s",
+                                     py_name2str(keyword->name));
                     }
                 }
-                keyword->a = k_parse_pattern(c);
                 k_append(c, &n->m, keyword);
             } else {
                 KNode* pattern = k_parse_pattern(c);
                 if(n->m.n) {
-                    k_syntax_error(c, tok->line, "positional patterns follow keyword patterns");
+                    k_syntax_error(c, K_AT(tok), "positional patterns follow keyword patterns");
                 }
                 k_append(c, &n->l, pattern);
             }
@@ -1711,7 +1814,7 @@ static KNode* k_parse_pattern(KC* c) {
     if(k_accept(c, KT_as)) {
         KTok* tok = k_expect(c, KT_NAME);
         if(k_tok_is(tok, "_")) {
-            k_syntax_error(c, tok->line, "cannot use '_' as a target");
+            k_syntax_error(c, K_AT(tok), "cannot use '_' as a target");
         }
         KNode* as = k_node(c, KP_AS, start);
         as->a = n;
@@ -1755,8 +1858,8 @@ static const char* k_capture_name(const KNode* p) {
 
 static void k_check_unreachable(KC* c, const KNode* p) {
     const char* name = k_capture_name(p);
-    if(name == NULL) k_syntax_error(c, p->line, "wildcard makes remaining patterns unreachable");
-    k_syntax_error(c, p->line, "name capture '%s' makes remaining patterns unreachable", name);
+    if(name == NULL) k_late_error(c, K_AT(p), "wildcard makes remaining patterns unreachable");
+    k_late_error(c, K_AT(p), "name capture '%s' makes remaining patterns unreachable", name);
 }
 
 // `match` is a keyword only when a block of `case` follows its subject.
@@ -1854,7 +1957,7 @@ static KNode* k_parse_for(KC* c) {
     n->a = k_parse_targets(c);
     k_check_target(c, n->a, "assign to");
     if(n->a->kind == KE_STARRED) {
-        k_syntax_error(c, start->line, "starred assignment target must be in a list or tuple");
+        k_syntax_error(c, K_AT(start), "starred assignment target must be in a list or tuple");
     }
     k_expect(c, KT_in);
     n->b = k_parse_star_expressions(c);
@@ -1862,6 +1965,23 @@ static KNode* k_parse_for(KC* c) {
     k_parse_block(c, &n->l, "'for' statement", start->line);
     k_parse_loop_else(c, n);
     return n;
+}
+
+// The rest of `except A, B:`
+static KNode* k_parse_more_types(KC* c) {
+    KNode* n = NULL;
+    while(k_accept(c, KT_COMMA))
+        n = k_parse_expression(c);
+    if(k_accept(c, KT_as)) k_expect(c, KT_NAME);
+    return n;
+}
+
+// The end of the block before the current token
+static const char* k_block_end(const KC* c) {
+    int last = c->pos - 1;
+    while(last > 0 && (c->toks[last].kind == KT_DEDENT || c->toks[last].kind == KT_NEWLINE))
+        last--;
+    return c->toks[last].e;
 }
 
 static KNode* k_parse_try(KC* c) {
@@ -1874,20 +1994,23 @@ static KNode* k_parse_try(KC* c) {
         KTok* tok = K_TOK(c);
         c->pos++;
         if(K_KIND(c) == KT_STAR) {
-            k_syntax_error(c, tok->line, "'except*' is not supported by Kipferl yet");
+            k_syntax_error(c, K_AT(tok), "'except*' is not supported by Kipferl yet");
         }
         if(n->m.n && n->m.v[n->m.n - 1]->a == NULL) {
-            k_syntax_error(c, n->m.v[n->m.n - 1]->line, "default 'except:' must be last");
+            k_late_error(c, K_AT(n->m.v[n->m.n - 1]), "default 'except:' must be last");
         }
         KNode* handler = k_node(c, KS_HANDLER, tok);
         if(K_KIND(c) != KT_COLON && K_KIND(c) != KT_NEWLINE) {
             handler->a = k_parse_expression(c);
             if(K_KIND(c) == KT_COMMA) {
-                k_syntax_error(c, tok->line, "multiple exception types must be parenthesized");
+                k_syntax_error(c, handler->a->line, handler->a->s,
+                               k_end_of_expression(c, k_parse_more_types),
+                               "multiple exception types must be parenthesized");
             }
             if(k_accept(c, KT_as)) handler->name = k_tok_name(k_expect(c, KT_NAME));
         }
         k_parse_block(c, &handler->l, "'except' statement", tok->line);
+        handler->e = k_block_end(c);
         k_append(c, &n->m, handler);
     }
     if(n->m.n && K_KIND(c) == KT_else) {
@@ -1903,7 +2026,10 @@ static KNode* k_parse_try(KC* c) {
     }
     if(!n->m.n && !n->extra->has_final) {
         if(K_KIND(c) == KT_ERROR) k_invalid_syntax(c);
-        k_syntax_error(c, K_TOK(c)->line, "expected 'except' or 'finally' block");
+        KTok* tok = K_TOK(c);
+        bool at_end = tok->kind == KT_EOF || tok->kind == KT_DEDENT;
+        k_syntax_error(c, tok->line, tok->s, at_end ? k_no_end : tok->e,
+                       "expected 'except' or 'finally' block");
     }
     return n;
 }
@@ -1963,7 +2089,7 @@ static KNode* k_parse_def(KC* c, KTok* start) {
     KTypeParams* params = k_parse_type_params(c);
     if(K_KIND(c) != KT_LPAR) {
         if(K_KIND(c) == KT_ERROR) k_invalid_syntax(c);
-        k_syntax_error(c, tok->line, "expected '('");
+        k_syntax_error(c, K_AT(K_TOK(c)), "expected '('");
     }
     c->pos++;
     KNode* n = k_node(c, KS_DEF, start);
@@ -1973,7 +2099,7 @@ static KNode* k_parse_def(KC* c, KTok* start) {
     c->pos++;
     if(k_accept(c, KT_ARROW)) n->b = k_parse_expression(c);
     if(K_KIND(c) != KT_COLON && K_KIND(c) != KT_ERROR) {
-        k_syntax_error(c, K_TOK(c)->line, "expected ':'");
+        k_syntax_error(c, K_AT(K_TOK(c)), "expected ':'");
     }
     n->typarams = params;
     k_parse_block(c, &n->l, "function definition", line);
@@ -2050,7 +2176,7 @@ static void k_parse_definition(KC* c, KList* out) {
     if(K_KIND(c) == KT_def) n = k_parse_def(c, start);
     else if(K_KIND(c) == KT_class) n = k_parse_class(c, start);
     else if(K_KIND(c) == KT_async) {
-        k_syntax_error(c, K_TOK(c)->line, "'async def' is not supported by Kipferl yet");
+        k_syntax_error(c, K_AT(K_TOK(c)), "'async def' is not supported by Kipferl yet");
     } else k_invalid_syntax(c);
     k_finish_definition(c, out, n, &decorators);
 }
@@ -2077,7 +2203,7 @@ static void k_parse_statement(KC* c, KList* out) {
         case KT_async: {
             KT next = K_PEEK(c);
             const char* what = next == KT_for ? "async for" : next == KT_with ? "async with" : "async def";
-            k_syntax_error(c, start->line, "'%s' is not supported by Kipferl yet", what);
+            k_syntax_error(c, K_AT(start), "'%s' is not supported by Kipferl yet", what);
         }
         default:
             if(k_is_match_statement(c)) {
@@ -2098,8 +2224,8 @@ static void k_check_future_position(KC* c, const KList* body) {
         const KNode* n = body->v[i];
         if(n->kind == KS_FROM && n->op == 0 && strcmp(n->str, "__future__") == 0) {
             if(!allowed) {
-                k_syntax_error(c, n->line,
-                               "from __future__ imports must occur at the beginning of the file");
+                k_late_error(c, K_AT(n),
+                             "from __future__ imports must occur at the beginning of the file");
             }
         } else if(!(i == 0 && n->kind == KS_EXPR && n->a->kind == KE_STR)) {
             allowed = false;

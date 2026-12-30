@@ -403,20 +403,20 @@ static void k_write_frames(KReport* self, c11_vector* frames, KFrameRef last) {
     }
 }
 
-static py_Ref k_syntax_detail(py_Ref exc, const char* name, py_Type type) {
-    py_Ref value = py_getdict(exc, py_name(name));
-    return value && value->type == type ? value : NULL;
+static py_Ref k_syntax_detail(py_Ref exc, int field, py_Type type) {
+    py_Ref value = k_field(exc, field);
+    return value->type == type ? value : NULL;
 }
 
 // The place in the source that a SyntaxError names
 static void k_write_syntax_error_place(KReport* self, py_Ref exc) {
     c11_sbuf* buf = &self->text;
-    py_Ref line = k_syntax_detail(exc, "lineno", tp_int);
+    py_Ref line = k_syntax_detail(exc, K_LINENO, tp_int);
     if(!line) return;
-    py_Ref file = k_syntax_detail(exc, "filename", tp_str);
+    py_Ref file = k_syntax_detail(exc, K_FILENAME, tp_str);
     pk_sprintf(buf, "  File \"%s\", line %i\n", file ? py_tostr(file) : "<string>", py_toint(line));
     k_report_cut(self);
-    py_Ref text = k_syntax_detail(exc, "text", tp_str);
+    py_Ref text = k_syntax_detail(exc, K_TEXT, tp_str);
     if(!text) return;
     c11_sv all = py_tosv(text);
     while(all.size > 0 && all.data[all.size - 1] == '\n') all.size--;
@@ -427,9 +427,9 @@ static void k_write_syntax_error_place(KReport* self, py_Ref exc) {
     }
     pk_sprintf(buf, "    %v\n", shown);
     k_report_cut(self);
-    py_Ref offset = k_syntax_detail(exc, "offset", tp_int);
+    py_Ref offset = k_syntax_detail(exc, K_OFFSET, tp_int);
     if(!offset) return;
-    py_Ref end = k_syntax_detail(exc, "end_offset", tp_int);
+    py_Ref end = k_syntax_detail(exc, K_END_OFFSET, tp_int);
     py_i64 from = py_toint(offset);
     py_i64 to = end && py_toint(end) > 0 ? py_toint(end) : from;
     // a program can set any number
@@ -487,7 +487,7 @@ static void k_write_exception_only(KReport* self, py_Ref exc) {
     char* message = NULL;
     if(py_isinstance(exc, py_totype(py_getbuiltin(py_name("SyntaxError"))))) {
         k_write_syntax_error_place(self, exc);
-        py_Ref given = k_syntax_detail(exc, "msg", tp_str);
+        py_Ref given = k_syntax_detail(exc, K_MSG, tp_str);
         if(given) message = c11_strdup(py_tostr(given));
         else message = safe_stringify_exception(exc);
         if(!message[0]) {

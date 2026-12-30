@@ -107,6 +107,8 @@ typedef enum KUnaryOp { KU_NOT, KU_NEG, KU_POS, KU_INVERT } KUnaryOp;
 typedef struct KParam {
     py_Name name;
     int line;
+    const char* s;  // source text
+    const char* e;
     KNode* annotation;
     KNode* value;
 } KParam;

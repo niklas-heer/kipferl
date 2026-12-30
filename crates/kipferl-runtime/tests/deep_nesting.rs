@@ -124,7 +124,7 @@ except SyntaxError as error:
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "too many nested expressions\n",
+        "too many nested expressions (<string>, line 1)\n",
         "{output:?}"
     );
 }

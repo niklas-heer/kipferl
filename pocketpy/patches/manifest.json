@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 68,
+  "patchset_version": 69,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -259,7 +259,14 @@
         "kipferl patch: see kipferl/complex.c",
         "kipferl patch: a literal such as 2j does not depend on the name `complex`",
         "kipferl patch: a complex number holds two floats, and all bits of them are valid",
-        "kipferl patch: a complex number is not on the heap"
+        "kipferl patch: a complex number is not on the heap",
+        "kipferl patch: what is not in `args`, nil or a tuple, see kipferl/errors.c",
+        "kipferl patch: the exceptions know the name that is missing",
+        "kipferl patch: the name of a function in the error for a wrong call. The `__init__` of a type made",
+        "kipferl patch: CPython's error, with its `name` and `path`",
+        "kipferl patch: the attributes of single exceptions",
+        "kipferl patch: `args` is set here too, for a class whose `__init__` does not set it",
+        "kipferl patch: the setter"
       ]
     }
   ],
@@ -555,6 +562,10 @@
     {
       "id": "0073-unbound-builtins",
       "file": "pocketpy/patches/0073-unbound-builtins.patch"
+    },
+    {
+      "id": "0074-error-fields",
+      "file": "pocketpy/patches/0074-error-fields.patch"
     }
   ]
 }

@@ -26,6 +26,7 @@ typedef struct KSym {
     int slot;  // local slot, or index among the free variables
     int free;  // index among the free variables if KSF_FREE
     int line;
+    const KNode* declared;  // the `nonlocal` statement
     struct KSym* next;  // same hash bucket
 } KSym;
 
@@ -149,9 +150,10 @@ static void k_visit_params(KSymtable* t, KScope* outer, KScope* inner, KParams* 
     for(int i = 0; i < p->n + 2; i++) {
         py_Name name = i < p->n ? p->v[i].name : i == p->n ? p->star.name : p->dstar.name;
         if(name == NULL) continue;
+        const KParam* param = i < p->n ? &p->v[i] : i == p->n ? &p->star : &p->dstar;
         name = k_mangle(t->c, inner, name);
         if(k_find_sym(inner, name)) {
-            k_error(t->c, line, "duplicate argument '%s' in function definition", py_name2str(name));
+            k_error(t->c, K_AT(param), "duplicate argument '%s' in function definition", py_name2str(name));
         }
         k_add_sym(t->c, inner, name, KSF_BOUND | KSF_PARAM, line);
     }
@@ -191,14 +193,14 @@ static void k_visit_named(KSymtable* t, KScope* s, KNode* n) {
     KScope* host = s;
     while(host->kind == KSC_COMP) {
         if(k_binds(host, name)) {
-            k_error(t->c, n->line,
+            k_error(t->c, K_AT(n->a),
                     "assignment expression cannot rebind comprehension iteration variable '%s'",
                     py_name2str(name));
         }
         host = host->parent;
     }
     if(host != s && host->kind == KSC_CLASS) {
-        k_error(t->c, n->line,
+        k_error(t->c, K_AT(n->a),
                 "assignment expression within a comprehension cannot be used in a class body");
     }
     int outer = 0;
@@ -215,8 +217,8 @@ static void k_visit_named(KSymtable* t, KScope* s, KNode* n) {
 }
 
 static void k_visit_yield(KSymtable* t, KScope* s, KNode* n) {
-    if(s->kind == KSC_COMP) k_error(t->c, n->line, "'yield' inside %s", s->what);
-    if(s->kind != KSC_FUNCTION) k_error(t->c, n->line, "'yield' outside function");
+    if(s->kind == KSC_COMP) k_error(t->c, K_AT(n), "'yield' inside %s", s->what);
+    if(s->kind != KSC_FUNCTION) k_error(t->c, K_AT(n), "'yield' outside function");
     s->generator = true;
     if(n->a) k_visit(t, s, n->a);
 }
@@ -225,29 +227,30 @@ static void k_visit_declaration(KSymtable* t, KScope* s, KNode* n) {
     bool global = n->kind == KS_GLOBAL;
     const char* what = global ? "global" : "nonlocal";
     if(!global && s->kind == KSC_MODULE) {
-        k_error(t->c, n->line, "nonlocal declaration not allowed at module level");
+        k_error(t->c, K_AT(n), "nonlocal declaration not allowed at module level");
     }
     for(int i = 0; i < n->l.n; i++) {
         py_Name name = k_mangle(t->c, s, n->l.v[i]->name);
         const char* text = py_name2str(name);
         KSym* sym = k_find_sym(s, name);
         int flags = sym ? sym->flags : 0;
-        if(flags & KSF_PARAM) k_error(t->c, n->line, "name '%s' is parameter and %s", text, what);
+        if(flags & KSF_PARAM) k_error(t->c, K_AT(n), "name '%s' is parameter and %s", text, what);
         if(flags & (global ? KSF_NONLOCAL : KSF_GLOBAL)) {
-            k_error(t->c, n->line, "name '%s' is nonlocal and global", text);
+            k_error(t->c, K_AT(sym->declared), "name '%s' is nonlocal and global", text);
         }
         if(!(flags & (KSF_GLOBAL | KSF_NONLOCAL))) {
             if(flags & KSF_ANNOTATED) {
-                k_error(t->c, n->line, "annotated name '%s' can't be %s", text, what);
+                k_error(t->c, K_AT(n), "annotated name '%s' can't be %s", text, what);
             }
             if(flags & KSF_USED) {
-                k_error(t->c, n->line, "name '%s' is used prior to %s declaration", text, what);
+                k_error(t->c, K_AT(n), "name '%s' is used prior to %s declaration", text, what);
             }
             if(flags & KSF_BOUND) {
-                k_error(t->c, n->line, "name '%s' is assigned to before %s declaration", text, what);
+                k_error(t->c, K_AT(n), "name '%s' is assigned to before %s declaration", text, what);
             }
         }
         k_add_sym(t->c, s, name, global ? KSF_GLOBAL : KSF_NONLOCAL, n->line);
+        k_find_sym(s, name)->declared = n;
     }
 }
 
@@ -295,7 +298,7 @@ static void k_visit_function(KSymtable* t, KScope* s, KNode* n, KParams* params)
 static void k_visit(KSymtable* t, KScope* s, KNode* n) {
     if(n == NULL) return;
     KC* c = t->c;
-    if(++c->depth > K_MAX_DEPTH * 4) k_error(c, n->line, "too many nested expressions");
+    if(++c->depth > K_MAX_DEPTH * 4) k_error(c, K_AT(n), "too many nested expressions");
     switch((KKind)n->kind) {
         case KE_NONE:
         case KE_TRUE:
@@ -351,7 +354,7 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
                 KSym* sym = k_find_sym(s, name);
                 if(sym && (sym->flags & (KSF_GLOBAL | KSF_NONLOCAL)) && n->flag &&
                    s->kind != KSC_MODULE) {
-                    k_error(c, n->line, "annotated name '%s' can't be %s", py_name2str(name),
+                    k_error(c, K_AT(n), "annotated name '%s' can't be %s", py_name2str(name),
                             sym->flags & KSF_GLOBAL ? "global" : "nonlocal");
                 }
                 if(n->flag || n->c) k_add_sym(c, s, name, KSF_BOUND | KSF_ANNOTATED, n->line);
@@ -400,7 +403,7 @@ static void k_visit(KSymtable* t, KScope* s, KNode* n) {
             break;
         case KS_FROM:
             if(n->flag && s->kind != KSC_MODULE) {
-                k_error(c, n->line, "import * only allowed at module level");
+                k_error(c, K_AT(n->m.v[0]), "import * only allowed at module level");
             }
             for(int i = 0; i < n->l.n; i++) {
                 KNode* alias = n->l.v[i];
@@ -472,7 +475,7 @@ static void k_resolve(KSymtable* t, KScope* s, KSym* sym) {
     }
     if(owner == NULL) {
         if(nonlocal) {
-            k_error(t->c, sym->line, "no binding for nonlocal '%s' found", py_name2str(sym->name));
+            k_error(t->c, K_AT(sym->declared), "no binding for nonlocal '%s' found", py_name2str(sym->name));
         }
         return;
     }

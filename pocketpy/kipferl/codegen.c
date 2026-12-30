@@ -67,7 +67,7 @@ static void k_gen_store(KUnit* u, KNode* n);
 /************ instructions ************/
 
 static int k_emit(KUnit* u, Opcode op, int arg) {
-    if(arg < 0 || arg > UINT16_MAX) k_error(u->c, u->line, "code is too large to compile");
+    if(arg < 0 || arg > UINT16_MAX) k_error(u->c, K_LINE(u->line), "code is too large to compile");
     Bytecode bc = {(uint16_t)op, (uint16_t)arg};
     BytecodeEx ex = {u->line, 0};
     c11_vector__push(Bytecode, &u->co->codes, bc);
@@ -84,7 +84,7 @@ static KLabel* k_label(KUnit* u) {
 static void k_patch(KUnit* u, int jump, int target) {
     int offset = target - jump;
     if(offset < INT16_MIN || offset > INT16_MAX) {
-        k_error(u->c, u->line, "code is too large to compile");
+        k_error(u->c, K_LINE(u->line), "code is too large to compile");
     }
     c11__at(Bytecode, &u->co->codes, jump)->arg = (uint16_t)(int16_t)offset;
 }
@@ -302,7 +302,7 @@ static void k_open_unit(KUnit* u, KUnit* parent, KC* c, CodeObject* co, FuncDecl
 static void k_close_unit(KUnit* u) {
     k_emit(u, OP_RETURN_VALUE, BC_RETURN_VIRTUAL);
     if(u->co->nlocals > PK_MAX_CO_VARNAMES) {
-        k_error(u->c, u->co->start_line, "maximum number of local variables exceeded");
+        k_error(u->c, K_LINE(u->co->start_line), "maximum number of local variables exceeded");
     }
     FuncDecl* decl = u->decl;
     if(decl == NULL) return;
@@ -828,12 +828,12 @@ static void k_gen_fstring(KUnit* u, KNode* n) {
 }
 
 static void k_gen_unwind_check(KUnit* u, const KNode* n) {
-    if(u->decl == NULL) k_error(u->c, n->line, "'yield' outside function");
+    if(u->decl == NULL) k_error(u->c, K_AT(n), "'yield' outside function");
 }
 
 static void k_gen(KUnit* u, KNode* n) {
     KC* c = u->c;
-    if(++c->depth > K_MAX_DEPTH * 4) k_error(c, n->line, "too many nested expressions");
+    if(++c->depth > K_MAX_DEPTH * 4) k_error(c, K_AT(n), "too many nested expressions");
     int saved = u->line;
     u->line = n->line;
     py_TValue value;
@@ -891,7 +891,7 @@ static void k_gen(KUnit* u, KNode* n) {
         case KE_LIST:
         case KE_SET: k_gen_display(u, n); break;
         case KE_DICT: k_gen_dict(u, n); break;
-        case KE_STARRED: k_error(c, n->line, "can't use starred expression here");
+        case KE_STARRED: k_error(c, K_AT(n), "can't use starred expression here");
         case KE_BOOLOP: {
             KLabel* end = k_label(u);
             for(int i = 0; i < n->l.n; i++) {
@@ -950,7 +950,7 @@ static void k_gen(KUnit* u, KNode* n) {
         case KE_DICTCOMP:
         case KE_GENEXP: k_gen_comprehension(u, n); break;
         case KE_DEFVALUE: k_gen_statement(u, n->a); break;
-        default: k_error(c, n->line, "invalid syntax");
+        default: k_error(c, K_AT(n), "invalid syntax");
     }
     u->line = saved;
     c->depth--;
@@ -987,7 +987,7 @@ static void k_gen_store(KUnit* u, KNode* n) {
             } else {
                 int after = n->l.n - star - 1;
                 if(star > 255 || after > 255) {
-                    k_error(u->c, n->line, "too many expressions in star-unpacking assignment");
+                    k_error(u->c, K_AT(n), "too many expressions in star-unpacking assignment");
                 }
                 k_emit(u, OP_UNPACK_EX, star | after << 8);
             }
@@ -997,7 +997,7 @@ static void k_gen_store(KUnit* u, KNode* n) {
             }
             break;
         }
-        default: k_error(u->c, n->line, "cannot assign to %s", k_describe(n));
+        default: k_error(u->c, K_AT(n), "cannot assign to %s", k_describe(n));
     }
     u->line = saved;
 }
@@ -1481,7 +1481,7 @@ static void k_match_collect(KMatch* m, const KNode* p, bool alternative) {
                         found = found || m->names[k] == other.names[j];
                     same = found;
                 }
-                if(!same) k_error(c, p->line, "alternative patterns bind different names");
+                if(!same) k_error(c, K_AT(p), "alternative patterns bind different names");
             }
             for(int i = 0; i + 1 < p->l.n; i++) {
                 if(k_irrefutable(p->l.v[i])) k_check_unreachable(c, p->l.v[i]);
@@ -1495,7 +1495,7 @@ static void k_match_collect(KMatch* m, const KNode* p, bool alternative) {
     if(!binds || p->name == NULL) return;
     for(int i = 0; i < m->n_names; i++) {
         if(m->names[i] == p->name) {
-            k_error(c, p->line, "multiple assignments to name '%s' in pattern", py_name2str(p->name));
+            k_error(c, K_AT(p), "multiple assignments to name '%s' in pattern", py_name2str(p->name));
         }
     }
     K_PUSH(c, m->names, m->n_names, m->cap_names, p->name);
@@ -1509,7 +1509,7 @@ static void k_match_capture(KMatch* m, py_Name name) {
         int index = 0;
         while(m->names[index] != name)
             index++;
-        if(index > 255 || m->depth > 255) k_error(m->u->c, m->u->line, "pattern is too large");
+        if(index > 255 || m->depth > 255) k_error(m->u->c, K_LINE(m->u->line), "pattern is too large");
         k_emit(m->u, OP_MATCH_CAPTURE, index | m->depth << 8);
     }
     m->depth--;
@@ -1552,7 +1552,7 @@ static void k_match_pattern(KMatch* m, KNode* p) {
                 if((item->kind == KP_CAPTURE || item->kind == KP_STAR) && item->name == NULL) continue;
                 if(i == star) {
                     int after = p->l.n - star - 1;
-                    if(star > 255 || after > 255) k_error(u->c, p->line, "pattern is too large");
+                    if(star > 255 || after > 255) k_error(u->c, K_AT(p), "pattern is too large");
                     k_emit(u, OP_MATCH_STAR, star | after << 8);
                     m->depth++;
                     k_match_capture(m, item->name);
@@ -1597,7 +1597,7 @@ static void k_match_pattern(KMatch* m, KNode* p) {
                 c11_sv text = py_name2sv(p->m.v[i]->name);
                 k_gen_string(u, text.data, text.size);
             }
-            if(p->l.n > 255 || p->m.n > 255) k_error(u->c, p->line, "pattern is too large");
+            if(p->l.n > 255 || p->m.n > 255) k_error(u->c, K_AT(p), "pattern is too large");
             k_emit(u, OP_MATCH_CLASS, p->l.n | p->m.n << 8);
             k_match_fail(m, OP_POP_JUMP_IF_FALSE);
             for(int i = 0; i < p->l.n + p->m.n; i++) {
@@ -1640,7 +1640,7 @@ static void k_match_pattern(KMatch* m, KNode* p) {
             m->depth--;
             break;
         }
-        default: k_error(u->c, p->line, "invalid syntax");
+        default: k_error(u->c, K_AT(p), "invalid syntax");
     }
 }
 
@@ -1658,7 +1658,7 @@ static void k_gen_match(KUnit* u, KNode* n) {
             k_emit(u, OP_LOAD_NONE, 0);
             if((j + 1) % K_STACK_ITEMS == 0 || j + 1 == m.n_names) {
                 k_emit(u, OP_BUILD_LIST, j % K_STACK_ITEMS + 1);
-                if(j >= K_STACK_ITEMS) k_error(u->c, branch->line, "pattern is too large");
+                if(j >= K_STACK_ITEMS) k_error(u->c, K_AT(branch), "pattern is too large");
             }
         }
         if(m.n_names == 0) k_emit(u, OP_LOAD_NONE, 0);
@@ -1710,7 +1710,7 @@ static void k_gen_decorated(KUnit* u, KNode* n) {
 
 static void k_gen_statement(KUnit* u, KNode* n) {
     KC* c = u->c;
-    if(++c->depth > K_MAX_DEPTH * 4) k_error(c, n->line, "too many nested statements");
+    if(++c->depth > K_MAX_DEPTH * 4) k_error(c, K_AT(n), "too many nested statements");
     u->line = n->line;
     switch((KKind)n->kind) {
         case KS_EXPR:
@@ -1734,7 +1734,7 @@ static void k_gen_statement(KUnit* u, KNode* n) {
         case KS_ANNASSIGN: k_gen_annotated(u, n); break;
         case KS_RETURN: {
             if(u->decl == NULL || u->decl->is_class) {
-                k_error(c, n->line, "'return' outside function");
+                k_error(c, K_AT(n), "'return' outside function");
             }
             if(n->a) k_gen(u, n->a);
             if(u->n_blocks) {
@@ -1754,7 +1754,7 @@ static void k_gen_statement(KUnit* u, KNode* n) {
             int loop = k_innermost_loop(u);
             bool is_break = n->kind == KS_BREAK;
             if(loop < 0) {
-                k_error(c, n->line, is_break ? "'break' outside loop" : "'continue' not properly in loop");
+                k_error(c, K_AT(n), is_break ? "'break' outside loop" : "'continue' not properly in loop");
             }
             KBlock block = u->blocks[loop];
             k_gen_unwind(u, is_break ? loop : loop + 1, false);
@@ -1795,7 +1795,7 @@ static void k_gen_statement(KUnit* u, KNode* n) {
         case KS_DEF:
         case KS_CLASS: k_gen_decorated(u, n); break;
         case KS_MATCH: k_gen_match(u, n); break;
-        default: k_error(c, n->line, "invalid syntax");
+        default: k_error(c, K_AT(n), "invalid syntax");
     }
     c->depth--;
 }

@@ -112,10 +112,16 @@ callback!(add_note, |arguments| {
 });
 
 callback!(new_import_error, |arguments| {
-    let class = arguments.get(0)?;
-    base_method(c"__new__")?
-        .call(&[class.to_py()])
-        .map(Obj::to_py)
+    let mut given = vec![arguments.get(0)?.to_py()];
+    given.extend(
+        arguments
+            .get(1)?
+            .sequence()
+            .unwrap_or_default()
+            .iter()
+            .map(|value| value.to_py()),
+    );
+    base_method(c"__new__")?.call(&given).map(Obj::to_py)
 });
 
 callback!(import_error, |arguments| {
@@ -494,73 +500,28 @@ pub fn raise_unsupported(message: &str) -> Raised {
 
 /// Raise `UnicodeDecodeError` for `input`.
 pub fn raise_decode(error: &CodecError, input: Vec<u8>) -> Raised {
-    let detail = match input.get(error.start) {
-        Some(byte) if error.end.saturating_sub(error.start) == 1 => {
-            format!("byte 0x{byte:02x} in position {}", error.start)
-        }
-        _ => format!("bytes in position {}-{}", error.start, last(error)),
-    };
-    raise_unicode(
-        c"UnicodeDecodeError",
-        "decode",
-        error,
-        &Py::Bytes(input),
-        &detail,
-    )
+    raise_unicode(c"UnicodeDecodeError", error, Py::Bytes(input))
 }
 
 /// Raise `UnicodeEncodeError` for `input`.
 pub fn raise_encode(error: &CodecError, input: &[u8]) -> Raised {
-    let detail = if error.end.saturating_sub(error.start) == 1 {
-        let value = super::codec::code_points(input)
-            .nth(error.start)
-            .unwrap_or(0);
-        let shown = match value {
-            0..=0xFF => format!("\\x{value:02x}"),
-            0x100..=0xFFFF => format!("\\u{value:04x}"),
-            _ => format!("\\U{value:08x}"),
-        };
-        format!("character '{shown}' in position {}", error.start)
-    } else {
-        format!("characters in position {}-{}", error.start, last(error))
-    };
-    raise_unicode(
-        c"UnicodeEncodeError",
-        "encode",
-        error,
-        &Py::Str(input.to_vec()),
-        &detail,
-    )
+    raise_unicode(c"UnicodeEncodeError", error, Py::Str(input.to_vec()))
 }
 
-const fn last(error: &CodecError) -> usize {
-    error.end.saturating_sub(1)
-}
-
-fn raise_unicode(
-    class: &'static CStr,
-    verb: &str,
-    error: &CodecError,
-    input: &Py,
-    detail: &str,
-) -> Raised {
+/// The engine makes the text from the arguments, see `pocketpy/kipferl/errors.c`.
+fn raise_unicode(class: &'static CStr, error: &CodecError, input: Py) -> Raised {
     let position = |value| Py::Int(i64::try_from(value).unwrap_or(i64::MAX));
-    let message = format!(
-        "'{}' codec can't {verb} {detail}: {}",
-        error.encoding, error.reason
-    );
-    let built = builtin(class)
+    let arguments = [
+        Py::from(error.encoding),
+        input,
+        position(error.start),
+        position(error.end),
+        Py::from(error.reason),
+    ];
+    builtin(class)
         .ok_or(Raised)
-        .and_then(|class| class.call(&[Py::from(message.as_str())]))
-        .and_then(|exception| {
-            exception.set_dict(c"encoding", &Py::from(error.encoding))?;
-            exception.set_dict(c"object", input)?;
-            exception.set_dict(c"start", &position(error.start))?;
-            exception.set_dict(c"end", &position(error.end))?;
-            exception.set_dict(c"reason", &Py::from(error.reason))?;
-            Ok(exception)
-        });
-    built.map_or_else(|_| raise(Error::Value, &message), raise_object)
+        .and_then(|class| class.call(&arguments))
+        .map_or_else(|raised| raised, raise_object)
 }
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]

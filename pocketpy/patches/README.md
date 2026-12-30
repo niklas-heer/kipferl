@@ -1090,3 +1090,20 @@ CPython decides this by the language of a function: functions in C never bind. S
 so two lists in `method.c` name them. A new library function that is not in the language of CPython belongs in a list.
 
 Different from CPython: `Tools.__dict__["length"]` is the `staticmethod` object.
+
+## 0074: fields of errors and positions of syntax errors
+
+`0074-error-fields.patch` adds `pocketpy/kipferl/errors.c`.
+
+- `SyntaxError` and its children have `msg`, `filename`, `lineno`, `offset`, `text`, `end_lineno`, `end_offset` and
+  `print_file_and_line`. The second argument fills them, and `str()` adds the file and the line.
+- The lexer, the parser, the symbol table and the code generator pass source positions to every error. `K_AT(node)` is the
+  text of a node, `K_SPAN(first, last)` a range, and `K_LINE(line)` a line without a column.
+- `UnicodeDecodeError`, `UnicodeEncodeError` and `UnicodeTranslateError` keep all their arguments in `args`.
+- `AttributeError` has `name` and `obj`, `NameError` has `name`. The engine fills them when a lookup fails.
+- `args` stays complete when the `__init__` of a subclass does not call `super().__init__()`.
+- Errors of a wrong call name the class: `Shop.__init__() missing 1 required positional argument: 'name'`.
+- The fields are in a tuple that an exception makes when it needs it. The garbage collector marks it.
+
+Different from CPython: the `args` of errors about scopes, such as a duplicate parameter, also hold the position. A few
+messages for uncommon mistakes differ, and with them their position.

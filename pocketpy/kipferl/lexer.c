@@ -35,17 +35,31 @@ typedef struct KC {
     jmp_buf on_error;
     Error* error;
     int depth;  // nesting of expressions and statements, to bound the C stack
-    // the first lexical error
+    // the first lexical error and its place in the source
     int lex_error_line;
+    const char* lex_error_from;
+    const char* lex_error_to;
     ErrorKind lex_error_kind;
     const char* lex_error;
     bool lex_error_unclosed;
+    bool lex_error_newline;
     // parser
     KTok* toks;
     int pos;
     int in_fstring;
     bool future_annotations;
+    const KTok* literal;  // the string whose escapes are decoded
+    bool is_parsed;  // the errors of the later steps have no source line in exec()
 } KC;
+
+// The place of a token or node, and of a line alone, for the error functions
+#define K_AT(x) (x)->line, (x)->s, (x)->e
+#define K_LINE(line) (line), NULL, NULL
+// From the start of one token or node to the end of another one
+#define K_SPAN(x, y) (x)->line, (x)->s, (y)->e
+
+// In place of the end of an error: CPython shows -1 where its tokenizer stopped. NULL shows 0.
+static const char k_no_end[1];
 
 static void* k_alloc(KC* c, size_t size) {
     size = (size + sizeof(max_align_t) - 1) / sizeof(max_align_t) * sizeof(max_align_t);
@@ -85,23 +99,31 @@ static char* k_vformat(KC* c, const char* fmt, va_list args) {
 
 /************ errors ************/
 
-_Noreturn static void k_raise(KC* c, ErrorKind kind, int line, const char* msg) {
+_Noreturn static void k_raise(KC* c, ErrorKind kind, int line, const char* from, const char* to,
+                              bool newline, const char* msg) {
     Error* err = PK_MALLOC(sizeof(Error));
     err->src = c->src;
     PK_INCREF(c->src);
     err->lineno = line;
     err->kind = kind;
+    err->from = from;
+    err->to = to;
+    err->newline = newline;
+    err->is_parsed = c->is_parsed;
     snprintf(err->msg, sizeof(err->msg), "%s", msg);
     c->error = err;
     longjmp(c->on_error, 1);
 }
 
-_Noreturn static void k_error(KC* c, int line, const char* fmt, ...) {
+static bool k_is_last_line(const KC* c, int line);
+
+_Noreturn static void k_error(KC* c, int line, const char* from, const char* to,
+                              const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
     char* msg = k_vformat(c, fmt, args);
     va_end(args);
-    k_raise(c, ErrorKind_SYNTAX, line, msg);
+    k_raise(c, ErrorKind_SYNTAX, line, from, to, k_is_last_line(c, line), msg);
 }
 
 /************ growing arrays ************/
@@ -260,6 +282,7 @@ typedef struct KLexer {
     int n_indents;
     char brackets[K_MAX_BRACKETS];
     int bracket_lines[K_MAX_BRACKETS];
+    const char* bracket_places[K_MAX_BRACKETS];
     int n_brackets;
     bool embedded;  // the field of an f-string: no indentation, newlines are blanks
 } KLexer;
@@ -272,7 +295,8 @@ static KTok* k_push_token(KLexer* x, KT kind, const char* s, const char* e, int 
 }
 
 // Record the first lexical error and end the token stream with it.
-static bool k_lex_fail(KLexer* x, ErrorKind kind, int line, const char* fmt, ...) {
+static bool k_lex_fail(KLexer* x, ErrorKind kind, int line, const char* from, const char* to,
+                       const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
     char* msg = k_vformat(x->c, fmt, args);
@@ -282,7 +306,15 @@ static bool k_lex_fail(KLexer* x, ErrorKind kind, int line, const char* fmt, ...
         x->c->lex_error = msg;
         x->c->lex_error_kind = kind;
         x->c->lex_error_line = line;
+        x->c->lex_error_from = from;
+        x->c->lex_error_to = to;
     }
+    return false;
+}
+
+// The text of the error has the line end
+static bool k_lex_error_with_newline(KLexer* x) {
+    x->c->lex_error_newline = true;
     return false;
 }
 
@@ -361,10 +393,10 @@ static bool k_lex_name(KLexer* x) {
             char text[5] = {0};
             memcpy(text, p, (size_t)n);
             if(u == 0xA0 || u == 0xFEFF || (u >= 0x2000 && u <= 0x200F)) {
-                return k_lex_fail(x, ErrorKind_SYNTAX, x->line,
+                return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p,
                                   "invalid non-printable character U+%04X", u);
             }
-            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid character '%s' (U+%04X)",
+            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p, "invalid character '%s' (U+%04X)",
                               text, u);
         }
         p += n;
@@ -423,7 +455,7 @@ static bool k_lex_number(KLexer* x) {
             if(*p == '_') {
                 p++;
                 if(p == end || k_digit_value(*p) >= base) {
-                    return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid %s literal", kind);
+                    return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p - 1, p - 1, "invalid %s literal", kind);
                 }
             }
             int digit = k_digit_value(*p);
@@ -434,11 +466,11 @@ static bool k_lex_number(KLexer* x) {
             p++;
         }
         if(p < end && k_is_digit(*p)) {
-            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid digit '%c' in %s literal", *p,
+            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p, "invalid digit '%c' in %s literal", *p,
                               kind);
         }
         if(digits == 0 || (p < end && k_is_ident_start(p) && !k_keyword_follows(p, end))) {
-            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid %s literal", kind);
+            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p - 1, p - 1, "invalid %s literal", kind);
         }
     } else {
         bool is_float = false;
@@ -446,7 +478,7 @@ static bool k_lex_number(KLexer* x) {
         while(p < end && (k_is_digit(*p) || *p == '_')) {
             if(*p == '_') {
                 if(p + 1 == end || !k_is_digit(p[1])) {
-                    return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid decimal literal");
+                    return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p, "invalid decimal literal");
                 }
             } else {
                 uint64_t digit = (uint64_t)(*p - '0');
@@ -462,7 +494,7 @@ static bool k_lex_number(KLexer* x) {
             p++;
             while(p < end && (k_is_digit(*p) || (*p == '_' && k_is_digit(p[-1])))) {
                 if(*p == '_' && (p + 1 == end || !k_is_digit(p[1]))) {
-                    return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid decimal literal");
+                    return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p, "invalid decimal literal");
                 }
                 p++;
             }
@@ -489,7 +521,7 @@ static bool k_lex_number(KLexer* x) {
             double number = strtod(text, NULL);
             if(imaginary) p++;
             if(p < end && k_is_ident_start(p) && !k_keyword_follows(p, end)) {
-                return k_lex_fail(x, ErrorKind_SYNTAX, x->line,
+                return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p - 1, p - 1,
                                   imaginary ? "invalid imaginary literal" : "invalid decimal literal");
             }
             KTok* tok = k_push_token(x, imaginary ? KT_IMAG : KT_FLOAT, s, p, x->line);
@@ -498,12 +530,12 @@ static bool k_lex_number(KLexer* x) {
             return true;
         }
         if(*s == '0' && nonzero) {
-            return k_lex_fail(x, ErrorKind_SYNTAX, x->line,
+            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, s, s + 1,
                               "leading zeros in decimal integer literals are not permitted; use an "
                               "0o prefix for octal integers");
         }
         if(int_end < end && k_is_ident_start(int_end) && !k_keyword_follows(int_end, end)) {
-            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid decimal literal");
+            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, int_end - 1, int_end - 1, "invalid decimal literal");
         }
     }
     bool big = overflow || value > (uint64_t)INT64_MAX;
@@ -535,6 +567,8 @@ typedef struct KScan {
     const char* end;
     int lines;          // newlines passed
     const char* error;  // set on failure
+    const char* at;     // the place, NULL for the start of the literal
+    char open;          // a bracket that `at` does not close
 } KScan;
 
 static const char* k_scan_fstring(KScan* k, const char* p, char quote, int quotes, bool raw);
@@ -594,9 +628,16 @@ static const char* k_scan_field(KScan* k, const char* p, char quote, int quotes,
             }
             int prefix = k_string_prefix(p, k->end, &raw, &bytes, &fstring);
             if(prefix >= 0) {
+                const char* start = p + prefix;
                 p = k_scan_string(k, p, prefix, raw, fstring);
-                if(p == NULL) return NULL;
-                continue;
+                if(p != NULL) continue;
+                if(*start == quote && k_at_quotes(start, k->end, quote, quotes) && k->at == NULL &&
+                   strncmp(k->error, "unterminated string", 19) == 0) {
+                    // the quote ends the f-string around this field
+                    k->error = "f-string: expecting '}'";
+                    k->at = start;
+                }
+                return NULL;
             }
             p++;
             continue;
@@ -611,12 +652,15 @@ static const char* k_scan_field(KScan* k, const char* p, char quote, int quotes,
             if(depth == 0) {
                 if(ch == '}') return p;
                 k->error = ch == ')' ? "f-string: unmatched ')'" : "f-string: unmatched ']'";
+                k->at = p;
                 return NULL;
             }
             depth--;
             char open = brackets[depth];
             if((ch == ')' && open != '(') || (ch == ']' && open != '[') || (ch == '}' && open != '{')) {
-                k->error = "f-string: closing parenthesis does not match opening parenthesis";
+                k->error = "closing parenthesis '%c' does not match opening parenthesis '%c'";
+                k->at = p;
+                k->open = open;
                 return NULL;
             }
         } else if(depth == 0 && stop) {
@@ -640,6 +684,7 @@ static const char* k_scan_field(KScan* k, const char* p, char quote, int quotes,
                     k->lines++;
                 } else if(k_at_quotes(p, k->end, quote, quotes)) {
                     k->error = "f-string: expecting '}'";
+                    k->at = p;
                     return NULL;
                 }
                 p++;
@@ -698,10 +743,15 @@ static bool k_lex_string(KLexer* x, int prefix, bool raw, bool bytes, bool fstri
     const char* e = k_scan_string(&k, s, prefix, raw, fstring);
     if(e == NULL) {
         if(strncmp(k.error, "unterminated", 12) == 0) {
-            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "%s (detected at line %d)", k.error,
+            return k_lex_fail(x, ErrorKind_SYNTAX, x->line, s, s, "%s (detected at line %d)", k.error,
                               x->line + k.lines);
         }
-        return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "%s", k.error);
+        const char* at = k.at ? k.at : s;
+        int line = x->line;
+        for(const char* p = s; p < at; p++)
+            line += *p == '\n';
+        if(k.open) return k_lex_fail(x, ErrorKind_SYNTAX, line, at, at, k.error, *at, k.open);
+        return k_lex_fail(x, ErrorKind_SYNTAX, line, at, at, "%s", k.error);
     }
     KTok* tok =
         k_push_token(x, fstring ? KT_FSTRING : bytes ? KT_BYTES : KT_STRING, s, e, x->line);
@@ -740,29 +790,30 @@ static bool k_lex_operator(KLexer* x) {
         KT kind = (KT)ops[i].kind;
         if(kind == KT_LPAR || kind == KT_LSQB || kind == KT_LBRACE) {
             if(x->n_brackets == K_MAX_BRACKETS) {
-                return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "too many nested parentheses");
+                return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p, "too many nested parentheses");
             }
             k_push_token(x, kind, p, p + n, x->line);
             x->brackets[x->n_brackets] = *p;
+            x->bracket_places[x->n_brackets] = p;
             x->bracket_lines[x->n_brackets++] = x->line;
             x->p = p + n;
             return true;
         }
         if(kind == KT_RPAR || kind == KT_RSQB || kind == KT_RBRACE) {
             if(x->n_brackets == 0) {
-                return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "unmatched '%c'", *p);
+                return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p, "unmatched '%c'", *p);
             }
             char open = x->brackets[x->n_brackets - 1];
             int open_line = x->bracket_lines[x->n_brackets - 1];
             char expected = open == '(' ? ')' : open == '[' ? ']' : '}';
             if(expected != *p) {
                 if(open_line != x->line) {
-                    return k_lex_fail(x, ErrorKind_SYNTAX, x->line,
+                    return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p,
                                       "closing parenthesis '%c' does not match opening parenthesis "
                                       "'%c' on line %d",
                                       *p, open, open_line);
                 }
-                return k_lex_fail(x, ErrorKind_SYNTAX, x->line,
+                return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p,
                                   "closing parenthesis '%c' does not match opening parenthesis '%c'",
                                   *p, open);
             }
@@ -777,10 +828,11 @@ static bool k_lex_operator(KLexer* x) {
         return true;
     }
     if((unsigned char)*p < 0x20 || *p == 0x7f) {
-        return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid non-printable character U+%04X",
+        return k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p, "invalid non-printable character U+%04X",
                           (unsigned char)*p);
     }
-    return k_lex_fail(x, ErrorKind_SYNTAX, x->line, "invalid syntax");
+    k_lex_fail(x, ErrorKind_SYNTAX, x->line, p, p + 1, "invalid syntax");
+    return k_lex_error_with_newline(x);
 }
 
 // Measure the indentation of the line at x->p and emit INDENT and DEDENT tokens.
@@ -800,13 +852,13 @@ static bool k_lex_indentation(KLexer* x) {
     int top = x->n_indents - 1;
     const char* mixed = "inconsistent use of tabs and spaces in indentation";
     if(column == x->indents[top]) {
-        if(alt != x->alt_indents[top]) return k_lex_fail(x, ErrorKind_TAB, x->line, "%s", mixed);
+        if(alt != x->alt_indents[top]) return k_lex_fail(x, ErrorKind_TAB, x->line, p, p, "%s", mixed);
         return true;
     }
     if(column > x->indents[top]) {
-        if(alt <= x->alt_indents[top]) return k_lex_fail(x, ErrorKind_TAB, x->line, "%s", mixed);
+        if(alt <= x->alt_indents[top]) return k_lex_fail(x, ErrorKind_TAB, x->line, p, p, "%s", mixed);
         if(x->n_indents == K_MAX_INDENTS) {
-            return k_lex_fail(x, ErrorKind_INDENTATION, x->line, "too many levels of indentation");
+            return k_lex_fail(x, ErrorKind_INDENTATION, x->line, p, p, "too many levels of indentation");
         }
         x->indents[x->n_indents] = column;
         x->alt_indents[x->n_indents++] = alt;
@@ -818,11 +870,14 @@ static bool k_lex_indentation(KLexer* x) {
         k_push_token(x, KT_DEDENT, p, p, x->line);
     }
     if(column != x->indents[x->n_indents - 1]) {
-        return k_lex_fail(x, ErrorKind_INDENTATION, x->line,
-                          "unindent does not match any outer indentation level");
+        while(p < x->end && *p != '\n')
+            p++;
+        k_lex_fail(x, ErrorKind_INDENTATION, x->line, p, k_no_end,
+                   "unindent does not match any outer indentation level");
+        return k_lex_error_with_newline(x);
     }
     if(alt != x->alt_indents[x->n_indents - 1]) {
-        return k_lex_fail(x, ErrorKind_TAB, x->line, "%s", mixed);
+        return k_lex_fail(x, ErrorKind_TAB, x->line, p, p, "%s", mixed);
     }
     return true;
 }
@@ -850,7 +905,7 @@ static void k_lex(KLexer* x) {
             if(x->n_brackets == 0 && !x->embedded) {
                 KT last = x->count ? (KT)x->toks[x->count - 1].kind : KT_NEWLINE;
                 if(last != KT_NEWLINE && last != KT_INDENT && last != KT_DEDENT) {
-                    k_push_token(x, KT_NEWLINE, s, s, x->line);
+                    k_push_token(x, KT_NEWLINE, s, s + 1, x->line);
                 }
                 line_start = true;
             }
@@ -866,9 +921,11 @@ static void k_lex(KLexer* x) {
                 if(!x->embedded) c11_vector__push(const char*, &x->c->src->line_starts, x->p);
                 continue;
             }
-            k_lex_fail(x, ErrorKind_SYNTAX, x->line,
-                       x->p + 1 == x->end ? "unexpected EOF while parsing"
-                                          : "unexpected character after line continuation character");
+            bool at_end = x->p + 1 == x->end;
+            k_lex_fail(x, ErrorKind_SYNTAX, x->line, x->p + 1, at_end ? k_no_end : NULL,
+                       at_end ? "unexpected EOF while parsing"
+                              : "unexpected character after line continuation character");
+            k_lex_error_with_newline(x);
             return;
         }
         bool ok;
@@ -896,8 +953,9 @@ static void k_lex(KLexer* x) {
     if(x->n_brackets > 0 && !x->embedded) {
         int top = x->n_brackets - 1;
         x->c->lex_error_unclosed = x->c->lex_error == NULL;
-        k_lex_fail(x, ErrorKind_SYNTAX, x->bracket_lines[top], "'%c' was never closed",
+        k_lex_fail(x, ErrorKind_SYNTAX, x->bracket_lines[top], x->bracket_places[top], NULL, "'%c' was never closed",
                    x->brackets[top]);
+        if(x->bracket_lines[top] == x->line) k_lex_error_with_newline(x);
         return;
     }
     if(!x->embedded) {

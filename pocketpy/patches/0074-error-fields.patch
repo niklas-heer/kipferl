@@ -1,0 +1,312 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index e977f4c..08cf75b 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -6703,6 +6703,11 @@ typedef struct{
+     int lineno;
+     char msg[512];
+     ErrorKind kind;
++    // the place in the source, NULL when it is not known
++    const char* from;
++    const char* to;
++    bool newline;    // the text of the error has the line end
++    bool is_parsed;  // the error comes from a step after the parser
+ } Error;
+ 
+ void py_BaseException__stpush(py_Frame* frame, py_Ref, SourceData_ src, int lineno,
+@@ -6732,6 +6737,8 @@ typedef struct BaseException {
+     py_TValue cause;
+     // kipferl patch: the object that owns the frames, nil while they are in `stacktrace`
+     py_TValue frames;
++    // kipferl patch: what is not in `args`, nil or a tuple, see kipferl/errors.c
++    py_TValue fields;
+     c11_vector /*T=BaseExceptionFrame*/ stacktrace;
+     // kipferl patch: `args` holds the tuple of several arguments instead of the single one
+     bool args_is_tuple;
+@@ -6743,6 +6750,19 @@ static char* k_safe_text(py_Ref exc, bool (*convert)(py_Ref), const char* messag
+ static void k_new_traceback(py_OutRef out, py_Ref exc);  // kipferl patch
+ static bool k_wrap_builtin_function(py_Ref value, py_OutRef out);  // kipferl patch
+ static void k_traceback_register(void);  // kipferl patch
++static void k_errors_register(void);  // kipferl patch
++static void k_errors_bind_signatures(void);  // kipferl patch
++static void k_syntax_error_attributes(py_Ref exception, const Error* error);  // kipferl patch
++static void k_note_attribute(py_Ref object, py_Name name);  // kipferl patch
++static void k_note_name(py_Name name);  // kipferl patch
++// kipferl patch: the exceptions know the name that is missing
++static bool k_attribute_error(py_Ref object, py_Name name);
++static bool k_missing_attribute(py_Ref object, py_Name name);
++static bool k_name_error(py_Name name);
++#undef AttributeError
++#undef NameError
++#define AttributeError(self, name) k_attribute_error(self, name)
++#define NameError(name) k_name_error(name)
+ static void k_complex_register(void);  // kipferl patch
+ static void k_new_complex(py_OutRef out, double real, double imag);  // kipferl patch
+ static c11_vector* k_frames(BaseException* self);  // kipferl patch
+@@ -13678,6 +13698,7 @@ __NEXT_STEP:
+             if(ok) {
+                 py_assign(TOP(), py_retval());
+             } else {
++                if(byte.op == OP_LOAD_ATTR) k_note_attribute(TOP(), name);  // kipferl patch
+                 goto __ERROR;
+             }
+             DISPATCH();
+@@ -13691,6 +13712,7 @@ __NEXT_STEP:
+                 if(py_getattr(val, name)) {
+                     PUSH(py_retval());
+                 } else {
++                    k_note_attribute(&frame->locals[0], name);  // kipferl patch
+                     goto __ERROR;
+                 }
+                 DISPATCH();
+@@ -13709,6 +13731,7 @@ __NEXT_STEP:
+                     py_assign(TOP(), py_retval());
+                     py_newnil(SP()++);
+                 } else {
++                    k_note_attribute(TOP(), name);  // kipferl patch
+                     goto __ERROR;
+                 }
+             }
+@@ -16346,6 +16369,7 @@ static void pk_complete_exceptions(VM* self) {
+     pk_new_exception(self, "UnicodeDecodeError", unicode_error);
+     pk_new_exception(self, "UnicodeEncodeError", unicode_error);
+     pk_new_exception(self, "UnicodeTranslateError", unicode_error);
++    k_errors_register();
+ 
+     py_Type warning = pk_new_exception(self, "Warning", tp_Exception);
+     const static char* warnings[] = {
+@@ -16583,6 +16607,7 @@ void VM__ctor(VM* self) {
+     // kipferl patch: exception subclasses may take keyword arguments in __init__
+     void pk_BaseException__bind_signatures();
+     pk_BaseException__bind_signatures();
++    k_errors_bind_signatures();  // kipferl patch
+     // kipferl patch: str.format accepts keyword arguments
+     void pk_str__bind_signatures();
+     pk_str__bind_signatures();
+@@ -16702,8 +16727,17 @@ static int FuncDecl__ordinal(const FuncDecl* decl, int index) {
+     return -1;
+ }
+ 
++// kipferl patch: the name of a function in the error for a wrong call. The `__init__` of a type made
++// in C has the name of the type.
++static const char* k_call_name(const Function* fn, py_Ref argv, int given) {
++    if(fn->decl->qualname) return fn->decl->qualname;
++    const char* name = fn->decl->code.name->data;
++    if(fn->cfunc && given > 0 && strcmp(name, "__init__") == 0) return py_tpname(argv->type);
++    return name;
++}
++
+ // "'a'", "'a' and 'b'", "'a', 'b', and 'c'", as CPython lists missing arguments
+-static bool pk_missing_arguments(const FuncDecl* decl, py_TValue* buffer, int first, int end,
++static bool pk_missing_arguments(const FuncDecl* decl, const char* name, py_TValue* buffer, int first, int end,
+                                  const char* kind) {
+     const CodeObject* co = &decl->code;
+     int missing = 0;
+@@ -16728,7 +16762,7 @@ static bool pk_missing_arguments(const FuncDecl* decl, py_TValue* buffer, int fi
+     }
+     c11_string* text = c11_sbuf__submit(&names);
+     TypeError("%s() missing %d required %s argument%s: %s",
+-              co->name->data,
++              name,
+               missing,
+               kind,
+               missing == 1 ? "" : "s",
+@@ -16737,7 +16771,7 @@ static bool pk_missing_arguments(const FuncDecl* decl, py_TValue* buffer, int fi
+     return false;
+ }
+ 
+-static bool pk_posonly_as_keyword(const FuncDecl* decl, py_Ref p1, int kwargc) {
++static bool pk_posonly_as_keyword(const FuncDecl* decl, const char* name, py_Ref p1, int kwargc) {
+     c11_sbuf names;
+     c11_sbuf__ctor(&names);
+     int written = 0;
+@@ -16750,7 +16784,7 @@ static bool pk_posonly_as_keyword(const FuncDecl* decl, py_Ref p1, int kwargc) {
+     }
+     c11_string* text = c11_sbuf__submit(&names);
+     TypeError("%s() got some positional-only arguments passed as keyword arguments: '%s'",
+-              decl->code.name->data,
++              name,
+               text->data);
+     c11_string__delete(text);
+     return false;
+@@ -16788,7 +16822,8 @@ static bool prepare_py_call(py_TValue* buffer, py_Ref argv, py_Ref p1, int kwarg
+         int ordinal = index >= 0 ? FuncDecl__ordinal(decl, index) : -1;
+         if(ordinal >= decl->posonly) {
+             if(ordinal < bound) {
+-                return TypeError("%s() got multiple values for argument '%n'", co->name->data, key);
++                return TypeError("%s() got multiple values for argument '%n'",
++                                 k_call_name(fn, argv, given), key);
+             }
+             buffer[index] = p1[2 * j + 1];
+         } else if(decl->starred_kwarg != -1) {
+@@ -16797,32 +16832,35 @@ static bool prepare_py_call(py_TValue* buffer, py_Ref argv, py_Ref p1, int kwarg
+                 py_dict_setitem(&buffer[decl->starred_kwarg], py_name2ref(key), &p1[2 * j + 1]);
+             if(!ok) return false;
+         } else if(index >= 0) {
+-            return pk_posonly_as_keyword(decl, p1, kwargc);
++            return pk_posonly_as_keyword(decl, k_call_name(fn, argv, given), p1, kwargc);
+         } else {
+-            return TypeError("'%n' is an invalid keyword argument for %s()", key, co->name->data);
++            const char* name = k_call_name(fn, argv, given);
++            if(fn->cfunc) return TypeError("'%n' is an invalid keyword argument for %s()", key, name);
++            return TypeError("%s() got an unexpected keyword argument '%n'", name, key);
+         }
+     }
+ 
+     if(given > positional && decl->starred_arg == -1) {
++        const char* name = k_call_name(fn, argv, given);
+         const char* verb = given == 1 ? "was" : "were";
+         if(positional > decl->args.length) {
+             return TypeError("%s() takes from %d to %d positional arguments but %d %s given",
+-                             co->name->data,
++                             name,
+                              decl->args.length,
+                              positional,
+                              given,
+                              verb);
+         }
+         return TypeError("%s() takes %d positional argument%s but %d %s given",
+-                         co->name->data,
++                         name,
+                          positional,
+                          positional == 1 ? "" : "s",
+                          given,
+                          verb);
+     }
+-    if(!pk_missing_arguments(decl, buffer, 0, positional, "positional")) return false;
++    if(!pk_missing_arguments(decl, k_call_name(fn, argv, given), buffer, 0, positional, "positional")) return false;
+     int total = decl->args.length + decl->kwargs.length;
+-    return pk_missing_arguments(decl, buffer, positional, total, "keyword-only");
++    return pk_missing_arguments(decl, k_call_name(fn, argv, given), buffer, positional, total, "keyword-only");
+ }
+ 
+ // kipferl patch: C methods read their receiver's userdata without checking its type
+@@ -17133,6 +17171,7 @@ static void k_mark_reachable(c11_vector* p_stack) {
+                     pk__mark_value(&self->context);
+                     pk__mark_value(&self->cause);
+                     pk__mark_value(&self->frames);
++                    pk__mark_value(&self->fields);
+                     c11__foreach(BaseExceptionFrame, k_frames(self), frame) {
+                         pk__mark_value(&frame->locals);
+                         pk__mark_value(&frame->globals);
+@@ -19391,7 +19430,9 @@ static bool builtins_getattr(int argc, py_Ref argv) {
+     PY_CHECK_ARG_TYPE(1, tp_str);
+     py_Name name = py_namev(py_tosv(py_arg(1)));
+     if(argc == 2) {
+-        return py_getattr(py_arg(0), name);
++        if(py_getattr(py_arg(0), name)) return true;
++        k_note_attribute(py_arg(0), name);  // kipferl patch
++        return false;
+     } else if(argc == 3) {
+         bool ok = py_getattr(py_arg(0), name);
+         if(!ok && py_matchexc(tp_AttributeError)) {
+@@ -19490,8 +19531,7 @@ static bool builtins_id(int argc, py_Ref argv) {
+     PY_CHECK_ARGC(1);
+     if(argv->is_ptr) {
+         py_newint(py_retval(), (intptr_t)argv->_obj);
+-    } else {
+-        py_newnone(py_retval());
++        return true;
+     }
+     return true;
+ }
+@@ -19844,7 +19884,7 @@ static bool super__new__(int argc, py_Ref argv) {
+         class_arg = py_totype(py_arg(1));
+         self_arg = py_arg(2);
+     } else {
+-        return TypeError("super() takes 0 or 2 arguments");
++        return TypeError("super() expected at most 2 arguments, got %d", argc - 1);
+     }
+     return k_new_super(class_arg, self_arg);  // kipferl patch: also for a class, see object.c
+ }
+@@ -28424,7 +28464,20 @@ static bool pk_import_from(py_Ref module, py_Name name) {
+         c11_string__delete(path);
+         if(res == -1) return false;
+         if(res == 1) return true;
+-        return ImportError("cannot import name '%n' from '%v'", name, c11_string__sv(mi->path));
++        if(res == -1) py_clearexc(NULL);
++        // kipferl patch: CPython's error, with its `name` and `path`
++        py_Ref file = py_getdict(module, py_name("__file__"));
++        bool has_file = file && py_isstr(file);
++        ImportError("cannot import name '%n' from '%v' (%s)", name, c11_string__sv(mi->path),
++                    has_file ? py_tostr(file) : "unknown location");
++        py_StackRef value = py_pushtmp();
++        py_newstrv(value, c11_string__sv(mi->path));
++        py_setdict(&pk_current_vm->unhandled_exc, py_name("name"), value);
++        if(has_file) *value = *file;
++        else py_newnone(value);
++        py_setdict(&pk_current_vm->unhandled_exc, py_name("path"), value);
++        py_pop();
++        return false;
+     }
+     return AttributeError(module, name);
+ }
+@@ -29347,6 +29400,8 @@ bool py_dict_apply(py_Ref self, bool (*f)(py_Ref, py_Ref, void*), void* ctx) {
+ 
+ #undef Dict__step
+ // src/public\PyException.c
++// kipferl patch: the attributes of single exceptions
++#include "../kipferl/errors.c"
+ // kipferl patch: with a cause, a context and a traceback
+ #include "../kipferl/traceback.c"
+ 
+@@ -29362,10 +29417,18 @@ static bool _py_BaseException__new__(int argc, py_Ref argv) {
+     py_newnil(&ud->context);
+     py_newnil(&ud->cause);
+     py_newnil(&ud->frames);
++    py_newnil(&ud->fields);
+     c11_vector__ctor(&ud->stacktrace, sizeof(BaseExceptionFrame));
+     return true;
+ }
+ 
++// kipferl patch: `args` is set here too, for a class whose `__init__` does not set it
++static bool k_new_exception_with_args(int argc, py_Ref argv) {
++    if(!_py_BaseException__new__(argc, argv)) return false;
++    k_store_args(py_touserdata(py_retval()), &argv[1]);
++    return true;
++}
++
+ static bool _py_BaseException__init__(int argc, py_Ref argv) {
+     BaseException* ud = py_touserdata(argv);
+     py_newnone(py_retval());
+@@ -29443,7 +29506,7 @@ static bool StopIteration_value(int argc, py_Ref argv) {
+ }
+ 
+ void pk_BaseException__bind_signatures() {
+-    py_bind(py_tpobject(tp_BaseException), "__new__(cls, *args, **kwargs)", _py_BaseException__new__);
++    py_bind(py_tpobject(tp_BaseException), "__new__(cls, *args, **kwargs)", k_new_exception_with_args);
+ }
+ 
+ py_Type pk_BaseException__register() {
+@@ -29453,7 +29516,7 @@ py_Type pk_BaseException__register() {
+     py_bindmagic(type, __init__, _py_BaseException__init__);
+     py_bindmagic(type, __repr__, _py_BaseException__repr__);
+     py_bindmagic(type, __str__, _py_BaseException__str__);
+-    py_bindproperty(type, "args", BaseException_args, NULL);
++    py_bindproperty(type, "args", BaseException_args, k_set_args);  // kipferl patch: the setter
+     k_bind_exception_links(type);  // kipferl patch
+     return type;
+ }
+@@ -30429,7 +30492,7 @@ bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
+     }
+ 
+     // kipferl patch: CPython's error
+-    if(cls_var == NULL) return AttributeError(self, name);
++    if(cls_var == NULL) return k_missing_attribute(self, name);
+     return py_exception(tp_AttributeError, "'%t' object attribute '%n' is read-only", self->type, name);
+ }
+ 
+@@ -30445,9 +30508,11 @@ bool py_delattr(py_Ref self, py_Name name) {
+ 
+     if(self->is_ptr && self->_obj->slots == -1) {
+         if(py_deldict(self, name)) return true;
+-        return AttributeError(self, name);
+     }
+-    return AttributeError(self, name);  // kipferl patch
++    // kipferl patch: CPython's error
++    if(self->type == tp_module) return py_exception(tp_AttributeError, "'module' object has no attribute '%n'", name);
++    if(cls_var == NULL || self->type == tp_type) return k_missing_attribute(self, name);
++    return py_exception(tp_AttributeError, "'%t' object attribute '%n' is read-only", self->type, name);
+ }
+ 
+ bool py_getitem(py_Ref self, py_Ref key) {

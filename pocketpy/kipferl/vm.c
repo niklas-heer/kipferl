@@ -77,10 +77,12 @@ static py_TValue* k_default(Function* fn, int i) {
 
 static bool k_free_variable_error(Function* fn, int index) {
     py_Name name = c11__getitem(py_Name, &fn->decl->freenames, index);
-    return py_exception(tp_NameError,
-                        "cannot access free variable '%n' where it is not associated with a value in "
-                        "enclosing scope",
-                        name);
+    py_exception(tp_NameError,
+                 "cannot access free variable '%n' where it is not associated with a value in "
+                 "enclosing scope",
+                 name);
+    k_note_name(name);
+    return false;
 }
 
 static void k_reverse(py_TValue* values, int count) {
@@ -1090,25 +1092,4 @@ static bool k_match_class(VM* self, int positional, int keywords) {
     self->stack.sp = names - 1;
     py_newbool(self->stack.sp++, ok);
     return true;
-}
-
-/************ syntax errors ************/
-
-static void k_syntax_error_attributes(py_Ref exception, const Error* error) {
-    if(!exception->is_ptr || exception->_obj->slots != -1) return;
-    py_TValue value;
-    py_newstr(&value, error->msg);
-    py_setdict(exception, py_name("msg"), &value);
-    py_newstrv(&value, c11_string__sv(error->src->filename));
-    py_setdict(exception, py_name("filename"), &value);
-    py_newint(&value, error->lineno);
-    py_setdict(exception, py_name("lineno"), &value);
-    py_newnone(&value);
-    py_setdict(exception, py_name("offset"), &value);
-    const char* start;
-    const char* end;
-    if(SourceData__get_line(error->src, error->lineno, &start, &end)) {
-        py_newstrv(&value, (c11_sv){start, (int)(end - start)});
-    }
-    py_setdict(exception, py_name("text"), &value);
 }
