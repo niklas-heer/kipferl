@@ -87,6 +87,11 @@ class Files(HarnessTest):
         self.assertEqual(self.files("open('a.txt', 'w').write('one')"), {})
         self.assertEqual(self.files("open('b', 'w').close(); os.utime('b', (1, 1))"), self.files("open('b', 'w').close()"))
 
+    def test_a_locked_folder_does_not_stop_the_run(self):
+        source = "import os\nos.makedirs('b/c/d'); open('b/c/d/e', 'w').close(); os.symlink('/', 'b/f'); os.chmod('b/c/d', 0); os.chmod('b/c', 0)\n"
+        run(case.Case(Path("a.py"), "a", source.encode()), python_program(self.python), prefix=f"kfc-locked-{os.getpid()}-")
+        self.assertEqual(list(Path(tempfile.gettempdir()).glob(f"kfc-locked-{os.getpid()}-*")), [])
+
     def test_everything_else_counts(self):
         seen = [self.files(source) for source in ("open('a.txt', 'w').write('two')", "os.chmod('a.txt', 0o600)", "os.remove('a.txt')", "os.rename('a.txt', 'b.txt')", "os.mkdir('b')", "os.symlink('a.txt', 'b')")]
         for index, files in enumerate(seen):

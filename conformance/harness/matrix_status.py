@@ -174,6 +174,8 @@ def measure(python: str, full: str, core: str | None, jobs: int) -> dict:
     found = [matrix.answers(host, tables, jobs) for host in hosts]
     if missing := forms.gaps(surface, tables, found[0]):
         raise SystemExit("The matrix does not call these built-in names in every form. Add a call to FORMS in harness/matrix_values.py:\n" + "\n".join(missing))
+    if ignored := forms.ignored(surface, tables, found[0], lambda fewer: matrix.answers(hosts[0], fewer, jobs)):
+        raise SystemExit("The matrix would not notice that Kipferl ignores these keywords. Add a call to FORMS in harness/matrix_values.py that needs them:\n" + "\n".join(ignored))
     return section(tables, *found)
 
 

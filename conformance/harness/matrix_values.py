@@ -195,11 +195,22 @@ FORMS = [
     "(258).to_bytes(4, 'little')", "(258).to_bytes(4, byteorder='little')", "(258).to_bytes(length=4, byteorder='big', signed=True)", "(-2).to_bytes(2, 'big', signed=True)", "int.from_bytes(b'\\x01\\x02', byteorder='little')", "int.from_bytes(bytes=b'\\xff', byteorder='big', signed=True)", "True.to_bytes(2, 'little')", "True.to_bytes(2, byteorder='little')", "bool.from_bytes(b'\\x01', byteorder='little')",
     "view = memoryview(b'ab')\nview.release()\nview.tolist()", "memoryview(b'ab').release()", "[item.__name__ for item in bool.mro()]", "type.mro(int)",
     "def f():\n    try: yield 1\n    except KeyError as e: yield ['caught', e.args]\ng = f()\nnext(g)\ng.throw(KeyError('a'))", "def f():\n    try: yield 1\n    except KeyError as e: yield ['caught', e.args]\ng = f()\nnext(g)\ng.throw(KeyError)", "gen(1).throw(KeyError('a'))", "def f():\n    try: yield 1\n    except KeyError as e: yield ['caught', e.args]\ng = f()\nnext(g)\ng.throw(KeyError, 'a')", "def f():\n    try: yield 1\n    except KeyError as e: yield ['caught', e.args]\ng = f()\nnext(g)\ng.throw(KeyError, KeyError('a'), None)",
+    # Keywords whose value has to show
+    "'a\\tb'.expandtabs(tabsize=3)", "b'a\\tb'.expandtabs(tabsize=3)", "bytearray(b'a\\tb').expandtabs(tabsize=3)", "'a\\nb'.splitlines(keepends=True)", "b'a\\nb'.splitlines(keepends=True)", "bytearray(b'a\\nb').splitlines(keepends=True)",
+    "bytearray('a\\xe9', 'ascii', errors='ignore')", "bytearray(b'a\\xe9').decode('ascii', errors='ignore')", "(255).to_bytes(1, 'big', signed=True)", "a = [-3, 1, 2]\na.sort(key=abs)\na",
+    "p = property(func, fset=len, fdel=len)\n[p.fset is len, p.fdel is len]", "eval(compile('__debug__', 'name', 'eval', optimize=1))", "type(compile('1', 'name', 'eval', flags=1024)).__name__", "compile('(x := 1)', 'name', 'eval', flags=1024, _feature_version=7)",
+    "open('/dev/null', buffering=0)", "open('/dev/null', closefd=False)", "open('/dev/null', newline='x')", "f = open('/dev/null', errors='ignore')\nseen = f.errors\nf.close()\nseen", "import os\nf = open('/nowhere/at/all', opener=lambda path, flags: os.open('/dev/null', flags))\nseen = f.read()\nf.close()\nseen",
     # The input is empty. exit() closes it, so these come last.
-    "input()", "input('text')", "exit()", "exit(3)", "exit(code=3)", "quit()", "quit(3)", "quit(code=3)",
+    "input()", "input('text')", "exit()", "exit(3)", "exit(code=3)", "quit()", "quit(3)", "quit(code=3)", "try: exit(code=3)\nexcept SystemExit as error: result = error.code\nresult", "try: quit(code=3)\nexcept SystemExit as error: result = error.code\nresult",
 ]
 # These cannot give a result, but they have to end like this.
 ENDS_WITH = {"input": "EEOFError", "exit": "ESystemExit", "quit": "ESystemExit"}
+# Keywords that change no answer, whatever their value.
+NO_EFFECT = {
+    "bool.from_bytes": "signed=",  # every number but 0 is True, with a sign or without
+    "bool.to_bytes": "signed=",  # True and False fit into every size
+    "compile": "dont_inherit=",  # it is about the __future__ imports of the caller, and the matrix has none
+}
 # There is nothing to compare.
 NOT_CALLED = {
     "help": "it prints the documentation of CPython itself",
@@ -225,6 +236,8 @@ EXAMPLES = {
     "globals-type": "type(globals())",
     "locals-order": "def f(p, *q, r=1): return list(locals())\nf(1)",
     "exit-keyword": "exit(code=3)",
+    "debug-constant": "__debug__",
+    "compile-flags": "type(compile('1', 'name', 'eval', flags=1024)).__name__",
     "big-int": "2 ** 64",
     "subclass-of-built-in": "class Stack(list): pass\nlen(Stack([1, 2]))",
     "async": "async def main(): return 1\nmain().close()",

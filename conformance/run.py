@@ -20,8 +20,8 @@ if sys.version_info < (3, 12):
 from harness import claims, corpus, edit, forms, fuzz, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 
-# A case may hold a wrong escape on purpose. The harness parses it several times, and Python would warn here each time.
-warnings.filterwarnings("ignore", "invalid escape sequence", SyntaxWarning)
+# A case may hold a mistake on purpose, such as a wrong escape. The harness parses it several times, and Python would warn here each time.
+warnings.simplefilter("ignore", SyntaxWarning)
 SYMBOLS = {"pass": "ok", "known": "known", "fail": "FAIL", "changed": "CHANGED", "unexpected-pass": "PROMOTE", "invalid": "INVALID"}
 
 
@@ -100,10 +100,16 @@ def command_lint(arguments: list[str]) -> int:
     parser.add_argument("--no-cache", action="store_true")
     options = parser.parse_args(arguments)
     cases, broken = runner.select(options.filters)
-    problems = runner.lint_all(cases, runner.make_baseline(not options.no_cache), options.jobs)
+    baseline = runner.make_baseline(not options.no_cache)
+    problems = runner.lint_all(cases, baseline, options.jobs)
     problems.update({result.name: [result.detail] for result in broken})
     for name, found in sorted(problems.items()):
         print(f"INVALID  {name}", *(f"  {line}" for line in found), sep="\n")
+    if options.filters:  # no problem, but the author wants to know it
+        for case in cases:
+            for name, entry in baseline.examine(case)["evidence"].items():
+                if entry["unchecked"]:
+                    print(f"NOTE     {case.name}: the output is the same without {forms.said(entry['unchecked'])} of {name}, so the case does not test that")
     print(f"{len(cases) + len(broken)} cases, {len(problems)} with problems")
     return 1 if problems else 0
 
@@ -298,14 +304,14 @@ def command_forms(arguments: list[str]) -> int:
     symbols, surface = json.loads(options.status.read_text())["symbols"], json.loads(inventory.surface_path(runner.target_os()).read_text())
     if not options.names:
         for module, found in sorted(forms.by_module(symbols, surface).items()):
-            counts = {word: sum(len(getattr(row, word)) for row in found) for word in ("tested", "refused", "untested")}
+            counts = {word: sum(len(getattr(row, word)) for row in found) for word in forms.WORDS}
             if any(counts.values()):
                 print(f"{module:26}" + "".join(f"{count:6} {word}" for word, count in counts.items()))
         print(", ".join(f"{count} {word}" for word, count in forms.total(symbols, surface).items()))
         return 0
     chosen = [row for row in forms.rows(symbols, surface) if any(row.name == name or row.name.startswith(name + ".") for name in options.names)]
     for row in chosen:
-        parts = [f"{word}: {forms.said(found)}" for word, found in (("no case", row.untested), ("refused", row.refused), ("tested", row.tested)) if found]
+        parts = [f"{word}: {forms.said(found)}" for word, found in (("no case", row.untested), ("the same without", row.unchecked), ("refused", row.refused), ("tested", row.tested)) if found]
         if parts:
             print(f"{row.name}  " + ". ".join(parts))
     if not chosen:

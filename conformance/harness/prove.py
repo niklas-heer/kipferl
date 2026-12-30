@@ -19,9 +19,9 @@ def _comparable(case: Case, observation: Observation, work: str) -> Observation:
     return normalise(observation, volatile, work)
 
 
-def _drive(case: Case, python: str, symbol: str, mode: str) -> tuple[Observation, dict]:
+def _drive(case: Case, python: str, symbol: str, mode: str, keyword: str | None = None) -> tuple[Observation, dict]:
     with tempfile.NamedTemporaryFile(prefix="kfc-record-", suffix=".json") as handle:
-        config = json.dumps({"symbol": symbol, "mode": mode, "record": handle.name, "harness": str(DRIVER.parent), "files": {name: hashlib.sha256(content).hexdigest() for name, content in case.files.items()}})
+        config = json.dumps({"symbol": symbol, "mode": mode, "keyword": keyword, "record": handle.name, "harness": str(DRIVER.parent), "files": {name: hashlib.sha256(content).hexdigest() for name, content in case.files.items()}})
         observation, work = run(case, Program([python, "-B", str(DRIVER), config]))
         try:
             record = json.loads(Path(handle.name).read_text())
@@ -87,7 +87,7 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
     for symbol in case.symbols:
         if symbol.startswith("runtime."):
             kind, problem = _prove_topic(case, python, symbol.removeprefix("runtime."), plain, "Traceback (most recent call last)" in observed.stderr)
-            evidence[symbol] = {"proof": kind, "parameters": [], "forms": []}
+            evidence[symbol] = {"proof": kind, "parameters": [], "forms": [], "unchecked": []}
             if problem:
                 problems.append(problem)
             _, record = _drive(case, python, "syntax.Module", "record")
@@ -102,7 +102,7 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
         if record["kind"] == "missing":
             problems.append(f"{symbol} does not exist in CPython")
             continue
-        evidence[symbol] = {"proof": record["kind"], "parameters": record["parameters"], "forms": record["forms"]}
+        evidence[symbol] = {"proof": record["kind"], "parameters": record["parameters"], "forms": record["forms"], "unchecked": []}
         if not record["used"]:
             problems.append(f"the case never uses {symbol}. Name the symbol the way the case reaches it, for example the class of the object")
             continue
@@ -120,6 +120,12 @@ def prove(case: Case, python: str, cache: Cache) -> dict:
             imitation, _ = _drive(case, python, symbol, "imitate")
             if not compare(plain, imitation):
                 problems.append(f"{symbol}: the output stays the same when {symbol} returns some meaningless object. Print the value, not only whether there is one")
+        for form in [form for form in record["forms"] if form.endswith("=")]:
+            without, _ = _drive(case, python, symbol, "without", form[:-1])
+            slow |= without.status == "timeout"
+            if not compare(plain, without):  # a runtime that ignores the argument would pass too
+                evidence[symbol]["unchecked"].append(form)
+        evidence[symbol]["forms"] = [form for form in record["forms"] if form not in evidence[symbol]["unchecked"]]
         for behaviour in case.behaviours:
             slug = behaviour.rpartition(".")[2]
             first = slug.partition("-")[0]

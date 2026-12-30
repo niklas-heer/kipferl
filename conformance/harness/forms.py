@@ -6,7 +6,7 @@ result. For that a form needs a real call: the matrix has one for every form of 
 """
 
 import ast
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import NamedTuple
 
 from . import inventory, matrix
@@ -120,6 +120,66 @@ def in_matrix(surface: dict, tables: list[matrix.Table], answers: dict[matrix.Ro
     return found
 
 
+class _Without(ast.NodeTransformer):
+    """Take one keyword away from every call."""
+
+    def __init__(self, keyword: str):
+        self.keyword = keyword
+
+    def visit_Call(self, node: ast.Call) -> ast.Call:
+        self.generic_visit(node)
+        node.keywords = [item for item in node.keywords if item.arg != self.keyword]
+        return node
+
+
+def _keywords(tree: ast.AST) -> set[str]:
+    return {item.arg for node in ast.walk(tree) if isinstance(node, ast.Call) for item in node.keywords if item.arg}
+
+
+def _shows(answer: str, without: str) -> bool:
+    """Did the argument change the answer? A TypeError only says that its type was looked at."""
+    word = lambda text: text if text.startswith("R") else text.partition("\x1d")[0]
+    return word(answer) != word(without) and not answer.startswith("ETypeError")
+
+
+def ignored(surface: dict, tables: list[matrix.Table], answers: dict[matrix.Row, list[str]], ask: Callable[[list[matrix.Table]], dict[matrix.Row, list[str]]]) -> list[str]:
+    """Keywords of built-in names that no call of the matrix needs: every answer of CPython is the same without them.
+
+    Kipferl could take such a keyword and ignore it, and nothing would tell.
+    """
+    receivers = {tuple(labels): owner for owner, labels in data.RECEIVERS.items()}
+    fewer, calls = [], []
+    for number, table in enumerate(tables):
+        if table.group == "syntax":
+            continue
+        own = table.template == "CALL"
+        for column, code in enumerate(table.axes[0] if own else [table.template]):
+            try:
+                tree = ast.parse(code)
+            except SyntaxError:
+                continue
+            owners = {"x": receivers[table.axes[0]]} if not own and table.axes and table.axes[0] in receivers else {}
+            for keyword in _keywords(tree):
+                names = {name for name, form in _calls(ast.parse(matrix.function_source(matrix.Table(code, (), table.group))), owners, surface) if f"{keyword}=" in form}
+                text = ast.unparse(_Without(keyword).visit(ast.parse(code)))
+                fewer.append(matrix.Table("CALL", ((text,),), table.group) if own else table._replace(template=text))
+                before = [[answers[matrix.Row(number, 0)][column]]] if own else [answers[matrix.Row(number, row)] for row in range(table.rows)]
+                calls.append((names, keyword, before))
+    after = ask(fewer)
+    shown = set()
+    for index, (names, keyword, before) in enumerate(calls):
+        if any(_shows(*pair) for row, answer in enumerate(before) for pair in zip(answer, after[matrix.Row(index, row)])):
+            shown |= {(name, f"{keyword}=") for name in names}
+    found = []
+    for name, entry in surface.items():
+        path = name.removeprefix("builtins.")
+        if in_core(name) and path not in data.NOT_CALLED:
+            named = [form for form in accepted(entry) if form.endswith("=") and (path, form) not in shown and form not in data.NO_EFFECT.get(path, "").split()]
+            if named:
+                found.append(f"{path}: the answers are the same without {', '.join(named)}")
+    return found
+
+
 def gaps(surface: dict, tables: list[matrix.Table], answers: dict[matrix.Row, list[str]]) -> list[str]:
     """Every form of a built-in function, class or method without a call in the matrix. There may be none."""
     found, problems = in_matrix(surface, tables, answers), []
@@ -163,6 +223,7 @@ def looser(symbols: dict) -> list[str]:
 class Row(NamedTuple):
     name: str
     tested: list[str]
+    unchecked: list[str]  # a case passes the keyword, but its output is the same without it
     refused: list[str]
     untested: list[str]
 
@@ -173,13 +234,16 @@ def rows(symbols: dict, surface: dict) -> Iterator[Row]:
         described = surface.get(name)
         if described is None or in_core(name) or entry["status"] == "missing":
             continue
-        tested, no = entry.get("forms", []), refused(entry)
-        yield Row(name, tested, [form for form in no if form not in tested], [form for form in accepted(described) if form not in tested and form not in no])
+        tested, unchecked, no = entry.get("forms", []), entry.get("forms_unchecked", []), refused(entry)
+        yield Row(name, tested, unchecked, [form for form in no if form not in tested], [form for form in accepted(described) if form not in (*tested, *unchecked, *no)])
+
+
+WORDS = ("tested", "unchecked", "refused", "untested")
 
 
 def total(symbols: dict, surface: dict) -> dict[str, int]:
     found = list(rows(symbols, surface))
-    return {word: sum(len(getattr(row, word)) for row in found) for word in ("tested", "refused", "untested")}
+    return {word: sum(len(getattr(row, word)) for row in found) for word in WORDS}
 
 
 def by_module(symbols: dict, surface: dict) -> dict[str, list[Row]]:
@@ -207,8 +271,9 @@ def render(symbols: dict, surface: dict) -> list[str]:
         "",
         "A form is a number of arguments, such as `dir()` and `dir(value)`, or a keyword, such as `sorted(values, key=...)`. The matrix calls every",
         "built-in function and method in every form that CPython takes. For the modules, a form counts as tested when a case that is written for",
-        f"the name calls it that way: {sums['tested']:,} forms are tested, {sums['untested']:,} are not. `python3 conformance/run.py forms json` lists them for a module. A",
-        "tested form stays tested, so the list grows only when Kipferl gets a new name.",
+        f"the name calls it that way and its output needs the keyword: {sums['tested']:,} forms are tested, {sums['untested']:,} are not. A case passes {sums['unchecked']:,} more",
+        "keywords, but its output is the same without them. `python3 conformance/run.py forms json` lists all of them for a module. A tested form",
+        "stays tested, so the list grows only when Kipferl gets a new name.",
         "",
         f"### Forms that Kipferl refuses ({sums['refused'] + sum(len(refused(entry)) for entry in core.values())})",
         "",
@@ -218,8 +283,8 @@ def render(symbols: dict, surface: dict) -> list[str]:
         lines += [line(row.name, row.refused) for row in modules[module] if row.refused]
     more = looser(symbols)
     lines += ["", f"The other way round, {len(more)} names also accept a call that CPython refuses. A script that works under CPython cannot notice that."]
-    lines += ["", "### Forms without a test", "", "| Module | Tested | Not tested |", "| --- | --- | --- |"]
-    lines += [f"| `{module}` | {sum(len(row.tested) for row in found)} | {sum(len(row.untested) for row in found)} |" for module, found in sorted(modules.items()) if any(row.tested or row.untested for row in found)]
+    lines += ["", "### Forms without a test", "", "| Module | Tested | Passed without effect | Not tested |", "| --- | --- | --- | --- |"]
+    lines += [f"| `{module}` | " + " | ".join(str(sum(len(getattr(row, word)) for row in found)) for word in ("tested", "unchecked", "untested")) + " |" for module, found in sorted(modules.items()) if any(row.tested or row.unchecked or row.untested for row in found)]
     return lines
 
 

@@ -197,7 +197,7 @@ What each mode proves:
 | `summary` | The counts of the sections below |
 | `cases` | Per case: `sha256` of its text without the known-failure lines, `behaviours`, and `known_failures` with `reason`, `fails_as` and `about` for each tag |
 | `behaviours` | Per behaviour: `case`, `results` of the raw mode for each profile, `modes` with the results of `run` and `built` (each `pass`, `fail` or `not-applicable`), and `proof`, how the harness showed that the case tests the symbol |
-| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `passing`, `failing` and `parameters_untested` |
+| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `passing`, `failing`, `parameters_untested`, `forms` and `forms_unchecked` (see [Forms of a call](#forms-of-a-call)) |
 | `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
 | `corpus` | Per script: `passes` and `sha256` |
 | `only_in_kipferl` | Public names that CPython does not have |
@@ -247,9 +247,14 @@ For the result, somebody has to call the form with real values:
 
 - **Built-in functions, classes and methods:** the matrix has a call for every form. `status` fails if one is missing. The calls that cannot
   be generated, such as `dir()` and `print(file=...)`, are in `FORMS` in `harness/matrix_values.py`.
-- **Modules:** a form is tested if a case that claims the name calls it that way under CPython and the call fits. The field `forms` of a symbol
-  has these forms. Everything else is in the list that `run.py forms` prints, and STATUS.md has the number for each module. The ratchet
-  refuses to lose a tested form, to forget a form and to refuse a form that was accepted. So the list grows only by names that are new.
+  `status` also fails if CPython gives every answer without a keyword too, because Kipferl could ignore that keyword. The few that never
+  change an answer are in `NO_EFFECT`.
+- **Modules:** a form is tested if a case that claims the name calls it that way under CPython and the call fits. The field `forms` of a
+  symbol has these forms. A keyword counts only if the output of the case changes without it, because a runtime could take it and ignore
+  it. The harness runs the case again under CPython and leaves the keyword out. If nothing changes, the keyword is in `forms_unchecked`:
+  give it another value than the default, and print what it does. `run.py lint name-of-the-case` names such keywords. Everything else is
+  in the list that `run.py forms` prints, and STATUS.md has the number for each module. The ratchet refuses to lose a tested form, to
+  forget a form and to refuse a form that was accepted. So the list grows only by names that are new.
 
 A form says nothing about combinations: `f(a, key=k)` and `f(a, b, key=k)` both count as `key=`. A function that takes any number of arguments
 is called with up to three.

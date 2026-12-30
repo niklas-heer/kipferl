@@ -139,7 +139,7 @@ def _start():
                 target, name = owner, owner.__name__
                 owner = sys.modules[owner.__module__]
         if record["kind"] != "operator":
-            _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect, needs_the_object)
+            _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect, needs_the_object, config.get("keyword"))
 
     atexit.register(finish)
     code = compile(ast.fix_missing_locations(tree), path, "exec")
@@ -155,7 +155,7 @@ def _start():
     exec(code, main.__dict__)
 
 
-def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect, needs_the_object):
+def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, inspect, needs_the_object, keyword):
     module_owner = inspect.ismodule(owner)
     try:
         record["all_parameters"] = sorted(inspect.signature(target).parameters)
@@ -190,6 +190,7 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
 
         @functools.wraps(value)
         def call(*args, **keywords):
+            keywords.pop(keyword, None)
             try:
                 result = value(*args, **keywords)
             except TypeError:
@@ -231,6 +232,16 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
             note(form[0] - unbound, form[1:])
         return recorder(value, unbound) if called is True or called is False and inspect.isroutine(value) else value
 
+    dropped = []
+
+    def will_drop(value, form, hit):
+        """The keyword that the case has to do without: `recorder` takes it away. Where that is impossible, the call itself leaves it out."""
+        if form and keyword in form[1:]:
+            dropped.append(hit and not watchable(value))
+
+    def keep(value):
+        return {} if dropped.pop() else {keyword: value}
+
     folder = os.getcwd() + os.sep
     code = getattr(getattr(target, "__func__", target), "__code__", None)
 
@@ -253,9 +264,12 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
         found = getattr(value, name)
         # `str.upper('a')` passes the object as an argument, and `'a'.upper()` does not.
         unbound = isinstance(value, type) and inspect.isroutine(found) and getattr(found, "__self__", None) is None and not isinstance(inspect.getattr_static(value, name), staticmethod)
-        return answer(found, called, form, int(unbound)) if is_target(value, found) else found
+        hit = is_target(value, found)
+        will_drop(found, form, hit)
+        return answer(found, called, form, int(unbound)) if hit else found
 
     def by_name(value, called, form):
+        will_drop(value, form, value is target)
         return answer(value, called, form) if value is target else value
 
     aliases = {name} if owner.__class__ is type(inspect) and owner.__name__ == "builtins" else set()
@@ -294,6 +308,9 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
             node.func = function
             node.args = [self.visit(item) for item in node.args]
             node.keywords = [self.visit(item) for item in node.keywords]
+            for item in node.keywords:
+                if not unknown and keyword and item.arg == keyword:
+                    item.arg, item.value = None, ast.copy_location(ast.Call(ast.Name("__kf_keep__", ast.Load()), [item.value], []), node)
             return node
 
         def visit_MatchClass(self, node):  # a pattern must keep a plain name
@@ -305,7 +322,7 @@ def _attach(tree, name, owner, target, mode, record, caller_sensitive, names, in
             return node
 
     Attach().visit(tree)
-    names.update(__kf_get__=get, __kf_name__=by_name)
+    names.update(__kf_get__=get, __kf_name__=by_name, __kf_keep__=keep)
 
 
 _start()

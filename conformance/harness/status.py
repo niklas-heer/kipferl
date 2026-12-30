@@ -63,10 +63,11 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
                 # The status is about the published files. A failure that only they have counts, also when this run used another build.
                 outcome = "pass" if result.outcome == "pass" and not case.known_for(runtime.release_tags) else "fail"
                 for symbol, proof in result.evidence.items():
-                    evidence.setdefault(symbol, {"parameters": set(), "forms": set(), "proof": proof["proof"]})
+                    evidence.setdefault(symbol, {"parameters": set(), "forms": set(), "unchecked": set(), "proof": proof["proof"]})
                     if outcome == "pass":
                         evidence[symbol]["parameters"] |= set(proof["parameters"])
                         evidence[symbol]["forms"] |= set(proof["forms"])
+                        evidence[symbol]["unchecked"] |= set(proof["unchecked"])
             for behaviour in case.behaviours:
                 if runtime.mode == "raw":
                     behaviours[behaviour]["results"][runtime.profile] = outcome
@@ -167,6 +168,9 @@ def _symbol(name: str, judgement, surface: dict, claimed: list[str], behaviours:
         # The matrix calls the built-in names in every form.
         if surface and not forms.in_core(name) and (tested := forms.known(surface, evidence.get(name, {"forms": set()})["forms"])):
             entry["forms"] = tested
+        ignored = forms.known(surface, evidence.get(name, {}).get("unchecked", ())) if surface and not forms.in_core(name) else []
+        if ignored := [form for form in ignored if form not in entry.get("forms", [])]:
+            entry["forms_unchecked"] = ignored
     if failing:
         entry["failing"] = failing
     return entry

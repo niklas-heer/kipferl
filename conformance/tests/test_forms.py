@@ -68,7 +68,10 @@ class Core(HarnessTest):
 
     def test_nothing_is_missing(self):
         tables = [table for table in matrix.tables(SURFACE) if table.group != "syntax" and "(" in table.template or table.template == "CALL"]
-        self.assertEqual(forms.gaps(SURFACE, tables, matrix.answers(python_program(self.python), tables, 4)), [])
+        ask = lambda tables: matrix.answers(python_program(self.python), tables, 4)
+        answers = ask(tables)
+        self.assertEqual(forms.gaps(SURFACE, tables, answers), [])
+        self.assertEqual(forms.ignored(SURFACE, tables, answers, ask), [])
 
     def test_the_hole_that_hid_dir(self):
         surface = {"builtins.dir": entry([0, 1])}
@@ -83,6 +86,32 @@ class Core(HarnessTest):
         surface = {"builtins.str": entry([1]), "builtins.str.split": entry([0, 1], ["sep"]) | {"kind": "method"}}
         for call in ("'a b'.split()", "str.split('a b')", "text = 'a b'\ntext.split()"):
             self.assertEqual(self.gaps(surface, "str(1)", call), ["str.split: no call with 1, sep="], call)
+
+    def ignored(self, surface: dict, *calls: str) -> list[str]:
+        tables, ask = [matrix.Table("CALL", (calls,), "functions")], lambda tables: matrix.answers(python_program(self.python), tables, 1)
+        return forms.ignored(surface, tables, ask(tables), ask)
+
+    def test_a_keyword_that_changes_nothing(self):
+        """A runtime that takes `reverse=` and ignores it would pass here."""
+        surface = {"builtins.sorted": entry([1], ["key", "reverse"])}
+        self.assertEqual(self.ignored(surface, "sorted([-2, 1], key=3)", "sorted([1, 2], reverse=True)"), ["sorted: the answers are the same without key="])
+        surface = {"builtins.sorted": entry([1], ["reverse"])}
+        for call in ("sorted([1, 1], reverse=True)", "sorted([2, 1], reverse=False)", "sorted([1, 2])"):
+            self.assertEqual(self.ignored(surface, call), ["sorted: the answers are the same without reverse="], call)
+        self.assertEqual(self.ignored(surface, "sorted([1, 2], reverse=True)"), [])
+        self.assertEqual(self.ignored({"builtins.int": entry([1], ["base"])}, "int('z', base=2)", "int('5', base=99)"), [])
+
+    def test_a_keyword_of_a_method_changes_nothing(self):
+        surface = {"builtins.str.split": entry([0], ["maxsplit"]) | {"kind": "method"}}
+        table = matrix.Table("x.split(maxsplit=y)", (tuple(matrix_values.RECEIVERS["str"]), ("-1",)), "methods")
+        ask = lambda tables: matrix.answers(python_program(self.python), tables, 1)
+        self.assertEqual(len(forms.ignored(surface, [table], ask([table]), ask)), 1)
+        table = table._replace(axes=(table.axes[0], ("-1", "0")))
+        self.assertEqual(forms.ignored(surface, [table], ask([table]), ask), [])
+
+    def test_every_exception_is_about_a_keyword(self):
+        for name, keywords in matrix_values.NO_EFFECT.items():
+            self.assertLessEqual(set(keywords.split()), set(forms.accepted(SURFACE[f"builtins.{name}"])), name)
 
     def test_nobody_may_forget_a_name_without_a_signature(self):
         self.assertIn("nobody knows its forms", self.gaps({"builtins.odd": {"kind": "function", "signature": None, "parameters": []}}, "1")[0])
@@ -130,10 +159,28 @@ def _proven(result: dict) -> set[str]:
 class Recorded(HarnessTest):
     """The forms in which a case calls the name it is written for."""
 
-    def forms(self, source: str) -> list[str]:
+    def forms(self, source: str, key: str = "forms") -> list[str]:
         result = self.judge(source)
         self.assertEqual(result.outcome, "pass", result.detail)
-        return next(iter(result.evidence.values()))["forms"]
+        return next(iter(result.evidence.values()))[key]
+
+    def test_a_keyword_without_an_effect_is_no_test(self):
+        """A runtime that takes the keyword and ignores it passes such a case."""
+        case = "# behaviour: json.dumps.writes-text\nimport json\nprint(json.dumps({'b': 1, 'a': 2}, %s))\n"
+        for given, tested, unchecked in (("indent=None", [], ["indent="]), ("sort_keys=True, indent=None", ["sort_keys="], ["indent="]), ("sort_keys=True", ["sort_keys="], [])):
+            self.assertEqual((self.forms(case % given), self.forms(case % given, "unchecked")), (tested, unchecked), given)
+
+    def test_one_call_that_needs_the_keyword_is_enough(self):
+        source = "# behaviour: json.dumps.writes-text\nimport json\nprint(json.dumps(1, indent=None), json.dumps([1], indent=2))\n"
+        self.assertEqual((self.forms(source), self.forms(source, "unchecked")), (["indent="], []))
+
+    def test_only_the_claimed_name_loses_the_keyword(self):
+        source = "# behaviour: json.dumps.sorts-keys\nimport json, pprint\nclass Other:\n    def dumps(self, value, sort_keys): return sort_keys\nprint(json.dumps({'a': 1}, sort_keys=Other().dumps(1, sort_keys=True)))\n"
+        self.assertEqual((self.forms(source), self.forms(source, "unchecked")), ([], ["sort_keys="]))
+
+    def test_a_keyword_that_travels_with_the_function(self):
+        source = "# behaviour: json.dumps.indents-text\nimport functools\nimport json\nprint(functools.partial(json.dumps, indent=%s)([1]))\n"
+        self.assertEqual((self.forms(source % 1), self.forms(source % None, "unchecked")), (["indent="], ["indent="]))
 
     def test_numbers_and_keywords(self):
         self.assertEqual(self.forms("# behaviour: json.dumps.indents-text\nimport json\nprint(json.dumps([1]), json.dumps([1], indent=1))\n"), ["1", "indent="])
@@ -147,8 +194,9 @@ class Recorded(HarnessTest):
         self.assertEqual(self.forms("# behaviour: math.sqrt.refuses-more\nimport math\nprint(math.sqrt(4))\ntry:\n    math.sqrt(1, 2)\nexcept TypeError as error:\n    print(type(error).__name__, error.args)\n"), ["1"])
 
     def test_a_function_that_looks_at_its_caller(self):
-        source = "# behaviour: warnings.warn.warns-once\nimport warnings\nwith warnings.catch_warnings(record=True) as seen:\n    warnings.simplefilter('always')\n    warnings.warn('a')\n    warnings.warn('b', category=UserWarning)\nprint([str(item.message) for item in seen])\n"
-        self.assertEqual(self.forms(source), ["1", "category="])
+        source = "# behaviour: warnings.warn.warns-once\nimport warnings\nwith warnings.catch_warnings(record=True) as seen:\n    warnings.simplefilter('always')\n    warnings.warn('a')\n    warnings.warn('b', category=%s)\nprint([(str(item.message), item.category.__name__) for item in seen])\n"
+        self.assertEqual(self.forms(source % "DeprecationWarning"), ["1", "category="])
+        self.assertEqual((self.forms(source % "UserWarning"), self.forms(source % "UserWarning", "unchecked")), (["1"], ["category="]))
 
     def test_a_keyword_of_any_name(self):
         self.assertEqual(forms.known(entry([0], ["a"], extra=True), ["a=", "b=", "4"]), ["a=", "**"])
@@ -168,9 +216,10 @@ class Listed(unittest.TestCase):
 
     def test_the_page(self):
         symbols = self.status(rejected_counts=[0])["symbols"]
-        self.assertEqual(forms.total(symbols, self.OLD_SURFACE), {"tested": 2, "refused": 1, "untested": 1})
+        self.assertEqual(forms.total(symbols, self.OLD_SURFACE), {"tested": 2, "unchecked": 0, "refused": 1, "untested": 1})
+        self.assertEqual(forms.total(self.status(forms_unchecked=["other="])["symbols"], self.OLD_SURFACE), {"tested": 2, "unchecked": 1, "refused": 0, "untested": 1})
         page = "\n".join(forms.render(symbols | {"builtins.dir": {"status": "different", "rejected_counts": [0]}}, self.OLD_SURFACE | {"builtins.dir": entry([0, 1])}))
-        for line in ("### Forms that Kipferl refuses (2)", "- `dir`: 0 arguments", "- `json.f`: 0 arguments", "| `json` | 2 | 1 |"):
+        for line in ("### Forms that Kipferl refuses (2)", "- `dir`: 0 arguments", "- `json.f`: 0 arguments", "| `json` | 2 | 0 | 1 |"):
             self.assertIn(line, page)
 
     def test_a_refused_form_needs_a_reason(self):

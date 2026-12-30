@@ -205,15 +205,13 @@ def run(case: Case, program: Program, source: bytes | None = None, hash_seed: st
 
 
 def _remove(sandbox: Path) -> None:
-    def retry(function, path, _error):
-        try:
-            os.chmod(os.path.dirname(path), 0o700)
-            os.chmod(path, 0o700)
-            function(path)
-        except OSError:
-            pass
-
-    shutil.rmtree(sandbox, onexc=retry)
+    """Remove everything, also a folder that the case has locked."""
+    for folder, names, _ in os.walk(sandbox):
+        for name in names:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):  # its target may lie outside
+                os.chmod(path, 0o700)
+    shutil.rmtree(sandbox, ignore_errors=True)
 
 
 def python_program(python: str) -> Program:
