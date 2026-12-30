@@ -3,11 +3,12 @@ use std::sync::atomic::{AtomicI16, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::random_core::{Twister, text_key};
+use super::bytearray::is_bytearray;
+use super::random_core::{Twister, float_hash, text_key};
 use crate::native::{
     Arguments, Callback, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value,
-    bind_type_method, create_type, execute_module, return_number, return_value, runtime_error,
-    type_error, value_error,
+    bind_type_method, call_type, create_type, execute_module, predefined_type, return_number,
+    return_value, runtime_error, type_error, value_error,
 };
 
 unsafe extern "C" {
@@ -234,6 +235,25 @@ fn receiver(
     Some((state, arguments.get(1)))
 }
 
+fn integer_key(number: u64) -> Vec<u32> {
+    let low = u32::try_from(number & 0xffff_ffff).unwrap_or(u32::MAX);
+    match u32::try_from(number >> 32) {
+        Ok(high) if high > 0 => vec![low, high],
+        _ => vec![low],
+    }
+}
+
+/// The content of a `bytearray`, or `None` for every other type.
+pub(super) fn bytearray_content(value: Value) -> Option<Vec<u8>> {
+    if !is_bytearray(value)
+        || !call_type(predefined_type(ffi::py_PredefinedType_tp_bytes), &[value])
+    {
+        return None;
+    }
+    // SAFETY: the successful call left its result in the return register.
+    unsafe { Value::from_raw(ffi::py_retval()) }.bytes()
+}
+
 unsafe extern "C" fn seed(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some((state, Some(value))) = receiver(argc, stack, 2) else {
         return false;
@@ -249,20 +269,20 @@ unsafe extern "C" fn seed(argc: c_int, stack: ffi::py_StackRef) -> bool {
             .map(|word| u32::from_le_bytes(*word))
             .collect()
     } else if let Some(number) = value.integer().or_else(|| value.boolean().map(i64::from)) {
-        let number = number.unsigned_abs();
-        let low = u32::try_from(number & 0xffff_ffff).unwrap_or(u32::MAX);
-        match u32::try_from(number >> 32) {
-            Ok(high) if high > 0 => vec![low, high],
-            _ => vec![low],
-        }
+        integer_key(number.unsigned_abs())
+    } else if value.is_type(ffi::py_PredefinedType_tp_float) {
+        integer_key(value.number().map_or(0, float_hash))
     } else if let Some(text) = value
         .string()
         .map(String::into_bytes)
         .or_else(|| value.bytes())
+        .or_else(|| bytearray_content(value))
     {
         text_key(text)
     } else {
-        return type_error(c"Kipferl supports only None, int, str and bytes as a random seed");
+        return type_error(
+            c"The only supported seed types are: None,\nint, float, str, bytes, and bytearray.",
+        );
     };
     *state = Twister::from_key(&key);
     let mut roots = RootFrame::new();

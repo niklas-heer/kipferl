@@ -1,13 +1,13 @@
 """Random values and sampling.
 
-seed takes None, an integer, text or bytes. The same seed gives the values of
-CPython 3.12. Other seeds raise TypeError. Without a seed, the operating system
+seed takes None, an integer, a float, text, bytes or a bytearray. The same seed
+gives the values of CPython 3.12. Other seeds raise TypeError. Without a seed, the operating system
 provides one. getrandbits supports 0 through 63 bits, and shuffle takes a list.
 """
 
 from typing import Any, List, Optional, Sequence, Union
 
-_Seed = Union[int, str, bytes, None]
+_Seed = Union[int, float, str, bytes, bytearray, None]
 
 class Random:
     def __init__(self, x: _Seed = None) -> None: ...

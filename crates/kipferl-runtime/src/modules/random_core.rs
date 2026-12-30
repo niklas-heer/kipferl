@@ -99,6 +99,43 @@ impl Twister {
 }
 
 /// The key for a text: the text and its SHA-512 as one large number.
+/// `CPython`'s `hash()` of a float as the unsigned number that seeds use. The
+/// hash is the value modulo the prime 2**61 - 1. Not-a-number gives 0.
+pub(super) fn float_hash(value: f64) -> u64 {
+    const BITS: u32 = 61;
+    const PRIME: u64 = (1 << BITS) - 1;
+    let bits = value.to_bits();
+    let fraction = bits & ((1 << 52) - 1);
+    let hash = if value.is_nan() {
+        0
+    } else if value.is_infinite() {
+        314_159
+    } else {
+        // The value is mantissa * 2**(exponent - 1075). A power of two only
+        // rotates a number of 61 bits.
+        let exponent = i32::try_from(bits >> 52 & 0x7ff).unwrap_or(0);
+        let mantissa = if exponent == 0 {
+            fraction
+        } else {
+            fraction | 1 << 52
+        };
+        let shift = exponent
+            .max(1)
+            .saturating_sub(1075)
+            .rem_euclid(61)
+            .unsigned_abs();
+        (mantissa << shift & PRIME) | mantissa >> BITS.saturating_sub(shift)
+    };
+    if value.is_sign_positive() {
+        return hash;
+    }
+    // -1 marks an error in CPython, so no hash has that value.
+    match hash {
+        1 => 2_u64.wrapping_neg(),
+        _ => hash.wrapping_neg(),
+    }
+}
+
 pub(super) fn text_key(mut text: Vec<u8>) -> Vec<u32> {
     let digest = sha512(&text);
     text.extend(digest);
