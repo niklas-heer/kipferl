@@ -566,7 +566,14 @@ fn write_text(report: &Report, stdout: &mut dyn Write) -> io::Result<()> {
     // The same gap often occurs many times, so show it once with all lines.
     let mut groups: Vec<(&Located, Vec<usize>)> = Vec::new();
     let mut index = BTreeMap::new();
-    for finding in report.findings.iter().filter(|finding| !finding.guarded) {
+    let shown = |finding: &&Located| !finding.guarded;
+    let (differences, problems): (Vec<_>, Vec<_>) = report
+        .findings
+        .iter()
+        .filter(shown)
+        .partition(|finding| finding.status == Verdict::Different);
+    let any = !problems.is_empty();
+    for finding in problems {
         let key = (
             &finding.file,
             finding.status,
@@ -608,10 +615,39 @@ fn write_text(report: &Report, stdout: &mut dyn Write) -> io::Result<()> {
             )?;
         }
     }
-    if report.findings.iter().any(|finding| !finding.guarded) {
+    if any {
         writeln!(stdout)?;
     }
+    write_differences(&differences, stdout)?;
     write_summary(report, stdout)
+}
+
+/// A difference concerns some uses of a name, and rarely this one. One line for
+/// each keeps the list of real problems readable.
+fn write_differences(findings: &[&Located], stdout: &mut dyn Write) -> io::Result<()> {
+    let mut seen = BTreeSet::new();
+    if !findings.is_empty() {
+        writeln!(
+            stdout,
+            "{BOLD}Known differences from Python in what this program uses:{RESET}"
+        )?;
+    }
+    for finding in findings {
+        if seen.insert(&finding.reason) {
+            let reason = finding.reason.replacen(" differs from Python:", ":", 1);
+            writeln!(
+                stdout,
+                "  {} {DIM}({}:{}){RESET}",
+                reason.trim_end_matches('.'),
+                finding.file,
+                finding.line
+            )?;
+        }
+    }
+    if !findings.is_empty() {
+        writeln!(stdout)?;
+    }
+    Ok(())
 }
 
 fn write_summary(report: &Report, stdout: &mut dyn Write) -> io::Result<()> {

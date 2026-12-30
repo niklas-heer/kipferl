@@ -74,7 +74,7 @@ fn text_lists_everything_at_once_with_places_and_replacements() {
     let fixture = Fixture::new();
     fixture.write(
         "app.py",
-        "import subprocess\nimport requests\n\n\ndef count():\n    total = 0\n\n    def add():\n        nonlocal total\n        total += 1\n\n    add()\n    subprocess.run(['ls'], text=True)\n    subprocess.run(['ls'], text=True)\n",
+        "import subprocess\nimport requests\nimport asyncio\n\nsubprocess.run(['ls'], text=True)\nsubprocess.run(['ls'], text=True)\n\nimport os.path\nos.path.basename('a')\nos.path.basename('b')\n",
     );
     let output = fixture.check(&["app.py"]);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
@@ -83,12 +83,16 @@ fn text_lists_everything_at_once_with_places_and_replacements() {
         "\
 app.py:2:8 unsupported The module requests is not part of Kipferl and not a file of this program.
     Use http.client.
-app.py:9:9 unsupported Kipferl does not support nonlocal yet.
-    Keep the value in an object or a one-item list.
-app.py:13:28 unsupported Kipferl's subprocess.run does not accept the argument text.
-    Also on line 14
+app.py:3:8 unsupported Kipferl does not support the module asyncio yet.
+    Run the steps one after another, or start programs with subprocess.Popen.
+app.py:5:24 unsupported Kipferl's subprocess.run does not accept the argument text.
+    Also on line 6
+
+Known differences from Python in what this program uses:
+  os.path.basename: rejects a Path (app.py:9)
 
 ✗ 1 file: 4 unsupported
+  2 uses differ from Python
 "
     );
 }
