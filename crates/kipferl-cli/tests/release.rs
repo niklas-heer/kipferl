@@ -9,6 +9,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[path = "support/macho.rs"]
+mod macho;
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 struct Fixture(PathBuf);
@@ -44,8 +47,25 @@ impl Fixture {
             .args(arguments)
             .current_dir(&self.0)
             .env("HOME", &self.0)
-            .env("KIPFERL_CACHE_DIR", self.0.join("cache"));
+            .env("KIPFERL_CACHE_DIR", self.0.join("cache"))
+            // Files in it come first; without them the CLI uses its own runtimes.
+            .env("KIPFERL_RUNTIME_DIR", self.0.join("runtimes"));
         command
+    }
+
+    /// Releases for macOS must not depend on the age of the tracked runtimes.
+    fn provide_macos_runtimes(&self) {
+        for (target, cpu, room) in [
+            ("macos-aarch64", macho::ARM64, macho::Room::Section),
+            ("macos-x86_64", macho::X86_64, macho::Room::Padding(256)),
+        ] {
+            for name in ["pocketpy-kipferl", "pocketpy-kipferl-core"] {
+                self.write(
+                    &format!("runtimes/{name}-{target}"),
+                    macho::runtime(cpu, room, name.as_bytes()),
+                );
+            }
+        }
     }
 
     fn kipferl(&self, arguments: &[&str]) -> Output {
@@ -231,6 +251,7 @@ fn a_release_installs_from_a_web_server_and_refuses_a_changed_archive() {
 fn the_install_script_picks_the_platform_and_explains_what_is_missing() {
     let fixture = Fixture::new();
     project(&fixture);
+    fixture.provide_macos_runtimes();
     let (server, directory) = Server::new();
     success(&fixture.kipferl(&[
         "release",
@@ -290,6 +311,7 @@ fn every_platform_is_packed_and_the_same_input_gives_the_same_files() {
     let second = Fixture::new();
     let releases = [&first, &second].map(|fixture| {
         project(fixture);
+        fixture.provide_macos_runtimes();
         let output = success(&fixture.kipferl(&["release", "--yes"]));
         assert!(output.contains("not notarised"), "{output}");
         assert!(output.contains(

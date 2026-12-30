@@ -1085,63 +1085,47 @@ mod tests {
     }
 
     #[test]
-    fn macho_verifier_accepts_real_apple_signed_arm64_asset_and_rejects_unpadded_injection() {
-        use kipferl_format::macho;
+    fn real_macos_runtimes_take_a_payload_or_report_missing_room() {
+        use kipferl_format::{V2_MACHO_SECTION, V2_MACHO_SEGMENT, macho};
         use sha2::{Digest, Sha256};
 
-        let asset_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets/pocketpy-kipferl-core-macos-aarch64");
-        let binary = fs::read(asset_path).expect("read macos arm64 asset");
-        macho::verify_ad_hoc_signature(&binary, |chunk| Sha256::digest(chunk).into())
-            .expect("real Apple linker signature must verify");
-        let layout = macho::inspect(&binary).expect("inspect real macos arm64 asset");
-        assert!(!layout.has_kipferl_segment);
-        assert!(layout.has_code_signature);
-        assert!(layout.free_header_space < 152);
-        let error = macho::inject_and_sign(&binary, b"payload", "app", |chunk| {
-            Sha256::digest(chunk).into()
-        })
-        .expect_err("legacy 0.9.7 asset without __KIPFERL or headerpad must fail safely");
-        assert!(matches!(
-            error,
-            macho::MachoError::InsufficientHeaderPadding { .. }
-        ));
-    }
-
-    #[test]
-    fn build_fails_cleanly_without_writing_broken_file_on_unpadded_macos_runtime() {
-        let dir =
-            std::env::temp_dir().join(format!("kipferl-unpadded-macos-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        fs::write(dir.join("app.py"), "print('hi')\n").expect("write app.py");
-        let output = dir.join("app-macos");
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let status = super::execute(
-            &[
-                "app.py".to_owned(),
-                "-o".to_owned(),
-                output.to_string_lossy().into_owned(),
-                "--target".to_owned(),
-                "macos-aarch64".to_owned(),
-            ],
-            &dir,
-            &mut stdout,
-            &mut stderr,
-        )
-        .expect("execute build");
-        assert_eq!(status, 1, "unpadded legacy macOS asset must fail build");
-        assert!(
-            !output.exists(),
-            "build must not leave a broken output file on Mach-O padding failure"
-        );
-        let err_text = String::from_utf8_lossy(&stderr);
-        assert!(
-            err_text.contains("-Wl,-headerpad,0x100"),
-            "expected actionable headerpad error, got: {err_text}"
-        );
-        let _ = fs::remove_dir_all(&dir);
+        // This holds for the tracked runtimes before and after a refresh. What
+        // the CLI says about an old one is tested in `tests/cli.rs`.
+        let sha256 = |chunk: &[u8]| Sha256::digest(chunk).into();
+        for name in [
+            "pocketpy-kipferl-macos-aarch64",
+            "pocketpy-kipferl-core-macos-aarch64",
+            "pocketpy-kipferl-macos-x86_64",
+            "pocketpy-kipferl-core-macos-x86_64",
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(name);
+            let binary = fs::read(path).expect("read macOS runtime");
+            let layout = macho::inspect(&binary).expect("inspect macOS runtime");
+            if name.ends_with("aarch64") {
+                macho::verify_ad_hoc_signature(&binary, sha256)
+                    .expect("real Apple linker signature must verify");
+            }
+            let needed = if layout.has_kipferl_segment { 0 } else { 152 }
+                + if layout.has_code_signature { 0 } else { 16 };
+            let result = macho::inject_and_sign(&binary, b"payload", "app", sha256);
+            if layout.free_header_space < needed {
+                assert_eq!(
+                    result,
+                    Err(macho::MachoError::InsufficientHeaderPadding {
+                        available: layout.free_header_space,
+                        needed,
+                    }),
+                    "{name}"
+                );
+            } else {
+                let app = result.expect(name);
+                macho::verify_ad_hoc_signature(&app, sha256).expect(name);
+                let payload = macho::read_section(&app, V2_MACHO_SEGMENT, V2_MACHO_SECTION);
+                assert_eq!(payload, Ok(Some(&b"payload"[..])), "{name}");
+            }
+        }
     }
 
     #[test]

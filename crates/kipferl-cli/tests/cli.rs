@@ -7,6 +7,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use kipferl_format::{
+    V2_MACHO_SECTION, V2_MACHO_SEGMENT, V2_TRAILER_SIZE, V2Payload, V2Trailer, macho as format,
+};
+use sha2::{Digest, Sha256};
+
+#[path = "support/macho.rs"]
+mod macho;
+
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[test]
@@ -201,10 +209,9 @@ fn build_creates_all_three_modes_and_runs_a_universal_binary() {
     assert!(wrapper.contains("base64 -d"));
 
     let universal = fs::read(temporary.path.join("app.universal")).expect("read universal");
-    let trailer = kipferl_format::Trailer::decode_from_end(&universal).expect("decode trailer");
-    trailer
-        .validate_layout(u64::try_from(universal.len()).expect("artifact size fits u64"))
-        .expect("validate universal layout");
+    let payload = packaged(HOST, &universal, HOST_CORE_RUNTIME);
+    assert_eq!(payload.entry_filename, "app.py");
+    assert!(payload.entry_source.contains("success('built with Rust')"));
 
     let executed = Command::new(temporary.path.join("app.universal"))
         .current_dir(&temporary.path)
@@ -214,102 +221,131 @@ fn build_creates_all_three_modes_and_runs_a_universal_binary() {
     assert!(text(&executed.stdout).contains("built with Rust"));
 }
 
+/// Check that an app consists of exactly this runtime and one payload, in the
+/// form that the runtime of the target looks for. Return the payload.
+#[expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "An app that is not laid out as expected must fail the test immediately"
+)]
+#[track_caller]
+fn packaged(target: &str, artifact: &[u8], runtime: &[u8]) -> V2Payload {
+    let payload = if target.starts_with("macos") {
+        let sha256 = |bytes: &[u8]| Sha256::digest(bytes).into();
+        format::verify_ad_hoc_signature(artifact, sha256).expect("a valid signature");
+        let before = format::inspect(runtime).expect("inspect the runtime");
+        let after = format::inspect(artifact).expect("inspect the app");
+        assert_eq!(after.cputype, before.cputype, "{target}");
+        let section = |binary, segment, name| {
+            format::read_section(binary, segment, name)
+                .expect("read the sections")
+                .map(<[u8]>::to_vec)
+        };
+        let code = section(runtime, "__TEXT", "__text").expect("the code of the runtime");
+        assert!(
+            section(artifact, "__TEXT", "__text") == Some(code),
+            "{target}: the app has another runtime"
+        );
+        section(artifact, V2_MACHO_SEGMENT, V2_MACHO_SECTION).expect("the payload section")
+    } else {
+        let trailer = V2Trailer::decode_from_end(artifact).expect("decode trailer");
+        trailer
+            .validate_layout(u64::try_from(artifact.len()).expect("artifact size fits u64"))
+            .expect("validate layout");
+        assert_eq!(
+            trailer.payload_offset,
+            u64::try_from(runtime.len()).expect("artifact size fits u64"),
+            "{target}"
+        );
+        assert!(
+            artifact.starts_with(runtime),
+            "{target}: the app has another runtime"
+        );
+        artifact[runtime.len()..artifact.len() - V2_TRAILER_SIZE].to_vec()
+    };
+    V2Payload::decode(&payload).expect("decode payload")
+}
+
 #[test]
 fn build_packages_every_release_target_with_the_matching_assets() {
-    type TargetAssets = (&'static str, &'static [u8], &'static [u8], &'static [u8]);
-    const TARGETS: &[TargetAssets] = &[
-        (
-            "macos-aarch64",
-            include_bytes!("../assets/kipferl-loader-macos-aarch64"),
-            include_bytes!("../assets/pocketpy-kipferl-macos-aarch64"),
-            include_bytes!("../assets/pocketpy-kipferl-core-macos-aarch64"),
-        ),
-        (
-            "macos-x86_64",
-            include_bytes!("../assets/kipferl-loader-macos-x86_64"),
-            include_bytes!("../assets/pocketpy-kipferl-macos-x86_64"),
-            include_bytes!("../assets/pocketpy-kipferl-core-macos-x86_64"),
-        ),
-        (
-            "linux-x86_64",
-            include_bytes!("../assets/kipferl-loader-linux-x86_64"),
-            include_bytes!("../assets/pocketpy-kipferl-linux-x86_64"),
-            include_bytes!("../assets/pocketpy-kipferl-core-linux-x86_64"),
-        ),
-        (
-            "linux-aarch64",
-            include_bytes!("../assets/kipferl-loader-linux-aarch64"),
-            include_bytes!("../assets/pocketpy-kipferl-linux-aarch64"),
-            include_bytes!("../assets/pocketpy-kipferl-core-linux-aarch64"),
-        ),
-    ];
-
     let temporary = TestDirectory::new("cross targets");
     fs::write(temporary.path.join("app.py"), "print('cross target')\n")
         .expect("write build fixture");
+    // The Linux runtimes are the tracked assets. The two ways to make room for
+    // the payload in a macOS runtime both occur here.
+    let arm64 = |code: &[u8]| macho::runtime(macho::ARM64, macho::Room::Section, code);
+    let x86_64 = |code: &[u8]| macho::runtime(macho::X86_64, macho::Room::Padding(256), code);
+    let targets = [
+        ("macos-aarch64", arm64(b"arm64 full"), arm64(b"arm64 core")),
+        (
+            "macos-x86_64",
+            x86_64(b"x86_64 full"),
+            x86_64(b"x86_64 core"),
+        ),
+        (
+            "linux-x86_64",
+            include_bytes!("../assets/pocketpy-kipferl-linux-x86_64").to_vec(),
+            include_bytes!("../assets/pocketpy-kipferl-core-linux-x86_64").to_vec(),
+        ),
+        (
+            "linux-aarch64",
+            include_bytes!("../assets/pocketpy-kipferl-linux-aarch64").to_vec(),
+            include_bytes!("../assets/pocketpy-kipferl-core-linux-aarch64").to_vec(),
+        ),
+    ];
+    for (target, full, core) in &targets {
+        if target.starts_with("macos") {
+            temporary.provide_runtimes(target, full, core);
+        }
+    }
 
-    for &(target, loader, runtime, core_runtime) in TARGETS {
-        let output = format!("app-{target}");
+    for (target, full, core) in &targets {
+        for (profile, runtime, option) in
+            [("full", full, Some("--full-runtime")), ("core", core, None)]
+        {
+            let output = format!("app-{target}-{profile}");
+            let mut arguments = vec!["build", "app.py", "-o", &output, "--target", target];
+            arguments.extend(option);
+            let built = run(&temporary, &arguments);
+            assert!(built.status.success(), "{target}: {}", text(&built.stderr));
+            assert!(text(&built.stdout).contains(&format!("Runtime profile {profile}")));
+
+            let artifact = fs::read(temporary.path.join(output)).expect("read artifact");
+            let payload = packaged(target, &artifact, runtime);
+            assert_eq!(payload.entry_filename, "app.py");
+            assert!(payload.entry_source.contains("print('cross target')"));
+        }
+    }
+}
+
+#[test]
+fn a_macos_runtime_without_room_for_the_payload_gives_a_clear_error() {
+    let temporary = TestDirectory::new("old macos runtime");
+    fs::write(temporary.path.join("app.py"), "print('hi')\n").expect("write build fixture");
+    // The free space in the runtimes of Kipferl 0.9. An Intel runtime also has
+    // no signature yet, so it needs room for one more command.
+    for (target, cpu, available, needed) in [
+        ("macos-aarch64", macho::ARM64, 48, 152),
+        ("macos-x86_64", macho::X86_64, 56, 168),
+    ] {
+        let old = macho::runtime(cpu, macho::Room::Padding(available), b"old");
+        temporary.provide_runtimes(target, &old, &old);
         let built = run(
             &temporary,
-            &[
-                "build",
-                "app.py",
-                "-o",
-                &output,
-                "--target",
-                target,
-                "--full-runtime",
-            ],
+            &["build", "app.py", "-o", "app", "--target", target],
         );
-        assert!(built.status.success(), "{target}: {}", text(&built.stderr));
-
-        let artifact = fs::read(temporary.path.join(output)).expect("read artifact");
-        let trailer = kipferl_format::Trailer::decode_from_end(&artifact).expect("decode trailer");
-        assert_eq!(
-            trailer.runtime_offset,
-            u64::try_from(loader.len()).expect("artifact size fits u64")
-        );
-        assert_eq!(
-            trailer.runtime_size,
-            u64::try_from(runtime.len()).expect("artifact size fits u64")
-        );
-        assert_eq!(
-            trailer.python_offset,
-            u64::try_from(loader.len() + runtime.len()).expect("artifact size fits u64")
-        );
-        assert_eq!(&artifact[..loader.len()], loader);
-        assert_eq!(
-            &artifact[loader.len()..loader.len() + runtime.len()],
-            runtime
-        );
-
-        let core_output = format!("app-{target}-core");
-        let core_built = run(
-            &temporary,
-            &["build", "app.py", "-o", &core_output, "--target", target],
-        );
+        assert_eq!(built.status.code(), Some(1), "{target}");
+        let message = text(&built.stderr);
+        for expected in [
+            format!("has only {available} bytes of Mach-O header padding (needs {needed})"),
+            "rebuild the macOS runtime with Kipferl 0.10 (-Wl,-headerpad,0x100)".to_owned(),
+        ] {
+            assert!(message.contains(&expected), "{target}: {message}");
+        }
         assert!(
-            core_built.status.success(),
-            "{target}: {}",
-            text(&core_built.stderr)
-        );
-        assert!(text(&core_built.stdout).contains("Runtime profile core"));
-
-        let core_artifact = fs::read(temporary.path.join(core_output)).expect("read core artifact");
-        let core_trailer =
-            kipferl_format::Trailer::decode_from_end(&core_artifact).expect("decode core trailer");
-        assert_eq!(
-            core_trailer.runtime_offset,
-            u64::try_from(loader.len()).expect("artifact size fits u64")
-        );
-        assert_eq!(
-            core_trailer.runtime_size,
-            u64::try_from(core_runtime.len()).expect("artifact size fits u64")
-        );
-        assert_eq!(
-            &core_artifact[loader.len()..loader.len() + core_runtime.len()],
-            core_runtime
+            !temporary.path.join("app").exists(),
+            "{target}: a broken app was left behind"
         );
     }
 }
@@ -335,30 +371,27 @@ fn build_selects_full_runtime_for_optional_or_dynamic_imports() {
         assert!(text(&built.stdout).contains("Runtime profile full"));
 
         let artifact = fs::read(temporary.path.join(output)).expect("read full artifact");
-        let trailer = kipferl_format::Trailer::decode_from_end(&artifact).expect("decode trailer");
-        assert_eq!(
-            trailer.runtime_size,
-            u64::try_from(crate_runtime().len()).expect("artifact size fits u64"),
-            "{name}"
-        );
+        let payload = packaged(HOST, &artifact, HOST_RUNTIME);
+        assert_eq!(payload.entry_filename, script);
     }
 }
 
-const fn crate_runtime() -> &'static [u8] {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    return include_bytes!("../assets/pocketpy-kipferl-macos-aarch64");
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    return include_bytes!("../assets/pocketpy-kipferl-macos-x86_64");
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    return include_bytes!("../assets/pocketpy-kipferl-linux-aarch64");
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    return include_bytes!("../assets/pocketpy-kipferl-linux-x86_64");
-    #[allow(
-        unreachable_code,
-        reason = "Each supported target returns its cfg-selected constant; this fallback only compiles for other targets"
-    )]
-    &[]
+macro_rules! host_assets {
+    ($target:literal) => {
+        const HOST: &str = $target;
+        const HOST_RUNTIME: &[u8] = include_bytes!(concat!("../assets/pocketpy-kipferl-", $target));
+        const HOST_CORE_RUNTIME: &[u8] =
+            include_bytes!(concat!("../assets/pocketpy-kipferl-core-", $target));
+    };
 }
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+host_assets!("macos-aarch64");
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+host_assets!("macos-x86_64");
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+host_assets!("linux-aarch64");
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+host_assets!("linux-x86_64");
 
 #[test]
 fn run_transforms_a_script_and_forwards_arguments() {
@@ -799,6 +832,8 @@ fn run(temporary: &TestDirectory, arguments: &[&str]) -> Output {
         .args(arguments)
         .current_dir(&temporary.path)
         .env("KIPFERL_CACHE_DIR", temporary.path.join(".cache"))
+        // Files in it come first; without them the CLI uses its own runtimes.
+        .env("KIPFERL_RUNTIME_DIR", temporary.path.join(".runtimes"))
         // Assertions expect the default, uncoloured output of a pipe.
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")
@@ -863,6 +898,19 @@ impl TestDirectory {
         ));
         fs::create_dir(&path).expect("create test directory");
         Self { path }
+    }
+
+    /// Give `kipferl build` these runtimes for one target.
+    #[expect(
+        clippy::expect_used,
+        reason = "A failed fixture write must fail the test with context"
+    )]
+    fn provide_runtimes(&self, target: &str, full: &[u8], core: &[u8]) {
+        let directory = self.path.join(".runtimes");
+        fs::create_dir_all(&directory).expect("create runtime directory");
+        for (name, runtime) in [("pocketpy-kipferl", full), ("pocketpy-kipferl-core", core)] {
+            fs::write(directory.join(format!("{name}-{target}")), runtime).expect("write runtime");
+        }
     }
 }
 
