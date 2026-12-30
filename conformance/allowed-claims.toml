@@ -29,3 +29,33 @@ reason = "Dated 2026 release post. A correction at the top says that this score 
 file = "website/src/app/blog/rust-migration/page.tsx"
 text = "<td className=\"p-4\">1,669 / 1,669</td>"
 reason = "Dated 2026 release post. A correction at the top says that this score does not show CPython compatibility."
+
+[[allowed]]
+file = ".github/release-notes/v0.6.0.md"
+text = "- Pass **1,669/1,669** available compatibility checks"
+reason = "Release notes that were published in this form. The changelog corrects the number."
+
+[[allowed]]
+file = "benchmarks/loader_migration_baseline.md"
+text = "(9.2%) larger because the\nloader uses Rust's standard library"
+reason = "This is the size of a binary, not a statement about Python."
+
+[[allowed]]
+file = "benchmarks/rust_optimization_baseline.md"
+text = "and all 1,668 compatibility checks. It reduced the binary"
+reason = "This names the programs that trained a build and does not say what they prove."
+
+[[allowed]]
+file = "PLAN.md"
+text = "workload by 26.9% at the median with exact golden-output parity"
+reason = "This compares the output of two Kipferl versions, not Kipferl with CPython."
+
+# Old records with a correction. Text after the correction is not checked, and the correction has to stay.
+
+[[corrected]]
+file = "RUST_MIGRATION.md"
+correction = "**Correction, December 2026:** the compatibility scores in this document"
+
+[[corrected]]
+file = "benchmarks/network_database_wave.md"
+correction = "**Correction, December 2026:** the compatibility scores in this document"

@@ -181,9 +181,9 @@ The inventory compares arguments by calling, because Kipferl has no `inspect`. I
 3. **Ratchet.** Compared with the target branch and the last release that has a status file, nothing gets worse: no behaviour, no verified
    symbol, no corpus script, no larger share of fuzz differences, no smaller inventory. The old text of an edited or deleted case runs
    again, so nobody can weaken a case until it passes. The corpus and the harness may not change together with the runtime.
-4. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Numbers belong between
-   `<!-- conformance:summary -->` and `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`).
-   `run.py claims --write` fills them in.
+4. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the examples and
+   every Markdown file outside `conformance/` and `pocketpy/`. Numbers belong between `<!-- conformance:summary -->` and
+   `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.
 
 The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs
 `run.py ratchet --lock-corpus`. Text that quotes an old number for a good reason, such as a dated blog post, goes into
@@ -195,6 +195,9 @@ file = "website/src/app/blog/example/page.tsx"
 text = "the exact text, at least 20 characters"
 reason = "Dated release post, and the text says that the number was wrong"
 ```
+
+An old record with many such numbers gets a correction near its top and a `[[corrected]]` entry with `file` and `correction`. The check then
+skips the text after the correction, and fails if the correction disappears.
 
 The nightly job fuzzes with a new seed and many more expressions, writes each new difference as a case file, runs every case in every mode
 on the full and the core runtime, and runs `control`.

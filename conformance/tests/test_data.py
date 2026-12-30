@@ -103,6 +103,20 @@ class Claims(unittest.TestCase):
         excuse = {"file": "README.md", "text": "text that is long gone", "reason": "x"}
         self.assertIn("text that is gone", claims.check_text("README.md", "nothing", STATUS, [excuse])[0])
 
+    def test_a_record_needs_its_correction(self):
+        claim, correction = "Kipferl passes 1,669/1,669 compatibility checks.", "These old numbers are wrong, see the status."
+        self.assertEqual(claims.check_record("old.md", f"{correction}\n{claim}", correction, STATUS), [])
+        self.assertEqual(len(claims.check_record("old.md", f"{claim}\n{correction}", correction, STATUS)), 1)
+        self.assertEqual(len(claims.check_record("old.md", claim, correction, STATUS)), 2)
+
+    def test_every_markdown_file_is_checked(self):
+        names = {path.relative_to(claims.ROOT).as_posix() for path in claims.files()}
+        self.assertLessEqual({"README.md", "PLAN.md", "CHANGELOG.md", "benchmarks/results.md"}, names)
+        self.assertFalse([name for name in names if name.startswith(("conformance/", "pocketpy/"))])
+
+    def test_a_row_of_ratings_is_no_score(self):
+        self.assertEqual(self.find("| 5/5/4/2 | Bundle the certificates that Python expects |"), [])
+
 
 class Fuzz(HarnessTest):
     BROKEN = 'import sys\nsys.argv = sys.argv[1:]\nsource = open(sys.argv[0]).read().replace(".upper()", ".swapcase()")\nexec(compile(source, "case.py", "exec"))\n'

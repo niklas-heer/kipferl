@@ -7,12 +7,15 @@ Text may contain generated blocks. Everything between the two markers is replace
 """
 
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
 from .case import ROOT
 
-PLACES = ("README.md", "docs", "website/content", "website/src", "website/public", "vision.md", "LAUNCH.md", "stubs", "examples", "crates/kipferl-cli/src")
+PLACES = ("docs", "website/content", "website/src", "website/public", "stubs", "examples", "crates/kipferl-cli/src")
+# Every other Markdown file counts too, except vendored text and the text that explains this check.
+NOT_OURS = ("pocketpy/", "conformance/")
 SUFFIXES = {".md", ".mdx", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".html", ".txt", ".json", ".xml", ".svg", ".py", ".pyi", ".rs"}
 SKIP = {"node_modules", ".next", "out", ".source", "__pycache__"}
 ALLOWED = ROOT / "conformance" / "allowed-claims.toml"
@@ -30,7 +33,7 @@ WORDS = re.compile(
 )
 NEGATED = re.compile(r"\b(?:not|never|no|isn't|aren't|without|cannot|doesn't|don't|nor|rather than)\b(?! (?:only|just|merely))[^.!?]{0,40}$", re.I)
 NUMBERS = (
-    re.compile(rf"(?<![-\w])\d[\d,]*\s*(?:/|of|out of)\s*(?:the\s+)?\d[\d,]*\b[^.\n]{{0,60}}\b{TOPIC}", re.I),
+    re.compile(rf"(?<![-\w/])\d[\d,]*\s*(?:/|of|out of)\s*(?:the\s+)?\d[\d,]*\b(?!/)[^.\n]{{0,60}}\b{TOPIC}", re.I),
     re.compile(rf"\b{TOPIC}\b[^.\n]{{0,60}}\b\d[\d,]*\s*(?:/|of|out of)\s*(?:the\s+)?\d[\d,]*\b", re.I),
     re.compile(rf"\b\d[\d,.]*\s?%[^.\n]{{0,60}}\b(?:c?python|stdlib|standard[ -]library|compatib\w*|parity|conformance)", re.I),
     re.compile(r"\b(?:c?python|stdlib|standard[ -]library|compatib\w*|parity|conformance)\b[^.\n]{0,60}\b\d[\d,.]*\s?%", re.I),
@@ -53,12 +56,11 @@ BLOCKS = {"summary": summary_block}
 
 
 def files() -> list[Path]:
-    found = []
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md", "*.mdx"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    found = {ROOT / name for name in listed.split("\0") if name and not name.startswith(NOT_OURS)}
     for place in PLACES:
-        path = ROOT / place
-        candidates = [path] if path.is_file() else sorted(path.rglob("*")) if path.is_dir() else []
-        found += [item for item in candidates if item.is_file() and item.suffix in SUFFIXES and not SKIP & set(item.relative_to(ROOT).parts)]
-    return found
+        found |= {item for item in (ROOT / place).rglob("*") if item.suffix in SUFFIXES}
+    return sorted(item for item in found if item.is_file() and not SKIP & set(item.relative_to(ROOT).parts))
 
 
 def allowed() -> list[dict]:
@@ -69,6 +71,22 @@ def allowed() -> list[dict]:
         if set(entry) != {"file", "text", "reason"} or len(entry["text"]) < 20 or len(entry["reason"].split()) < 4:
             raise SystemExit(f"{ALLOWED.name}: each entry needs file, at least 20 characters of the exact text, and a reason in words: {entry}")
     return entries
+
+
+def corrected() -> dict[str, str]:
+    """Old records that may keep their numbers, because a correction in the same file says that they are wrong."""
+    entries = tomllib.loads(ALLOWED.read_text()).get("corrected", []) if ALLOWED.exists() else []
+    for entry in entries:
+        if set(entry) != {"file", "correction"} or len(entry["correction"]) < 40:
+            raise SystemExit(f"{ALLOWED.name}: a corrected record needs file and at least 40 characters of its correction: {entry}")
+    return {entry["file"]: entry["correction"] for entry in entries}
+
+
+def check_record(name: str, text: str, correction: str, status: dict) -> list[str]:
+    """Before the correction the usual rules apply. Without it they apply to the whole file."""
+    before, found, _ = text.partition(correction)
+    problems = check_text(name, before, status, [])
+    return problems if found else [f"{name}: the correction named in {ALLOWED.name} is gone", *problems]
 
 
 def _plain(text: str) -> str:
@@ -104,13 +122,14 @@ def check_text(name: str, text: str, status: dict, exceptions: list[dict]) -> li
 
 
 def check(status: dict) -> list[str]:
-    exceptions = allowed()
+    exceptions, records = allowed(), corrected()
     problems = []
     for path in files():
         name = path.relative_to(ROOT).as_posix()
-        problems += check_text(name, path.read_text(encoding="utf-8", errors="replace"), status, exceptions)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        problems += check_record(name, text, records[name], status) if name in records else check_text(name, text, status, exceptions)
     present = {path.relative_to(ROOT).as_posix() for path in files()}
-    problems += [f"allowed-claims.toml names a file that does not exist: {entry['file']}" for entry in exceptions if entry["file"] not in present]
+    problems += [f"allowed-claims.toml names a file that does not exist: {name}" for name in [*(entry["file"] for entry in exceptions), *records] if name not in present]
     return problems
 
 
