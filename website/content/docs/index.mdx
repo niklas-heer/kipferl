@@ -6,19 +6,21 @@ description: Build beautiful CLI apps with Python syntax and ship them as compac
 
 **kipferl** is a CLI toolkit for building beautiful command-line applications with Python syntax, powered by [PocketPy](https://pocketpy.dev).
 
-Write Python-style CLI applications and ship one executable per target. The
-v0.6 Apple Silicon baseline measured a 1.451 MB minimal app and a 7.679 ms
-median startup; see the [dated measurements](/blog/tree-shaken-builds).
-Application code, bundled assets, target, and runtime profile affect the result.
+Write a command-line app in Python and ship it as one file for each system. A
+simple app has about 2.9 MB on Linux. Your code, your data files and the
+modules that you use make it larger.
+
+[`kipferl check`](/docs/commands/check) tells you what in your program Kipferl
+does not support.
 
 ## Why kipferl?
 
-- **Fast startup** - An embedded runtime starts without activating a Python environment
+- **Fast startup** - Hello world starts in under 2 ms on our Linux test machine
 - **Standalone binaries** - Recipients need no Python or Kipferl installation; Linux release targets use static musl
 - **Python syntax** - No new language to learn
 - **Beautiful output** - Tables, boxes, progress bars, colors built-in
 - **Interactive prompts** - Select, multiselect, confirm with keyboard navigation
-- **50+ runtime modules** - JSON, HTTP, SQLite, regex, and more hosted by Rust
+- **More than 60 modules** - JSON, HTTP, SQLite, regular expressions and more
 
 ## From a project to an executable
 
@@ -54,13 +56,14 @@ tui.success(f"Selected: {choice}")
 
 ## What's Different?
 
-kipferl is **not** a drop-in replacement for CPython. It's a focused runtime optimized for CLI applications:
+Kipferl runs most Python 3.12 code, but not every Python program. It is made for
+command-line apps:
 
 | Capability | Kipferl | CPython |
 | --- | --- | --- |
 | Distribution | Target-specific executable with an embedded runtime | Interpreter plus application; packaging tools are available |
 | Dependencies | Built-ins, local code, and compatible PyPI wheels; external commands remain external | Standard library and pip ecosystem |
-| Python compatibility | A tested subset; see module limits | Reference Python implementation |
+| Python compatibility | Most of Python 3.12, with [known differences](/docs/guides/differences) | Reference Python implementation |
 | Terminal UI | Built-in output and prompt modules | Third-party packages available |
 
 ## Next Steps
@@ -74,6 +77,7 @@ kipferl is **not** a drop-in replacement for CPython. It's a focused runtime opt
   <Card title="Release an app" href="/docs/commands/release" />
   <Card title="PyPI packages and compatibility" href="/docs/guides/packages" />
   <Card title="Modules and limits" href="/docs/modules" />
+  <Card title="Differences from CPython" href="/docs/guides/differences" />
   <Card title="Developing Kipferl" href="/docs/guides/development" />
   <Card title="What's new in 0.7" href="/blog/kipferl-0-7" />
   <Card title="Kipferl 0.6 archive" href="/blog/kipferl-0-6" />

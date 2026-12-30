@@ -36,15 +36,14 @@ Kipferl analyzes static imports and selects one of two prebuilt runtimes. This
 is profile-based tree shaking: optional Rust dependency trees are removed at
 compile time, while users still get a fast build without installing a compiler.
 
-| Profile | Selected for | Apple Silicon example |
+| Profile | Selected for | Hello world on Linux (x86_64) |
 |---------|--------------|-----------------------|
-| `core` | Common CLI, filesystem, process, data, and presentation modules | 1.451 MB app |
-| `full` | Optional capabilities, dynamic code/imports, or an explicit override | 4.818 MB app |
+| `core` | Common CLI, filesystem, process, data, and presentation modules | 2.9 MB |
+| `full` | Optional capabilities, dynamic code/imports, or an explicit override | 5.8 MB |
 
-The measurements above use the same minimal application and the v0.6 release
-profile. Exact size varies by target and source payload.
+The size also depends on the system and on your own files.
 
-The core profile includes JSON, CSV, XML, INI/configparser, argparse,
+The core profile includes JSON, CSV, XML, INI/configparser, argparse, `re`,
 collections, filesystem/path APIs, subprocess, signals, logging, `tui`, and the
 rest of the dependency-light runtime surface. These imports select the full
 profile:
@@ -56,9 +55,8 @@ profile:
 | HTTP and TLS | `http.client` |
 | Interactive Ratatui prompts | `input` |
 | Extended formats | `kdl`, `toml`, `tomllib`, `yaml` |
-| Regular expressions | `re` |
 | Database | `sqlite3` |
-| Timezone data | `time` |
+| Other modules | `calendar`, `cmath`, `getopt`, `optparse`, `pprint` |
 
 Kipferl chooses the full profile for dynamic code or import operations such as
 `__import__`, `importlib`, `exec`, and `eval`. Relative imports within local

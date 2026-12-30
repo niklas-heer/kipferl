@@ -4,7 +4,8 @@ description: Overview of all kipferl runtime modules
 ---
 
 
-kipferl includes 50+ native modules implemented in Rust for performance, safety, and a compact binary.
+Kipferl has more than 60 modules. Most have the names and functions of the Python
+standard library. Some are its own, for output, prompts and data formats.
 
 Standalone builds include the common core directly and add the complete runtime
 when imports need an optional capability. The module APIs do not change between
@@ -84,7 +85,7 @@ profile assigned to each module group.
 
 | Module | Description |
 |--------|-------------|
-| hashlib | Secure hashes (md5, sha1, sha256) |
+| hashlib | Hashes such as SHA-256 |
 | hmac | HMAC message authentication |
 | secrets | Secure random generation |
 | base64 | Base64 encoding |
@@ -104,33 +105,22 @@ profile assigned to each module group.
 | statistics | Statistical functions |
 | uuid | UUID generation |
 | dataclasses | Data classes |
-| typing | Runtime annotation helpers and compatibility aliases; limited introspection |
+| typing | Type hints |
 
 ## Compatibility and limits
 
-These module names describe a focused runtime surface, not complete CPython
-implementations. The checked-in [status page](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md)
-lists the tested behaviours and the known differences. Passing those tests does not imply
-support for every standard-library module or third-party package.
+A module in these lists can lack functions of the Python standard library.
+[Differences from CPython](/docs/guides/differences) lists what gives another
+result. The [status page](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md)
+has every function of every module: tested, untested, different or missing.
 
-Unless a row names a later version, the following behavior is part of the
-v0.7.0 runtime and was exercised in the release candidate. v0.6.0 predates
-these changes. Version 0.7 also changes dynamic
-dotted imports to return their root by default; see the [upgrade notes](/docs/guides/packages#upgrade-to-070).
-For source changes after a release, see
-[runtime development and embedded assets](/docs/guides/development#change-runtime-code-and-embedded-assets-deliberately).
+Kipferl also has limits that CPython does not have:
 
-| Area | Behavior to account for |
+| Area | Limit |
 | --- | --- |
-| `bytearray(n)` | Integer zero-fill construction is limited to 64 MiB and raises `ValueError` above the limit. This is not a universal size cap for construction from existing bytes or lists. |
-| `itertools.islice` | Start and stop must be nonnegative; step must be at least one. |
-| `itertools.takewhile`, `dropwhile` | Return eager lists. A predicate that changes the input list's length raises `RuntimeError`. |
-| `heapq` | Keep collection lengths unchanged during comparison callbacks. Detected length mutations raise `RuntimeError`; callback exceptions propagate. |
-| `copy.deepcopy` | Container entries are snapshotted before invoking custom hooks. |
-| `http.client` | Timeouts must be `None` or finite, nonnegative values fitting the platform's duration/deadline range. Invalid values raise `ValueError` when making the request. Response bodies are capped at 8 MiB. |
-| `subprocess.run` | Returns a dictionary, not CPython's `CompletedProcess`. Captures at most the first 1 MiB of each output stream while draining the rest, so long output is truncated. |
-| Integers | `int` is 64-bit. A result that does not fit, such as `2**63`, `int('9223372036854775808')` or `math.factorial(21)`, raises `OverflowError` instead of returning CPython's larger value (since 0.9; 0.8 and earlier wrapped silently). |
-| Numeric ranges | Out-of-range `math.ldexp` results and `struct` float32 conversions use `ValueError`. |
+| Integers | An `int` has 64 bits. A larger result, such as `2**63` or `math.factorial(21)`, raises `OverflowError`. |
+| `bytearray(n)` | At most 64 MiB. More raises `ValueError`. |
+| `http.client` | A response can have at most 8 MiB. |
 
 For file iteration, exception syntax, third-party dependencies, and actionable
 failure messages, see [Debugging and dependencies](/docs/guides/troubleshooting).

@@ -14,38 +14,72 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Kipferl is a focused runtime for beautiful, fast CLI apps. You write Python-style
-scripts, and Kipferl ships them as single-file binaries that start quickly.
+Write a command-line tool in Python and ship it as one file. The people who use
+it need no Python, no `pip` and no virtual environment.
+
+```bash
+kipferl build hello.py -o hello
+./hello
+```
+
+- **One small file.** A simple app has about 2.9 MB on Linux. It holds your code,
+  your data files and the runtime.
+- **Starts fast.** Hello world starts in under 2 ms, a tool with `argparse` and
+  `json` in about 3 ms. Python itself needs 9 ms and 23 ms on the same machine.
+- **Looks good.** Boxes, tables, progress bars, menus and prompts are built in.
+- **Says what it can't do.** `kipferl check` lists everything in your program
+  that Kipferl does not support, before you build it.
+- **Ready to share.** `kipferl release` builds for macOS and Linux and writes the
+  checksums, an install script and a Homebrew formula.
 
 [Try a script in your browser](https://www.kipferl.dev/#try) ·
 [Documentation](https://kipferl.dev/docs) ·
-[Kipferl 0.7 release story](https://kipferl.dev/blog/kipferl-0-7) ·
 [Changelog](CHANGELOG.md) · [Releases](https://github.com/niklas-heer/kipferl/releases)
 
-- Tree-shaken standalone binaries (1.4 MB in the v0.6 minimal Apple Silicon baseline;
-  the complete runtime remains available when needed)
-- Beautiful TUI output (boxes, tables, prompts, progress)
-- Fast startup, with dated release measurements below
-- Curated stdlib compatibility for CLI use cases
+> This page describes the coming version 0.10. The stable release is 0.9.7. It
+> has no `check` and no `release` yet, and it starts more slowly.
+
+## Does my script work?
+
+Often, but not always. Kipferl runs Python 3.12 code on its own small runtime, not
+on CPython, the standard Python. Ask before you build:
+
+```bash
+kipferl check my_tool.py
+```
+
+We measure this and don't guess. The same code runs in CPython and in Kipferl,
+and only an equal result counts:
+
+<!-- conformance:summary -->
+Compared with CPython 3.12.14 on linux-x86_64, Kipferl passes 1185 named behaviours and is known to differ in 85. 37 of 50 ordinary scripts run unchanged. See [what is proven and what is not](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md).
+<!-- /conformance -->
+
+These things don't work yet:
+
+- integers beyond 64 bits. The program stops with an `OverflowError`.
+- `async` and `await`, threads and `multiprocessing`
+- classes with several base classes, metaclasses, and classes that extend `int`,
+  `str`, `list` or `tuple`
+- packages with native code, such as numpy
+- some modules, such as `decimal`, `ast` and `urllib.request`
+
+[The status page](conformance/STATUS.md) lists every module: what works, what
+differs, and what no test covers yet.
 
 ---
 
 ## Quickstart
 
-**[Kipferl v0.9.7](https://github.com/niklas-heer/kipferl/releases/tag/v0.9.7)**
-brings project templates, configuration defaults, completions,
-compatibility-checked PyPI dependencies, and portable packaging with local
-modules and resources. Follow the
-[stable installation guide](https://kipferl.dev/docs/getting-started/installation#stable-release)
-for Homebrew or a platform binary with checksum verification, then try the
-workflow below. Read the [0.7 release story](https://kipferl.dev/blog/kipferl-0-7)
-for the changes and the [upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-091)
-before moving a project from v0.6 or the release candidate.
+Install [Kipferl v0.9.7](https://github.com/niklas-heer/kipferl/releases/tag/v0.9.7)
+with Homebrew:
 
-Homebrew follows the stable release: use `brew install niklas-heer/tap/kipferl`
-or `brew update && brew upgrade kipferl`, then check `kipferl --version` reports
-`v0.9.7`. The project workflow below requires 0.7; v0.6 still supports explicit
-script commands such as `kipferl dev app.py` and `kipferl build app.py -o app`.
+```bash
+brew install niklas-heer/tap/kipferl
+```
+
+`kipferl --version` then reports `v0.9.7`. [Installation](#installation) has the
+other ways. Now create a project, run it and build it:
 
 ```bash
 kipferl new hello --template cli
@@ -63,11 +97,9 @@ and `kipferl.json` defaults. Choose `--template api` for an HTTP client or
 `--template interactive` for terminal prompts. Bare `run`, `dev`, `test`, and
 `build` use the project configuration; explicit script paths still work.
 
-The default build bundles local Python modules. Add `--asset assets` or list
-resource paths in `kipferl.json` to include application data, and read resources
-relative to `__file__`. Try the result from a directory containing only the
-executable before sharing it. Unsupported static imports fail during the build
-with guidance about the dependency.
+The build packs your own Python modules. Add `--asset assets` or list paths in
+`kipferl.json` to pack data files too, and read them relative to `__file__`. If
+an import can't work, the build stops and says why.
 
 `kipferl dev` restarts on Python, config, and template changes and keeps waiting
 after the app exits. Use `--watch <path>` for additional files, `--clear` for a
@@ -216,39 +248,18 @@ Uploading  [███████████░░░░░░] 68%  3.2s
 
 ---
 
-## Why Kipferl
-
-- Python ergonomics with Go-style shipping
-- Compact binaries, fast startup
-- Rich TUI components out of the box
-- No runtime dependency chain
-- Honest, curated stdlib compatibility
-
-### From μcharm to Kipferl
-
-Kipferl is the new name for μcharm beginning with the Rust-based 0.6 release.
-The pastry name is a small nod to Bun and a literal fit for the product: Kipferl
-*bakes* a Python-style CLI into one portable executable. The repository, binary,
-packages, and documentation now share the same spelling, with
-[kipferl.dev](https://kipferl.dev) as the public home.
-
-The temporary `ucharm` migration aliases introduced in 0.6 end in 0.7.1.
-Use the `kipferl` command and imports, `KIPFERL_*` environment variables, and
-`kipferl-*` release downloads. See the [upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-071)
-for the complete migration. The Kipferl v1 universal format keeps its original
-wire bytes, so existing standalone binaries and caches remain compatible.
-
 ## Comparison
 
-| | Python + Rich | Go TUI stack | Rust + Ratatui | **Kipferl** |
-|---|:---:|:---:|:---:|:---:|
-| **Startup time** | App-dependent | App-dependent | App-dependent | **7.679 ms v0.6 core baseline** |
-| **Distribution size** | Interpreter + app | App-dependent | App-dependent | **1.451 MB v0.6 minimal app** |
-| **Easy to write** | Yes | Medium | Hard | **Yes** |
-| **Beautiful TUI** | Yes | Yes | Yes | **Yes** |
+| | Python + PyInstaller | Go or Rust | **Kipferl** |
+|---|:---:|:---:|:---:|
+| **You write** | Python | Go or Rust | **Python** |
+| **Users need** | Nothing | Nothing | **Nothing** |
+| **Boxes, menus, prompts** | Extra packages | Extra packages | **Built in** |
+| **Build for another system** | On that system | Yes | **Yes** |
+| **All of Python and PyPI** | Yes | No | **No, [see above](#does-my-script-work)** |
 
-Kipferl measurements here are from the dated Apple Silicon v0.6 core baseline;
-application code, bundled assets, and target change size and startup time.
+Choose PyInstaller if you need numpy, `async` or any package from PyPI. Choose
+Kipferl if you want a small tool that starts at once.
 
 ---
 
@@ -337,20 +348,23 @@ the KDL data model, file-object usage, and current compatibility boundaries.
 
 ## Standard Library Support
 
-Kipferl targets a CLI-focused subset of CPython. See [the status page](conformance/STATUS.md) for what works, what differs and what is untested.
+Every app can import these modules:
 
-**Essential for CLI apps:**
-argparse, os, sys, time, pathlib, glob, fnmatch, subprocess, signal, json, csv,
-yaml, kdl, logging, datetime, textwrap, tempfile, shutil, re, hashlib.
+abc, argparse, array, atexit, base64, bisect, collections, configparser,
+contextlib, copy, csv, dataclasses, datetime, difflib, enum, errno, fnmatch,
+functools, glob, heapq, importlib, inspect, io, itertools, json, logging, math,
+operator, os, pathlib, pickle, random, re, reprlib, secrets, shlex, shutil,
+signal, stat, statistics, string, struct, subprocess, sys, tempfile, textwrap,
+time, traceback, types, typing, unicodedata, unittest, urllib.parse, uuid,
+warnings, xml.etree.ElementTree and zoneinfo.
 
-**Good to have:**
-configparser, enum, uuid, urllib.parse, contextlib, typing, statistics,
-functools, itertools, heapq.
+These need the larger runtime. `kipferl build` chooses it when you import one:
 
-**Nice to have:**
-http.client (HTTP + HTTPS), secrets, hmac, dataclasses,
-xml.etree (fromstring + basic iteration), sqlite3 (basic DB-API subset),
-gzip (read), zipfile (read-only), tarfile (read-only).
+calendar, cmath, getopt, gzip, hashlib, hmac, http.client, optparse, pprint,
+sqlite3, tarfile, tomllib and zipfile, and Kipferl's own input, kdl, toml and yaml.
+
+A module in this list can lack functions. [The status page](conformance/STATUS.md)
+has the details for each one.
 
 ---
 
@@ -447,11 +461,11 @@ otherwise select the old binary.
 
 ## Build Modes
 
-| Mode | v0.6 reference size | Dependencies | Use case |
+| Mode | Size on Linux | Needs | Use it for |
 |------|------|--------------|----------|
-| `universal` | ~1.4–5.9 MB | None | Tree-shaken production deployment |
-| `executable` | ~3KB | pocketpy-kipferl | Dev machines with runtime |
-| `single` | ~2KB | pocketpy-kipferl | Scripting |
+| `universal` | 2.9 or 5.8 MB, plus your files | Nothing | Sharing your app |
+| `executable` | A few KB | pocketpy-kipferl | Machines that have the runtime |
+| `single` | A few KB | pocketpy-kipferl | A plain Python file |
 
 ```bash
 # Fully standalone binary (recommended)
@@ -471,16 +485,11 @@ kipferl build app.py -o app --mode executable
 kipferl build app.py -o dist/app.py --mode single
 ```
 
-The sizes above are historical v0.6 measurements; 0.7 components and bundled
-package resources change the result. Check the release assets and measure your
-own application rather than treating them as 0.7 size guarantees.
-
-Universal builds inspect imports and choose the smallest prebuilt Rust runtime
-that is safe for the application. JSON, CSV, XML, INI, filesystem, subprocess,
-and presentation APIs fit in the core profile. Imports such as `sqlite3`,
-`http.client`, `input`, YAML/TOML/KDL, regex, crypto, and archives select the
-complete profile. Dynamic or relative imports also choose the complete profile
-conservatively; no Rust compiler or linker is required on the user's machine.
+`kipferl build` looks at your imports and takes the smaller runtime if it is
+enough. JSON, CSV, regular expressions, files, subprocesses and output with `tui`
+all work there. `sqlite3`, `http.client`, `input`, YAML, TOML, KDL, hashes and
+archives need the larger one. If Kipferl can't tell what a program imports, it
+takes the larger one too. You never need a compiler.
 See the [build reference](https://kipferl.dev/docs/commands/build) for the exact
 rules and diagnostics.
 
@@ -622,12 +631,14 @@ kipferl/
 
 ## Compatibility and Limitations
 
-- Kipferl is not a drop-in replacement for CPython.
-- Pure-Python PyPI wheels can be installed with `kipferl add`; pip environments,
-  CPython extensions, and source builds are unsupported.
-- Package compatibility is recorded per artifact and runtime. Passing selected
-  tests does not guarantee every API or execution path.
-- See [the status page](conformance/STATUS.md) for what works and what differs.
+- Kipferl does not run every Python program. See
+  [Does my script work?](#does-my-script-work) and
+  [the status page](conformance/STATUS.md).
+- Kipferl never calls `__del__` and ignores `__slots__`.
+- `kipferl add` installs PyPI packages that are pure Python. Packages with native
+  code and source builds don't work.
+- A package counts as tested only for one exact version and runtime. The tests
+  don't cover all of it, so test your own use.
 - Uncaught exceptions print their traceback on stderr and exit with status 1,
   as in CPython (since 0.8; 0.7 and earlier used stdout).
 - Kipferl's own messages are styled only on a terminal and honour `NO_COLOR`;
@@ -635,61 +646,29 @@ kipferl/
   styling under `NO_COLOR`, while `ansi` always returns the codes requested
   (since 0.8).
 
-## Rust architecture and status
+## How it is built
 
-The shipping implementation is Rust around an embedded PocketPy C runtime:
+Kipferl is written in Rust around an embedded C engine, PocketPy, which we extend:
 
-- `kipferl-cli` owns project generation, execution, and cross-target builds.
-- `kipferl-runtime` provides the Python VM host and curated native modules.
-- `kipferl-loader` and `kipferl-format` own the standalone application format.
-- `pocketpy-sys` is the narrow, audited C FFI boundary.
+- `kipferl-cli` has the commands, and builds apps for all systems.
+- `kipferl-runtime` runs the program and has the modules.
+- `kipferl-loader` and `kipferl-format` make one file out of runtime and program.
+- `pocketpy-sys` is the only place where Rust calls C.
 
-The migration was compatibility-gated rather than rewritten behind a flag day.
-Read [the migration plan](RUST_MIGRATION.md), the
-[optimization record](benchmarks/rust_optimization_baseline.md), and the
-[public retrospective](https://kipferl.dev/blog/rust-migration) for the why,
-the incremental process, accepted tradeoffs, and final measurements.
+**Compatibility is a gate, not a promise.** Every change runs about 840 small
+programs in CPython and in Kipferl and compares output, errors and exit status.
+A second test combines operators, methods and built-in functions with values of
+all built-in types. The build fails if a result differs and nobody has written
+down why. The numbers in this README come from these runs, so nobody can type
+them in by hand. Earlier versions claimed a perfect score from our own tests.
+That was misleading, because those tests also accepted wrong results.
+[How the tests work](conformance/README.md).
 
-How much of Python works is measured, not claimed. Each behaviour below ran on
-CPython 3.12 and on Kipferl, and only an equal result counts:
+**Startup is a gate too.** The checks fail if an app needs clearly more than a
+third of the time that it needed with 0.9.7. [How we measure](benchmarks/README.md).
 
-<!-- conformance:summary -->
-Compared with CPython 3.12.14 on linux-x86_64, Kipferl passes 1185 named behaviours and is known to differ in 85. 37 of 50 ordinary scripts run unchanged. See [what is proven and what is not](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md).
-<!-- /conformance -->
-
-[The status page](conformance/STATUS.md) lists what works, what differs and what
-is missing. Earlier versions of this README gave a perfect score from our own
-module tests. That score was misleading, because those tests also accepted
-results that differ from CPython.
-
-Other results from the v0.7.0 release on 2026-09-05 (see the
-[published evidence](https://github.com/niklas-heer/kipferl/releases/tag/v0.7.0)):
-
-- 312 full-profile and 125 core Rust tests, including 13 CPython-oracle
-  dotted-import tests; 131 Python tooling tests and a clean strict audit
-- All four stable release platforms passed package installation, offline restoration,
-  and detached standalone smoke checks
-
-The stable release repeated artifact checks and generated fresh per-platform
-evidence. Its results identify the actual binaries; candidate hashes were not
-reused for rebuilt stable components.
-
-Historical performance measurements from the migration and v0.6.0 release:
-
-- 7.044ms median / 7.980ms p95 native ARM64 startup and a 4,000,864-byte
-  stripped runtime in the final 1,200-run migration sample
-
-The v0.6.0 release added profile-based tree shaking without a user toolchain. A
-minimal Apple Silicon app is 1,450,837 bytes with the 1,130,352-byte core
-runtime, 69.9% smaller than the same app with the full runtime. Its measured
-median startup is 7.679ms. See the
-[reproducible baseline](benchmarks/tree_shaking_baseline.md) and
-[technical deep dive](https://kipferl.dev/blog/tree-shaken-builds).
-
-CI treats compatibility as a regression gate and uploads the full report. Each
-tagged release also publishes that report plus a machine-readable verification
-that the declared PocketPy patch series reproduces the vendored source from the
-pristine upstream release.
+More to read: [why we moved to Rust](https://kipferl.dev/blog/rust-migration) and
+[how builds stay small](https://kipferl.dev/blog/tree-shaken-builds).
 
 ## Showcase
 
@@ -712,30 +691,22 @@ binary. Before 0.6, the project was called μcharm.
 <details>
 <summary>Why is it so fast?</summary>
 
-The v0.6 tree-shaken ARM64 baseline measured a 7.679ms median. Fast startup comes from:
+Hello world starts in 1.5 to 2 ms on our Linux test machine, about eight times as
+fast as with 0.9.7. Three things help:
 
-1. No external CPython startup or virtual-environment activation
-2. Built-in native modules avoid filesystem discovery
-3. Minimal runtime (PocketPy is much smaller than CPython)
-4. Native Rust modules (TUI components are compiled, not imported packages)
+1. If you build for your own system, Kipferl compiles your program at build time
+   and not at each start.
+2. Modules are inside the file. Nothing searches for them on the disk.
+3. A module costs time only when your program imports it.
 </details>
 
 <details>
 <summary>Why is the binary so small?</summary>
 
-In the v0.6 baseline, the core ARM64 runtime was 1.13MB; full runtimes reached
-5.45MB across the four release targets. Those are historical measurements,
-not 0.7 size promises. The runtime stays compact because:
-
-1. PocketPy core is small
-2. The Rust release profile uses `-O2`, fat LTO, one codegen unit, overflow
-   checks, symbol stripping, and aborting panics
-3. Profile-based tree shaking removes unused optional dependency trees while
-   keeping useful extras like `sqlite3` available
-4. SQLite is statically bundled with unused extensions disabled, and HTTPS uses
-   a feature-minimal Rustls/Ureq stack
-5. Ratatui powers interactive selection with an inline, scrollback-preserving
-   viewport and a single Crossterm backend
+The runtime has only what command-line tools need. Apps that need no database,
+no network and no archives get a smaller runtime with 2.9 MB instead of 5.8 MB.
+The small one had only 1.4 MB in 0.9.7. It has grown because it now follows
+CPython much more closely.
 </details>
 
 <details>
@@ -757,20 +728,13 @@ MicroPython excels at microcontrollers. PocketPy excels at embedding Python in a
 <details>
 <summary>What Python features are supported?</summary>
 
-The runtime supports classes, decorators, generator functions, comprehensions, individual f-strings, `*args`/`**kwargs`, and context managers. Version 0.7 also supports dotted imports, trailing commas in import and parameter lists, and adjacent plain string and bytes literals. Version 0.9 adds `try`/`except`/`else`/`finally`, generator expressions, CPython's format-specification mini-language (`f'{n:,.2f}'`), `raise ... from ...`, unpacking of any iterable, and subscriptable `typing` forms such as `Optional[int]`.
+Nearly all of the syntax of Python 3.12: classes, decorators, generators, `match`,
+f-strings, type hints, dataclasses, context managers and more.
+[Does my script work?](#does-my-script-work) lists what is missing.
 
-Integers are 64-bit. A result that does not fit raises `OverflowError` instead of growing as in CPython (since 0.9; earlier versions wrapped silently). `sys.maxsize` (2**63 - 1) is the largest int; write the limits as `sys.maxsize` and `-sys.maxsize - 1`, because `2**63 - 1` and `-2**63` compute `2**63` first and overflow. Literals beyond 64 bits, such as `0xFFFFFFFFFFFFFFFF`, are a `SyntaxError`.
-
-Not supported:
-- `async`/`await` (limited support)
-- Adjacent f-string combinations, nested replacement fields in f-string format specifications (`f'{x:{width}}'`) and the `f'{x=}'` form
-- `nonlocal`, and default parameter values that are not literals
-- `open(path)` without an explicit mode; write `open(path, 'r')`
-- The `z` option of format specifications
-- Some metaclass features
-- C extension packages (numpy, etc.)
-
-See [the status page](conformance/STATUS.md) for each module.
+Integers have 64 bits. A larger result raises `OverflowError`. The largest one is
+`sys.maxsize`. Write the smallest one as `-sys.maxsize - 1`, because `-2**63`
+computes `2**63` first.
 </details>
 
 ---
@@ -801,5 +765,5 @@ Contributions are welcome. Areas that help the most:
 MIT License. See `LICENSE` for details.
 
 <p align="center">
-  <strong>Kipferl</strong> — Python CLIs, native speed
+  <strong>Kipferl</strong>: Python CLIs in one file
 </p>
