@@ -8,12 +8,12 @@ use std::ffi::{CString, c_int};
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::pickle_names::to_python_2;
+use super::pickle_names::{to_python_2, to_this_runtime};
 use super::py_api::{
     self, Kept, Obj, Py, PyResult, Raised, attempt, builtin, import, module, raise_named,
     raise_object, type_error, type_object,
 };
-use super::py_containers::{Roots, address, append, entries, new_text};
+use super::py_containers::{Names, Roots, address, append, entries, new_text};
 use super::{bytearray, reduce};
 use crate::native::predefined_type;
 
@@ -38,6 +38,8 @@ enum Identity {
     Address(usize),
     Text(Vec<u8>),
     Bytes(Vec<u8>),
+    /// The names of the object at this address.
+    Names(usize),
     /// Native code without a signature.
     Function(i64),
     /// Both parts of a complex number, bit by bit.
@@ -67,8 +69,12 @@ enum Task {
     EndFrozenSet,
     /// Items of a list from an index on, and how many of them the open batch has.
     List(usize, usize),
-    /// The same for a list with the keys and values of a dictionary.
-    Pairs(usize, usize),
+    /// The rest of a dictionary, as an iterator, and how many of its items the
+    /// open batch has.
+    Pairs(usize),
+    /// The same for the names of an object from an index on. The value is a list
+    /// with the names of the object and then each name.
+    Names(usize, usize),
     Members(usize, usize),
     /// Items of an iterator.
     Items(usize),
@@ -221,7 +227,8 @@ impl Writer<'_> {
                 Ok(())
             }
             Task::List(next, open) => self.save_list_items(value, next, open),
-            Task::Pairs(next, open) => self.save_pairs(value, next, open),
+            Task::Pairs(open) => self.save_pairs(value, open),
+            Task::Names(next, open) => self.save_names(value, next, open),
             Task::Members(next, open) => self.save_members(value, next, open),
             Task::Items(open) => self.save_items(value, open),
             Task::PairItems(open) => self.save_pair_items(value, open),
@@ -298,6 +305,10 @@ impl Writer<'_> {
     // Memo
 
     fn identity(value: Obj) -> Identity {
+        if let Some(names) = Names::read(value) {
+            // Each `vars(x)` is a new value here and the same dict in CPython.
+            return Identity::Names(address(&names.owner()));
+        }
         match address(&value) {
             0 if value.is_str() => Identity::Text(value.str_bytes().unwrap_or_default()),
             0 if value.is_bytes() => Identity::Bytes(value.bytes().unwrap_or_default()),
@@ -655,60 +666,138 @@ impl Writer<'_> {
     fn save_dict(&mut self, value: Obj) -> PyResult<()> {
         self.put(if self.protocol > 0 { b"}" } else { b"(d" });
         self.remember(value);
-        let names;
-        let dict = if value.is(ffi::py_PredefinedType_tp_dict) {
-            value
-        } else {
-            // The names of an object are a dict in CPython.
-            names = Kept::new(value.call_method(c"copy", &[])?);
-            names.get()
-        };
-        if self.protocol == 0 {
-            let items = Kept::new(dict.call_method(c"items", &[])?);
+        let names = Names::read(value);
+        if self.protocol == 0 && names.is_none() {
+            let items = Kept::new(value.call_method(c"items", &[])?);
             return self.save_iterator(items.get(), Task::PairItems(0));
         }
-        let pairs = Roots::new();
-        for (key, item) in entries(&dict)? {
-            pairs.push(&key);
-            pairs.push(&item);
+        let pairs = names.map_or_else(|| entries(&value), |names| Ok(names.entries()))?;
+        if self.protocol > 0
+            && let [(key, item)] = pairs.as_slice()
+        {
+            self.schedule(Task::Write(b's'), *item);
+            self.schedule(Task::Save, *item);
+            self.schedule(Task::Save, *key);
+            return Ok(());
         }
-        self.schedule(Task::Pairs(0, 0), pairs.list());
+        // No program runs until the first item that needs a task.
+        let mut open = 0;
+        for (index, (key, item)) in pairs.iter().enumerate() {
+            self.open_pair(&mut open);
+            let has_key = self.save_item(*key)?;
+            if has_key && self.save_item(*item)? {
+                self.close_pair();
+                continue;
+            }
+            let next = index.saturating_add(1);
+            if names.is_some() {
+                let rest = Roots::new();
+                rest.push(&value);
+                for (name, _) in &pairs {
+                    rest.push(name);
+                }
+                self.schedule(Task::Names(next, open), rest.list());
+            } else {
+                let item = Kept::new(*item);
+                let items = Kept::new(value.call_method(c"items", &[])?);
+                self.save_iterator(items.get(), Task::Pairs(open))?;
+                let last = self.pending.len().saturating_sub(1);
+                if let Some(rest) = self.pending.get(last) {
+                    for _ in 0..next {
+                        rest.next()?;
+                    }
+                }
+                drop(item);
+            }
+            self.schedule_rest_of_pair(*key, *item, has_key);
+            return Ok(());
+        }
+        self.end_pairs(open);
         Ok(())
     }
 
-    fn save_pairs(&mut self, pairs: Obj, mut next: usize, mut open: usize) -> PyResult<()> {
-        let second = |next: usize| pairs.item(next.saturating_add(1));
-        if next == 0
-            && pairs.item(2).is_none()
-            && let (Some(key), Some(item)) = (pairs.item(0), second(0))
-        {
-            self.schedule(Task::Write(b's'), item);
-            self.schedule(Task::Save, item);
-            self.schedule(Task::Save, key);
-            return Ok(());
+    /// Start an item of a dictionary, in a new batch if the last one is full.
+    fn open_pair(&mut self, open: &mut usize) {
+        if self.protocol == 0 {
+            return;
         }
-        loop {
-            let length = if pairs.item(next).is_some() {
-                next.saturating_add(1)
-            } else {
-                next
+        if *open == BATCH {
+            self.put(b"u");
+            *open = 0;
+        }
+        if *open == 0 {
+            self.put(b"(");
+        }
+        *open = open.saturating_add(1);
+    }
+
+    /// End an item: protocol 0 has no batches.
+    fn close_pair(&mut self) {
+        if self.protocol == 0 {
+            self.put(b"s");
+        }
+    }
+
+    fn end_pairs(&mut self, open: usize) {
+        if open == BATCH {
+            // CPython notices the end only after it started another batch.
+            self.put(b"u(");
+        }
+        if open > 0 {
+            self.put(b"u");
+        }
+    }
+
+    fn schedule_rest_of_pair(&mut self, key: Obj, item: Obj, has_key: bool) {
+        if self.protocol == 0 {
+            self.schedule(Task::Write(b's'), item);
+        }
+        self.schedule(Task::Save, item);
+        if !has_key {
+            self.schedule(Task::Save, key);
+        }
+    }
+
+    fn save_pairs(&mut self, iterator: Obj, mut open: usize) -> PyResult<()> {
+        while let Some(pair) = Self::next_pair(iterator)? {
+            let pair = Kept::new(pair);
+            let (Some(key), Some(item)) = (pair.get().item(0), pair.get().item(1)) else {
+                break;
             };
-            if !self.batch(length, next, &mut open, b'u') {
-                return Ok(());
-            }
-            let (Some(key), Some(item)) = (pairs.item(next), second(next)) else {
-                return Ok(());
-            };
-            next = next.saturating_add(2);
+            self.open_pair(&mut open);
             let has_key = self.save_item(key)?;
             if has_key && self.save_item(item)? {
                 continue;
             }
-            self.schedule(Task::Pairs(next, open), pairs);
-            self.schedule(Task::Save, item);
-            if !has_key {
-                self.schedule(Task::Save, key);
+            self.schedule(Task::Pairs(open), iterator);
+            self.schedule_rest_of_pair(key, item, has_key);
+            return Ok(());
+        }
+        self.end_pairs(open);
+        Ok(())
+    }
+
+    fn save_names(&mut self, rest: Obj, mut next: usize, mut open: usize) -> PyResult<()> {
+        let length = rest.sequence().unwrap_or_default().len().saturating_sub(1);
+        let Some(names) = rest.item(0).and_then(Names::read) else {
+            return Ok(());
+        };
+        loop {
+            next = next.saturating_add(1);
+            let Some(name) = rest.item(next) else {
+                names.check_length(length)?;
+                self.end_pairs(open);
+                return Ok(());
+            };
+            let value = Kept::new(names.value(name)?);
+            self.open_pair(&mut open);
+            let has_name = self.save_item(name)?;
+            if has_name && self.save_item(value.get())? {
+                self.close_pair();
+                continue;
             }
+            self.schedule(Task::Names(next, open), rest);
+            self.schedule_rest_of_pair(name, value.get(), has_name);
             return Ok(());
         }
     }
@@ -894,6 +983,9 @@ impl Writer<'_> {
         if value.is(ffi::py_PredefinedType_tp_function) {
             return self.save_global(value, None);
         }
+        if value.type_name() == "_WideInteger" {
+            return self.save_wide_integer(value);
+        }
         let reducer = match self.hooks.dispatch_table {
             Some(table) => reduce::look_up(table, value)?,
             None => reduce::registered(value)?,
@@ -914,6 +1006,28 @@ impl Writer<'_> {
             return Err(error("__reduce__ must return a string or tuple"));
         }
         self.save_reduced(result, Some(value))
+    }
+
+    /// Write a number of more than 64 bits, which has its digits in base 16.
+    fn save_wide_integer(&mut self, value: Obj) -> PyResult<()> {
+        let digits = value.attribute(c"digits")?.string().unwrap_or_default();
+        let number = u128::from_str_radix(&digits, 16)
+            .map_err(|_| error("a number of up to 128 bits is required"))?;
+        if self.protocol < 2 {
+            self.put(format!("L{number}L\n").as_bytes());
+            return Ok(());
+        }
+        let mut bytes = number.to_le_bytes().to_vec();
+        while bytes.last() == Some(&0) {
+            bytes.pop();
+        }
+        if bytes.last().is_some_and(|last| *last >= 0x80) {
+            // A higher bit would be the sign.
+            bytes.push(0);
+        }
+        self.put(&[0x8a, u8::try_from(bytes.len()).unwrap_or(0)]);
+        self.put(&bytes);
+        Ok(())
     }
 
     fn save_type(&mut self, class: Obj) -> PyResult<()> {
@@ -965,11 +1079,10 @@ impl Writer<'_> {
         });
         let module_text = module_name.get().str()?.string().unwrap_or_default();
         let missing = predefined_type(ffi::py_PredefinedType_tp_ImportError);
-        let found = CString::new(module_text.as_str())
-            .ok()
-            .map_or(Ok(None), |name| {
-                attempt(missing, || reduce::import_module(&name))
-            })?;
+        let (place, own_path) = to_this_runtime(&module_text, &path);
+        let found = CString::new(place).ok().map_or(Ok(None), |name| {
+            attempt(missing, || reduce::import_module(&name))
+        })?;
         let Some(found) = found else {
             return Err(error(&format!(
                 "Can't pickle {}: import of module {} failed",
@@ -978,7 +1091,7 @@ impl Writer<'_> {
             )));
         };
         let found = Kept::new(found);
-        let Some(target) = follow(found.get(), &path)? else {
+        let Some(target) = follow(found.get(), &own_path)? else {
             return Err(error(&format!(
                 "Can't pickle {}: attribute lookup {path} on {module_text} failed",
                 repr(value)?
@@ -1270,31 +1383,63 @@ fn is_native(value: Obj) -> PyResult<bool> {
 }
 
 /// The module and the name of a function in native code. The engine only
-/// guesses both, so this looks for a module that has the function.
+/// guesses both, so this looks for the module or the built-in class that has
+/// the function. A variable of the program that holds it does not count.
 fn place_of_native(value: Obj) -> PyResult<Option<(Obj, Obj)>> {
-    let modules = Kept::new(modules()?);
     let builtins = Kept::build(&Py::from("builtins"))?;
-    let mut places: Vec<(Obj, Obj)> = module(c"builtins")
-        .map(|module| (builtins.get(), module))
-        .into_iter()
-        .collect();
-    for (name, candidate) in entries(&modules.get())? {
-        if name.string().is_some_and(|name| !name.starts_with('_')) && !candidate.is_none() {
-            places.push((name, candidate));
-        }
+    let Some(module) = module(c"builtins") else {
+        return Ok(None);
+    };
+    if let Some(name) = public_name_of(value, module)? {
+        return Ok(Some((builtins.get(), name)));
     }
-    for (module_name, candidate) in places {
-        let Some(names) = candidate.lookup(c"__dict__")? else {
+    let classes = entries_of(module)?;
+    for (class_name, class) in classes {
+        let (Some(class_name), true) = (class_name.string(), class.as_type().is_some()) else {
             continue;
         };
-        let names = Kept::new(names.call_method(c"copy", &[])?);
-        for (name, found) in entries(&names.get())? {
-            if is_same(found, value) && name.string().is_some_and(|name| !name.starts_with('_')) {
-                return Ok(Some((module_name, name)));
+        for (name, found) in entries_of(class)? {
+            // A class can hold a method in a wrapper.
+            if (is_same(found, value) || is_wrapped(found, value))
+                && let Some(name) = name.string()
+            {
+                let path = new_text(format!("{class_name}.{name}").into_bytes())?;
+                return Ok(Some((builtins.get(), path)));
             }
         }
     }
+    let modules = Kept::new(modules()?);
+    for (module_name, candidate) in entries(&modules.get())? {
+        let is_public = module_name
+            .string()
+            .is_some_and(|name| name != "__main__" && !name.starts_with('_'));
+        if !is_public || candidate.is_none() || candidate.lookup(c"__file__")?.is_some() {
+            continue;
+        }
+        if let Some(name) = public_name_of(value, candidate)? {
+            return Ok(Some((module_name, name)));
+        }
+    }
     Ok(None)
+}
+
+fn entries_of(owner: Obj) -> PyResult<Vec<(Obj, Obj)>> {
+    let names = owner.lookup(c"__dict__")?.and_then(Names::read);
+    Ok(names.map(Names::entries).unwrap_or_default())
+}
+
+/// Whether `found` is a static method around `value`.
+fn is_wrapped(found: Obj, value: Obj) -> bool {
+    // SAFETY: a static method has its function in the first slot.
+    found.is(ffi::py_PredefinedType_tp_staticmethod)
+        && is_same(unsafe { Obj::read(ffi::py_getslot(found.raw(), 0)) }, value)
+}
+
+fn public_name_of(value: Obj, owner: Obj) -> PyResult<Option<Obj>> {
+    let found = entries_of(owner)?.into_iter().find(|(name, found)| {
+        is_same(*found, value) && name.string().is_some_and(|name| !name.starts_with('_'))
+    });
+    Ok(found.map(|(name, _)| name))
 }
 
 /// The module of a class or function, or one that has it under `path`.

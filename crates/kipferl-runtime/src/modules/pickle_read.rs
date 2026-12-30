@@ -7,7 +7,7 @@ use std::ffi::{CString, c_int};
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::pickle_names::to_python_3;
+use super::pickle_names::{other_module, to_python_3, to_this_runtime};
 use super::py_api::{
     Error, Kept, Obj, Py, PyResult, Raised, attempt, builtin, import, module, raise, raise_named,
     raise_object, type_error, type_object, value_error,
@@ -424,8 +424,10 @@ impl Reader {
             b'I' => self.load_integer_line()?,
             b'L' => {
                 let line = self.text_line()?;
-                let value = parse_integer(line.strip_suffix('L').unwrap_or(&line))?;
-                self.push(integer(value));
+                let digits = line.strip_suffix('L').unwrap_or(&line);
+                if !self.push_wide_integer(digits.parse().ok())? {
+                    self.push(integer(parse_integer(digits)?));
+                }
             }
             0x8a => {
                 let length = usize::from(self.byte()?);
@@ -706,8 +708,45 @@ impl Reader {
 
     fn load_long(&mut self, length: usize) -> PyResult<()> {
         let bytes = self.take(length)?;
-        self.push(integer(integer_from(&bytes)?));
+        let mut wide = [0; 16];
+        let is_wide = (9..=17).contains(&length)
+            && bytes.iter().skip(16).all(|byte| *byte == 0)
+            && (length > 16 || bytes.last().is_some_and(|last| *last < 0x80));
+        for (target, byte) in wide.iter_mut().zip(&bytes) {
+            *target = *byte;
+        }
+        let wide = is_wide.then(|| u128::from_le_bytes(wide));
+        if !self.push_wide_integer(wide)? {
+            self.push(integer(integer_from(&bytes)?));
+        }
         Ok(())
+    }
+
+    /// Put a number of more than 64 bits on the stack if it is the state of a
+    /// UUID, the only object here that can hold it.
+    fn push_wide_integer(&self, value: Option<u128>) -> PyResult<bool> {
+        let Some(value) = value.filter(|value| i64::try_from(*value).is_err()) else {
+            return Ok(false);
+        };
+        let below = |depth: c_int| {
+            let index = self.stack.len().saturating_sub(depth);
+            self.stack.get(index)
+        };
+        let (Some(name), Some(state), Some(target)) = (below(1), below(2), below(3)) else {
+            return Ok(false);
+        };
+        let class = module(c"uuid")
+            .and_then(|uuid| uuid.dict_attribute(c"UUID"))
+            .and_then(|class| class.as_type());
+        if !class.is_some_and(|class| target.is_instance(class))
+            || !state.is(ffi::py_PredefinedType_tp_dict)
+            || name.str_bytes().as_deref() != Some(b"int")
+        {
+            return Ok(false);
+        }
+        let class = import(c"copyreg")?.attribute(c"_WideInteger")?;
+        self.push(class.call(&[Py::from(format!("{value:x}"))])?);
+        Ok(true)
     }
 
     /// Text of 8-bit characters, which only Python 2 writes.
@@ -971,7 +1010,25 @@ impl Reader {
         };
         if let Some(attributes) = parts.first().filter(|part| !part.is_none()) {
             if !attributes.is(ffi::py_PredefinedType_tp_dict) {
-                return Err(error("state is not a dictionary"));
+                if target.has_dict() || target.lookup(c"__next__")?.is_none() {
+                    return Err(error("state is not a dictionary"));
+                }
+                // An iterator in C has a number that says where it is.
+                let steps = attributes.value().integer().filter(|_| parts.len() == 1);
+                let is_forward = !target.type_name().contains("reverse");
+                let Some(steps) = steps.filter(|_| is_forward) else {
+                    return Err(error(&format!(
+                        "cannot set the position of a '{}' object",
+                        target.type_name()
+                    )));
+                };
+                for _ in 0..steps {
+                    if target.next()?.is_none() {
+                        break;
+                    }
+                }
+                self.drop_top(1);
+                return Ok(());
             }
             reduce::update_attributes(target, *attributes)?;
         }
@@ -1011,14 +1068,22 @@ pub fn find_global(module: &str, name: &str, protocol: u8, fix_imports: bool) ->
         // The engine has no such module, and data with bytes needs it.
         return import(c"copyreg")?.attribute(c"_encode");
     }
+    (module, name) = to_this_runtime(&module, &name);
     let path = CString::new(module.as_str())
         .map_err(|_| error("the data has a name with a null character"))?;
-    let found = Kept::new(reduce::import_module(&path)?);
+    let mut found = Kept::new(reduce::import_module(&path)?);
     let path: Vec<&str> = if protocol >= 4 {
         name.split('.').collect()
     } else {
         vec![name.as_str()]
     };
+    if let Some(other) = other_module(&module)
+        && let Some(Ok(first)) = path.first().map(|first| CString::new(*first))
+        && found.get().lookup(&first)?.is_none()
+    {
+        let other = CString::new(other).unwrap_or_default();
+        found = Kept::new(reduce::import_module(&other)?);
+    }
     let mut value = found.get();
     for part in path {
         let next = match CString::new(part) {

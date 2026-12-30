@@ -1,13 +1,23 @@
 //! Direct access to the engine's lists, dictionaries and strings, for modules
 //! that walk or build large structures.
 
-use std::ffi::{c_int, c_void};
+use std::ffi::{c_char, c_int, c_void};
 use std::slice;
 
 use kipferl_pocketpy_sys as ffi;
 
-use super::py_api::{Kept, Obj, Py, PyResult, Raised, attempt};
+use super::py_api::{Error, Kept, Obj, Py, PyResult, Raised, attempt, raise};
 use crate::native::predefined_type;
+
+unsafe extern "C" {
+    fn py_applydict(
+        object: ffi::py_Ref,
+        visit: unsafe extern "C" fn(ffi::py_Name, ffi::py_Ref, *mut c_void) -> bool,
+        context: *mut c_void,
+    ) -> bool;
+    fn py_name2ref(name: ffi::py_Name) -> ffi::py_Ref;
+    fn py_namev(text: TextView) -> ffi::py_Name;
+}
 
 /// Build one value on the VM stack. It is not reachable afterwards: store it
 /// somewhere before Python code runs again.
@@ -129,6 +139,83 @@ pub fn entries(dict: &Obj) -> PyResult<Vec<(Obj, Obj)>> {
     } else {
         Err(Raised)
     }
+}
+
+/// The names of an object, which `vars()` gives and which are a dict in `CPython`.
+#[derive(Clone, Copy)]
+pub struct Names(Obj);
+
+impl Names {
+    pub fn read(value: Obj) -> Option<Self> {
+        value
+            .is(ffi::py_PredefinedType_tp_namedict)
+            .then_some(Self(value))
+    }
+
+    /// The object that has the names.
+    pub fn owner(self) -> Obj {
+        // SAFETY: the first slot of this type holds the object.
+        unsafe { Obj::read(ffi::py_getslot(self.0.raw(), 0)) }
+    }
+
+    /// The names with their values, in the order of a dict.
+    pub fn entries(self) -> Vec<(Obj, Obj)> {
+        unsafe extern "C" fn collect(
+            name: ffi::py_Name,
+            value: ffi::py_Ref,
+            out: *mut c_void,
+        ) -> bool {
+            // SAFETY: `out` is the vector below. A name has a text that lives as
+            // long as the program, and the value is initialized.
+            unsafe {
+                let name = Obj::read(py_name2ref(name));
+                (*out.cast::<Vec<(Obj, Obj)>>()).push((name, Obj::read(value)));
+            }
+            true
+        }
+        let mut found: Vec<(Obj, Obj)> = Vec::new();
+        // SAFETY: the owner has names, and the callback only copies values.
+        unsafe { py_applydict(self.owner().raw(), collect, (&raw mut found).cast()) };
+        found
+    }
+
+    /// The value of a name in a loop over the names. A hook may have removed it
+    /// since the loop started, which is an error as with a dict.
+    pub fn value(self, name: Obj) -> PyResult<Obj> {
+        let mut size: c_int = 0;
+        // SAFETY: the name is a string and the owner has names. The engine keeps
+        // the name for the rest of the program, which it did already.
+        let found = unsafe {
+            let data = ffi::py_tostrn(name.raw(), &raw mut size);
+            ffi::py_getdict(self.owner().raw(), py_namev(TextView { data, size }))
+        };
+        if found.is_null() {
+            return Err(raise(
+                Error::Runtime,
+                "dictionary changed size during iteration",
+            ));
+        }
+        // SAFETY: a name that was found has an initialized value.
+        Ok(unsafe { Obj::read(found) })
+    }
+
+    /// Check at the end of a loop that there are still `length` names.
+    pub fn check_length(self, length: usize) -> PyResult<()> {
+        if self.entries().len() == length {
+            return Ok(());
+        }
+        Err(raise(
+            Error::Runtime,
+            "dictionary changed size during iteration",
+        ))
+    }
+}
+
+/// The text of a name for the engine.
+#[repr(C)]
+struct TextView {
+    data: *const c_char,
+    size: c_int,
 }
 
 /// Call `read` with the text of `value`, which must be a string.

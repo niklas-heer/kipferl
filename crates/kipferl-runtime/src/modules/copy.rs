@@ -1,12 +1,13 @@
+use std::cell::Cell;
 use std::ffi::CStr;
 
 use kipferl_pocketpy_sys as ffi;
 
 use super::py_api::{
-    Kept, Obj, Py, PyResult, Raised, builtin, callback, module, new_type, raise_object, type_error,
-    type_object,
+    Kept, Obj, Py, PyResult, Raised, attempt, builtin, callback, module, new_type, raise_object,
+    type_error, type_object,
 };
-use super::py_containers::{Roots, append, entries, insert, new_dict, new_list};
+use super::py_containers::{Names, address, append, entries, insert, integer, new_dict, new_list};
 use super::reduce;
 use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value, predefined_type};
 
@@ -43,7 +44,10 @@ fn initialize(_: Value) {
 
 callback!(copy, |arguments| {
     let object = arguments.get(0)?;
-    if is_shared(object) || is_exactly(object, &[c"tuple", c"frozenset", c"slice"]) {
+    if is_shared(object)
+        || is_exactly(object, &[c"tuple", c"frozenset", c"slice"])
+        || is_native_method(object)?
+    {
         return Ok(object.to_py());
     }
     if object.is(ffi::py_PredefinedType_tp_list) {
@@ -78,12 +82,14 @@ callback!(copy, |arguments| {
 });
 
 callback!(deepcopy, |arguments| {
-    let memo = match arguments.some(1) {
-        Some(memo) if reduce::is_dict(memo) => Kept::new(memo),
-        Some(_) => return Err(type_error("deepcopy() needs a dict as its memo")),
-        None => Kept::new(new_dict()),
+    let given = arguments.some(1);
+    let memo = Kept::new(given.unwrap_or_else(new_dict));
+    let memo = Memo {
+        object: memo.get(),
+        is_plain: memo.get().is(ffi::py_PredefinedType_tp_dict),
+        is_known: Cell::new(given.is_some()),
     };
-    deepcopy_value(arguments.get(0)?, memo.get()).map(Obj::to_py)
+    deepcopy_value(arguments.get(0)?, &memo).map(Obj::to_py)
 });
 
 /// What an object says about itself, from the first way that it has.
@@ -91,11 +97,13 @@ fn reduced(object: Obj, kind: &str) -> PyResult<Obj> {
     if let Some(reducer) = reduce::registered(object)? {
         return reducer.call(&[object.to_py()]);
     }
-    let has_reduce_ex = object
-        .lookup(c"__reduce_ex__")?
-        .is_some_and(|hook| !hook.is_none());
-    if has_reduce_ex {
-        return reduce::reduce(object, 4);
+    if let Some(answer) = reduce::reduce_plain(object, 4)? {
+        return Ok(answer);
+    }
+    if let Some(hook) = object.lookup(c"__reduce_ex__")?
+        && !hook.is_none()
+    {
+        return hook.call(&[Py::Int(4)]);
     }
     if let Some(hook) = object.lookup(c"__reduce__")? {
         return hook.call(&[]);
@@ -119,7 +127,7 @@ fn copy_error(message: &str) -> Raised {
 
 /// Build the copy of `original` from the answer of its `__reduce_ex__`. Only a
 /// deep copy has a memo.
-fn reconstruct(original: Obj, answer: Obj, memo: Option<Obj>) -> PyResult<Obj> {
+fn reconstruct(original: Obj, answer: Obj, memo: Option<&Memo>) -> PyResult<Obj> {
     if answer.is_str() {
         return Ok(original);
     }
@@ -153,7 +161,7 @@ fn reconstruct(original: Obj, answer: Obj, memo: Option<Obj>) -> PyResult<Obj> {
     let result = Kept::new(created);
     if let Some(memo) = memo {
         // The state can lead back to the object.
-        set_item(memo, identity(original)?, result.get())?;
+        memo.set(original, result.get())?;
     }
     if let Some(state) = part(0) {
         let state = Kept::new(deep(state)?);
@@ -188,15 +196,18 @@ fn reconstruct(original: Obj, answer: Obj, memo: Option<Obj>) -> PyResult<Obj> {
 }
 
 fn set_state(target: Obj, state: Obj) -> PyResult<()> {
-    if let Some(hook) = target.lookup(c"__setstate__")? {
-        return hook.call(&[state.to_py()]).map(|_| ());
+    if target.lookup(c"__setstate__")?.is_some() {
+        // CPython asks twice, which the class can notice.
+        return target
+            .call_method(c"__setstate__", &[state.to_py()])
+            .map(|_| ());
     }
     let parts = match state.sequence() {
         Some(parts) if parts.len() == 2 && state.is(ffi::py_PredefinedType_tp_tuple) => parts,
         _ => vec![state],
     };
     if let Some(attributes) = parts.first().filter(|part| !part.is_none()) {
-        if attributes.is(ffi::py_PredefinedType_tp_dict) {
+        if attributes.is(ffi::py_PredefinedType_tp_dict) || Names::read(*attributes).is_some() {
             reduce::update_attributes(target, *attributes)?;
         } else {
             let names = Kept::new(target.attribute(c"__dict__")?);
@@ -232,6 +243,59 @@ fn is_shared(value: Obj) -> bool {
         ]
         .into_iter()
         .any(|shared| value.is(shared))
+        || reduce::is_complex(value)
+}
+
+/// The classes that are C code in `CPython` and Python code here, by the
+/// module and the class in the name of their methods.
+const NATIVE_CLASSES: &[(&str, &[&str])] = &[
+    ("array", &["array"]),
+    ("collections", &["OrderedDict", "defaultdict", "deque"]),
+    (
+        "datetime",
+        &[
+            "date",
+            "datetime",
+            "time",
+            "timedelta",
+            "timezone",
+            "tzinfo",
+        ],
+    ),
+    ("functools", &["partial"]),
+    ("io", &["BytesIO", "StringIO"]),
+    ("random", &["_Generator"]),
+    ("sqlite3", &["Connection", "Cursor", "Row"]),
+    ("struct", &["Struct"]),
+    ("types", &["SimpleNamespace"]),
+];
+
+/// Whether `value` is a method that is native code in `CPython`. Such a method
+/// is one value, while a copy of another method has a copy of its object.
+fn is_native_method(value: Obj) -> PyResult<bool> {
+    if !value.is(ffi::py_PredefinedType_tp_boundmethod) {
+        return Ok(false);
+    }
+    let maker = type_object(predefined_type(ffi::py_PredefinedType_tp_type));
+    let class = maker.call(&[value.to_py()])?;
+    if class
+        .value()
+        .is_type_object(ffi::py_PredefinedType_tp_nativefunc)
+    {
+        return Ok(true);
+    }
+    let function = Kept::new(value.attribute(c"__func__")?);
+    let text = |name: &CStr| -> PyResult<String> {
+        let found = function.get().lookup(name)?;
+        Ok(found.and_then(|found| found.string()).unwrap_or_default())
+    };
+    let module = text(c"__module__")?;
+    let name = text(c"__qualname__")?;
+    Ok(name.split_once('.').is_some_and(|(class, _)| {
+        NATIVE_CLASSES
+            .iter()
+            .any(|(known, classes)| *known == module && classes.contains(&class))
+    }))
 }
 
 /// The key of an object in the memo, which is what `id()` gives.
@@ -240,35 +304,92 @@ fn is_shared(value: Obj) -> bool {
     clippy::as_conversions,
     reason = "id() reinterprets the address as a signed 64-bit integer too."
 )]
-fn identity(object: Obj) -> PyResult<Obj> {
-    // SAFETY: `is_shared` took every value that is not a heap object.
-    let address = unsafe { (*object.raw()).__bindgen_anon_1._obj }.addr();
-    Kept::build(&Py::Int(address as i64)).map(|key| key.get())
-}
-
-fn recall(memo: Obj, original: Obj) -> PyResult<Option<Obj>> {
-    let key = identity(original)?;
-    // SAFETY: the memo is a rooted dict and an integer key runs no hooks.
-    match unsafe { ffi::py_dict_getitem(memo.raw(), key.raw()) } {
-        0 => Ok(None),
-        // SAFETY: a hit initializes the return register.
-        1 => Ok(Some(unsafe { Obj::read(ffi::py_retval()) })),
-        _ => Err(Raised),
+fn identity(value: Obj) -> PyResult<Obj> {
+    if let Some(names) = Names::read(value) {
+        // Each `vars(x)` is a new value here and the same dict in CPython. No
+        // `id()` is even and negative.
+        return Ok(integer((address(&names.owner()) as i64).wrapping_neg()));
+    }
+    match address(&value) {
+        0 => builtin(c"id")
+            .ok_or_else(|| type_error("id() is missing"))?
+            .call(&[value.to_py()]),
+        address => Ok(integer(address as i64)),
     }
 }
 
-fn remember(memo: Obj, original: Obj, copied: Obj) -> PyResult<()> {
-    set_item(memo, identity(original)?, copied)?;
-    // Keep the original alive, so that no other object takes its identity.
-    let originals = if let Some(originals) = recall(memo, memo)? {
-        originals
-    } else {
-        let originals = Kept::build(&Py::List(Vec::new()))?;
-        set_item(memo, identity(memo)?, originals.get())?;
-        originals.get()
-    };
-    originals.value().list_append(original.value());
-    Ok(())
+/// The copies that exist already, by the `id()` of their original.
+struct Memo {
+    object: Obj,
+    /// Whether it is a dict and not another mapping.
+    is_plain: bool,
+    /// Whether the program can write to it. Without that, it never has a value
+    /// that a copy shares with the original, such as a string.
+    is_known: Cell<bool>,
+}
+
+impl Memo {
+    fn get(&self, original: Obj) -> PyResult<Option<Obj>> {
+        let key = identity(original)?;
+        if !self.is_plain {
+            // A value that nothing else is.
+            let missing = Kept::new(new_list());
+            let found = self
+                .object
+                .call_method(c"get", &[key.to_py(), missing.get().to_py()])?;
+            let is_missing = found.value().is_identical(missing.get().value());
+            return Ok((!is_missing).then_some(found));
+        }
+        // SAFETY: the memo is a rooted dict and an integer key runs no hooks.
+        match unsafe { ffi::py_dict_getitem(self.object.raw(), key.raw()) } {
+            0 => Ok(None),
+            // SAFETY: a hit initializes the return register.
+            1 => Ok(Some(unsafe { Obj::read(ffi::py_retval()) })),
+            _ => Err(Raised),
+        }
+    }
+
+    fn set(&self, original: Obj, copied: Obj) -> PyResult<()> {
+        let key = identity(original)?;
+        if self.is_plain {
+            return set_item(self.object, key, copied);
+        }
+        self.object
+            .special(c"__setitem__", &[key, copied])?
+            .map(|_| ())
+            .ok_or_else(|| {
+                type_error(&format!(
+                    "'{}' object does not support item assignment",
+                    self.object.type_name()
+                ))
+            })
+    }
+
+    fn remember(&self, original: Obj, copied: Obj) -> PyResult<()> {
+        self.set(original, copied)?;
+        // Keep the original alive, so that no other object takes its identity.
+        if let Some(originals) = self.originals()? {
+            if originals.is(ffi::py_PredefinedType_tp_list) {
+                append(&originals, &original);
+                return Ok(());
+            }
+            return originals
+                .call_method(c"append", &[original.to_py()])
+                .map(|_| ());
+        }
+        let originals = Kept::build(&Py::List(vec![original.to_py()]))?;
+        self.set(self.object, originals.get())
+    }
+
+    fn originals(&self) -> PyResult<Option<Obj>> {
+        if self.is_plain {
+            return self.get(self.object);
+        }
+        let key = identity(self.object)?;
+        let missing = predefined_type(ffi::py_PredefinedType_tp_KeyError);
+        let found = attempt(missing, || self.object.special(c"__getitem__", &[key]))?;
+        Ok(found.flatten())
+    }
 }
 
 fn set_item(dict: Obj, key: Obj, value: Obj) -> PyResult<()> {
@@ -280,18 +401,22 @@ fn set_item(dict: Obj, key: Obj, value: Obj) -> PyResult<()> {
 }
 
 /// Copy `value` and everything it contains. The caller roots the result.
-fn deepcopy_value(value: Obj, memo: Obj) -> PyResult<Obj> {
+fn deepcopy_value(value: Obj, memo: &Memo) -> PyResult<Obj> {
     // CPython runs `deepcopy` in Python, with two calls for each level.
-    let shared = is_shared(value);
     let frames = 2;
     // SAFETY: the VM is active; a failed call leaves `RecursionError` pending.
     if !unsafe { ffi::py_enterrecursion(0, frames, c"".as_ptr()) } {
         return Err(Raised);
     }
-    let result = if shared {
-        Ok(value)
-    } else {
+    let result = if !is_shared(value) {
         deepcopy_new(value, memo)
+    } else if memo.is_known.get() {
+        // The program can give another value for it.
+        let kept = Kept::new(value);
+        memo.get(kept.get())
+            .map(|found| found.unwrap_or_else(|| kept.get()))
+    } else {
+        Ok(value)
     };
     // SAFETY: this ends the call that was counted above.
     unsafe { ffi::py_leaverecursion(0, frames) };
@@ -299,16 +424,17 @@ fn deepcopy_value(value: Obj, memo: Obj) -> PyResult<Obj> {
 }
 
 /// Copy a value that is not shared, unless `memo` has a copy.
-fn deepcopy_new(value: Obj, memo: Obj) -> PyResult<Obj> {
-    if let Some(copied) = recall(memo, value)? {
-        return Ok(copied);
-    }
+fn deepcopy_new(value: Obj, memo: &Memo) -> PyResult<Obj> {
     // A hook can change the container that holds this value.
     let original = Kept::new(value);
+    if let Some(copied) = memo.get(value)? {
+        return Ok(copied);
+    }
     if value.is(ffi::py_PredefinedType_tp_list) {
         let result = Kept::build(&Py::List(Vec::new()))?;
-        remember(memo, value, result.get())?;
+        memo.set(value, result.get())?;
         copy_sequence(value, result.get(), memo)?;
+        memo.remember(value, result.get())?;
         return Ok(result.get());
     }
     if value.is(ffi::py_PredefinedType_tp_tuple) {
@@ -316,50 +442,71 @@ fn deepcopy_new(value: Obj, memo: Obj) -> PyResult<Obj> {
     }
     if value.is(ffi::py_PredefinedType_tp_dict) {
         let result = Kept::new(new_dict());
-        remember(memo, value, result.get())?;
-        // The copy of an item can change this dictionary.
-        let items = Roots::new();
-        for (key, item) in entries(&value)? {
-            items.push(&key);
-            items.push(&item);
-        }
-        let mut index = 0;
-        while let (Some(key), Some(item)) = (items.get(index), items.get(index.saturating_add(1))) {
-            index = index.saturating_add(2);
-            let key = Kept::new(deepcopy_value(key, memo)?);
-            let item = Kept::new(deepcopy_value(item, memo)?);
-            set_item(result.get(), key.get(), item.get())?;
-        }
+        memo.set(value, result.get())?;
+        // The iterator notices when a hook adds or removes a key.
+        let items = Kept::new(value.call_method(c"items", &[])?);
+        items.get().for_each(|item| {
+            let item = Kept::new(item);
+            let (Some(key), Some(value)) = (item.get().item(0), item.get().item(1)) else {
+                return Err(type_error("the items of a dict need pairs"));
+            };
+            copy_pair(key, value, result.get(), memo)
+        })?;
+        memo.remember(value, result.get())?;
         return Ok(result.get());
     }
-    if value.is(ffi::py_PredefinedType_tp_namedict) {
-        let names = Kept::new(value.call_method(c"copy", &[])?);
-        let result = Kept::new(deepcopy_value(names.get(), memo)?);
-        remember(memo, value, result.get())?;
+    if let Some(names) = Names::read(value) {
+        let result = Kept::new(new_dict());
+        memo.set(value, result.get())?;
+        copy_names(names, result.get(), memo)?;
+        memo.remember(value, result.get())?;
         return Ok(result.get());
     }
     let result = if value.is(ffi::py_PredefinedType_tp_boundmethod) {
-        let receiver = Kept::new(value.attribute(c"__self__")?);
-        let receiver = Kept::new(deepcopy_value(receiver.get(), memo)?);
-        let function = Kept::new(value.attribute(c"__func__")?);
-        type_object(value.type_id()).call(&[function.get().to_py(), receiver.get().to_py()])?
+        if is_native_method(value)? {
+            value
+        } else {
+            let receiver = Kept::new(value.attribute(c"__self__")?);
+            let receiver = Kept::new(deepcopy_value(receiver.get(), memo)?);
+            let function = Kept::new(value.attribute(c"__func__")?);
+            type_object(value.type_id()).call(&[function.get().to_py(), receiver.get().to_py()])?
+        }
     } else if value.as_type().is_some() {
         value
     } else if let Some(hook) = value.lookup(c"__deepcopy__")? {
-        hook.call(&[memo.to_py()])?
+        memo.is_known.set(true);
+        hook.call(&[memo.object.to_py()])?
     } else {
         let answer = Kept::new(reduced(value, "deep")?);
         reconstruct(value, answer.get(), Some(memo))?
     };
     let result = Kept::new(result);
     if !result.get().value().is_identical(original.get().value()) {
-        remember(memo, value, result.get())?;
+        memo.remember(value, result.get())?;
     }
     Ok(result.get())
 }
 
+/// Add a deep copy of an item to `result`. The value comes first, as in the
+/// assignment `result[deepcopy(key)] = deepcopy(value)`.
+fn copy_pair(key: Obj, value: Obj, result: Obj, memo: &Memo) -> PyResult<()> {
+    let value = Kept::new(deepcopy_value(value, memo)?);
+    let key = Kept::new(deepcopy_value(key, memo)?);
+    set_item(result, key.get(), value.get())
+}
+
+/// Copy the names of an object. A hook can change them on the way.
+fn copy_names(source: Names, result: Obj, memo: &Memo) -> PyResult<()> {
+    let entries = source.entries();
+    for (name, _) in &entries {
+        // The engine never frees the text of a name.
+        copy_pair(*name, source.value(*name)?, result, memo)?;
+    }
+    source.check_length(entries.len())
+}
+
 /// Append a deep copy of each item of `source` to `result`.
-fn copy_sequence(source: Obj, result: Obj, memo: Obj) -> PyResult<()> {
+fn copy_sequence(source: Obj, result: Obj, memo: &Memo) -> PyResult<()> {
     let mut index = 0;
     while let Some(item) = source.item(index) {
         let copied = deepcopy_value(item, memo)?;
@@ -369,11 +516,11 @@ fn copy_sequence(source: Obj, result: Obj, memo: Obj) -> PyResult<()> {
     Ok(())
 }
 
-fn deepcopy_tuple(value: Obj, memo: Obj) -> PyResult<Obj> {
+fn deepcopy_tuple(value: Obj, memo: &Memo) -> PyResult<Obj> {
     let copies = Kept::build(&Py::List(Vec::new()))?;
     copy_sequence(value, copies.get(), memo)?;
     // A tuple that contains itself through a list was copied on the way.
-    if let Some(copied) = recall(memo, value)? {
+    if let Some(copied) = memo.get(value)? {
         return Ok(copied);
     }
     let items = copies.get().sequence().unwrap_or_default();
@@ -387,6 +534,6 @@ fn deepcopy_tuple(value: Obj, memo: Obj) -> PyResult<Obj> {
         return Ok(value);
     }
     let result = Kept::build(&Py::Tuple(items.into_iter().map(Obj::to_py).collect()))?;
-    remember(memo, value, result.get())?;
+    memo.remember(value, result.get())?;
     Ok(result.get())
 }

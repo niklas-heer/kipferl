@@ -124,7 +124,11 @@ class DictHook:
         return 'copied'
 source_dict['first'] = DictHook()
 source_dict['second'] = 'tail'
-assert copy.deepcopy(source_dict) == {'first': 'copied', 'second': 'tail'}
+try:
+    copy.deepcopy(source_dict)
+    raise AssertionError('dict mutation was accepted')
+except RuntimeError as error:
+    assert str(error) == 'dictionary changed size during iteration'
 print('mutating callbacks handled')
 ");
     assert!(output.status.success(), "{output:?}");
@@ -290,7 +294,7 @@ for data in [forged, b'PK\n0\n\x1f\x15\x7f-', b'PK\n1\n\x00\x05-', b'PK\n0\n\x1d
 # Pickles that ask for objects without their constructor, or give a state or
 # items to values that have none.
 new = lambda module, name: b'\x80\x02c' + module + b'\n' + name + b'\n)\x81'
-for data in [new(b'_io', b'FileIO') + b'.', new(b'_random', b'Random') + b'.', new(b're', b'Pattern') + b'.',
+for data in [new(b'_io', b'FileIO') + b'.', new(b're', b'Pattern') + b'.',
              new(b'builtins', b'len') + b'.', new(b'array2d', b'array2d') + b'.', b'K\x01}b.', b'c__builtin__\nlen\n}b.',
              b'K\x01(K\x02e.', b'K\x01K\x02K\x03s.', b'K\x01K\x02R.', b'c__builtin__\nint\nK\x02R.',
              b'\x80\x04K\x01(K\x02\x90.', b'r\xff\xff\xff\x7f.', b'Nr\xff\xff\xff\x7f0j\xfe\xff\xff\x7f.']:
@@ -299,6 +303,8 @@ for data in [new(b'_io', b'FileIO') + b'.', new(b'_random', b'Random') + b'.', n
         raise AssertionError('malformed pickle was accepted: %r' % data)
     except (pickle.UnpicklingError, TypeError, AttributeError, ImportError):
         pass
+# A Random without __init__ is not seeded. It works and gives zeros, as in CPython.
+assert pickle.loads(new(b'_random', b'Random') + b'.').random() == 0
 class Point:
     def __init__(self, x):
         self.x = x

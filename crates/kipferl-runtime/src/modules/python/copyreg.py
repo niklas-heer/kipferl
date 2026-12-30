@@ -44,7 +44,10 @@ def _reconstructor(cls, base, state):
     elif base is tuple and _kipferl_held_type(cls) is tuple:
         # The engine cannot subclass tuple; named tuples stand in for it.
         from collections import _Tuple
-        obj = _Tuple.__new__(cls, state)
+        if issubclass(cls, _Tuple):
+            obj = _Tuple.__new__(cls, state)
+        else:
+            obj = cls.__new__(cls, *state)
     else:
         obj = base.__new__(cls, state)
         if base is dict:
@@ -59,17 +62,18 @@ def _reconstructor(cls, base, state):
 def _reduce_ex(self, proto):
     assert proto < 2
     cls = self.__class__
-    if isinstance(self, dict):
+    if issubclass(type(self), dict):
         args = (cls, dict, dict(self))
     elif _kipferl_held_type(cls) is tuple:
         args = (cls, tuple, tuple(self))
     else:
         args = (cls, object, None)
+    getstate = self.__getstate__
     if (type(self).__getstate__ is object.__getstate__ and
         getattr(self, "__slots__", None)):
         raise TypeError("a class that defines __slots__ without "
                         "defining __getstate__ cannot be pickled")
-    state = self.__getstate__()
+    state = getstate()
     if state:
         return _reconstructor, args, state
     else:
@@ -193,6 +197,15 @@ def remove_extension(module, name, code):
 
 def clear_extension_cache():
     _extension_cache.clear()
+
+class _WideInteger:
+    # A number of more than 64 bits, which only `pickle` reads and writes.
+    def __init__(self, digits):
+        self.digits = digits
+
+    def __repr__(self):
+        return "0x" + self.digits
+
 
 def _reduce_array2d(grid):
     # The engine's own two-dimensional list.

@@ -160,9 +160,77 @@ const OS_ERRORS: &[&str] = &[
     "TimeoutError",
 ];
 
-fn find<'a>(rows: &[&'a [(&'a str, &'a str)]], name: &str) -> Option<&'a str> {
+fn find<'a>(rows: &[&[(&'a str, &'a str)]], name: &str) -> Option<&'a str> {
     let mut rows = rows.iter().flat_map(|rows| rows.iter());
     rows.find(|(from, _)| *from == name).map(|(_, to)| *to)
+}
+
+/// Modules of `CPython` that this runtime has in one with another module. Files
+/// have their names because the classes and functions in them say so.
+const INNER_MODULES: &[(&str, &str)] = &[
+    ("_bisect", "bisect"),
+    ("_blake2", "hashlib"),
+    ("_csv", "csv"),
+    ("_elementtree", "xml.etree.ElementTree"),
+    ("_functools", "functools"),
+    ("_hashlib", "hashlib"),
+    ("_heapq", "heapq"),
+    ("_operator", "operator"),
+    ("_pickle", "pickle"),
+    ("_random", "random"),
+    ("_signal", "signal"),
+    ("_sqlite3", "sqlite3"),
+    ("_stat", "stat"),
+    ("_struct", "struct"),
+    ("_warnings", "warnings"),
+    ("genericpath", "posixpath"),
+    ("tomllib._parser", "tomllib"),
+    ("unittest.async_case", "unittest"),
+    ("unittest.case", "unittest"),
+    ("unittest.loader", "unittest"),
+    ("unittest.main", "unittest"),
+    ("unittest.result", "unittest"),
+    ("unittest.runner", "unittest"),
+    ("unittest.signals", "unittest"),
+    ("unittest.suite", "unittest"),
+    ("zoneinfo._common", "zoneinfo"),
+    ("zoneinfo._tzpath", "zoneinfo"),
+];
+
+/// Modules of `CPython` that have only a part of their names here, and the
+/// modules with the other names.
+const OTHER_MODULES: &[(&str, &str)] = &[("_abc", "abc"), ("_io", "io"), ("posix", "os")];
+
+/// Names of `CPython` that are elsewhere here.
+const INNER_NAMES: &[(&str, &str, &str, &str)] = &[
+    // The flags of `re` are plain integers here.
+    ("re", "RegexFlag", "builtins", "int"),
+    ("zlib", "crc32", "binascii", "crc32"),
+    ("posix", "_path_normpath", "posixpath", "normpath"),
+    ("_hashlib", "compare_digest", "hmac", "compare_digest"),
+    ("_operator", "_compare_digest", "hmac", "compare_digest"),
+];
+
+/// The module to look in if `module` does not have a name.
+pub fn other_module(module: &str) -> Option<&'static str> {
+    find(&[OTHER_MODULES], module)
+}
+
+/// Where this runtime has a class or function that a file names.
+pub fn to_this_runtime(module: &str, name: &str) -> (String, String) {
+    let found = INNER_NAMES
+        .iter()
+        .find(|(from, old, ..)| *from == module && *old == name);
+    if let Some((_, _, module, name)) = found {
+        return ((*module).to_owned(), (*name).to_owned());
+    }
+    let name = if module == "_hashlib" {
+        name.strip_prefix("openssl_").unwrap_or(name)
+    } else {
+        name
+    };
+    let module = find(&[INNER_MODULES], module).unwrap_or(module);
+    (module.to_owned(), name.to_owned())
 }
 
 /// The name in Python 3 of something that Python 2 wrote.
