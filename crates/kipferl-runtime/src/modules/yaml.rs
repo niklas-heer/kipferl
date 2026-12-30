@@ -2,6 +2,7 @@ use std::ffi::c_int;
 
 use kipferl_pocketpy_sys as ffi;
 
+use super::toml_core::{self, write_number, write_pairs, write_string};
 use crate::native::{
     Arguments, NativeModule, NativeModuleKind, NativeSignature, Value, execute_module,
     return_string, type_error, value_error_message,
@@ -19,10 +20,8 @@ const SIGNATURES: &[NativeSignature] = &[
 ];
 
 const SOURCE: &str = r"
-import json as _json
-
 def loads(text):
-    return _json.loads(_loads(text))
+    return _decode(_loads(text))
 
 def safe_load(text):
     return loads(text)
@@ -65,6 +64,10 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize(module: Value) {
+    assert!(
+        execute_module(module, toml_core::DECODER),
+        "embedded decoder"
+    );
     assert!(execute_module(module, SOURCE), "embedded YAML module");
 }
 
@@ -74,14 +77,78 @@ unsafe extern "C" fn loads(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some(text) = arguments.get(0).and_then(Value::string) else {
         return type_error(c"YAML input must be a string");
     };
-    let value: serde_json::Value = match yaml_serde::from_str(&text) {
+    let mut value: yaml_serde::Value = match yaml_serde::from_str(&text) {
         Ok(value) => value,
         Err(error) => return value_error_message(&format!("invalid YAML: {error}")),
     };
-    match serde_json::to_string(&value) {
-        Ok(value) => return_string(&value),
-        Err(error) => value_error_message(&format!("unsupported YAML value: {error}")),
+    if let Err(error) = value.apply_merge() {
+        return value_error_message(&format!("invalid YAML: {error}"));
     }
+    let mut output = String::new();
+    match write_value(&mut output, &value) {
+        Ok(()) => return_string(&output),
+        Err(message) => value_error_message(message),
+    }
+}
+
+/// Write the JSON text that `toml_core::DECODER` reads.
+fn write_value(output: &mut String, value: &yaml_serde::Value) -> Result<(), &'static str> {
+    match value {
+        yaml_serde::Value::Null => output.push_str("null"),
+        yaml_serde::Value::Bool(value) => output.push_str(if *value { "true" } else { "false" }),
+        yaml_serde::Value::Number(number) => {
+            if number.is_f64() {
+                write_number(output, number.as_f64().unwrap_or(f64::NAN));
+            } else {
+                output.push_str(&number.to_string());
+            }
+        }
+        yaml_serde::Value::String(text) => write_string(output, text),
+        yaml_serde::Value::Sequence(items) => {
+            output.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                write_value(output, item)?;
+            }
+            output.push(']');
+        }
+        yaml_serde::Value::Mapping(items) => {
+            if items
+                .keys()
+                .any(|key| !key.is_string() || key.as_str() == Some("\0"))
+            {
+                if items
+                    .keys()
+                    .any(|key| key.is_mapping() || key.is_sequence())
+                {
+                    return Err("unsupported YAML value: a list or mapping is a key");
+                }
+                let mut result = Ok(());
+                write_pairs(output, items.iter(), |output, (key, item)| {
+                    let written = write_value(output, key).and_then(|()| {
+                        output.push(',');
+                        write_value(output, item)
+                    });
+                    result = result.and(written);
+                });
+                return result;
+            }
+            output.push('{');
+            for (index, (key, item)) in items.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                write_value(output, key)?;
+                output.push(':');
+                write_value(output, item)?;
+            }
+            output.push('}');
+        }
+        yaml_serde::Value::Tagged(_) => return Err("unsupported YAML value: unknown tag"),
+    }
+    Ok(())
 }
 
 unsafe extern "C" fn dumps(argc: c_int, stack: ffi::py_StackRef) -> bool {

@@ -13,20 +13,23 @@ const SIGNATURES: &[NativeSignature] = &[NativeSignature {
     callback: loads,
 }];
 
-const SOURCE: &str = r"
-import json as _json
-
+const SOURCE: &str = r#"
 def loads(data):
-    return _json.loads(_loads(data))
+    if not isinstance(data, str):
+        raise TypeError("a bytes-like object is required, not 'str'")
+    return _decode(_loads(data))
 
 def load(source):
     if hasattr(source, 'read'):
-        return loads(source.read())
-    stream = open(source, 'rb')
-    data = stream.read()
-    stream.close()
-    return loads(data)
-";
+        data = source.read()
+    else:
+        stream = open(source, 'rb')
+        data = stream.read()
+        stream.close()
+    if isinstance(data, str):
+        raise TypeError("File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`")
+    return loads(data.decode())
+"#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"tomllib",
@@ -39,6 +42,10 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize(module: Value) {
+    assert!(
+        execute_module(module, toml_core::DECODER),
+        "embedded decoder"
+    );
     assert!(execute_module(module, SOURCE), "embedded tomllib module");
 }
 

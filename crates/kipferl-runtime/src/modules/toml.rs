@@ -20,10 +20,8 @@ const SIGNATURES: &[NativeSignature] = &[
 ];
 
 const SOURCE: &str = r"
-import json as _json
-
 def loads(text):
-    return _json.loads(_loads(text))
+    return _decode(_loads(text))
 
 def load(source):
     if hasattr(source, 'read'):
@@ -60,6 +58,10 @@ pub(super) const MODULE: NativeModule = NativeModule {
 };
 
 fn initialize(module: Value) {
+    assert!(
+        execute_module(module, toml_core::DECODER),
+        "embedded decoder"
+    );
     assert!(execute_module(module, SOURCE), "embedded TOML module");
 }
 

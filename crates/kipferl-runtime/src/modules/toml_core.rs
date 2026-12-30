@@ -1,7 +1,132 @@
+use std::fmt::Write as _;
+
+/// Python source that turns the text from [`loads`] and from YAML into values.
+///
+/// JSON has no dates and no keys besides text. The writers put those into an
+/// object with the key NUL, and add the same wrapper to any object that uses
+/// this key itself.
+pub(super) const DECODER: &str = r#"
+import json as _json
+
+def _restore(value):
+    if isinstance(value, list):
+        return [_restore(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if "\0" not in value:
+        return {key: _restore(item) for key, item in value.items()}
+    kind = value["\0"]
+    content = value["value"]
+    if kind == "map":
+        return {_restore(key): _restore(item) for key, item in content}
+    import datetime
+    return getattr(datetime, kind).fromisoformat(content)
+
+def _decode(text):
+    value = _json.loads(text)
+    return _restore(value) if "\\u0000" in text else value
+"#;
+
 pub(super) fn loads(text: &str) -> Result<String, String> {
     let value: toml::Value =
         toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
-    serde_json::to_string(&value).map_err(|error| format!("unsupported TOML value: {error}"))
+    let mut output = String::new();
+    write_value(&mut output, &value);
+    Ok(output)
+}
+
+pub(super) fn write_string(output: &mut String, text: &str) {
+    output.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\0'..='\u{1f}' => {
+                let _ = write!(output, "\\u{:04x}", u32::from(character));
+            }
+            _ => output.push(character),
+        }
+    }
+    output.push('"');
+}
+
+pub(super) fn write_number(output: &mut String, value: f64) {
+    if value.is_nan() {
+        output.push_str("NaN");
+    } else if value.is_infinite() {
+        output.push_str(if value > 0.0 { "Infinity" } else { "-Infinity" });
+    } else {
+        // The debug form keeps the ".0" that makes the number a float.
+        let _ = write!(output, "{value:?}");
+    }
+}
+
+/// Write `items` as the pairs of a wrapped object.
+pub(super) fn write_pairs<T>(
+    output: &mut String,
+    items: impl Iterator<Item = T>,
+    mut write_pair: impl FnMut(&mut String, T),
+) {
+    output.push_str(r#"{"\u0000":"map","value":["#);
+    for (index, item) in items.enumerate() {
+        if index > 0 {
+            output.push(',');
+        }
+        output.push('[');
+        write_pair(output, item);
+        output.push(']');
+    }
+    output.push_str("]}");
+}
+
+fn write_value(output: &mut String, value: &toml::Value) {
+    match value {
+        toml::Value::String(text) => write_string(output, text),
+        toml::Value::Integer(value) => {
+            let _ = write!(output, "{value}");
+        }
+        toml::Value::Float(value) => write_number(output, *value),
+        toml::Value::Boolean(value) => {
+            let _ = write!(output, "{value}");
+        }
+        toml::Value::Datetime(value) => {
+            let kind = match (value.date.is_some(), value.time.is_some()) {
+                (true, true) => "datetime",
+                (true, false) => "date",
+                _ => "time",
+            };
+            let _ = write!(output, r#"{{"\u0000":"{kind}","value":"{value}"}}"#);
+        }
+        toml::Value::Array(items) => {
+            output.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                write_value(output, item);
+            }
+            output.push(']');
+        }
+        toml::Value::Table(table) if table.contains_key("\0") => {
+            write_pairs(output, table.iter(), |output, (key, item)| {
+                write_string(output, key);
+                output.push(',');
+                write_value(output, item);
+            });
+        }
+        toml::Value::Table(table) => {
+            output.push('{');
+            for (index, (key, item)) in table.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                write_string(output, key);
+                output.push(':');
+                write_value(output, item);
+            }
+            output.push('}');
+        }
+    }
 }
 
 pub(super) fn dumps(data: &str) -> Result<String, String> {
