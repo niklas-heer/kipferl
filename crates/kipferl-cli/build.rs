@@ -22,8 +22,9 @@ const DELTA_MODE_COPY: u8 = 1;
 const DELTA_MODE_DIFF: u8 = 2;
 const DELTA_WINDOW: usize = 12;
 const DELTA_STRIDE: usize = 4;
-const DELTA_MAX_BRIDGE_GAP: usize = 8;
-const DELTA_BRIDGE_MATCH: usize = 6;
+const DELTA_MAX_BRIDGE_GAP: usize = 12;
+const DELTA_BRIDGE_MATCH: usize = 5;
+const DELTA_MAX_CANDIDATES: usize = 4;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let operating_system = env::var("CARGO_CFG_TARGET_OS")?;
@@ -261,13 +262,44 @@ fn extend_match_bounds(
     (adjusted_i, start, mlen)
 }
 
+fn best_candidate_match(
+    base: &[u8],
+    target: &[u8],
+    pos: usize,
+    prev_end: i64,
+    candidates: &[usize],
+) -> Option<usize> {
+    let mut best: Option<((usize, u64), usize)> = None;
+    for &candidate in candidates {
+        let mut match_len = DELTA_WINDOW;
+        while target.get(pos.saturating_add(match_len))
+            == base.get(candidate.saturating_add(match_len))
+            && pos.saturating_add(match_len) < target.len()
+            && candidate.saturating_add(match_len) < base.len()
+        {
+            match_len = match_len.saturating_add(1);
+        }
+        let distance = i64::try_from(candidate)
+            .unwrap_or(i64::MAX)
+            .abs_diff(prev_end);
+        let score = (match_len, u64::MAX.saturating_sub(distance));
+        if best.is_none_or(|(best_score, _)| score > best_score) {
+            best = Some((score, candidate));
+        }
+    }
+    best.map(|(_, candidate)| candidate)
+}
+
 fn encode_copy_delta(base: &[u8], target: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut index: HashMap<&[u8], usize> = HashMap::new();
+    let mut index: HashMap<&[u8], Vec<usize>> = HashMap::new();
     if let Some(limit) = base.len().checked_sub(DELTA_WINDOW) {
         let mut pos = 0_usize;
         while pos <= limit {
             if let Some(window) = base.get(pos..pos.saturating_add(DELTA_WINDOW)) {
-                index.entry(window).or_insert(pos);
+                let entry = index.entry(window).or_default();
+                if entry.len() < DELTA_MAX_CANDIDATES {
+                    entry.push(pos);
+                }
             }
             pos = pos.saturating_add(DELTA_STRIDE);
         }
@@ -284,7 +316,9 @@ fn encode_copy_delta(base: &[u8], target: &[u8]) -> Result<Vec<u8>, Box<dyn std:
     let mut pos = 0_usize;
 
     while let Some(window) = target.get(pos..pos.saturating_add(DELTA_WINDOW)) {
-        if let Some(&match_pos) = index.get(window) {
+        if let Some(candidates) = index.get(window)
+            && let Some(match_pos) = best_candidate_match(base, target, pos, prev_end, candidates)
+        {
             let (adjusted_pos, start, mlen) =
                 extend_match_bounds(base, target, &mut cur_lit, pos, match_pos);
             if !cur_lit.is_empty() {

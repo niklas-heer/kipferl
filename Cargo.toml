@@ -47,12 +47,10 @@ panic = "abort"
 strip = "symbols"
 overflow-checks = true
 
-# Optimize third-party crates and the developer CLI aggressively for size while
-# keeping the runtime bindings at opt-level = "s" and the hot C bytecode VM and
-# musl allocator at opt-level = 2.
-[profile.release.package."*"]
-opt-level = "z"
-
+# Optimize the developer CLI aggressively for size while keeping workspace and
+# dependency crates aligned at opt-level = "s" (avoiding mismatched minsize
+# attributes that bloat .eh_frame and weaken core-to-full delta matching), and
+# keeping the hot C bytecode VM and musl allocator at opt-level = 2.
 [profile.release.package.kipferl-cli]
 opt-level = "z"
 
