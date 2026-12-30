@@ -10332,8 +10332,11 @@ typedef struct NameBucket {
     char data[];  // null-terminated data
 } NameBucket;
 
+#define PK_NAME_TABLE_SIZE 0x1000
+#define PK_NAME_TABLE_MASK (PK_NAME_TABLE_SIZE - 1)
+
 static struct {
-    NameBucket* table[0x10000];
+    NameBucket* table[PK_NAME_TABLE_SIZE];
 #if PK_ENABLE_THREADS
     atomic_flag lock;
 #endif
@@ -10478,7 +10481,7 @@ MAGIC_METHOD(__missing__)
 }
 
 void pk_names_finalize() {
-    for(int i = 0; i < 0x10000; i++) {
+    for(int i = 0; i < PK_NAME_TABLE_SIZE; i++) {
         NameBucket* p = pk_string_table.table[i];
         while(p) {
             NameBucket* next = p->next;
@@ -10496,7 +10499,7 @@ py_Name py_namev(c11_sv name) {
     }
 #endif
     uint64_t hash = c11_sv__hash(name);
-    int index = hash & 0xFFFF;
+    int index = hash & PK_NAME_TABLE_MASK;
     NameBucket* p = pk_string_table.table[index];
     NameBucket* prev = NULL;
     bool found = false;
@@ -28014,6 +28017,7 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
     // consts
     int consts_len = c11_deserializer__read_i32(d);
     c11_deserializer__consume_mark(d, '[');
+    c11_vector__reserve(&co.consts, consts_len);
     for(int i = 0; i < consts_len; i++) {
         py_Ref p_val = c11_vector__emplace(&co.consts);
         TValue__deserialize(d, p_val);
@@ -28023,6 +28027,8 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
     // varnames
     int varnames_len = c11_deserializer__read_i32(d);
     c11_deserializer__consume_mark(d, '[');
+    c11_vector__reserve(&co.varnames, varnames_len);
+    c11_vector__reserve(&co.varnames_inv, varnames_len);
     for(int i = 0; i < varnames_len; i++) {
         const char* s = c11_deserializer__read_cstr(d);
         py_Name n = py_name(s);
@@ -28031,14 +28037,14 @@ static CodeObject CodeObject__deserialize(c11_deserializer* d,
     }
     c11_deserializer__consume_mark(d, ']');
 
-    // names
+    // names (names_inv is only consulted during compilation, never at runtime)
     int names_len = c11_deserializer__read_i32(d);
     c11_deserializer__consume_mark(d, '[');
+    c11_vector__reserve(&co.names, names_len);
     for(int i = 0; i < names_len; i++) {
         const char* s = c11_deserializer__read_cstr(d);
         py_Name n = py_name(s);
         c11_vector__push(py_Name, &co.names, n);
-        c11_smallmap_n2d__set(&co.names_inv, n, i);
     }
     c11_deserializer__consume_mark(d, ']');
 
@@ -32332,11 +32338,229 @@ void py_newnativefunc(py_OutRef out, py_CFunction f) {
     out->_cfunc = f;
 }
 
+static bool pk__is_ident_start(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static bool pk__is_ident_cont(char c) {
+    return pk__is_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+static void pk__skip_ws(const char** p) {
+    while(**p == ' ' || **p == '\t') (*p)++;
+}
+
+static bool pk__read_ident(const char** p, c11_sv* out) {
+    if(!pk__is_ident_start(**p)) return false;
+    const char* start = *p;
+    (*p)++;
+    while(pk__is_ident_cont(**p)) (*p)++;
+    out->data = start;
+    out->size = (int)(*p - start);
+    return true;
+}
+
+static bool pk__parse_simple_default(const char** p, py_TValue* out) {
+    pk__skip_ws(p);
+    const char* s = *p;
+    if(strncmp(s, "None", 4) == 0 && !pk__is_ident_cont(s[4])) {
+        py_newnone(out);
+        *p = s + 4;
+        return true;
+    }
+    if(strncmp(s, "True", 4) == 0 && !pk__is_ident_cont(s[4])) {
+        py_newbool(out, true);
+        *p = s + 4;
+        return true;
+    }
+    if(strncmp(s, "False", 5) == 0 && !pk__is_ident_cont(s[5])) {
+        py_newbool(out, false);
+        *p = s + 5;
+        return true;
+    }
+    if(strncmp(s, "...", 3) == 0) {
+        py_newellipsis(out);
+        *p = s + 3;
+        return true;
+    }
+    if(*s == '\'' || *s == '"') {
+        char quote = *s++;
+        char buf[64];
+        int len = 0;
+        while(*s != '\0' && *s != quote) {
+            if(*s == '\\') {
+                s++;
+                char ch;
+                switch(*s) {
+                    case 'n': ch = '\n'; break;
+                    case 'r': ch = '\r'; break;
+                    case 't': ch = '\t'; break;
+                    case '\\': ch = '\\'; break;
+                    case '\'': ch = '\''; break;
+                    case '"': ch = '"'; break;
+                    default: return false;
+                }
+                if(len >= (int)sizeof(buf)) return false;
+                buf[len++] = ch;
+                s++;
+            } else {
+                if(len >= (int)sizeof(buf)) return false;
+                buf[len++] = *s++;
+            }
+        }
+        if(*s != quote) return false;
+        s++;
+        py_newstrv(out, (c11_sv){buf, len});
+        *p = s;
+        return true;
+    }
+    bool neg = false;
+    if(*s == '-') {
+        neg = true;
+        s++;
+    }
+    if(*s >= '0' && *s <= '9') {
+        int64_t val = 0;
+        int digits = 0;
+        while(*s >= '0' && *s <= '9') {
+            if(++digits > 18) return false;
+            val = val * 10 + (*s - '0');
+            s++;
+        }
+        if(*s == '.' || *s == 'e' || *s == 'E' || *s == 'x' || *s == 'X' || *s == '_' ||
+           pk__is_ident_start(*s)) {
+            return false;
+        }
+        py_newint(out, neg ? -val : val);
+        *p = s;
+        return true;
+    }
+    return false;
+}
+
+// kipferl patch: fast C signature parser for py_newfunction(), avoiding full
+// Python lexing/parsing/compilation for simple C binding signatures.
+static FuncDecl_ pk__try_parse_simple_signature(const char* sig) {
+    const char* p = sig;
+    pk__skip_ws(&p);
+    c11_sv fn_name;
+    if(!pk__read_ident(&p, &fn_name)) return NULL;
+    pk__skip_ws(&p);
+    if(*p != '(') return NULL;
+    p++;
+
+    SourceData_ source = SourceData__rcnew(NULL, "<bind>", EXEC_MODE, false);
+    FuncDecl_ decl = FuncDecl__rcnew(source, fn_name);
+    PK_DECREF(source);
+
+    bool seen_default = false;
+    bool seen_star = false;
+    bool seen_kw = false;
+
+    pk__skip_ws(&p);
+    while(*p != ')' && *p != '\0') {
+        if(seen_kw) goto fail;
+        if(*p == '*') {
+            p++;
+            if(*p == '*') {
+                p++;
+                c11_sv kw_name;
+                if(!pk__read_ident(&p, &kw_name)) goto fail;
+                py_Name n = py_namev(kw_name);
+                if(FuncDecl__is_duplicated_arg(decl, n)) goto fail;
+                FuncDecl__add_starred_kwarg(decl, n);
+                seen_kw = true;
+            } else {
+                if(seen_star) goto fail;
+                seen_star = true;
+                pk__skip_ws(&p);
+                if(pk__is_ident_start(*p)) {
+                    c11_sv star_name;
+                    if(!pk__read_ident(&p, &star_name)) goto fail;
+                    py_Name n = py_namev(star_name);
+                    if(FuncDecl__is_duplicated_arg(decl, n)) goto fail;
+                    FuncDecl__add_starred_arg(decl, n);
+                }
+            }
+        } else {
+            c11_sv arg_name;
+            if(!pk__read_ident(&p, &arg_name)) goto fail;
+            py_Name n = py_namev(arg_name);
+            if(FuncDecl__is_duplicated_arg(decl, n)) goto fail;
+            pk__skip_ws(&p);
+            if(*p == '=') {
+                p++;
+                py_TValue def_val;
+                if(!pk__parse_simple_default(&p, &def_val)) goto fail;
+                if(seen_star && decl->kwonly < 0) decl->kwonly = decl->kwargs.length;
+                FuncDecl__add_kwarg(decl, n, &def_val);
+                seen_default = true;
+            } else if(seen_star) {
+                if(decl->kwonly < 0) decl->kwonly = decl->kwargs.length;
+                py_TValue nil_val;
+                py_newnil(&nil_val);
+                FuncDecl__add_kwarg(decl, n, &nil_val);
+            } else {
+                if(seen_default) goto fail;
+                FuncDecl__add_arg(decl, n);
+            }
+        }
+        pk__skip_ws(&p);
+        if(*p == ',') {
+            p++;
+            pk__skip_ws(&p);
+        } else if(*p != ')') {
+            goto fail;
+        }
+    }
+    if(*p != ')') goto fail;
+    p++;
+    pk__skip_ws(&p);
+    if(p[0] == '-' && p[1] == '>') {
+        p += 2;
+        pk__skip_ws(&p);
+        c11_sv ret_ann;
+        if(!pk__read_ident(&p, &ret_ann)) goto fail;
+        pk__skip_ws(&p);
+    }
+    if(*p != '\0') goto fail;
+    if(seen_star && decl->starred_arg < 0 && decl->kwonly < 0) goto fail;
+
+    decl->code.nlocals = decl->code.varnames.length;
+    if(decl->kwargs.length == 0 && decl->starred_arg < 0 && decl->starred_kwarg < 0) {
+        decl->type = FuncType_SIMPLE;
+    } else {
+        decl->type = FuncType_NORMAL;
+    }
+    return decl;
+
+fail:
+    PK_DECREF(decl);
+    return NULL;
+}
+
 py_Name py_newfunction(py_OutRef out,
                        const char* sig,
                        py_CFunction f,
                        const char* docstring,
                        int slots) {
+    FuncDecl_ decl = pk__try_parse_simple_signature(sig);
+    if(decl != NULL) {
+        if(docstring) decl->docstring = c11_strdup(docstring);
+        Function* ud = py_newobject(out, tp_function, slots, sizeof(Function));
+        Function__ctor(ud, decl, NULL, NULL);
+        ud->cfunc = f;
+        PK_DECREF(decl);
+        assert(decl->rc.count == 1);
+        py_Name decl_name = py_name(ud->decl->code.name->data);
+        if(decl_name == __new__ || decl_name == __init__) {
+            if(ud->decl->args.length == 0) {
+                c11__abort("%s() should have at least one positional argument", py_name2str(decl_name));
+            }
+        }
+        return decl_name;
+    }
+
     char buffer[256];
     snprintf(buffer, sizeof(buffer), "def %s: pass", sig);
     // fn(a, b, *c, d=1) -> None
@@ -32346,7 +32570,7 @@ py_Name py_newfunction(py_OutRef out,
     if(err || code.func_decls.length != 1) {
         c11__abort("py_newfunction(): invalid signature '%s'", sig);
     }
-    FuncDecl_ decl = c11__getitem(FuncDecl_, &code.func_decls, 0);
+    decl = c11__getitem(FuncDecl_, &code.func_decls, 0);
     if(docstring) decl->docstring = c11_strdup(docstring);
     // construct the function
     Function* ud = py_newobject(out, tp_function, slots, sizeof(Function));

@@ -606,3 +606,14 @@ overwrites freed objects, so AddressSanitizer runs find values without a root.
 `vars(obj)`, `obj.__dict__` and everything printed from them no longer changes
 from run to run. Up to eight attributes need no hash index, which also makes
 small objects smaller.
+
+## 0036-fast-startup
+
+Speed up VM startup, C binding registration, and bytecode deserialization:
+- Add a direct C signature parser fast path in `py_newfunction()` for simple
+  binding signatures (`name(a, b=None, *args, **kwargs) -> T`), falling back to
+  `pk_compile()` for anything else.
+- Shrink `pk_string_table.table` from 65,536 slots (512 KiB) to 4,096 slots
+  (32 KiB) to reduce startup page faults.
+- Pre-reserve vectors and skip building the compile-only `names_inv` map during
+  `CodeObject__deserialize()`.
