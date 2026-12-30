@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 50,
+  "patchset_version": 51,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -11,8 +11,6 @@
         "kipferl patch: initialize dotted parents and publish children only after success",
         "kipferl patch: submodule fallback belongs to import-from, not ordinary getattr",
         "kipferl patch: use the platform libm unless deterministic math is requested",
-        "kipferl patch: integral math results never use an undefined float conversion",
-        "kipferl patch: log(x, base) rounds like CPython's log(x) / log(base)",
         "kipferl patch: int() and round() never use an undefined float conversion",
         "kipferl patch: keep stdc's predefined types but leave raw memory access unimportable",
         "kipferl patch: gc.untrack skips marking children, so scripts could free live objects",
@@ -48,8 +46,6 @@
         "kipferl patch: magnitudes are unsigned, so INT64_MIN divides correctly",
         "kipferl patch: infinite and out-of-range floats overflow as in CPython",
         "kipferl patch: detect overflow from the value, not the digit count, so leading zeros parse",
-        "kipferl patch: infinite and out-of-range results overflow as in CPython",
-        "kipferl patch: 21! does not fit 64 bits",
         "kipferl patch: dict(), update() and | accept mappings, iterables of pairs and keywords",
         "kipferl patch: signatures with keywords need the compiler and static methods need their type,",
         "kipferl patch: signatures with keywords need the compiler, so bind them once the VM is ready",
@@ -93,7 +89,6 @@
         "kipferl patch: keywords and argument errors take the general path",
         "kipferl patch: this API has no way to report an error, so invalid dimensions stop",
         "kipferl patch: parameters in declaration order with their positional-only and",
-        "kipferl patch: work on unsigned magnitudes; only gcd(-2**63, 0 or -2**63) does not fit",
         "kipferl patch: types in the pickle are indices; only existing types are accepted",
         "kipferl patch: positional parameters can be passed by keyword too",
         "kipferl patch: positional-only and keyword-only parameters",
@@ -223,11 +218,11 @@
         "kipferl patch: the arguments can be any object with __index__",
         "kipferl patch: the shortest text, laid out as in CPython",
         "kipferl patch: round(x, None) is round(x), and numbers round as in CPython",
-        "kipferl patch: ints and objects with their own method need no float",
         "kipferl patch: a list with a NaN contains it, although NaN != NaN",
         "kipferl patch: an object with only __getitem__ gives its items up to an IndexError",
         "kipferl patch: a module can define a function for the names that it lacks",
-        "kipferl patch: a bool and an object with __float__ or __index__ are real numbers as well"
+        "kipferl patch: a bool and an object with __float__ or __index__ are real numbers as well",
+        "kipferl patch: replaced by kipferl/math.c"
       ]
     }
   ],
@@ -451,6 +446,10 @@
     {
       "id": "0055-numbers-and-sequences",
       "file": "pocketpy/patches/0055-numbers-and-sequences.patch"
+    },
+    {
+      "id": "0056-math",
+      "file": "pocketpy/patches/0056-math.patch"
     }
   ]
 }

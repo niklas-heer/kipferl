@@ -886,3 +886,19 @@ of functions in modules skip a search that never found anything.
 - Tuples can be joined and repeated. `list.index()` accepts an end.
 - An object that only has `__getitem__` can be iterated. `range()` accepts `__index__` objects. A module
   can define `__getattr__`. `map()` takes several iterables, and `filter(None, ...)` works.
+
+## 0056: the math module
+
+`0056-math.patch` replaces the `math` module of PocketPy and the Rust part of it by `pocketpy/kipferl/math.c`.
+
+- Every function gives the results and the errors of CPython 3.12 for zeros, infinities, NaN, very
+  large and very small numbers, and objects with `__float__` or `__index__`. `sqrt(-1)`, `acos(2)`
+  and `fmod(1, 0)` returned NaN, `exp(1000)` returned infinity.
+- `isclose()` has the relative and absolute tolerance of CPython. `fsum()` adds exactly.
+- New: `cbrt()`, `comb()`, `dist()`, `erf()`, `erfc()`, `exp2()`, `isqrt()`, `lcm()`, `lgamma()`, `nextafter()`,
+  `perm()`, `prod()`, `remainder()`, `sumprod()`, `ulp()`, and `hypot()`, `gcd()` with any number of
+  arguments.
+- The basic functions, for example `exp()` and `sin()`, are those of the C library, as in CPython.
+  Release builds for Linux use musl. There the last digit differs from glibc in about 4 % of the
+  results. `acosh()` of musl gives a number for some values below 1, so the domain is checked first.
+- Results that do not fit into 64 bits raise `OverflowError`.

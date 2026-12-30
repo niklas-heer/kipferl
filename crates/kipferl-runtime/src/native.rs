@@ -731,37 +731,6 @@ impl Value {
     }
 }
 
-pub fn global_tuple(index: c_int, length: usize) -> Option<Value> {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    let length = c_int::try_from(length).ok()?;
-    // SAFETY: the VM is active, the register has a stable writable address,
-    // and callers initialize every tuple slot before exposing the value.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is writable and `length` was checked to fit PocketPy.
-    unsafe { ffi::py_newtuple(raw, length) };
-    Some(Value { raw })
-}
-
-pub fn global_integer(index: c_int, value: i64) -> Value {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    // SAFETY: the VM is active and the selected global register has a stable
-    // writable address.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is the stable writable register obtained above.
-    unsafe { ffi::py_newint(raw, value) };
-    Value { raw }
-}
-
-pub fn global_number(index: c_int, value: f64) -> Value {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    // SAFETY: the VM is active and the selected global register has a stable
-    // writable address.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is the stable writable register obtained above.
-    unsafe { ffi::py_newfloat(raw, value) };
-    Value { raw }
-}
-
 pub fn call_type(value_type: ffi::py_Type, arguments: &[Value]) -> bool {
     let Ok(count) = c_int::try_from(arguments.len()) else {
         return type_error(c"too many native call arguments");

@@ -53,7 +53,6 @@ mod json_scan;
 mod kdl;
 #[cfg(feature = "library")]
 mod library;
-mod math;
 mod operator;
 mod os;
 mod os_calls;
@@ -192,7 +191,6 @@ const MODULES: &[NativeModule] = &[
     library::OPTPARSE,
     #[cfg(feature = "library")]
     library::PPRINT,
-    math::MODULE,
     operator::MODULE,
     random::MODULE,
     secrets::MODULE,
