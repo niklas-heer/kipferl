@@ -227,6 +227,13 @@ class _FormAlias(_InUnions):
     def __hash__(self):
         return hash((self._form._name, get_args(self)))
 
+    def __reduce__(self):
+        import operator
+        args = get_args(self)
+        if len(args) == 1 and not isinstance(args[0], tuple):
+            args = args[0]
+        return operator.getitem, (self._form, args)
+
     def __repr__(self):
         args = get_args(self)
         first = repr(args[0]) if self._form is Literal else _name_of(args[0])
@@ -281,6 +288,15 @@ def get_type_hints(obj, globalns=None, localns=None, include_extras=False):
     return hints
 
 
+def _module_of_caller():
+    # A pickle has the name of a type variable and of the module that made it.
+    import sys
+    try:
+        return sys._getframe(2).f_globals.get("__name__", "__main__")
+    except (AttributeError, ValueError):
+        return None
+
+
 class TypeVar(_InUnions):
     def __init__(self, name, *constraints, bound=None, covariant=False, contravariant=False,
                  infer_variance=False):
@@ -296,6 +312,7 @@ class TypeVar(_InUnions):
         self.__covariant__ = covariant
         self.__contravariant__ = contravariant
         self.__infer_variance__ = infer_variance
+        self.__module__ = _module_of_caller()
 
     def __reduce__(self):
         return self.__name__
@@ -309,6 +326,10 @@ class TypeVar(_InUnions):
 class ParamSpec(_InUnions):
     def __init__(self, name, *, bound=None):
         self.__name__ = name
+        self.__module__ = _module_of_caller()
+
+    def __reduce__(self):
+        return self.__name__
 
     @property
     def args(self):
@@ -325,6 +346,10 @@ class ParamSpec(_InUnions):
 class TypeVarTuple:
     def __init__(self, name):
         self.__name__ = name
+        self.__module__ = _module_of_caller()
+
+    def __reduce__(self):
+        return self.__name__
 
     def __iter__(self):
         yield self
@@ -338,6 +363,10 @@ class TypeAliasType(_InUnions):
         self.__name__ = name
         self._evaluate = lambda: value
         self.__type_params__ = type_params
+        self.__module__ = _module_of_caller()
+
+    def __reduce__(self):
+        return self.__name__
 
     @property
     def __value__(self):
@@ -445,7 +474,8 @@ class NewType(_InUnions):
 
 
 class NamedTuple:
-    def __init__(self, *args, **kwargs):
+    def __new__(cls, *args, **kwargs):
+        self = object.__new__(cls)
         fields = self._fields
         if len(args) > len(fields):
             raise TypeError(
@@ -467,6 +497,13 @@ class NamedTuple:
             setattr(self, name, value)
         for name in kwargs:
             raise TypeError("__new__() got an unexpected keyword argument '%s'" % name)
+        return self
+
+    def __reduce_ex__(self, protocol):
+        import copyreg
+        if protocol < 2:
+            return copyreg._reconstructor, (type(self), tuple, self._values())
+        return copyreg.__newobj__, (type(self),) + self._values()
 
     @property
     def _fields(self):

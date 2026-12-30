@@ -68,6 +68,9 @@ class SimpleNamespace:
 
     __hash__ = None
 
+    def __reduce__(self):
+        return type(self), (), self.__dict__
+
 
 class MappingProxyType:
     """Read-only proxy of a mapping."""

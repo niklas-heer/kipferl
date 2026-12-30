@@ -62,11 +62,23 @@ class UUID:
         self._hex = hex
         self.is_safe = is_safe
 
-    def __reduce__(self):
-        # The state in CPython is a number of 128 bits.
-        if self.is_safe is SafeUUID.unknown:
-            return type(self), (self._hex,)
-        return type(self), (self._hex, None, None, None, None, None, self.is_safe)
+    # The state is that of CPython. Most values need more than 64 bits.
+    def __getstate__(self):
+        digits = self._hex.lstrip("0") or "0"
+        if len(digits) > 16 or len(digits) == 16 and digits[0] > "7":
+            from copyreg import _WideInteger
+            state = {"int": _WideInteger(digits)}
+        else:
+            state = {"int": _int(digits, 16)}
+        if self.is_safe is not SafeUUID.unknown:
+            state["is_safe"] = self.is_safe.value
+        return state
+
+    def __setstate__(self, state):
+        value = state["int"]
+        digits = f"{value:x}" if isinstance(value, _int) else value.digits
+        self._hex = "0" * (32 - len(digits)) + digits
+        self.is_safe = SafeUUID(state["is_safe"]) if "is_safe" in state else SafeUUID.unknown
 
     def __str__(self):
         value = self._hex

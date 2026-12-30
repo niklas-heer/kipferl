@@ -38,7 +38,7 @@ class error(Exception):
         super().__init__(msg)
 
 
-def _match(pattern, string, flags=0):
+def match(pattern, string, flags=0):
     return _compile(pattern, flags).match(string)
 
 

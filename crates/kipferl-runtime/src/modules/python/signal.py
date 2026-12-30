@@ -44,6 +44,10 @@ class _Member:
     def __format__(self, spec):
         return format(self.value, spec)
 
+    def __reduce_ex__(self, protocol):
+        # The name of the class is the one of the enum in CPython.
+        return globals()[type(self).__name__], (self.value,)
+
     def __int__(self):
         return self.value
 
@@ -101,6 +105,7 @@ class Handlers(_Member):
 def _handler(name, value):
     handler = object.__new__(Handlers)
     _Member.__init__(handler, name, value)
+    setattr(Handlers, name, handler)
     return handler
 
 
@@ -130,6 +135,9 @@ _SignalsMember = Signals
 
 
 class _Signals:
+    def __reduce__(self):
+        return "Signals"
+
     def __init__(self):
         self.__members__ = {}
         self._values = {}

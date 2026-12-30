@@ -165,6 +165,13 @@ def _without_zip64(extra):
 class ZipInfo:
     """The attributes of one entry of an archive."""
 
+    __slots__ = (
+        'orig_filename', 'filename', 'date_time', 'compress_type', '_compresslevel',
+        'comment', 'extra', 'create_system', 'create_version', 'extract_version',
+        'reserved', 'flag_bits', 'volume', 'internal_attr', 'external_attr',
+        'header_offset', 'CRC', 'compress_size', 'file_size', '_raw_time', '_end_offset',
+    )
+
     def __init__(self, filename="NoName", date_time=(1980, 1, 1, 0, 0, 0)):
         self.orig_filename = filename
         self.filename = _clean_name(filename)

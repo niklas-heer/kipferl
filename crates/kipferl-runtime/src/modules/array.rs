@@ -27,11 +27,9 @@ _WIDER = {"b": "h", "H": "i"}
 
 
 def _integer(typecode, value):
-    if not isinstance(value, int):
-        index = _kipferl_special(value, "__index__")
-        if index is None:
-            raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
-        value = index()
+    if type(value) is not int:
+        import operator
+        value = operator.index(value)
     if typecode not in _LIMITS:
         return int(value)
     low, high, name = _LIMITS[typecode]
@@ -60,24 +58,26 @@ def _single(value):
 
 
 class array:
-    def __init__(self, typecode, initializer=None):
+    def __new__(cls, typecode, initializer=None):
+        self = object.__new__(cls)
         if typecode not in _ITEM_SIZES:
             raise ValueError("bad typecode (must be b, B, u, h, H, i, I, l, L, q, Q, f or d)")
         self.typecode = typecode
         self.itemsize = _ITEM_SIZES[typecode]
         self._kipferl_items = []
         if initializer is None:
-            return
+            return self
         if typecode != "u":
             if isinstance(initializer, str):
                 raise TypeError(f"cannot use a str to initialize an array with typecode '{typecode}'")
             if isinstance(initializer, array) and initializer.typecode == "u":
                 raise TypeError(f"cannot use a unicode array to initialize an array with typecode '{typecode}'")
         if isinstance(initializer, (bytes, bytearray)):
-            self.frombytes(initializer)
-            return
-        for value in initializer:
-            self.append(value)
+            array.frombytes(self, initializer)
+        else:
+            for value in initializer:
+                array.append(self, value)
+        return self
 
     def __repr__(self):
         name = type(self).__name__
@@ -127,6 +127,26 @@ class array:
     def __ne__(self, other):
         return not self == other
 
+    def __copy__(self):
+        return array(self.typecode, self)
+
+    def __deepcopy__(self, memo, /):
+        return array(self.typecode, self)
+
+    def __reduce_ex__(self, protocol, /):
+        import operator
+        state = getattr(self, "__dict__", None)
+        if state is not None:
+            state = {name: value for name, value in state.items() if name not in _FIELDS} or None
+        if operator.index(protocol) < 3:
+            return type(self), (self.typecode, self.tolist()), state
+        return (_array_reconstructor,
+                (type(self), self.typecode, _FORMATS.index(self._format()), self.tobytes()), state)
+
+    def _format(self):
+        # The code for `struct` that says how the items are stored.
+        return "utf-32-le" if self.typecode == "u" else "<" + self._struct_code()
+
     def _require_same_type(self, other):
         if not isinstance(other, array) or self.typecode != other.typecode:
             raise TypeError("bad argument type for built-in operation")
@@ -138,10 +158,8 @@ class array:
             return value
         if self.typecode in ("f", "d"):
             if not isinstance(value, (int, float)):
-                convert = _kipferl_special(value, "__float__")
-                if convert is None:
-                    raise TypeError(f"must be real number, not {type(value).__name__}")
-                value = convert()
+                import math
+                value = math.ldexp(value, 0)
             return float(value) if self.typecode == "d" else _single(float(value))
         return _integer(self.typecode, value)
 
@@ -225,6 +243,45 @@ class array:
         if self.typecode == "u":
             values = [chr(value) for value in values]
         self._kipferl_items.extend(values)
+
+
+_FIELDS = ("typecode", "itemsize", "_kipferl_items")
+
+# The position of a format is its number in a pickle.
+_FORMATS = ("<B", "<b", "<H", ">H", "<h", ">h", "<I", ">I", "<i", ">i", "<Q", ">Q", "<q", ">q",
+            "<f", ">f", "<d", ">d", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+
+
+def _array_reconstructor(arraytype, typecode, mformat_code, items, /):
+    """Internal. Used for pickling support."""
+    import operator
+    import struct
+    if not isinstance(arraytype, type):
+        raise TypeError(f"first argument must be a type object, not {type(arraytype).__name__}")
+    if not issubclass(arraytype, array):
+        raise TypeError(f"{arraytype.__name__} is not a subtype of array.array")
+    if typecode not in _ITEM_SIZES:
+        raise ValueError("second argument must be a valid type code")
+    number = operator.index(mformat_code)
+    if not 0 <= number < len(_FORMATS):
+        raise ValueError("third argument must be a valid machine format code.")
+    if not isinstance(items, bytes):
+        raise TypeError(f"fourth argument should be bytes, not {type(items).__name__}")
+    form = _FORMATS[number]
+    if form == array._format(array(typecode)):
+        return arraytype(typecode, items)
+    if form.startswith("utf"):
+        return arraytype(typecode, items.decode(form))
+    size = struct.calcsize(form)
+    if len(items) % size:
+        raise ValueError("string length not a multiple of item size")
+    if number < 14:
+        # Another machine can have another size for the same code.
+        code = form[1]
+        for known in _ITEM_SIZES:
+            if known not in "ufd" and _ITEM_SIZES[known] == size and known.islower() == code.islower():
+                typecode = known
+    return arraytype(typecode, struct.unpack(f"{form[0]}{len(items) // size}{form[1]}", items))
 
 
 typecodes = "bBuhHiIlLqQfd"

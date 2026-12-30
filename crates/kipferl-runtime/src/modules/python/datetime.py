@@ -54,6 +54,37 @@ def _refuse_order(operator, left, right):
     return NotImplemented
 
 
+def _state(kind, value, length, place, first, last):
+    # A pickled value is one string of bytes. Python 2 gives it as text.
+    if not isinstance(value, (bytes, str)) or len(value) != length:
+        return None
+    is_text = isinstance(value, str)
+    if not first <= (ord(value[place]) if is_text else value[place]) & 127 <= last:
+        return None
+    if is_text:
+        try:
+            value = value.encode("latin-1")
+        except UnicodeEncodeError:
+            raise ValueError("Failed to encode latin1 string when unpickling a %s object. "
+                             "pickle.load(data, encoding='latin1') is assumed." % kind) from None
+    return value
+
+
+def _state_of_time(value):
+    # The six bytes of a time in the state.
+    return (value._hour, value._minute, value._second, value._microsecond >> 16,
+            value._microsecond >> 8 & 255, value._microsecond & 255)
+
+
+def _state_arguments(value, state):
+    return (state,) if value._tzinfo is None else (state, value._tzinfo)
+
+
+def _check_state_tzinfo(tz):
+    if tz is not None and not isinstance(tz, tzinfo):
+        raise TypeError("bad tzinfo state arg")
+
+
 def _check_tzinfo(tz):
     if tz is not None and not isinstance(tz, tzinfo):
         raise TypeError("tzinfo argument must be None or of a tzinfo subclass, "
@@ -265,6 +296,10 @@ class date:
     """date(year, month, day) --> date object"""
 
     def __new__(cls, year=..., month=..., day=...):
+        if month is ...:
+            state = _state("date", year, 4, 2, 1, 12)
+            if state is not None:
+                year, month, day = state[0] * 256 + state[1], state[2], state[3]
         self = object.__new__(cls)
         self._year, self._month, self._day, self._ordinal = _native.check_date(
             year, month, day)
@@ -442,7 +477,8 @@ class date:
         return _refuse("-", other, self)
 
     def __reduce__(self):
-        return (type(self), (self._year, self._month, self._day))
+        year = self._year
+        return type(self), (bytes((year >> 8, year & 255, self._month, self._day)),)
 
 
 date.min = date(1, 1, 1)
@@ -507,6 +543,14 @@ class time:
     """time([hour[, minute[, second[, microsecond[, tzinfo]]]]]) --> a time object"""
 
     def __new__(cls, hour=0, minute=0, second=0, microsecond=0, tzinfo=None, *, fold=0):
+        if type(hour) is not int and not (second or microsecond or tzinfo or fold):
+            state = _state("time", hour, 6, 0, 0, 23)
+            if state is not None:
+                tzinfo = None if type(minute) is int and minute == 0 else minute
+                _check_state_tzinfo(tzinfo)
+                hour, minute, second = state[0] & 127, state[1], state[2]
+                microsecond = state[3] << 16 | state[4] << 8 | state[5]
+                fold = state[0] >> 7
         self = object.__new__(cls)
         fields = _native.check_time(hour, minute, second, microsecond, fold)
         _check_tzinfo(tzinfo)
@@ -680,9 +724,14 @@ class time:
                           self._tzinfo if tzinfo is ... else tzinfo,
                           fold=self._fold if fold is ... else fold)
 
+    def __reduce_ex__(self, protocol):
+        state = _state_of_time(self)
+        if self._fold and protocol > 3:
+            state = (state[0] | 128,) + state[1:]
+        return type(self), _state_arguments(self, bytes(state))
+
     def __reduce__(self):
-        return (type(self), (self._hour, self._minute, self._second,
-                             self._microsecond, self._tzinfo))
+        return time.__reduce_ex__(self, 2)
 
 
 time.min = time(0, 0, 0)
@@ -695,6 +744,15 @@ class datetime(date):
 
     def __new__(cls, year=..., month=..., day=..., hour=0, minute=0, second=0,
                 microsecond=0, tzinfo=None, *, fold=0):
+        if day is ... and tzinfo is None and not fold:
+            state = _state("datetime", year, 10, 2, 1, 12)
+            if state is not None:
+                tzinfo = None if month is ... else month
+                _check_state_tzinfo(tzinfo)
+                year, month, day = state[0] * 256 + state[1], state[2] & 127, state[3]
+                hour, minute, second = state[4], state[5], state[6]
+                microsecond = state[7] << 16 | state[8] << 8 | state[9]
+                fold = state[2] >> 7
         self = object.__new__(cls)
         self._year, self._month, self._day, ordinal = _native.check_date(
             year, month, day)
@@ -1050,10 +1108,15 @@ class datetime(date):
             return hash(self._stamp)
         return hash(self._stamp - _offset_micros(offset))
 
+    def __reduce_ex__(self, protocol):
+        year, month = self._year, self._month
+        if self._fold and protocol > 3:
+            month |= 128
+        state = (year >> 8, year & 255, month, self._day) + _state_of_time(self)
+        return type(self), _state_arguments(self, bytes(state))
+
     def __reduce__(self):
-        return (type(self), (self._year, self._month, self._day, self._hour,
-                             self._minute, self._second, self._microsecond,
-                             self._tzinfo))
+        return datetime.__reduce_ex__(self, 2)
 
 
 _date_class = date
@@ -1143,7 +1206,7 @@ class timezone(tzinfo):
         return self._offset, self._name
 
     def __reduce__(self):
-        return type(self), self.__getinitargs__()
+        return type(self), self.__getinitargs__(), None
 
 
 timezone.utc = timezone(timedelta(0))

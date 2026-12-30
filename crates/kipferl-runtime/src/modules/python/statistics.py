@@ -307,7 +307,7 @@ def correlation(x, y, /, *, method='linear'):
     except ZeroDivisionError:
         raise StatisticsError('at least one of the inputs is constant')
 
-LinearRegression = namedtuple('LinearRegression', ('slope', 'intercept'))
+LinearRegression = namedtuple('LinearRegression', ('slope', 'intercept'), module=__name__)
 
 def linear_regression(x, y, /, *, proportional=False):
     n = len(x)

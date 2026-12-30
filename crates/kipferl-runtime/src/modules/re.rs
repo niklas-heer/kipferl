@@ -99,15 +99,6 @@ fn initialize(module: Value) {
     bind(module, c"_native_compile(pattern, flags)", compile);
     bind(module, c"escape(pattern)", escape);
     py_api::run_python_asset!(module, c"re", "python/re.py");
-    publish_match(module);
-}
-
-/// The engine cannot parse a definition named `match`, a soft keyword, so the
-/// function is defined as `_match` and published under its real name here.
-fn publish_match(target: Obj) {
-    if let Some(function) = target.dict_attribute(c"_match") {
-        let _ = target.set_dict(c"match", &Py::Obj(function));
-    }
 }
 
 fn bind_pattern(pattern: ffi::py_Type) {
@@ -118,7 +109,7 @@ fn bind_pattern(pattern: ffi::py_Type) {
             pattern_search,
         ),
         (
-            c"_match(self, string, pos=0, endpos=9223372036854775807)",
+            c"match(self, string, pos=0, endpos=9223372036854775807)",
             pattern_match,
         ),
         (
@@ -142,7 +133,6 @@ fn bind_pattern(pattern: ffi::py_Type) {
     for (signature, function) in methods {
         bind(target, signature, function);
     }
-    publish_match(target);
     property(pattern, c"pattern", pattern_text);
     property(pattern, c"flags", pattern_flags);
     property(pattern, c"groups", pattern_groups);

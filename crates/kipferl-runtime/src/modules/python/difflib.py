@@ -14,7 +14,7 @@ __all__ = ['get_close_matches', 'ndiff', 'restore', 'SequenceMatcher',
 from collections import namedtuple as _namedtuple
 from types import GenericAlias
 
-Match = _namedtuple('Match', 'a b size')
+Match = _namedtuple('Match', 'a b size', module=__name__)
 
 def _calculate_ratio(matches, length):
     if length:

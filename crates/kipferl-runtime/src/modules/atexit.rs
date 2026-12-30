@@ -68,6 +68,8 @@ def _setup(_invoke):
 
 
 register, unregister, _clear, _ncallbacks, _run_exitfuncs = _setup(_invoke)
+register.__qualname__ = "register"
+unregister.__qualname__ = "unregister"
 del _setup, _invoke
 "#;
 

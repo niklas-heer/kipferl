@@ -118,6 +118,14 @@ class Parameter:
             raise ValueError(f"{name!r} is not a valid parameter name")
         self._name = name
 
+    def __reduce__(self):
+        return (type(self), (self._name, self._kind),
+                {'_default': self._default, '_annotation': self._annotation})
+
+    def __setstate__(self, state):
+        self._default = state['_default']
+        self._annotation = state['_annotation']
+
     @property
     def name(self):
         return self._name

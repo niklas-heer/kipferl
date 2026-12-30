@@ -931,9 +931,13 @@ def unpack_archive(filename, extract_dir=None, format=None, *, filter=None):
         func(filename, extract_dir, **kwargs)
 
 
-class usage(StructSequence):
+class _ntuple_diskusage(StructSequence):
     _title = "usage"
     _fields = ("total", "used", "free")
+
+
+# CPython has the class under another name too, so no file can name it.
+_ntuple_diskusage.__name__ = _ntuple_diskusage.__qualname__ = "usage"
 
 
 def disk_usage(path):
@@ -946,7 +950,7 @@ def disk_usage(path):
     free = st.f_bavail * st.f_frsize
     total = st.f_blocks * st.f_frsize
     used = (st.f_blocks - st.f_bfree) * st.f_frsize
-    return usage((total, used, free))
+    return _ntuple_diskusage((total, used, free))
 
 def chown(path, user=None, group=None):
     """Change owner user and group of the given path.
