@@ -758,24 +758,6 @@ impl Value {
     }
 }
 
-impl ValueSnapshot {
-    pub const fn value(&self) -> Value {
-        Value {
-            raw: (&raw const self.raw).cast_mut(),
-        }
-    }
-}
-
-pub fn global_list(index: c_int) -> Value {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    // SAFETY: the VM is active and its eight global scratch registers have
-    // stable addresses. Replacing one with a list keeps that list GC-rooted.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is the stable writable register obtained above.
-    unsafe { ffi::py_newlist(raw) };
-    Value { raw }
-}
-
 pub fn global_tuple(index: c_int, length: usize) -> Option<Value> {
     assert!((0..8).contains(&index), "PocketPy global register index");
     let length = c_int::try_from(length).ok()?;
@@ -784,21 +766,6 @@ pub fn global_tuple(index: c_int, length: usize) -> Option<Value> {
     let raw = unsafe { ffi::py_getreg(index) };
     // SAFETY: `raw` is writable and `length` was checked to fit PocketPy.
     unsafe { ffi::py_newtuple(raw, length) };
-    Some(Value { raw })
-}
-
-pub fn global_string_bytes(index: c_int, value: &[u8]) -> Option<Value> {
-    assert!((0..8).contains(&index), "PocketPy global register index");
-    let length = c_int::try_from(value.len()).ok()?;
-    // SAFETY: the register has a stable address and PocketPy reserves exactly
-    // `length` bytes plus a trailing NUL for the new string.
-    let raw = unsafe { ffi::py_getreg(index) };
-    // SAFETY: `raw` is the stable writable register obtained above.
-    let destination = unsafe { ffi::py_newstrn(raw, length) };
-    if !value.is_empty() {
-        // SAFETY: both regions cover `value.len()` bytes and do not overlap.
-        unsafe { ptr::copy_nonoverlapping(value.as_ptr(), destination.cast(), value.len()) };
-    }
     Some(Value { raw })
 }
 
@@ -820,48 +787,6 @@ pub fn global_number(index: c_int, value: f64) -> Value {
     // SAFETY: `raw` is the stable writable register obtained above.
     unsafe { ffi::py_newfloat(raw, value) };
     Value { raw }
-}
-
-pub fn call_one_bool(function: Value, argument: Value) -> Result<bool, ()> {
-    // Copy both values before PocketPy grows its stack for the call. Their
-    // owning Python objects remain rooted by the active callback arguments or
-    // containers, while these local trivial values give `py_call` stable refs.
-    // SAFETY: `function` points to an initialized, rooted value.
-    let mut function = unsafe { *function.raw };
-    // SAFETY: `argument` points to an initialized, rooted value.
-    let mut argument = unsafe { *argument.raw };
-    // SAFETY: both local values are initialized and form a one-element argv.
-    if !unsafe { ffi::py_call(&raw mut function, 1, &raw mut argument) } {
-        return Err(());
-    }
-    let returned = Value {
-        // SAFETY: a successful call initializes PocketPy's return register.
-        raw: unsafe { ffi::py_retval() },
-    };
-    let Some(value) = returned.boolean() else {
-        type_error(c"predicate must return bool");
-        return Err(());
-    };
-    Ok(value)
-}
-
-pub fn call(function: Value, arguments: &[Value]) -> bool {
-    let Ok(count) = c_int::try_from(arguments.len()) else {
-        return type_error(c"too many native call arguments");
-    };
-    // Copy every trivial value before entering PocketPy. The original values
-    // remain rooted by their callback stack or owning containers, and the
-    // local contiguous array stays at a stable address for the call.
-    // SAFETY: `function` points to an initialized, rooted value.
-    let mut function = unsafe { *function.raw };
-    let mut copied = arguments
-        .iter()
-        // SAFETY: every argument points to an initialized, rooted value.
-        .map(|value| unsafe { *value.raw })
-        .collect::<Vec<_>>();
-    // SAFETY: `function` and all `count` argument values are initialized. An
-    // empty slice is accepted with argc zero; current callers always pass self.
-    unsafe { ffi::py_call(&raw mut function, count, copied.as_mut_ptr()) }
 }
 
 pub fn call_type(value_type: ffi::py_Type, arguments: &[Value]) -> bool {
@@ -931,17 +856,6 @@ impl RootFrame {
         let raw = unsafe { ffi::py_pushtmp() };
         self.count += 1;
         Value { raw }
-    }
-
-    pub fn top(&self) -> Option<Value> {
-        if self.count == 0 {
-            return None;
-        }
-        Some(Value {
-            // SAFETY: this frame has a live root and no later frame is active,
-            // so the frame's last root remains at the top of the stack.
-            raw: unsafe { ffi::py_peek(-1) },
-        })
     }
 
     pub fn copy_returned(&mut self) -> Value {
