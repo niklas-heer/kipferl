@@ -211,6 +211,11 @@ class GzipFile(_deflate.Reader):
                 self._decompressor = _deflate.decompressor()
                 self._member_crc = 0
                 self._member_size = 0
+            elif self._decompressor.eof:
+                # As in CPython, a damaged end is an error after the data.
+                self._read_trailer()
+                self._new_member = True
+                continue
             # The decompressor can hold output from the input before.
             data = self._decompressor.decompress(b'', size)
             if not data and not self._decompressor.eof:
@@ -221,9 +226,6 @@ class GzipFile(_deflate.Reader):
                 data = self._decompressor.decompress(raw, size)
             self._member_crc = crc32(data, self._member_crc)
             self._member_size += len(data)
-            if self._decompressor.eof:
-                self._read_trailer()
-                self._new_member = True
             if data:
                 return data
 
