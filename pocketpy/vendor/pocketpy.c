@@ -7558,6 +7558,22 @@ static bool str__len__(int argc, py_Ref argv) {
 
 // kipferl patch: printf-style formatting with mapping keys, flags, width, precision and every
 // conversion type, delegated to the format specification mini-language
+// kipferl patch: write a formatted integer of `%` with at least `precision` digits
+static void k_write_digits(c11_sbuf* buf, c11_sv number, int64_t precision, int64_t width,
+                           bool left, bool zero) {
+    int start = number.data[0] == '-' || number.data[0] == '+' || number.data[0] == ' ';
+    if(number.data[start] == '0' && number.size > start + 1) start += 2;  // 0x or 0o
+    int64_t digits = number.size - start;
+    if(zero && !left && precision < width - start) precision = width - start;
+    int64_t zeros = precision > digits ? precision - digits : 0;
+    int64_t spaces = width - number.size - zeros;
+    for(; !left && spaces > 0; spaces--) c11_sbuf__write_char(buf, ' ');
+    c11_sbuf__write_sv(buf, (c11_sv){number.data, start});
+    for(; zeros > 0; zeros--) c11_sbuf__write_char(buf, '0');
+    c11_sbuf__write_sv(buf, (c11_sv){number.data + start, (int)digits});
+    for(; spaces > 0; spaces--) c11_sbuf__write_char(buf, ' ');
+}
+
 static bool str__mod__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     c11_string* self = pk_tostr(&argv[0]);
@@ -7734,6 +7750,7 @@ static bool str__mod__(int argc, py_Ref argv) {
                     PERCENT_FAIL(TypeError("%%c requires an int or a unicode character"));
                 }
                 zero = false;
+                precision = -1;  // kipferl patch
                 break;
             case 's':
             case 'r':
@@ -7763,19 +7780,24 @@ static bool str__mod__(int argc, py_Ref argv) {
         }
         if(type != 's' && type != 'c' && precision < 0 && strchr("eEfFgG", type)) precision = 6;
         if(type == 's' || type == 'c') sign = 0;
-        // CPython's %x and %o take precision as a minimum digit count; it rarely appears
+        // kipferl patch: the precision of an integer is the least number of digits
+        int64_t digits = strchr("dxXo", type) ? precision : 0;
+        if(digits > 0 && !k_check_size(digits > width ? digits : width, 1, "string")) {
+            PERCENT_FAIL((void)0);
+        }
         if(strchr("dxXo", type)) precision = -1;
         // printf-style fields align right unless the `-` flag is given
         // (zero padding goes after the sign instead)
-        if(left || !zero || type == 's') spec[n++] = left ? '<' : '>';
+        if(digits <= 0 && (left || !zero || type == 's')) spec[n++] = left ? '<' : '>';
         if(sign) spec[n++] = sign;
         if(alternate) spec[n++] = '#';
-        if(zero && !left && type != 's') spec[n++] = '0';
-        if(width >= 0) n += snprintf(spec + n, sizeof(spec) - n, "%lld", (long long)width);
+        if(digits <= 0 && zero && !left && type != 's') spec[n++] = '0';
+        if(digits <= 0 && width >= 0) n += snprintf(spec + n, sizeof(spec) - n, "%lld", (long long)width);
         if(precision >= 0) n += snprintf(spec + n, sizeof(spec) - n, ".%lld", (long long)precision);
         spec[n++] = type;
         if(!pk_format_object(pk_current_vm, value, (c11_sv){spec, n})) PERCENT_FAIL((void)0);
-        c11_sbuf__write_sv(&buf, py_tosv(py_retval()));
+        if(digits > 0) k_write_digits(&buf, py_tosv(py_retval()), digits, width, left, zero);
+        else c11_sbuf__write_sv(&buf, py_tosv(py_retval()));
     }
 #undef PERCENT_NEXT_ARG
 #undef PERCENT_FAIL

@@ -905,7 +905,6 @@ fn ignored(source: &str) -> Vec<String> {
             [
                 "del-method-runs-when-the-object-goes",
                 "slots-refuse-other-attributes",
-                "precision-of-whole-numbers",
             ]
             .contains(&name)
             .then(|| format!("{start} {name}"))
@@ -974,21 +973,4 @@ fn slots_are_a_difference_where_python_refuses_other_attributes() {
     ] {
         assert_eq!(ignored(source), Vec::<String>::new(), "{source}");
     }
-}
-
-#[test]
-fn only_a_precision_that_changes_a_whole_number_is_reported() {
-    for format in ["%.3d", "a %% %s %-5.2x", "%(a).4i", "%+.2X"] {
-        assert_eq!(ignored(&format!("'{format}' % x\n")).len(), 1, "{format}");
-    }
-    for format in [
-        "%.2f", "%.3s", "%03d", "%.1d", "%05.3d", "%%.3d", "%.*d", "100%", "%(a", "%d.33d",
-    ] {
-        assert_eq!(
-            ignored(&format!("'{format}' % x\n")),
-            Vec::<String>::new(),
-            "{format}"
-        );
-    }
-    assert_eq!(ignored("print('%.3d')\n"), Vec::<String>::new());
 }

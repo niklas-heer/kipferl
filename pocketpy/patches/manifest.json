@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 73,
+  "patchset_version": 74,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -273,7 +273,9 @@
         "kipferl patch: it owns the type",
         "kipferl patch: the result of reversed(list)",
         "kipferl patch: the end is final, also when the list grows",
-        "kipferl patch: the end is final"
+        "kipferl patch: the end is final",
+        "kipferl patch: write a formatted integer of `%` with at least `precision` digits",
+        "kipferl patch: the precision of an integer is the least number of digits"
       ]
     }
   ],
@@ -589,6 +591,10 @@
     {
       "id": "0078-no-cmath",
       "file": "pocketpy/patches/0078-no-cmath.patch"
+    },
+    {
+      "id": "0079-integer-precision",
+      "file": "pocketpy/patches/0079-integer-precision.patch"
     }
   ]
 }

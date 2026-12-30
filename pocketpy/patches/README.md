@@ -1153,3 +1153,8 @@ Different from CPython: `reversed(dict)` reads the keys once, at the start. An i
 ## 0078: no cmath in the engine
 
 `0078-no-cmath.patch` removes the Python source of `cmath`. `crates/kipferl-runtime/src/modules/cmath.rs` replaces it.
+
+## 0079: precision of integers in `%`
+
+`0079-integer-precision.patch` uses the precision of `%d`, `%x`, `%X` and `%o` as the least number of digits: `'%.3d' % 7` is `007`. It
+was ignored without an error. The precision of `%c` has no effect.

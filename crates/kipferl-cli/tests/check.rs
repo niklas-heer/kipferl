@@ -358,7 +358,6 @@ def work():
     a.other = 1
     print(a)
 work()
-print('%.3d' % 5)
 ",
     );
     let output = Command::new(env!("CARGO_BIN_EXE_kipferl"))
@@ -367,8 +366,8 @@ print('%.3d' % 5)
         .env("KIPFERL_CACHE_DIR", fixture.0.join("cache"))
         .output()
         .expect("kipferl");
-    // Python gives "A", "removed" and "005", and refuses `a.other`.
-    assert_eq!(text(&output.stdout), "A\n5\n", "{}", text(&output.stderr));
+    // Python gives "A" and "removed", and refuses `a.other`.
+    assert_eq!(text(&output.stdout), "A\n", "{}", text(&output.stderr));
 }
 
 #[test]

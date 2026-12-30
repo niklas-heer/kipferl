@@ -4,7 +4,7 @@
 //! These facts are about the engine, not from the conformance data. A test in
 //! `tests/check.rs` runs an example of each, so it fails when one is fixed.
 use ruff_python_ast::visitor::{self, Visitor};
-use ruff_python_ast::{Expr, ExprBinOp, Operator, Stmt, StmtClassDef};
+use ruff_python_ast::{Expr, Stmt, StmtClassDef};
 use ruff_text_size::TextRange;
 
 use super::analysis::Verdict;
@@ -13,7 +13,6 @@ use super::names::{Names, Value};
 
 pub const FINALIZER: &str = "syntax.ClassDef.del-method-runs-when-the-object-goes";
 pub const SLOTS: &str = "syntax.ClassDef.slots-refuse-other-attributes";
-const PRECISION: &str = "builtins.str.__mod__.precision-of-whole-numbers";
 
 /// What to write instead of `__del__`.
 pub const CLEAN_UP: &str = "Clean up with a with statement, contextlib.closing or atexit.";
@@ -36,22 +35,6 @@ pub fn in_class<'a>(
     let mut found: Vec<_> = body.finalizers().collect();
     found.extend(slots(class, &body, classes, names, scope));
     found
-}
-
-/// The precision of a whole number, as in `"%.3d" % 5`.
-pub fn in_operation(operation: &ExprBinOp) -> Option<Ignored> {
-    let Expr::StringLiteral(format) = &*operation.left else {
-        return None;
-    };
-    (operation.op == Operator::Mod && has_whole_number_precision(format.value.to_str())).then(
-        || Ignored {
-            range: format.range,
-            verdict: Verdict::Different,
-            name: PRECISION,
-            reason: "% ignores the precision of a whole number: \"%.3d\" % 5 gives 5, not 005. Write %03d."
-                .to_owned(),
-        },
-    )
 }
 
 /// The statements of a class body, also those in an `if` or a `try`.
@@ -186,41 +169,4 @@ fn mentions_dict(value: &Expr) -> bool {
     let mut search = Search(false);
     search.visit_expr(value);
     search.0
-}
-
-/// Whether a format such as `%.3d` asks for more digits than one. With the flag
-/// `0`, the width does the same.
-fn has_whole_number_precision(format: &str) -> bool {
-    let mut rest = format;
-    while let Some((_, after)) = rest.split_once('%') {
-        if let Some(after) = after.strip_prefix('%') {
-            rest = after;
-            continue;
-        }
-        rest = after;
-        let mut field = after;
-        if let Some((_, after)) = field
-            .strip_prefix('(')
-            .and_then(|field| field.split_once(')'))
-        {
-            field = after;
-        }
-        let width = field.trim_start_matches(['#', '0', '-', ' ', '+']);
-        let flags = field.strip_suffix(width).unwrap_or("");
-        let Some(precision) = width
-            .trim_start_matches(|character: char| character.is_ascii_digit())
-            .strip_prefix('.')
-        else {
-            continue;
-        };
-        let kind = precision.trim_start_matches(|character: char| character.is_ascii_digit());
-        let digits = precision.strip_suffix(kind).unwrap_or("");
-        if !flags.contains('0')
-            && digits.parse::<u32>().is_ok_and(|digits| digits > 1)
-            && kind.starts_with(['d', 'i', 'u', 'o', 'x', 'X'])
-        {
-            return true;
-        }
-    }
-    false
 }
