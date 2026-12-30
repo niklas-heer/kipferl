@@ -137,9 +137,9 @@ fn extreme_native_sizes_and_indices_raise_catchable_errors() {
     let output = run(r"
 import itertools, struct
 try:
-    struct.pack('f', 1e300)
+    struct.pack('<f', 1e300)
     raise AssertionError('float overflow was accepted')
-except ValueError:
+except OverflowError:
     pass
 try:
     bytearray(9223372036854775807)
