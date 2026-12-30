@@ -47,9 +47,15 @@ panic = "abort"
 strip = "symbols"
 overflow-checks = true
 
-# Keep the C bytecode interpreter and musl allocator optimized for speed while
-# letting the much larger Rust stdlib bindings, format parsers, TLS stack, and
-# CLI crates optimize for binary size.
+# Optimize third-party crates and the developer CLI aggressively for size while
+# keeping the runtime bindings at opt-level = "s" and the hot C bytecode VM and
+# musl allocator at opt-level = 2.
+[profile.release.package."*"]
+opt-level = "z"
+
+[profile.release.package.kipferl-cli]
+opt-level = "z"
+
 [profile.release.package.kipferl-pocketpy-sys]
 opt-level = 2
 
