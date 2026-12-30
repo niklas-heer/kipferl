@@ -1,0 +1,4 @@
+# Downloaded scripts and test data must stay byte for byte the same.
+*/script.py -text -whitespace
+*/fixtures/** -text -whitespace
+licenses/* -text -whitespace
