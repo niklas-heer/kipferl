@@ -6,14 +6,14 @@ from .returned import RETURNED
 DETAILED = """
 __future__ abc argparse array base64 binascii bisect builtins cmath collections collections.abc concurrent.futures configparser
 contextlib copy csv dataclasses datetime decimal difflib dis enum errno fnmatch fractions functools gc getpass glob gzip hashlib heapq hmac html
-http http.client importlib inspect io itertools json keyword logging math operator os os.path pathlib
-pickle platform pprint queue random re secrets shlex shutil signal sqlite3 stat statistics string struct subprocess sys tarfile
+http http.client importlib inspect io itertools json keyword linecache logging math operator os os.path pathlib
+pickle platform posixpath pprint queue random re secrets shlex shutil signal sqlite3 stat statistics string struct subprocess sys tarfile
 tempfile textwrap threading time tomllib traceback types typing unicodedata unittest urllib urllib.error urllib.parse
 urllib.request uuid warnings xml xml.etree xml.etree.ElementTree zipfile zlib zoneinfo
 """.split()
 
-# Not useful in a command-line program, or only for CPython's own tests.
-IGNORED = set("antigravity idlelib lib2to3 this turtle turtledemo test msilib nt ntpath winreg winsound msvcrt pydoc_data".split())
+# Not useful in a command-line program, or only for CPython's own tests. The names of posix are listed under os, as its documentation says.
+IGNORED = set("antigravity idlelib lib2to3 this turtle turtledemo test msilib nt ntpath winreg winsound msvcrt posix pydoc_data".split())
 
 # Expressions that make a receiver for method probes. Without one, a method's signature stays unknown.
 SAMPLES = {
