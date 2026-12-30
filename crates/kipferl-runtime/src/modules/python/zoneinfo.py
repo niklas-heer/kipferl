@@ -120,6 +120,7 @@ class ZoneInfo(tzinfo):
         zone = zones.get(key) if isinstance(key, str) else None
         if zone is None:
             zone = cls.no_cache(key)
+            zone._origin = "cache"
             zones[key] = zone
         return zone
 
@@ -131,12 +132,15 @@ class ZoneInfo(tzinfo):
     @classmethod
     def from_file(cls, fobj, /, key=None):
         """Create a ZoneInfo file from a file object."""
-        return cls._make(key, fobj.read())
+        self = cls._make(key, fobj.read())
+        self._origin = "file"
+        return self
 
     @classmethod
     def _make(cls, key, data):
         self = object.__new__(cls)
         self._key = key
+        self._origin = "key"
         self._zone, self._fixed = _native.load_zone(data)
         self._last = None
         return self
@@ -203,11 +207,15 @@ class ZoneInfo(tzinfo):
             return "zoneinfo.%s.from_file(<unnamed>)" % name
         return "zoneinfo.%s(key=%r)" % (name, self._key)
 
-    def __copy__(self):
-        return self
+    def __reduce__(self):
+        if self._origin == "file":
+            import pickle
+            raise pickle.PicklingError("Cannot pickle a ZoneInfo file from a file stream.")
+        return type(self)._unpickle, (self._key, self._origin == "cache")
 
-    def __deepcopy__(self, memo):
-        return self
+    @classmethod
+    def _unpickle(cls, key, from_cache, /):
+        return cls(key) if from_cache else cls.no_cache(key)
 
 
 def available_timezones():

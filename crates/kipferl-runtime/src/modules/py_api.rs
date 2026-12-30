@@ -568,16 +568,21 @@ impl Obj {
         // SAFETY: the value is initialized; success fills the return register.
         let iterator = Kept::new(returned(unsafe { py_iter(self.raw()) })?);
         loop {
-            let source = iterator.get();
-            // SAFETY: the iterator is rooted by `Kept` while Python code runs.
-            match unsafe { py_next(source.raw()) } {
-                0 => return Ok(()),
-                1 => {
-                    let item = Kept::new(returned(true)?);
-                    each(item.get())?;
-                }
-                _ => return Err(Raised),
-            }
+            let Some(item) = iterator.get().next()? else {
+                return Ok(());
+            };
+            let item = Kept::new(item);
+            each(item.get())?;
+        }
+    }
+
+    /// The next item of an iterator, or `None` at its end.
+    pub fn next(&self) -> PyResult<Option<Self>> {
+        // SAFETY: the caller keeps the iterator alive while Python code runs.
+        match unsafe { py_next(self.raw()) } {
+            0 => Ok(None),
+            1 => returned(true).map(Some),
+            _ => Err(Raised),
         }
     }
 

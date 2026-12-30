@@ -25,6 +25,7 @@ pub const MODULES: &[(&str, Option<&str>)] = &[
     ("conio", None),
     ("contextlib", None),
     ("copy", None),
+    ("copyreg", None),
     ("csv", None),
     ("dataclasses", None),
     ("datetime", None),

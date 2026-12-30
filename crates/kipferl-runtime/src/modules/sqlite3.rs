@@ -161,6 +161,9 @@ def _database_name(database):
 
 
 class Connection:
+    def __reduce__(self):
+        raise TypeError("cannot pickle 'sqlite3.Connection' object")
+
     def __init__(self, database, timeout=5.0, detect_types=0, isolation_level="", check_same_thread=True, factory=None, cached_statements=128, uri=False, autocommit=LEGACY_TRANSACTION_CONTROL):
         # check_same_thread, factory and cached_statements need no work here:
         # connect() calls the factory, and the other two change no result.
@@ -279,6 +282,9 @@ class Connection:
 
 
 class Cursor:
+    def __reduce__(self):
+        raise TypeError("cannot pickle 'sqlite3.Cursor' object")
+
     def __init__(self, connection):
         if not isinstance(connection, Connection):
             raise TypeError(f"Cursor() argument 1 must be sqlite3.Connection, not {type(connection).__name__}")

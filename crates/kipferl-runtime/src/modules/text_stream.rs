@@ -25,6 +25,17 @@ impl Newline {
         })
     }
 
+    /// The argument that chooses this mode.
+    pub const fn text(self) -> Option<&'static str> {
+        match self {
+            Self::Translate => None,
+            Self::Any => Some(""),
+            Self::LineFeed => Some("\n"),
+            Self::CarriageReturn => Some("\r"),
+            Self::Both => Some("\r\n"),
+        }
+    }
+
     const fn is_universal(self) -> bool {
         matches!(self, Self::Translate | Self::Any)
     }

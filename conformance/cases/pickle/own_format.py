@@ -1,8 +1,5 @@
 # behaviour: pickle.dumps.writes-the-chosen-protocol
 # behaviour: pickle.loads.reads-text-of-python-2
-# known-failure: Kipferl writes one format of its own for every protocol, and cannot read the data of CPython
-# known-about: pickle.dumps, pickle.loads
-# known-signature: ValueError: invalid pickle data
 import pickle
 
 for protocol in range(6):

@@ -12,6 +12,7 @@ __all__ = ("date", "datetime", "time", "timedelta", "timezone", "tzinfo",
 
 import time as _time
 import _datetime as _native
+from _structseq import StructSequence as _StructSequence
 
 MINYEAR = 1
 MAXYEAR = 9999
@@ -250,12 +251,6 @@ class timedelta:
     def __bool__(self):
         return self._state != (0, 0, 0)
 
-    def __copy__(self):
-        return self
-
-    def __deepcopy__(self, memo):
-        return self
-
     def __reduce__(self):
         return (type(self), self._state)
 
@@ -385,7 +380,7 @@ class date:
 
     def isocalendar(self):
         """Return a named tuple containing ISO year, week number, and weekday."""
-        return _iso_calendar_date(_native.iso_week(self._year, self._ordinal))
+        return IsoCalendarDate(*_native.iso_week(self._year, self._ordinal))
 
     def __eq__(self, other):
         if isinstance(other, datetime):
@@ -446,12 +441,6 @@ class date:
     def __rsub__(self, other):
         return _refuse("-", other, self)
 
-    def __copy__(self):
-        return self
-
-    def __deepcopy__(self, memo):
-        return self
-
     def __reduce__(self):
         return (type(self), (self._year, self._month, self._day))
 
@@ -497,76 +486,21 @@ class tzinfo:
                                  "cannot convert")
         return dt + saving
 
+    def __reduce__(self):
+        hook = getattr(self, "__getinitargs__", None)
+        return type(self), () if hook is None else hook(), self.__getstate__()
 
-class IsoCalendarDate:
+
+class IsoCalendarDate(_StructSequence):
     """The result of date.isocalendar(). It behaves like a named tuple."""
+    _title = "datetime.IsoCalendarDate"
+    _fields = ("year", "week", "weekday")
 
-    def __new__(cls, year, week, weekday):
-        return _iso_calendar_date((year, week, weekday))
+    def __init__(self, year, week, weekday):
+        _StructSequence.__init__(self, (year, week, weekday))
 
-    @property
-    def year(self):
-        return self._items[0]
-
-    @property
-    def week(self):
-        return self._items[1]
-
-    @property
-    def weekday(self):
-        return self._items[2]
-
-    def __repr__(self):
-        return "datetime.IsoCalendarDate(year=%d, week=%d, weekday=%d)" % self._items
-
-    def __len__(self):
-        return 3
-
-    def __iter__(self):
-        return iter(self._items)
-
-    def __getitem__(self, index):
-        return self._items[index]
-
-    def __contains__(self, value):
-        return value in self._items
-
-    def __hash__(self):
-        return hash(self._items)
-
-    def __eq__(self, other):
-        return self._items == _items(other)
-
-    def __ne__(self, other):
-        return self._items != _items(other)
-
-    def __lt__(self, other):
-        return self._items < _items(other)
-
-    def __le__(self, other):
-        return not _items(other) < self._items
-
-    def __gt__(self, other):
-        return _items(other) < self._items
-
-    def __ge__(self, other):
-        return not self._items < _items(other)
-
-    def index(self, value):
-        return list(self._items).index(value)
-
-    def count(self, value):
-        return list(self._items).count(value)
-
-
-def _items(value):
-    return value._items if isinstance(value, IsoCalendarDate) else value
-
-
-def _iso_calendar_date(items):
-    self = object.__new__(IsoCalendarDate)
-    self._items = items
-    return self
+    def __reduce__(self):
+        return tuple, (self._kipferl_native,)
 
 
 class time:
@@ -745,12 +679,6 @@ class time:
                           self._microsecond if microsecond is ... else microsecond,
                           self._tzinfo if tzinfo is ... else tzinfo,
                           fold=self._fold if fold is ... else fold)
-
-    def __copy__(self):
-        return self
-
-    def __deepcopy__(self, memo):
-        return self
 
     def __reduce__(self):
         return (type(self), (self._hour, self._minute, self._second,
@@ -1209,11 +1137,13 @@ class timezone(tzinfo):
             raise ValueError("fromutc: dt.tzinfo is not self")
         return dt + self._offset
 
-    def __copy__(self):
-        return self
+    def __getinitargs__(self):
+        if self._name is None:
+            return (self._offset,)
+        return self._offset, self._name
 
-    def __deepcopy__(self, memo):
-        return self
+    def __reduce__(self):
+        return type(self), self.__getinitargs__()
 
 
 timezone.utc = timezone(timedelta(0))

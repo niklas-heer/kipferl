@@ -67,10 +67,9 @@ for wrap in WRAPS[:3]:
 
 endless = []
 endless.append(endless)
-try:
-    pickle.dumps(endless)
-except RecursionError:
-    print("done")
+again = pickle.loads(pickle.dumps(endless))
+assert again[0] is again
+print("done")
 "#,
     );
     assert_eq!(

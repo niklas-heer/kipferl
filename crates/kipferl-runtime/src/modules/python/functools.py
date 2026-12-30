@@ -248,6 +248,28 @@ class partial:
             name = "functools.partial"
         return f"{name}({', '.join(parts)})"
 
+    def __reduce__(self):
+        names = dict(self.__dict__)
+        for name in ("func", "args", "keywords"):
+            del names[name]
+        return type(self), (self.func,), (self.func, self.args, self.keywords or None, names or None)
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple):
+            raise TypeError("invalid partial state")
+        if len(state) != 4:
+            raise TypeError(f"expected 4 items in state, got {len(state)}")
+        func, args, keywords, names = state
+        if (not callable(func) or not isinstance(args, tuple) or
+                not (keywords is None or isinstance(keywords, dict)) or
+                not (names is None or isinstance(names, dict))):
+            raise TypeError("invalid partial state")
+        for name, value in (names or {}).items():
+            setattr(self, name, value)
+        self.func = func
+        self.args = args
+        self.keywords = {} if keywords is None else dict(keywords)
+
 
 def partialmethod(func, /, *args, **keywords):
     """Method descriptor with partial application of the given arguments and keywords."""

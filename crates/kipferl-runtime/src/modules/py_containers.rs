@@ -75,6 +75,15 @@ impl Roots {
         append(&self.0.get(), value);
     }
 
+    /// The list that holds the values.
+    pub const fn list(&self) -> Obj {
+        self.0.get()
+    }
+
+    pub fn get(&self, index: c_int) -> Option<Obj> {
+        self.0.get().item(usize::try_from(index).ok()?)
+    }
+
     /// Release every value after the first `length`.
     pub fn truncate(&self, length: c_int) {
         let list = self.0.get();

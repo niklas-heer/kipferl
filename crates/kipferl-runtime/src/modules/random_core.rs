@@ -49,6 +49,20 @@ impl Twister {
         Self { words, index: SIZE }
     }
 
+    /// The words and the index, as `random.getstate()` shows them.
+    pub(super) fn state(&self) -> impl Iterator<Item = u32> {
+        let index = u32::try_from(self.index).unwrap_or(0);
+        self.words.iter().copied().chain([index])
+    }
+
+    /// The generator with a state from `state()`.
+    pub(super) fn from_state(state: &[u32]) -> Option<Self> {
+        let (index, words) = state.split_last()?;
+        let index = usize::try_from(*index).ok()?;
+        let words = words.try_into().ok()?;
+        (index <= SIZE).then_some(Self { words, index })
+    }
+
     fn next(&mut self) -> u32 {
         if self.index >= SIZE {
             for index in 0..SIZE {

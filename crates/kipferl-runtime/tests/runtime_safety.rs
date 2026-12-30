@@ -273,8 +273,9 @@ bad_stdc = [
 assert not bad_stdc, bad_stdc
 assert not [c for c in seen if c.__name__ == 'Memory'], seen
 
-# Crafted pickles: raw forged pointers, malformed headers/streams, and pickles
-# targeting reserved NULL `stdc` type indices or unloaded `vmath` type slots.
+# Crafted pickles in the format of older versions: raw forged pointers, malformed
+# headers/streams, and pickles targeting reserved NULL `stdc` type indices or
+# unloaded `vmath` type slots.
 forged = b'PK99(list)\n0\n*' + bytes([99, 0, 1, 0, 0, 0, 0, 0, 16] + [0] * 15) + b'-'
 forged_stdc_slot = b'PK\n0\n\x1f\x2c\x00-'
 forged_unloaded_vmath = b'PK\n0\n*' + bytes([55, 0, 0, 0, 0, 0, 0, 0, 0] + [0] * 15) + b'-'
@@ -284,8 +285,20 @@ for data in [forged, b'PK\n0\n\x1f\x15\x7f-', b'PK\n1\n\x00\x05-', b'PK\n0\n\x1d
     try:
         pickle.loads(data)
         raise AssertionError('malformed pickle was accepted')
-    except (ValueError, ImportError) as error:
-        print(type(error).__name__)
+    except pickle.UnpicklingError:
+        pass
+# Pickles that ask for objects without their constructor, or give a state or
+# items to values that have none.
+new = lambda module, name: b'\x80\x02c' + module + b'\n' + name + b'\n)\x81'
+for data in [new(b'_io', b'FileIO') + b'.', new(b'_random', b'Random') + b'.', new(b're', b'Pattern') + b'.',
+             new(b'builtins', b'len') + b'.', new(b'array2d', b'array2d') + b'.', b'K\x01}b.', b'c__builtin__\nlen\n}b.',
+             b'K\x01(K\x02e.', b'K\x01K\x02K\x03s.', b'K\x01K\x02R.', b'c__builtin__\nint\nK\x02R.',
+             b'\x80\x04K\x01(K\x02\x90.', b'r\xff\xff\xff\x7f.', b'Nr\xff\xff\xff\x7f0j\xfe\xff\xff\x7f.']:
+    try:
+        repr(pickle.loads(data))
+        raise AssertionError('malformed pickle was accepted: %r' % data)
+    except (pickle.UnpicklingError, TypeError, AttributeError, ImportError):
+        pass
 class Point:
     def __init__(self, x):
         self.x = x
@@ -299,12 +312,34 @@ assert pickle.loads(pickle.dumps(grid)).tolist() == grid.tolist()
 print('value forging stays unavailable')
 ");
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        output.stdout,
-        b"ValueError\nValueError\nValueError\nValueError\nImportError\nValueError\nValueError\n\
-ValueError\nValueError\nvalue forging stays unavailable\n"
-    );
+    assert_eq!(output.stdout, b"value forging stays unavailable\n");
     assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+// The engine's own pickle format crashed when it read a type whose module was not
+// imported yet.
+#[test]
+fn pickles_import_the_module_of_their_values() {
+    let output = run(r"
+import array2d, pickle, vmath
+grid = array2d.array2d(2, 1, 'ab')
+grid[1, 0] = [grid]
+matrix = vmath.mat3x3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)
+for value in (grid, vmath.vec2(1.5, 2.0), vmath.vec4i(1, 2, 3, 4), vmath.color32(1, 2, 3, 4), matrix):
+    for protocol in range(6):
+        data = pickle.dumps(value, protocol)
+        assert protocol or str(pickle.loads(data)) == str(value)
+        print(data.hex())
+");
+    assert!(output.status.success(), "{output:?}");
+    let pickles = String::from_utf8(output.stdout).expect("hexadecimal digits");
+    assert_eq!(pickles.lines().count(), 30);
+    for data in pickles.lines() {
+        let output = run(&format!(
+            "import pickle; print(type(pickle.loads(bytes.fromhex('{data}'))).__name__)"
+        ));
+        assert!(output.status.success(), "{data}: {output:?}");
+    }
 }
 
 // C methods and constructors trusted their first argument's type: `dict.clear([1])`

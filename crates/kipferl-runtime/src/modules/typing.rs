@@ -173,6 +173,9 @@ class _SpecialForm(_InUnions):
     def __init__(self, name):
         self._name = name
 
+    def __reduce__(self):
+        return self._name
+
     def __getitem__(self, parameters):
         if self is Union:
             if parameters == ():
@@ -293,6 +296,9 @@ class TypeVar(_InUnions):
         self.__covariant__ = covariant
         self.__contravariant__ = contravariant
         self.__infer_variance__ = infer_variance
+
+    def __reduce__(self):
+        return self.__name__
 
     def __repr__(self):
         if self.__infer_variance__:

@@ -4,12 +4,14 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use kipferl_pocketpy_sys as ffi;
 
 use super::bytearray::buffer;
+use super::py_api::{
+    Args, Py, callback, type_error as raise_type_error, value_error as raise_value_error,
+};
 use super::random_core::{Twister, float_hash, text_key};
 use crate::native::{
     Arguments, Callback, NativeFunction, NativeModule, NativeModuleKind, RootFrame, Value,
-    bind_type_method, create_type, execute_inline_module,
-    return_number,
-    return_value, runtime_error, type_error, value_error,
+    bind_type_method, create_type, execute_inline_module, return_number, return_value,
+    runtime_error, type_error, value_error,
 };
 
 unsafe extern "C" {
@@ -26,6 +28,8 @@ const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
 const METHODS: &[(&CStr, Callback)] = &[
     (c"__new__", new_generator),
     (c"seed", seed),
+    (c"getstate", get_state),
+    (c"setstate", set_state),
     (c"random", random),
     (c"getrandbits", getrandbits),
     (c"up_to", up_to),
@@ -58,6 +62,25 @@ class Random:
             raise ValueError("Kipferl supports only version 2 of random.seed()")
         self._generator.seed(a)
         self.gauss_next = None
+
+    def getstate(self):
+        return 3, self._generator.getstate(), self.gauss_next
+
+    def setstate(self, state):
+        version, words, gauss_next = state
+        if version != 3:
+            raise ValueError("state with version %s passed to Random.setstate() of version 3" % version)
+        self._generator.setstate(words)
+        self.gauss_next = gauss_next
+
+    def __getstate__(self):
+        return self.getstate()
+
+    def __setstate__(self, state):
+        self.setstate(state)
+
+    def __reduce__(self):
+        return self.__class__, (), self.getstate()
 
     def random(self):
         return self._generator.random()
@@ -206,6 +229,8 @@ sample = _shared.sample
 choices = _shared.choices
 uniform = _shared.uniform
 gauss = _shared.gauss
+getstate = _shared.getstate
+setstate = _shared.setstate
 "#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -311,6 +336,45 @@ unsafe extern "C" fn seed(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let none = roots.none();
     return_value(none)
 }
+
+/// The generator that a method was called on.
+fn twister(arguments: &Args) -> Result<*mut Twister, super::py_api::Raised> {
+    let generator = arguments.get(0)?;
+    if !generator.is_instance(GENERATOR_TYPE.load(Ordering::Acquire)) {
+        return Err(raise_type_error("expected a random generator"));
+    }
+    // SAFETY: the type check establishes Twister userdata.
+    Ok(unsafe { generator.value().userdata::<Twister>() })
+}
+
+callback!(get_state, |arguments| {
+    // SAFETY: the object is alive, and nothing here changes its state.
+    let state = unsafe { &*twister(arguments)? };
+    Ok(Py::Tuple(
+        state.state().map(|word| Py::Int(i64::from(word))).collect(),
+    ))
+});
+
+callback!(set_state, |arguments| {
+    let words = arguments
+        .get(1)?
+        .sequence()
+        .ok_or_else(|| raise_type_error("state vector must be a tuple"))?;
+    let words = words
+        .iter()
+        .map(|word| {
+            word.value()
+                .integer()
+                .and_then(|word| u32::try_from(word).ok())
+        })
+        .collect::<Option<Vec<_>>>();
+    let state = words
+        .and_then(|words| Twister::from_state(&words))
+        .ok_or_else(|| raise_value_error("state vector is the wrong size"))?;
+    // SAFETY: the object is alive, and nothing else uses its state now.
+    unsafe { *twister(arguments)? = state };
+    Ok(Py::None)
+});
 
 unsafe extern "C" fn random(argc: c_int, stack: ffi::py_StackRef) -> bool {
     receiver(argc, stack, 1).is_some_and(|(state, _)| return_number(state.random()))

@@ -70,12 +70,16 @@ mod os_error;
 mod os_path;
 mod pathlib;
 mod pickle;
+mod pickle_names;
+mod pickle_read;
+mod pickle_write;
 mod py_api;
 mod py_containers;
 mod python_modules;
 mod random;
 mod random_core;
 mod re;
+mod reduce;
 mod regex_core;
 mod secrets;
 #[cfg(feature = "interactive")]
@@ -164,6 +168,7 @@ const MODULES: &[NativeModule] = &[
     binascii::MODULE,
     tui::MODULE,
     copy::MODULE,
+    reduce::MODULE,
     typing::MODULE,
     configparser::MODULE,
     contextlib::MODULE,
@@ -256,6 +261,7 @@ pub fn register_all() {
     bytearray::register();
     builtin_methods::register();
     number_methods::register();
+    reduce::register();
     register_modules(MODULES);
 }
 

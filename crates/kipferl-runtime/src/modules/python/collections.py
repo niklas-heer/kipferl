@@ -124,9 +124,10 @@ class deque:
     def __copy__(self):
         return self.copy()
 
-    def __deepcopy__(self, memo):
-        import copy
-        return type(self)(copy.deepcopy(self._list(), memo), self._maxlen)
+    def __reduce__(self):
+        arguments = () if self._maxlen is None else ((), self._maxlen)
+        state = _state_without(self, "_items", "_head", "_maxlen")
+        return type(self), arguments, state, iter(self)
 
     def rotate(self, n=1):
         """Rotate the deque n steps to the right (default n=1).  If n is negative, rotates left."""
@@ -292,9 +293,10 @@ class defaultdict(dict):
     def __copy__(self):
         return self.copy()
 
-    def __deepcopy__(self, memo):
-        import copy
-        return type(self)(self.default_factory, copy.deepcopy(dict(self), memo))
+    def __reduce__(self):
+        factory = self.default_factory
+        arguments = () if factory is None else (factory,)
+        return type(self), arguments, None, None, iter(self.items())
 
     @_recursive_repr()
     def __repr__(self):
@@ -368,6 +370,10 @@ class OrderedDict(dict):
 
     def __copy__(self):
         return self.copy()
+
+    def __reduce__(self):
+        state = self.__getstate__()
+        return type(self), (), state, None, iter(self.items())
 
     @classmethod
     def fromkeys(cls, iterable, value=None):
@@ -458,14 +464,20 @@ except TypeError:
         def __mul__(self, n):
             return tuple(list(self._kipferl_native) * n)
 
-        def index(self, value):
-            return list(self._kipferl_native).index(value)
+        def index(self, value, start=0, stop=_sys.maxsize, /):
+            return self._kipferl_native.index(value, start, stop)
 
-        def count(self, value):
-            return list(self._kipferl_native).count(value)
+        def count(self, value, /):
+            return self._kipferl_native.count(value)
 
     def _plain(value):
         return value._kipferl_native if isinstance(value, _Tuple) else value
+
+
+def _state_without(self, *names):
+    """The attributes of an object apart from those that hold its content."""
+    state = {name: value for name, value in self.__dict__.items() if name not in names}
+    return state or None
 
 
 def _field(index):
@@ -532,13 +544,6 @@ class {name}(_Tuple):
     def __getnewargs__(self):
         return tuple(self)
 
-    def __copy__(self):
-        return self
-
-    def __deepcopy__(self, memo):
-        import copy
-        return self._make([copy.deepcopy(value, memo) for value in self])
-
     def __repr__(self):
         fields = [name + '=' + repr(value) for name, value in zip(self._fields, self)]
         return type(self).__name__ + '(' + ', '.join(fields) + ')'
@@ -569,8 +574,12 @@ def namedtuple(typename, field_names, *, rename=False, defaults=None, module=Non
     result.__doc__ = f"{typename}({', '.join(names)})"
     for index, name in enumerate(names):
         setattr(result, name, _field(index))
-    if module is not None:
-        result.__module__ = module
+    if module is None:
+        try:
+            module = _sys._getframe(1).f_globals.get("__name__", "__main__")
+        except (AttributeError, ValueError):
+            module = "__main__"
+    result.__module__ = module
     return result
 
 

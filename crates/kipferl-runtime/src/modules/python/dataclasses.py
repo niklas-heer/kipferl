@@ -458,7 +458,22 @@ def _process_class(cls, options):
         if _own(cls, '__slots__') is not MISSING:
             raise TypeError(f'{cls.__name__} already specifies __slots__')
         cls.__slots__ = tuple([f.name for f in cls_fields if f._field_type is _FIELD])
+        if options['frozen']:
+            # The attributes of a frozen object cannot be set the usual way.
+            if _own(cls, '__getstate__') is MISSING:
+                cls.__getstate__ = _dataclass_getstate
+            if _own(cls, '__setstate__') is MISSING:
+                cls.__setstate__ = _dataclass_setstate
     return cls
+
+
+def _dataclass_getstate(self):
+    return [getattr(self, f.name) for f in fields(self)]
+
+
+def _dataclass_setstate(self, state):
+    for field, value in zip(fields(self), state):
+        object.__setattr__(self, field.name, value)
 
 
 def dataclass(cls=None, /, *, init=True, repr=True, eq=True, order=False,

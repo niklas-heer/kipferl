@@ -70,6 +70,9 @@ def list_dialects():
 
 
 class reader:
+    def __reduce__(self):
+        raise TypeError("cannot pickle '_csv.reader' object")
+
     def __init__(self, iterable, dialect=None, **options):
         self._lines = iter(iterable)
         self.dialect = _dialect(dialect, options)
@@ -98,6 +101,9 @@ class reader:
 
 
 class writer:
+    def __reduce__(self):
+        raise TypeError("cannot pickle '_csv.writer' object")
+
     def __init__(self, fileobj, dialect=None, **options):
         if not callable(getattr(fileobj, "write", None)):
             raise TypeError('argument 1 must have a "write" method')

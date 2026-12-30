@@ -1,8 +1,5 @@
 # behaviour: copy.copy.asks-the-object-for-its-state
 # behaviour: copy.deepcopy.asks-the-object-for-its-state
-# known-failure: copy never calls __getstate__, __setstate__ and __reduce__, and takes all attributes instead, without an error
-# known-about: copy.copy, copy.deepcopy
-# known-signature: stdout line 1: expected 'asked again asked again', got 'secret secret'
 import copy
 
 

@@ -1,8 +1,5 @@
 # behaviour: pickle.dumps.asks-the-object-for-its-state
 # behaviour: pickle.loads.gives-the-state-to-the-object
-# known-failure: pickle never calls __getstate__ and __setstate__, and writes all attributes instead, without an error
-# known-about: pickle.dumps, pickle.loads
-# known-signature: stdout line 1: expected 'False asked again', got 'True secret'
 import pickle
 
 

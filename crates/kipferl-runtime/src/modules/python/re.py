@@ -102,3 +102,10 @@ def _compile(pattern, flags):
         _cache.clear()
     _cache[key] = compiled
     return compiled
+
+
+def _pickle(pattern):
+    return _compile, (pattern.pattern, pattern.flags)
+
+
+Pattern.__reduce__ = _pickle

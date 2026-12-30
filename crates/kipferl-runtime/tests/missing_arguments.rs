@@ -80,6 +80,7 @@ pathlib | 1 | _parse
 pathlib | 2 | _less
 pathlib | 3 | _match_parts
 pickle | 1 | _read _write
+pickle | 3 | _find_class
 posix | 1 | _exit chdir chroot close dup fchdir fdatasync fsdecode fsencode fstat fsync get_blocking
 posix | 1 | get_inheritable getpgid getsid isatty lstat major minor mkdir mkfifo mknod nice readlink
 posix | 1 | remove rmdir setegid seteuid setgid setuid stat statvfs strerror sysconf system tcgetpgrp

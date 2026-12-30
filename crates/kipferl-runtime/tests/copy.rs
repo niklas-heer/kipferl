@@ -118,7 +118,7 @@ fn calls_custom_deepcopy_and_copy_hooks_and_propagates_errors() {
         ),
         (
             concat!("import copy\n", "copy.copy(x for x in [])",),
-            "TypeError: object does not support copy",
+            "TypeError: cannot pickle 'generator' object",
         ),
         (
             concat!(

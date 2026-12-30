@@ -25,6 +25,9 @@ def _buffer(data):
 
 
 class _Hash:
+    def __reduce__(self):
+        raise TypeError("cannot pickle '_hashlib.HASH' object")
+
     def __init__(self, algorithm, data=b""):
         self._algorithm = algorithm
         self._data = _buffer(data)

@@ -25,6 +25,9 @@ def _buffer(data):
 
 
 class HMAC:
+    def __reduce__(self):
+        raise TypeError("cannot pickle '_hashlib.HMAC' object")
+
     def __init__(self, key, msg=None, digestmod=""):
         if not isinstance(key, (bytes, bytearray)):
             raise TypeError(f"key: expected bytes or bytearray, but got '{type(key).__name__}'")

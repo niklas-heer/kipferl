@@ -357,14 +357,8 @@ _STYLES = {
 
 class Formatter(object):
 
-    # A built-in function would become a method here and get the formatter.
+    # Built-in functions become methods in the modules of the runtime.
     converter = staticmethod(time.localtime)
-
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        converter = cls.__dict__.get('converter')
-        if converter in (time.localtime, time.gmtime):
-            cls.converter = staticmethod(converter)
 
     def __init__(self, fmt=None, datefmt=None, style='%', validate=True, *,
                  defaults=None):
@@ -382,12 +376,7 @@ class Formatter(object):
     default_msec_format = '%s,%03d'
 
     def formatTime(self, record, datefmt=None):
-        converter = self.converter
-        function = getattr(converter, "__func__", None)
-        if function in (time.localtime, time.gmtime):
-            # A Python function, unlike CPython's own, becomes a method here.
-            converter = function
-        ct = converter(record.created)
+        ct = self.converter(record.created)
         if datefmt:
             s = time.strftime(datefmt, ct)
         else:

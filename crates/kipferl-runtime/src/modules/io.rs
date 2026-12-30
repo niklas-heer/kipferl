@@ -155,6 +155,7 @@ fn bind_string(value_type: ffi::py_Type) {
             (c"writelines", write_lines),
             (c"seek", string_seek),
             (c"tell", string_tell),
+            (c"_newline", string_newline),
             (c"truncate", string_truncate),
             (c"getvalue", string_value),
             (c"close", string_close),
@@ -580,6 +581,11 @@ callback!(string_seek, |arguments| {
     };
     drop(memory);
     Err(failure)
+});
+
+callback!(string_newline, |arguments| {
+    let newline = string(arguments)?.newline;
+    Ok(newline.text().map_or(Py::None, Py::from))
 });
 
 callback!(string_tell, |arguments| Ok(position(

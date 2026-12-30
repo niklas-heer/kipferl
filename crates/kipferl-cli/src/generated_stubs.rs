@@ -6,6 +6,7 @@ pub const STUBS: &[(&str, &str)] = &[
     ("args.pyi", include_str!("../../../stubs/args.pyi")),
     ("base64.pyi", include_str!("../../../stubs/base64.pyi")),
     ("copy.pyi", include_str!("../../../stubs/copy.pyi")),
+    ("copyreg.pyi", include_str!("../../../stubs/copyreg.pyi")),
     ("csv.pyi", include_str!("../../../stubs/csv.pyi")),
     ("fnmatch.pyi", include_str!("../../../stubs/fnmatch.pyi")),
     ("glob.pyi", include_str!("../../../stubs/glob.pyi")),

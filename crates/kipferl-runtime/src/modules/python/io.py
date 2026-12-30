@@ -195,6 +195,38 @@ def _install(source, target):
             setattr(target, name, value)
 
 
+class _BytesState:
+    def __getstate__(self):
+        return self.getvalue(), self.tell(), dict(self.__dict__) or None
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple) or len(state) < 3:
+            raise TypeError("_io.BytesIO.__setstate__ argument should be 3-tuple, got %s"
+                            % type(state).__name__)
+        self.__init__(state[0])
+        self.seek(state[1])
+        self.__dict__.update(state[2] or {})
+
+
+class _StringState:
+    def __getstate__(self):
+        return self.getvalue(), self._newline(), self.tell(), dict(self.__dict__) or None
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple) or len(state) < 4:
+            raise TypeError("_io.StringIO.__setstate__ argument should be 4-tuple, got %s"
+                            % type(state).__name__)
+        value, newline = state[:2]
+        if newline in ("\r", "\r\n"):
+            # The value has the line ends that __init__ writes.
+            value = value.replace(newline, "\n")
+        self.__init__(value, newline)
+        self.seek(state[2])
+        self.__dict__.update(state[3] or {})
+
+
+_install(_BytesState, BytesIO)
+_install(_StringState, StringIO)
 _install(_Base, IOBase)
 _install(_RawBase, RawIOBase)
 _install(_BufferedBase, BufferedIOBase)

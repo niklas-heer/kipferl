@@ -12,6 +12,9 @@ use crate::native::{
 
 #[cfg(not(kipferl_precompiled_stdlib))]
 const SOURCE: &str = r#"
+Ellipsis = ...
+
+
 def pow(base, exp, mod=None):
     if mod is None:
         return base ** exp
