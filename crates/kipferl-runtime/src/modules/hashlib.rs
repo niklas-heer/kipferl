@@ -54,23 +54,25 @@ class _Hash:
         return _Hash(self._algorithm, self._data)
 
 
-def md5(data=b""):
-    return _Hash("md5", data)
+# No algorithm here is blocked for security, so `usedforsecurity` changes nothing,
+# as in a CPython whose OpenSSL has no such policy.
+def md5(string=b"", *, usedforsecurity=True):
+    return _Hash("md5", string)
 
 
-def sha1(data=b""):
-    return _Hash("sha1", data)
+def sha1(string=b"", *, usedforsecurity=True):
+    return _Hash("sha1", string)
 
 
-def sha256(data=b""):
-    return _Hash("sha256", data)
+def sha256(string=b"", *, usedforsecurity=True):
+    return _Hash("sha256", string)
 
 
-def sha512(data=b""):
-    return _Hash("sha512", data)
+def sha512(string=b"", *, usedforsecurity=True):
+    return _Hash("sha512", string)
 
 
-def new(name, data=b""):
+def new(name, data=b"", *, usedforsecurity=True):
     normalized = name.lower().replace("-", "")
     if normalized not in ("md5", "sha1", "sha256", "sha512"):
         raise ValueError("unsupported hash type")

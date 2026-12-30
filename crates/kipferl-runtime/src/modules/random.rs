@@ -99,11 +99,23 @@ class Random:
     def shuffle(self, x):
         self._generator.shuffle(x)
 
-    def sample(self, population, k):
+    def sample(self, population, k, *, counts=None):
         population = _items(population)
         if isinstance(population, (dict, set)) or not hasattr(population, "__len__"):
             raise TypeError("Population must be a sequence.  For dicts or sets, use sorted(d).")
         n = len(population)
+        if counts is not None:
+            from bisect import bisect
+            from itertools import accumulate
+            totals = list(accumulate(counts))
+            if len(totals) != n:
+                raise ValueError("The number of counts does not match the population")
+            total = totals.pop() if totals else 0
+            if not isinstance(total, int):
+                raise TypeError("Counts must be integers")
+            if total < 0:
+                raise ValueError("Counts must be non-negative")
+            return [population[bisect(totals, s)] for s in self.sample(range(total), k=k)]
         if k < 0 or k > n:
             raise ValueError("Sample larger than population or is negative")
         up_to = self._generator.up_to
@@ -189,7 +201,7 @@ getrandbits = _shared._generator.getrandbits
 randrange = _shared.randrange
 randint = _shared.randint
 choice = _shared.choice
-shuffle = _shared._generator.shuffle
+shuffle = _shared.shuffle
 sample = _shared.sample
 choices = _shared.choices
 uniform = _shared.uniform

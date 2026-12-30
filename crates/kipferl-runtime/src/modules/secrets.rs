@@ -28,10 +28,10 @@ const SIGNATURES: &[NativeSignature] = &[
 ];
 
 const COMPATIBILITY_SOURCE: &str = r#"
-def choice(sequence):
-    if len(sequence) == 0:
-        raise IndexError("cannot choose from an empty sequence")
-    return sequence[randbelow(len(sequence))]
+def choice(seq):
+    if not len(seq):
+        raise IndexError("Cannot choose from an empty sequence")
+    return seq[randbelow(len(seq))]
 "#;
 
 pub(super) const MODULE: NativeModule = NativeModule {

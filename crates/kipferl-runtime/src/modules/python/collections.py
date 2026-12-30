@@ -315,6 +315,9 @@ class defaultdict(dict):
         return result
 
 
+_MISSING = object()
+
+
 class OrderedDict(dict):
     """Dictionary that remembers insertion order"""
 
@@ -343,6 +346,12 @@ class OrderedDict(dict):
         for key in self:
             break
         return key, dict.pop(self, key)
+
+    def pop(self, key, default=_MISSING):
+        """Remove the key and return its value, or the default if it is missing."""
+        if default is _MISSING:
+            return dict.pop(self, key)
+        return dict.pop(self, key, default)
 
     @_recursive_repr()
     def __repr__(self):
