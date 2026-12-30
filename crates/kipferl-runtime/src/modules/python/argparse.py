@@ -1125,7 +1125,11 @@ class _ActionsContainer(_AttributeHolder):
         registry[value] = object
 
     def _registry_get(self, registry_name, value, default=None):
-        return self._registries[registry_name].get(value, default)
+        try:
+            return self._registries[registry_name].get(value, default)
+        except TypeError:
+            # Bound methods such as date.fromisoformat have no hash here yet.
+            return default
 
     def set_defaults(self, **kwargs):
         self._defaults.update(kwargs)
@@ -2016,7 +2020,9 @@ class ArgumentParser(_ActionsContainer):
             raise ArgumentError(action, msg)
 
         except (TypeError, ValueError):
-            name = getattr(action.type, '__name__', repr(action.type))
+            # Bound methods do not have a name of their own here yet.
+            function = getattr(action.type, '__func__', action.type)
+            name = getattr(function, '__name__', repr(action.type))
             args = {'type': name, 'value': arg_string}
             msg = _text('invalid %(type)s value: %(value)r')
             raise ArgumentError(action, msg % args)
