@@ -36,35 +36,45 @@ def _attribute(value):
 _ENTITIES = {'lt': '<', 'gt': '>', 'quot': '"', 'apos': "'", 'amp': '&'}
 
 def _unescape(value):
+    if '&' not in value:
+        return value
     parts = value.split('&')
-    result = parts[0]
+    result = [parts[0]]
     for part in parts[1:]:
         name, separator, rest = part.partition(';')
         if not separator or not name:
             raise ValueError('not well-formed (invalid token)')
         if name.startswith('#x'):
-            result += chr(int(name[2:], 16))
+            result.append(chr(int(name[2:], 16)))
         elif name.startswith('#'):
-            result += chr(int(name[1:]))
+            result.append(chr(int(name[1:])))
         elif name in _ENTITIES:
-            result += _ENTITIES[name]
+            result.append(_ENTITIES[name])
         else:
             raise ValueError(f'undefined entity: &{name};')
-        result += rest
-    return result
+        result.append(rest)
+    return ''.join(result)
 
 def _serialize(element):
-    result = '<' + element.tag
+    pieces = []
+    _write(element, pieces.append)
+    return ''.join(pieces)
+
+def _write(element, write):
+    write('<' + element.tag)
     for key, value in element.attrib.items():
-        result += ' ' + key + '="' + _attribute(value) + '"'
+        write(' ' + key + '="' + _attribute(value) + '"')
     if element.text or element._children:
-        result += '>' + (_text(element.text) if element.text else '')
+        write('>')
+        if element.text:
+            write(_text(element.text))
         for child in element._children:
-            result += _serialize(child)
-        result += '</' + element.tag + '>'
+            _write(child, write)
+        write('</' + element.tag + '>')
     else:
-        result += ' />'
-    return result + (_text(element.tail) if element.tail else '')
+        write(' />')
+    if element.tail:
+        write(_text(element.tail))
 
 def _ascii(value):
     return ''.join([char if ord(char) < 128 else '&#' + str(ord(char)) + ';' for char in value])
@@ -83,7 +93,9 @@ def tostring(element, encoding='us-ascii', method='xml'):
 _TOKEN = _re.compile(
     r"""(?P<skip><!--.*?-->|<\?.*?\?>|<!DOCTYPE[^\[>]*>)|<!\[CDATA\[(?P<data>.*?)\]\]>|(?P<text>[^<]+)"""
     r"""|</(?P<end>[^\s<>]+)\s*>"""
-    r"""|<(?P<tag>[^\s<>/!?"'=]+)(?P<attributes>(?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(?P<empty>/?)>""",
+    r"""|<(?P<tag>[^\s<>/!?"'=]+)(?P<attributes>(?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(?P<empty>/?)>"""
+    # A token that never ends takes the rest, so that nothing searches it again.
+    r"""|(?P<bad>.+)""",
     _re.S)
 _ATTRIBUTE = _re.compile(r"""([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
@@ -103,20 +115,25 @@ def fromstring(text, parser=None):
     last = None
     parents = []
 
-    def add(value):
-        if not parents:
-            if value.strip():
-                raise ValueError('syntax error' if root is None else 'junk after document element')
-        elif last is None:
-            parents[-1].text = (parents[-1].text or '') + value
-        else:
-            last.tail = (last.tail or '') + value
+    # The text since the last tag. Comments and CDATA sections divide it.
+    pieces = []
 
-    position = 0
+    def add(value):
+        if parents:
+            pieces.append(value)
+        elif value.strip():
+            raise ValueError('syntax error' if root is None else 'junk after document element')
+
+    def flush():
+        if pieces:
+            value = ''.join(pieces) or None
+            pieces.clear()
+            if last is None:
+                parents[-1].text = value
+            else:
+                last.tail = value
+
     for match in _TOKEN.finditer(text):
-        if match.start() != position:
-            break
-        position = match.end()
         if match['text'] is not None:
             add(_unescape(match['text']))
         elif match['data'] is not None:
@@ -124,8 +141,10 @@ def fromstring(text, parser=None):
         elif match['end'] is not None:
             if not parents or parents[-1].tag != match['end']:
                 raise ValueError('mismatched tag')
+            flush()
             last = parents.pop()
         elif match['tag'] is not None:
+            flush()
             element = Element(match['tag'], _attributes(match['attributes']))
             if parents:
                 parents[-1].append(element)
@@ -138,8 +157,8 @@ def fromstring(text, parser=None):
             else:
                 parents.append(element)
                 last = None
-    if position != len(text):
-        raise ValueError('not well-formed (invalid token)')
+        elif match['bad'] is not None:
+            raise ValueError('not well-formed (invalid token)')
     if parents:
         raise ValueError('unclosed element')
     if root is None:
