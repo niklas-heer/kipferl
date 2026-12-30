@@ -1,0 +1,18 @@
+[[run]]
+name = "filter"
+argv = []
+stdin_file = "messy.py"
+
+[[run]]
+name = "in-place"
+argv = ["-v", "messy.py"]
+outputs = ["messy*"]
+
+[[run]]
+name = "dry-run-clean"
+argv = ["-d", "-v", "clean.py"]
+outputs = ["clean.py"]
+
+[[run]]
+name = "bad-option"
+argv = ["-z"]

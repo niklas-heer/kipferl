@@ -1,0 +1,11 @@
+[[run]]
+name = "all"
+argv = ["history.txt"]
+
+[[run]]
+name = "date-range"
+argv = ["history.txt", "--start-date", "2023-02-01", "--end-date", "2023-03-31", "--num-common", "3"]
+
+[[run]]
+name = "bad-number"
+argv = ["history.txt", "--num-common", "three"]

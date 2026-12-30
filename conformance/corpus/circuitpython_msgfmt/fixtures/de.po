@@ -1,0 +1,30 @@
+# German test catalog
+msgid ""
+msgstr ""
+"Project-Id-Version: demo 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: main.c:10
+msgid "Good morning"
+msgstr "Guten Morgen"
+
+#, fuzzy
+msgid "Not sure"
+msgstr "Unsicher"
+
+msgctxt "menu"
+msgid "Open"
+msgstr "Öffnen"
+
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "%d Datei"
+msgstr[1] "%d Dateien"
+
+msgid ""
+"A long text "
+"in two parts\n"
+msgstr ""
+"Ein langer Text "
+"in zwei Teilen – größer\n"

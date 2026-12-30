@@ -1,0 +1,12 @@
+# Runtime dependencies
+
+requests>=2.31 ; python_version >= "3.8"
+Flask==3.0.0
+pkg-resources==0.0.0
+# pinned because of a bug
+attrs~=23.1
+Flask==3.0.0
+git+https://example.com/org/tool.git@v1#egg=tool
+click \
+    --hash=sha256:abc
+# end of file

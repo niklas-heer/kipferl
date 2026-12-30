@@ -1,0 +1,20 @@
+[[run]]
+name = "inner"
+argv = ["-c", "id", "users.tsv", "orders.tsv"]
+
+[[run]]
+name = "left"
+argv = ["--left", "-c", "id", "-o", "NULL", "users.tsv", "orders.tsv"]
+
+[[run]]
+name = "full-different-columns"
+argv = ["--full", "-L", "id", "-R", "user", "users.tsv", "logins.tsv"]
+
+[[run]]
+name = "one-file"
+argv = ["-c", "id", "users.tsv"]
+
+[[run]]
+name = "missing-column"
+argv = ["-c", "nope", "users.tsv", "orders.tsv"]
+compare = ["stdout", "stderr_last_line", "exit_code"]

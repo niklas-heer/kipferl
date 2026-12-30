@@ -1,0 +1,20 @@
+[[run]]
+name = "sample"
+argv = []
+stdin = """
+2
+Sun 10 May 2015 13:54:36 -0700
+Sun 10 May 2015 13:54:36 -0000
+Sat 02 May 2015 19:54:36 +0530
+Fri 01 May 2015 13:54:36 -0000
+"""
+
+[[run]]
+name = "bad-count"
+argv = []
+stdin = "two\n"
+
+[[run]]
+name = "bad-timestamp"
+argv = []
+stdin = "1\n2015-05-10\n2015-05-11\n"

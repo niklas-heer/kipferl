@@ -1,0 +1,15 @@
+[[run]]
+name = "ndiff"
+argv = ["-n", "old.txt", "new.txt"]
+
+[[run]]
+name = "context"
+argv = ["-l", "1", "old.txt", "new.txt"]
+
+[[run]]
+name = "html"
+argv = ["-m", "-c", "old.txt", "new.txt"]
+
+[[run]]
+name = "bad-lines"
+argv = ["-l", "many", "old.txt", "new.txt"]

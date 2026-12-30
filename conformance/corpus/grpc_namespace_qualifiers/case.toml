@@ -1,0 +1,13 @@
+[[run]]
+name = "fixes-files"
+argv = []
+outputs = ["src/**/*", "test/**/*"]
+
+[[run]]
+name = "selected-clean-file"
+argv = ["src/core/clean.h", "other/ignored.cc"]
+outputs = ["src/**/*"]
+
+[[run]]
+name = "nothing-to-check"
+argv = ["other/ignored.cc"]

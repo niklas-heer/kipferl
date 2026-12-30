@@ -1,0 +1,22 @@
+[[run]]
+name = "diff"
+argv = ["package.json"]
+
+[[run]]
+name = "autofix-top-keys"
+argv = ["--autofix", "--indent", "4", "--no-ensure-ascii", "--top-keys", "version,name", "package.json"]
+outputs = ["package.json"]
+
+[[run]]
+name = "tab-indent-keep-order"
+argv = ["--autofix", "--indent", "\t", "--no-sort-keys", "package.json"]
+outputs = ["package.json"]
+
+[[run]]
+name = "invalid-json"
+argv = ["broken.json"]
+files = { "broken.json" = "{\"a\": 1,}\n" }
+
+[[run]]
+name = "unknown-option"
+argv = ["--sort"]

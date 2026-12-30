@@ -1,0 +1,15 @@
+# CPython prints SyntaxWarning lines for this script, so stderr is not compared.
+[[run]]
+name = "valid"
+argv = ["good.md"]
+compare = ["stdout", "exit_code"]
+
+[[run]]
+name = "problems"
+argv = ["bad.md"]
+compare = ["stdout", "exit_code"]
+
+[[run]]
+name = "no-argument"
+argv = []
+compare = ["stdout", "exit_code"]

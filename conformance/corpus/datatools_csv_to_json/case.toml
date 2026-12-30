@@ -1,0 +1,13 @@
+[[run]]
+name = "file"
+argv = ["people.csv"]
+
+[[run]]
+name = "stdin-custom-header"
+argv = ["--header", "id,label", "-d", ";", "-q", "'"]
+stdin = "1;'semi;colon'\n2;plain\n"
+
+[[run]]
+name = "bad-delimiter"
+argv = ["-d", "::", "people.csv"]
+compare = ["stdout", "stderr_last_line", "exit_code"]

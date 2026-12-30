@@ -1,0 +1,23 @@
+[[run]]
+name = "files"
+argv = ["one.txt", "sub/two.bin"]
+files = { "one.txt" = "hello\n", "sub/two.bin" = "a\u0000b\r\n" }
+
+[[run]]
+name = "basename-small-buffer"
+argv = ["-l", "-s", "3", "sub/two.txt"]
+files = { "sub/two.txt" = "grüße aus köln\n" }
+
+[[run]]
+name = "stdin"
+argv = []
+stdin = "from a pipe\n"
+
+[[run]]
+name = "missing-file"
+argv = ["one.txt", "missing.txt"]
+files = { "one.txt" = "hello\n" }
+
+[[run]]
+name = "bad-option"
+argv = ["-x"]

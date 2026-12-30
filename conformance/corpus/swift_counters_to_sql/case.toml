@@ -1,0 +1,10 @@
+[[run]]
+name = "import"
+argv = ["counters.csv", "stats.db"]
+sqlite = ["stats.db"]
+
+[[run]]
+name = "missing-file"
+argv = ["none.csv", "stats.db"]
+sqlite = ["stats.db"]
+compare = ["stdout", "stderr_last_line", "exit_code"]

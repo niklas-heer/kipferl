@@ -1,0 +1,18 @@
+[[run]]
+name = "files-and-stdin"
+argv = ["a.txt", "-"]
+stdin = "piped ünicode\n"
+files = { "a.txt" = "hello\n" }
+
+[[run]]
+name = "version"
+argv = ["--version"]
+
+[[run]]
+name = "help"
+argv = ["--help"]
+
+[[run]]
+name = "missing-and-directory"
+argv = ["missing.txt", "dir"]
+files = { "dir/x" = "x" }

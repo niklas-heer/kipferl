@@ -1,0 +1,5 @@
+header line that is ignored
+module, block, HighLevel, Inline, 12, 0.25, 100, 125, 3, main
+function, inst, HighLevel, DCE, 13, -0.5, 40, 20, 1, $s4main3fooyyF
+function_history, inst, MidLevel, CSE, 21, 20, 2, $s4main3baryyF
+module, lostvars, LowLevel, Licm, 30, 7, 5, it's quoted

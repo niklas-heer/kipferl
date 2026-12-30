@@ -1,0 +1,22 @@
+[[run]]
+name = "compile"
+argv = ["de.po"]
+outputs = ["*.mo"]
+
+[[run]]
+name = "output-file"
+argv = ["-o", "messages.mo", "de"]
+outputs = ["*.mo"]
+
+[[run]]
+name = "syntax-error"
+argv = ["broken.po"]
+files = { "broken.po" = "\"orphan string\"\n" }
+
+[[run]]
+name = "version"
+argv = ["--version"]
+
+[[run]]
+name = "bad-option"
+argv = ["--nope"]

@@ -1,0 +1,11 @@
+[[run]]
+name = "clean"
+argv = ["clean.py"]
+
+[[run]]
+name = "finds-statements"
+argv = ["clean.py", "debug.py"]
+
+[[run]]
+name = "no-files"
+argv = []

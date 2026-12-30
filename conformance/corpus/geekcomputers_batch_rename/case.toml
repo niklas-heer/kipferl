@@ -1,0 +1,25 @@
+[[run]]
+name = "rename"
+argv = ["notes", "txt", ".md"]
+files = { "notes/today.txt" = "hello\n", "notes/keep.csv" = "a\n" }
+outputs = ["notes/*"]
+
+[[run]]
+name = "dry-run-compound"
+argv = ["--dry-run", "archive", ".tar.gz", "tgz"]
+files = { "archive/data.v1.tar.gz" = "x" }
+outputs = ["archive/*"]
+
+[[run]]
+name = "target-exists"
+argv = ["notes", "txt", "md"]
+files = { "notes/a.txt" = "new\n", "notes/a.md" = "old\n" }
+outputs = ["notes/*"]
+
+[[run]]
+name = "no-directory"
+argv = ["missing", "txt", "md"]
+
+[[run]]
+name = "too-few-arguments"
+argv = ["notes"]
