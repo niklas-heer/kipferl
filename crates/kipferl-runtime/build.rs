@@ -126,7 +126,6 @@ int main(int argc, char** argv) {
 const KPYTHON_LIBS: &[&str] = &[
     "builtins",
     "bisect",
-    "cmath",
     "collections",
     "colorsys",
     "copy",

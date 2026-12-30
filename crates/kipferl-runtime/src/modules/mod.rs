@@ -13,6 +13,10 @@ mod builtins_compat;
 mod bytearray;
 mod bytes_methods;
 mod calendar_core;
+#[cfg(feature = "library")]
+mod cmath;
+#[cfg(feature = "library")]
+mod cmath_core;
 mod codec;
 mod configparser;
 mod contextlib;
@@ -201,6 +205,8 @@ const MODULES: &[NativeModule] = &[
     accounts::PWD,
     #[cfg(feature = "library")]
     library::CALENDAR,
+    #[cfg(feature = "library")]
+    cmath::MODULE,
     #[cfg(feature = "library")]
     library::FILEINPUT,
     #[cfg(feature = "library")]

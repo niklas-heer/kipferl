@@ -18,7 +18,7 @@ pub const MODULES: &[(&str, Option<&str>)] = &[
     ("bisect", None),
     ("builtins", None),
     ("calendar", Some("library")),
-    ("cmath", None),
+    ("cmath", Some("library")),
     ("collections", None),
     ("collections.abc", None),
     ("configparser", None),
