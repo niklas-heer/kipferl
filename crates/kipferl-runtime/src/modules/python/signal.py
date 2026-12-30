@@ -86,11 +86,24 @@ class Signals(_Member):
 
 
 class Handlers(_Member):
-    pass
+    def __new__(cls, value):
+        for member in (SIG_DFL, SIG_IGN):
+            if member.value == _number(value):
+                return member
+        raise ValueError("%r is not a valid Handlers" % (value,))
+
+    def __init__(self, value):
+        pass
 
 
-SIG_DFL = Handlers("SIG_DFL", 0)
-SIG_IGN = Handlers("SIG_IGN", 1)
+def _handler(name, value):
+    handler = object.__new__(Handlers)
+    _Member.__init__(handler, name, value)
+    return handler
+
+
+SIG_DFL = _handler("SIG_DFL", 0)
+SIG_IGN = _handler("SIG_IGN", 1)
 
 
 def _shown(handler):
