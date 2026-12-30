@@ -91,10 +91,12 @@ fn cli_starter_looks_around_and_explicit_script_overrides_project_entry() {
     // Piped output has a table and no progress bar.
     assert!(!tools.contains('\r'), "{tools}");
     assert!(success(run(&project, &["run"])).contains("Version"));
-    fs::write(project.join("large.bin"), vec![0; 3 * 1024 * 1024]).unwrap();
-    let files = success(run(&project, &["run", "--", "files", "--top", "1"]));
+    fs::create_dir(project.join("data")).unwrap();
+    fs::write(project.join("data/large.bin"), vec![0; 3 * 1024 * 1024]).unwrap();
+    fs::write(project.join("data/small.bin"), "1").unwrap();
+    let files = success(run(&project, &["run", "--", "files", "data", "--top", "1"]));
     assert!(
-        files.contains("3 MB") && files.contains("large.bin"),
+        files.contains("3 MB") && files.contains("large.bin") && !files.contains("small.bin"),
         "{files}"
     );
     fs::write(project.join("other.py"), "print('override')\n").unwrap();
