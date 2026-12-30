@@ -879,9 +879,9 @@ pub fn run_source(module: Obj, file: &'static CStr, source: &str) {
 )]
 pub fn run_precompiled_asset(module: Obj, file: &'static CStr, asset_key: &str) {
     // SAFETY: `module.permanent()` is live in the active VM and `file` is static.
-    let Some(loaded) =
-        (unsafe { crate::precompiled::exec_precompiled_asset(asset_key, file, module.permanent()) })
-    else {
+    let Some(loaded) = (unsafe {
+        crate::precompiled::exec_precompiled_asset(asset_key, file, module.permanent())
+    }) else {
         panic!("missing precompiled bytecode asset {asset_key} for {file:?}");
     };
     if !loaded {

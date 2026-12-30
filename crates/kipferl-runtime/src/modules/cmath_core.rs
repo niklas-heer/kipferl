@@ -605,7 +605,10 @@ pub fn exp(z: Complex) -> Result<Complex, MathError> {
                     f64::INFINITY.copysign(z.imag.sin()),
                 )
             } else {
-                Complex::new(0.0_f64.copysign(z.imag.cos()), 0.0_f64.copysign(z.imag.sin()))
+                Complex::new(
+                    0.0_f64.copysign(z.imag.cos()),
+                    0.0_f64.copysign(z.imag.sin()),
+                )
             }
         } else {
             special_lookup(&EXP_SPECIAL, z)
@@ -814,9 +817,18 @@ mod tests {
 
     #[test]
     fn scale_constants_match_runtime_values() {
-        assert_eq!(CM_SQRT_LARGE_DOUBLE.to_bits(), CM_LARGE_DOUBLE.sqrt().to_bits());
-        assert_eq!(CM_LOG_LARGE_DOUBLE.to_bits(), CM_LARGE_DOUBLE.ln().to_bits());
-        assert_eq!(CM_SQRT_DBL_MIN.to_bits(), f64::MIN_POSITIVE.sqrt().to_bits());
+        assert_eq!(
+            CM_SQRT_LARGE_DOUBLE.to_bits(),
+            CM_LARGE_DOUBLE.sqrt().to_bits()
+        );
+        assert_eq!(
+            CM_LOG_LARGE_DOUBLE.to_bits(),
+            CM_LARGE_DOUBLE.ln().to_bits()
+        );
+        assert_eq!(
+            CM_SQRT_DBL_MIN.to_bits(),
+            f64::MIN_POSITIVE.sqrt().to_bits()
+        );
         assert_eq!(TWO_POW_53.to_bits(), 2.0_f64.powi(53).to_bits());
         assert_eq!(TWO_POW_NEG_27.to_bits(), 2.0_f64.powi(-27).to_bits());
         assert!(CONST_NAN.is_nan() && CONST_NAN.is_sign_positive());
@@ -929,13 +941,13 @@ mod tests {
         }
 
         assert_eq!(atanh(Complex::new(1.0, 0.0)).err(), Some(MathError::Domain));
-        assert_eq!(atanh(Complex::new(-1.0, 0.0)).err(), Some(MathError::Domain));
-        assert_eq!(atan(Complex::new(0.0, 1.0)).err(), Some(MathError::Domain));
-        assert_eq!(exp(Complex::new(710.5, 0.0)).err(), Some(MathError::Range));
         assert_eq!(
-            rect(1.0, f64::INFINITY).err(),
+            atanh(Complex::new(-1.0, 0.0)).err(),
             Some(MathError::Domain)
         );
+        assert_eq!(atan(Complex::new(0.0, 1.0)).err(), Some(MathError::Domain));
+        assert_eq!(exp(Complex::new(710.5, 0.0)).err(), Some(MathError::Range));
+        assert_eq!(rect(1.0, f64::INFINITY).err(), Some(MathError::Domain));
         assert!(rect(0.0, f64::INFINITY).is_ok());
         assert_eq!(
             polar(Complex::new(1.4e308, 1.4e308)).err(),

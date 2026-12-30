@@ -106,11 +106,7 @@ fn decode_varint_u64(data: &[u8], cursor: &mut usize) -> io::Result<u64> {
 fn decode_zigzag_i64(data: &[u8], cursor: &mut usize) -> io::Result<i64> {
     let raw = decode_varint_u64(data, cursor)?;
     let half = i64::try_from(raw >> 1).map_err(|_| corrupt_core("zigzag overflow"))?;
-    if raw & 1 == 0 {
-        Ok(half)
-    } else {
-        Ok(!half)
-    }
+    if raw & 1 == 0 { Ok(half) } else { Ok(!half) }
 }
 
 struct ParsedDelta<'a> {
@@ -246,8 +242,7 @@ fn apply_core_patch(base: &[u8], patch: &[u8]) -> io::Result<Vec<u8>> {
                 } else {
                     output.extend_from_slice(chunk);
                 }
-                prev_end =
-                    i64::try_from(end).map_err(|_| corrupt_core("copy end exceeds i64"))?;
+                prev_end = i64::try_from(end).map_err(|_| corrupt_core("copy end exceeds i64"))?;
             }
             _ => return Err(corrupt_core("unknown op kind")),
         }

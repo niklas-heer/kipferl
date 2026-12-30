@@ -251,7 +251,8 @@ fn extend_match_bounds(
             let b_after = start.saturating_add(mlen).saturating_add(gap);
             let t_end = t_after.saturating_add(DELTA_BRIDGE_MATCH);
             let b_end = b_after.saturating_add(DELTA_BRIDGE_MATCH);
-            if let (Some(t_slice), Some(b_slice)) = (target.get(t_after..t_end), base.get(b_after..b_end))
+            if let (Some(t_slice), Some(b_slice)) =
+                (target.get(t_after..t_end), base.get(b_after..b_end))
                 && t_slice == b_slice
             {
                 mlen = mlen.saturating_add(gap).saturating_add(DELTA_BRIDGE_MATCH);

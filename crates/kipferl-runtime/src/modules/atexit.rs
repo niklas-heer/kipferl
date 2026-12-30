@@ -83,7 +83,12 @@ fn initialize(_: Value) {
     if let Some(atexit_module) = module(c"atexit") {
         ATEXIT_LOADED.store(true, Ordering::Release);
         bind(atexit_module, c"_invoke(func, args, kwargs)", invoke);
-        run_inline_asset!(atexit_module, c"atexit.py", "inline/atexit.rs#SOURCE", SOURCE);
+        run_inline_asset!(
+            atexit_module,
+            c"atexit.py",
+            "inline/atexit.rs#SOURCE",
+            SOURCE
+        );
     }
 }
 

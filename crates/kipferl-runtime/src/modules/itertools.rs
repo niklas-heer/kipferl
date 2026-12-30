@@ -1038,12 +1038,7 @@ fn new_tee(value: Obj) -> PyResult<Obj> {
         return copied_tee(source.get());
     }
     let link = new_link()?;
-    new_iterator(
-        TYPES.get().tee,
-        source.get(),
-        link.get(),
-        State::default(),
-    )
+    new_iterator(TYPES.get().tee, source.get(), link.get(), State::default())
 }
 
 callback!(tee_new, |arguments| {

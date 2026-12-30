@@ -187,10 +187,7 @@ fn sealed_app_never_falls_back_to_interpreter_on_unreadable_stripped_truncated_o
             {
                 let _ = fs::set_permissions(&gapp, fs::Permissions::from_mode(0o2111));
                 let out = Command::new(&gapp)
-                    .args([
-                        "-c",
-                        "import os; print(os.getegid(), os.getgid())",
-                    ])
+                    .args(["-c", "import os; print(os.getegid(), os.getgid())"])
                     .current_dir(&temp.path)
                     .output()
                     .expect("run setgid 2111 app");
@@ -557,7 +554,10 @@ else:
         .output()
         .expect("run cleaner app");
     assert!(cleaner.status.success());
-    assert_eq!(String::from_utf8_lossy(&cleaner.stdout), "OK payload-data\n");
+    assert_eq!(
+        String::from_utf8_lossy(&cleaner.stdout),
+        "OK payload-data\n"
+    );
 
     // Live child must still read its asset file after the cleaner ran!
     drop(live_child.stdin.take());
