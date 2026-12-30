@@ -1627,3 +1627,77 @@ fn percent_format_rejects_positional_after_mapping_key() -> io::Result<()> {
 fn inverting_a_bool_gives_an_int() -> io::Result<()> {
     matches_cpython("print(~True, ~False, ~(1 > 2), not True)")
 }
+
+/// Every call needs space on the value stack, and native calls need space on the C stack. A
+/// conformance case cannot cover it, because `CPython` stops after another number of calls.
+#[test]
+fn endless_recursion_raises_an_error() -> io::Result<()> {
+    matches_cpython(
+        r"
+import sys
+
+def endless(n, a=1, b=2, c=3, d=4, e=5, f=6, g=7, h=8, i=9, j=10, k=11, m=12):
+    p = q = r = s = t = u = v = w = x = y = z = n
+    return endless(n + 1) + p + q + r + s + t + u + v + w + x + y + z
+
+try:
+    endless(0)
+except RecursionError as error:
+    print(type(error).__name__)
+
+class Loop:
+    def __repr__(self):
+        return repr(self)
+
+sys.setrecursionlimit(1000000)
+try:
+    repr(Loop())
+except RecursionError as error:
+    print(type(error).__name__)
+",
+    )
+}
+
+/// A list that changes while it is printed must not leave dangling references.
+#[test]
+fn printing_a_container_that_changes_is_safe() -> io::Result<()> {
+    matches_cpython(
+        r#"
+import gc
+
+class Emptying:
+    def __init__(self, target):
+        self.target = target
+
+    def __repr__(self):
+        self.target.clear()
+        gc.collect()
+        return "emptied"
+
+values = []
+values.extend([Emptying(values), "never printed"])
+print(values, values)
+table = {}
+table["key"] = "first"
+table["other"] = Emptying(table)
+try:
+    print(table)
+except RuntimeError as error:
+    print(type(error).__name__)
+print(table)
+"#,
+    )
+}
+
+/// A collection that frees nothing used to compute its next threshold with a division by zero.
+#[test]
+fn a_collection_without_garbage_keeps_a_valid_threshold() -> io::Result<()> {
+    matches_cpython(
+        r"
+kept = []
+for number in range(300000):
+    kept.append([number])
+print(len(kept), kept[-1])
+",
+    )
+}
