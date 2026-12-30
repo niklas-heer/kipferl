@@ -113,9 +113,11 @@ edits. The entries marked "Breaking" name them.
   or pass `isolation_level=None` for the old behaviour. Errors are
   `sqlite3.Error` classes instead of `RuntimeError`.
 - **Breaking: `pickle` uses CPython's format.** Kipferl and CPython can read each
-  other's files. `pickle.loads()` refuses data that Kipferl 0.9 or older wrote,
-  and the error says so. Load the data with that version and save it as JSON, or
-  create it again.
+  other's pickles of the standard data types. There are limits. Integers over 64
+  bits raise an error. Types such as `list[int]` lose their parameters, and
+  `re.I` and `signal.SIGINT` arrive as plain integers. `pickle.loads()` refuses
+  data that Kipferl 0.9 or older wrote, and the error says so. Load the data with
+  that version and save it as JSON, or create it again.
 - **Breaking: exceptions have CPython's hierarchy.** `PermissionError` is an
   `OSError` and `KeyError` is a `LookupError`, so an `except` clause may catch
   more than before. `struct.error`, `gzip.BadGzipFile` and `zipfile.BadZipFile`
@@ -217,6 +219,12 @@ edits. The entries marked "Breaking" name them.
 - Attributes with names such as `_items` in your own subclass of `deque` or `set`
   no longer break the object.
 - `signal.Handlers(0)` gives `signal.SIG_DFL`.
+- `typing.NamedTuple("Point", [...])` works, and the class form has `_make()`,
+  `index()` and comparisons. The function form always raised an error.
+- A subclass of `date`, `time`, `timedelta` or `ZoneInfo` can have attributes
+  such as `_day`. They changed the date itself before.
+- `copy.deepcopy()` and `pickle` raise `RuntimeError` if a dict changes while they
+  read it.
 - `super(Class)`, `exit(code=3)` and `__debug__` work.
 - `dir()` without an argument lists the names of the current scope.
 - `os.link()` links a symbolic link itself. It followed the link before.

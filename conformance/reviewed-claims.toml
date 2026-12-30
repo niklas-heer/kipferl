@@ -25,7 +25,7 @@ sentences = [
     "itertools and statistics have every function of CPython 3.12.",
     "inspect.signature() shows annotations and follows wrapped functions, isinstance() works with @runtime_checkable protocols, and TypedDict(\"Name\", {...}) works. unittest assertions say which values failed.",
     "Breaking: pickle uses CPython's format.",
-    "Kipferl and CPython can read each other's files. pickle.loads() refuses data that Kipferl 0.9 or older wrote, and the error says so.",
+    "Kipferl and CPython can read each other's pickles of the standard data types.",
     "Breaking: exceptions have CPython's hierarchy.",
     "Breaking: re matches like CPython, with lookaround, backreferences and atomic groups.",
     "Breaking: random.seed() gives the numbers of CPython 3.12, so seeded programs give other numbers than before.",
