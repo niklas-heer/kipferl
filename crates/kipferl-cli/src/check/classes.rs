@@ -166,7 +166,8 @@ pub fn is_sealed(class: &str) -> bool {
     class.strip_prefix("builtins.").is_some_and(|name| {
         matches!(
             name,
-            "bytes"
+            "bytearray"
+                | "bytes"
                 | "classmethod"
                 | "complex"
                 | "enumerate"
