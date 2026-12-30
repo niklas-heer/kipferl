@@ -208,6 +208,50 @@ fn interactions_end_at_end_of_stdin_without_a_terminal() {
     }
 }
 
+// make, git hooks and CI runners pass open descriptors to their children. What
+// they hold must never answer a question.
+#[test]
+fn an_inherited_descriptor_never_answers_a_question() {
+    use std::os::unix::process::CommandExt;
+
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            "exec 3<&0 0</dev/null; \"$0\" -c \"$1\"; cat <&3",
+            env!("CARGO_BIN_EXE_pocketpy-kipferl"),
+            "import input; print(input.confirm('Deploy?', default=False))",
+        ])
+        .env_remove("KIPFERL_TEST_KEYS")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // SAFETY: setsid is async-signal-safe; without a controlling terminal the
+    // question cannot wait for the person who runs the tests.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
+        .spawn()
+        .expect("start input runtime with an open descriptor 3");
+    let mut other = child.stdin.take().expect("descriptor 3 of the child");
+    other.write_all(b"y\n").expect("write to descriptor 3");
+    drop(other);
+    let output = child.wait_with_output().expect("collect input runtime");
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    assert!(
+        text(&output.stdout).ends_with("False\ny\n"),
+        "the runtime read descriptor 3: {}",
+        diagnostic(&output)
+    );
+}
+
 /// Run detached from the controlling terminal with `stdin` as the whole input,
 /// killing the runtime if it is still waiting after ten seconds.
 #[expect(
@@ -515,14 +559,13 @@ fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[u8]) -> String {
     }
     if !completed {
         child.kill().expect("stop Ratatui child");
-        let child_output = child.wait_with_output().expect("collect Ratatui child");
-        panic!(
-            "Ratatui interaction timed out, cursor query answered: {answered_cursor_query}, \
-             keys sent: {sent_selection}, output: {:?}, stderr: {}",
-            text(&output),
-            text(&child_output.stderr)
-        );
     }
+    assert!(
+        completed,
+        "Ratatui interaction timed out, cursor query answered: {answered_cursor_query}, \
+         keys sent: {sent_selection}, output: {:?}",
+        text(&output)
+    );
     // The kernel hands terminal output over later, so the end can still be on its way.
     for _ in 0..400 {
         read_available(master.0, &mut output);

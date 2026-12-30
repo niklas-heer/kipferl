@@ -27,7 +27,6 @@ const CYAN: &[u8] = b"\x1b[36m";
 const BOLD: &[u8] = b"\x1b[1m";
 const RESET: &[u8] = b"\x1b[0m";
 const DIM: &[u8] = b"\x1b[2m";
-const TEST_FD: c_int = 3;
 
 const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
     name: c"password",
@@ -134,42 +133,8 @@ fn initialize_test_mode(state: &mut InputState) {
         let bytes = keys.as_os_str().as_bytes();
         if !bytes.is_empty() {
             state.test_keys = Some(bytes.to_vec());
-            return;
         }
     }
-
-    // Preserve the legacy fd 3 key-injection hook used by external E2E
-    // harnesses. The descriptor is probed non-blockingly and left untouched
-    // when it is absent.
-    // SAFETY: fcntl and read receive a fixed descriptor and valid buffer.
-    let flags = unsafe { libc::fcntl(TEST_FD, libc::F_GETFL) };
-    if flags == -1 {
-        return;
-    }
-    // SAFETY: `flags` came from F_GETFL for this descriptor.
-    unsafe { libc::fcntl(TEST_FD, libc::F_SETFL, flags | libc::O_NONBLOCK) };
-    let mut buffer = [0_u8; 4095];
-    // SAFETY: the buffer is writable for its full length.
-    let count = unsafe { libc::read(TEST_FD, buffer.as_mut_ptr().cast(), buffer.len()) };
-    // SAFETY: restore the descriptor's exact original status flags.
-    unsafe { libc::fcntl(TEST_FD, libc::F_SETFL, flags) };
-    let Ok(count) = usize::try_from(count) else {
-        return;
-    };
-    if count == 0 {
-        return;
-    }
-
-    let mut keys = buffer.get(..count).unwrap_or_default().to_vec();
-    for byte in &mut keys {
-        if *byte == b'\n' {
-            *byte = b',';
-        }
-    }
-    if keys.last() == Some(&b',') {
-        keys.pop();
-    }
-    state.test_keys = Some(keys);
 }
 
 fn map_key_name(name: &[u8]) -> u8 {
