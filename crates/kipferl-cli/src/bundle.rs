@@ -677,6 +677,7 @@ fn supported_module(name: &str) -> bool {
             | "args"
             | "array"
             | "array2d"
+            | "atexit"
             | "base64"
             | "binascii"
             | "bisect"
