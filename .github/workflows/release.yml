@@ -244,6 +244,27 @@ jobs:
             -o "$smoke_dir/app" \
             --target ${{ matrix.suffix }}
           "$smoke_dir/app" | grep -q "rust release"
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            codesign --verify --deep --strict --verbose=2 "$smoke_dir/app"
+          fi
+
+      - name: Check that the startup gate rejects 0.9.7 itself
+        shell: bash
+        run: |
+          status=0
+          GITHUB_ACTIONS='' GITHUB_STEP_SUMMARY='' python3 benchmarks/startup_gate.py \
+            --baseline-release v0.9.7 --candidate-release v0.9.7 || status=$?
+          test "$status" -eq 1 # 2 means that nothing was measured
+
+      - name: Compare startup with Kipferl 0.9.7
+        run: >-
+          python3 benchmarks/startup_gate.py
+          --baseline-release v0.9.7
+          --candidate-kipferl target/${{ matrix.target }}/release/kipferl
+          --candidate-runtime-dir crates/kipferl-cli/assets
+          --rounds 40
+          --warmups 5
+          --json release-assets/startup-gate-${{ matrix.suffix }}.json
 
       - name: Verify package installation, offline sync, and detached application
         run: >-
