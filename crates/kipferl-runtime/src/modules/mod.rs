@@ -19,6 +19,7 @@ mod encoding_core;
 mod errno;
 mod file_types;
 mod filesystem_core;
+mod float_text;
 mod fnmatch;
 mod fnmatch_core;
 mod frames;
@@ -40,6 +41,8 @@ mod input;
 mod io;
 mod itertools;
 mod json;
+mod json_encode;
+mod json_scan;
 #[cfg(feature = "formats")]
 mod kdl;
 mod logging;
@@ -50,6 +53,7 @@ mod os_error;
 mod os_path;
 mod pathlib;
 mod py_api;
+mod py_containers;
 mod python_modules;
 mod random;
 mod re;
@@ -106,6 +110,8 @@ const MODULES: &[NativeModule] = &[
     re::MODULE,
     python_modules::TEXTWRAP,
     python_modules::ARGPARSE,
+    json::NATIVE,
+    json::MODULE,
     ansi::MODULE,
     struct_module::MODULE,
     array::MODULE,
@@ -141,7 +147,6 @@ const MODULES: &[NativeModule] = &[
     #[cfg(feature = "interactive")]
     input::MODULE,
     itertools::MODULE,
-    json::MODULE,
     #[cfg(feature = "formats")]
     kdl::MODULE,
     logging::MODULE,
