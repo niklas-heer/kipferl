@@ -216,6 +216,10 @@ jobs:
             echo "$path unexpectedly contains a dynamic interpreter" >&2
             exit 1
           fi
+          if readelf -SW "$path" | grep -q "\.symtab"; then
+            echo "$path still contains its symbol table" >&2
+            exit 1
+          fi
       - name: Smoke-test Rust-hosted runtime
         shell: bash
         run: >-

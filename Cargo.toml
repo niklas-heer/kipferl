@@ -53,6 +53,8 @@ overflow-checks = true
 # keeping the hot C bytecode VM and musl allocator at opt-level = 2.
 [profile.release.package.kipferl-cli]
 opt-level = "z"
+# Cargo does not pass the setting above on to a package with its own profile.
+strip = "symbols"
 
 [profile.release.package.kipferl-pocketpy-sys]
 opt-level = 2
