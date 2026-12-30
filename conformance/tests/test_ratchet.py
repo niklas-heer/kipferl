@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from .support import HarnessTest
@@ -238,6 +239,54 @@ print(done.stdout if hasattr(done, "stdout") else done["stdout"])
         self.assertIn("corpus script hello passed", output)
         self.assertIn("random expressions differ more often", output)
         self.assertIn("the inventory lost 1 names", output)
+
+    def matrix(self, values: tuple[str, ...], program: str, name: str = "matrix.json") -> dict:
+        """Give the repository a small generator, and measure a program with it."""
+        generator = self.root / "conformance/harness/matrix.py"
+        generator.write_text((SOURCE / "conformance/harness/matrix.py").read_text() + f"\n\ndef tables(surface):\n    return [Table('x + y', ({values}, {values}), 'operators'), Table('bool(x)', ({values},), 'uses')]\n")
+        (self.root / "conformance/surface").mkdir(exist_ok=True)
+        (self.root / "conformance/surface/cpython-3.12-linux.json").write_text("{}\n")
+        result = Path(self.folder.name) / name
+        done = self.run_tool("matrix", "--runtime", program, "--json", str(result))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(result.read_text())
+
+    def broken_tuples(self) -> str:
+        """CPython with a + that refuses tuples."""
+        script = Path(self.folder.name) / "broken.py"
+        script.write_text("import sys\ndef add(x, y):\n    if type(x) is type(y) is tuple: raise KeyError\n    return x + y\nsource = open(sys.argv[1]).read().replace('return (x + y)', 'return (add(x, y))')\nexec(source, {'__name__': '__main__', 'add': add})\n")
+        program = Path(self.folder.name) / "broken"
+        program.write_text(f'#!/bin/sh\nif [ "$1" = --version ]; then echo Kipferl runtime 0.0.1; exit; fi\nexec {self.python} {script} "$@"\n')
+        program.chmod(0o755)
+        return str(program)
+
+    def test_the_matrix_loses_a_combination(self):
+        both = ("(1,)", "2")
+        self.status["matrix"] = self.matrix(both, self.python)
+        self.commit("with a matrix")
+        self.status["matrix"] = self.matrix(both, self.broken_tuples())
+        self.commit("tuples cannot be joined")
+        output = self.ratchet()
+        self.assertIn("matrix/x + y: 1 combinations matched", output)
+        self.assertIn("(1,) + (1,) differs now", output)
+
+    def test_hide_a_lost_combination_by_changing_the_generator(self):
+        self.status["matrix"] = self.matrix(("(1,)", "2"), self.python)
+        self.commit("with a matrix")
+        broken = self.broken_tuples()
+        self.status["matrix"] = self.matrix(("2",), broken)
+        self.commit("nobody tries tuples any more")
+        with mock.patch.object(self.runtime, "source", broken):
+            output = self.ratchet()
+        self.assertIn("matrix/x + y tries fewer combinations", output)
+        self.assertIn("(1,) + (1,) differs now", output)
+
+    def test_change_the_generator_and_lose_nothing(self):
+        self.status["matrix"] = self.matrix(("(1,)", "2"), self.python)
+        self.commit("with a matrix")
+        self.status["matrix"] = self.matrix(("(1,)", "2", "None"), self.python)
+        self.commit("try more")
+        self.assertIn("nothing was lost", self.ratchet())
 
     def test_change_the_corpus(self):
         (self.root / "conformance/corpus/hello/script.py").write_text('print("easier")\n')

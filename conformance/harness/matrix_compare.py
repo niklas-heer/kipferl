@@ -42,6 +42,7 @@ def kind_of(python: str, kipferl: str) -> str | None:
 
 def readable(answer: str) -> str:
     kind, _, text = answer.partition("\x1d")
+    text = ADDRESS.sub("0x...", text)
     if kind[0] == "R":
         return f"{kind[1:]}: {text}"
     return f"{kind[1:]} {text}".strip() + (", but only when the result is read" if kind[0] == "S" else "")
@@ -106,6 +107,8 @@ def report(found: list[Found], examples: int, only: str | None = None) -> list[s
                 continue
             shown[difference.template] += 1
             values = ", ".join(f"{letter} = {label}" for letter, label in zip("xyzw", difference.labels))
+            if ": " in difference.template and difference.kind != "novalue" or difference.template == "program":
+                values = ", ".join(difference.labels)
             lines.append("  " + (difference.labels[0] if difference.template == "CALL" else difference.template + (f"   with {values}" if values else "")))
             lines.append(f"      CPython  {difference.python[:140]}\n      Kipferl  {difference.kipferl[:140]}")
     if no_value and not only:

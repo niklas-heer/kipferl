@@ -4,13 +4,16 @@ The base is the last release tag that has a status.json, or the branch a pull re
 the base and run again, so editing or deleting a case cannot hide a regression.
 """
 
+import io
 import json
 import subprocess
+import sys
+import tarfile
 import tempfile
 import tomllib
 from pathlib import Path
 
-from . import corpus, runner
+from . import corpus, matrix_status, runner
 from .case import ROOT, CaseError, parse
 from .status import places
 
@@ -115,6 +118,40 @@ def check_judge(base: str) -> list[str]:
     return problems
 
 
+def check_matrix(base: str, before: dict | None, after: dict | None, runtimes: "Runtimes", jobs: int, waivers: dict[str, str]) -> list[str]:
+    """A combination that matched once must match for ever. If the generator changed, the old one runs again, so an edit cannot hide a loss."""
+    if before is None:
+        return []
+    if after is None:
+        return [f"the matrix of {base} is gone from the status"]
+    waived = lambda form: f"matrix/{form}" in waivers
+    problems = [f"matrix/{form} tries fewer combinations than at {base}. Restore them, or give a reason in retired.toml" for form in matrix_status.smaller(before, after) if not waived(form)]
+    if (after["core_differs_from_full"] or 0) > (before["core_differs_from_full"] or 0):
+        problems.append(f"the core and the full runtime differ in {after['core_differs_from_full']} combinations, at {base} in {before['core_differs_from_full']}")
+    if before["generator_sha256"] != after["generator_sha256"]:
+        runtime = runtimes.get(("raw", "full"))
+        if runtime is None:
+            return [*problems, "the generator of the matrix changed, and there is no full runtime to run the old one with"]
+        after = _old_matrix(base, runtime.binary, jobs)
+    for form, lost in sorted(matrix_status.worse(before, after).items()):
+        if not waived(form):
+            problems.append(f"matrix/{form}: {len(lost)} combinations matched at {base}: {'; '.join(lost[:3])}{' and more' if len(lost) > 3 else ''}")
+    return problems
+
+
+def _old_matrix(base: str, binary: str, jobs: int) -> dict:
+    """What the generator of the base says about the runtime of today."""
+    archive = git("archive", base, "conformance/run.py", "conformance/harness", "conformance/surface", "mise.toml")
+    with tempfile.TemporaryDirectory() as folder:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+            files.extractall(folder, filter="data")
+        result = Path(folder) / "matrix.json"
+        done = subprocess.run([sys.executable, f"{folder}/conformance/run.py", "matrix", "--runtime", str(Path(binary).resolve()), "--jobs", str(jobs), "--json", str(result)], capture_output=True, text=True, check=False)
+        if done.returncode or not result.exists():
+            raise SystemExit(f"the matrix of {base} does not run: {done.stdout[-300:]}{done.stderr[-600:]}")
+        return json.loads(result.read_text())
+
+
 class Runtimes:
     """The program for each (mode, profile). Most runs need none, so each is prepared when it is needed."""
 
@@ -164,6 +201,7 @@ def check(base: str, current: dict, runtimes: Runtimes, baseline: runner.Baselin
         # Compare shares, because a new generator may try other expressions.
         if now and now["different"] * entry["tried"] > entry["different"] * now["tried"] and name not in waivers:
             problems.append(f"{name}: random expressions differ more often than at {base}: {now['different']} of {now['tried']} instead of {entry['different']} of {entry['tried']}, such as {now['example']['source'][:100]}")
+    problems += check_matrix(base, old.get("matrix"), current.get("matrix"), runtimes, jobs, waivers)
     shrunk = sorted(name for name, entry in old["symbols"].items() if name not in current["symbols"] and name not in waivers and not entry.get("passing") and not entry.get("failing"))
     if shrunk:
         problems.append(f"the inventory lost {len(shrunk)} names, such as {', '.join(shrunk[:5])}")

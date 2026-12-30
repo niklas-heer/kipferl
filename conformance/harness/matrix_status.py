@@ -1,0 +1,218 @@
+"""The section `matrix` of status.json: what was tried, what differs, and what got worse since an earlier commit.
+
+A list of labels stands for every combination of them, so [["()", "(1,)"], ["3"]] for `x * y` means () * 3 and (1,) * 3. "*" stands for
+every value of that axis. README.md documents the format.
+"""
+
+import collections
+import hashlib
+import itertools
+import json
+import re
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+from . import inventory, matrix, matrix_causes, matrix_compare, matrix_values, syntax
+from .execute import Program, python_program
+
+SURFACE = inventory.SURFACE / "cpython-3.12-linux.json"
+HERE = Path(__file__).parent
+# Everything that decides which combinations exist and how a result is written down.
+GENERATOR = ("matrix.py", "matrix_values.py", "syntax.py", "syntax_values.py")
+CRASH = "crash"
+EXAMPLE_ORDER = ("dies", "raises", "compile", "value", "accepts", "novalue", "type", "later", "other error")
+
+
+def generator_digest() -> str:
+    digest = hashlib.sha256(SURFACE.read_bytes())
+    for name in GENERATOR:
+        digest.update((HERE / name).read_bytes())
+    return digest.hexdigest()
+
+
+def cover(items: set[tuple[int, ...]], axes: tuple[tuple[str, ...], ...]) -> list[list]:
+    """Write combinations as products of lists. Rows with the same rest share one entry."""
+    if not axes:
+        return [[]]
+    rests: dict[int, set] = collections.defaultdict(set)
+    for item in items:
+        rests[item[0]].add(item[1:])
+    same: dict[frozenset, list[int]] = {}
+    for index in sorted(rests):
+        same.setdefault(frozenset(rests[index]), []).append(index)
+    found = []
+    for rest, indexes in same.items():
+        labels = "*" if len(indexes) == len(axes[0]) else [axes[0][index] for index in indexes]
+        found += [[labels, *tail] for tail in cover(set(rest), axes[1:])]
+    return found
+
+
+def written(form: str, labels: tuple[str, ...] | list[str]) -> str:
+    """The construct with its values put in, as a person would write it."""
+    if form == "CALL":
+        return labels[0]
+    if ": " in form.split("(")[0] and form.partition(": ")[0] in ("place", "block", "pattern"):
+        return f"{labels[-1]} as {form}"
+    if form == "program":
+        return f"the program '{labels[0]}'"
+    form = re.sub(r"^result = (.*); \[result, x\]$", r"\1", re.sub(r"^old = x; (.*); \[x, old\]$", r"\1", form))
+    values = dict(zip("xyzw", labels))
+    simple = lambda label: label if re.fullmatch(r"[\w.]+|[\[({'\"b].*|\w+\(.*\)", label) else f"({label})"
+    return re.sub(r"(?<![\w'.])([xyzw])(?![\w'])", lambda match: simple(values[match[1]]) if match[1] in values else match[1], form)
+
+
+def _source(form: str, labels: tuple[str, ...]) -> str:
+    """The code of a combination, for STATUS.md."""
+    if form == "program" or form.partition(": ")[0] in ("place", "block", "pattern"):
+        return syntax.source(form, ("module", *labels[1:]) if form.startswith("place: ") else labels)
+    return written(form, labels)
+
+
+def _example(key: str, items: list[matrix_compare.Found], everything: dict[str, matrix_compare.Found]) -> dict:
+    """The example that people chose. Without one, or when it matches by now: a whole wrong answer before another exception, short before long."""
+
+    def rank(item: matrix_compare.Found) -> tuple:
+        difference = item.difference
+        text = _source(difference.template, difference.labels)
+        return (any("Full()" in label or label.startswith("<__") for label in difference.labels), EXAMPLE_ORDER.index(difference.kind), len(text), text)
+
+    chosen = everything.get(matrix_values.EXAMPLES.get(key, "")) or min(items, key=rank)
+    difference = chosen.difference
+    return {"code": _source(difference.template, difference.labels), "cpython": difference.python[:160], "kipferl": difference.kipferl[:160]}
+
+
+def section(tables: list[matrix.Table], python: dict, kipferl: dict, core: dict | None = None) -> dict:
+    found = matrix_compare.compare(tables, python, kipferl)
+    cannot_make: dict[str, str] = {}
+    for item in found:
+        if item.difference.kind == "novalue":
+            for label in item.difference.labels:
+                if label not in cannot_make and _alone_fails(tables, kipferl, label):
+                    cannot_make[label] = item.cause
+    axes: dict[tuple[str, ...], str] = {}
+    constructs: dict[str, dict] = {}
+    by_table: dict[int, dict[str, set]] = collections.defaultdict(lambda: collections.defaultdict(set))
+    counts: collections.Counter = collections.Counter()
+    for item in found:
+        table = tables[item.row.table]
+        counts[item.row.table] += 1
+        if item.difference.kind != "novalue":
+            place = tuple(axis.index(label) for axis, label in zip(table.axes, item.difference.labels))
+            by_table[item.row.table][item.cause].add(place)
+    for number, table in enumerate(tables):
+        form = "; ".join(table.template.split("\n"))
+        names = [axes.setdefault(axis, hashlib.sha256(json.dumps(axis).encode()).hexdigest()[:8]) for axis in table.axes]
+        entry = constructs.setdefault(form, {"group": table.group, "tried": 0, "differ": 0, "tables": []})
+        entry["tried"] += sum(answer[0] != "X" for index in range(table.rows) for answer in python[matrix.Row(number, index)])
+        entry["differ"] += counts[number]
+        part: dict = {"values": names}
+        if number in by_table:
+            part["differs"] = {cause: cover(places, table.axes) for cause, places in sorted(by_table[number].items())}
+        entry["tables"].append(part)
+    groups: dict[str, list] = collections.defaultdict(list)
+    for item in found:
+        groups[item.cause].append(item)
+    calls = {item.difference.labels[0]: item for item in found if item.difference.template == "CALL"}
+    causes = {}
+    for key, items in groups.items():
+        cause = matrix_causes.cause(key)
+        about = {"about": cause.about, "likely": cause.likely, "cases": list(cause.cases)} if cause else {"about": "not explained yet", "likely": matrix_causes.COMMON, "cases": []}
+        causes[key] = {**about, "combinations": len(items), "example": _example(key, items, calls)}
+    return {
+        "generator_sha256": generator_digest(),
+        "tried": sum(entry["tried"] for entry in constructs.values()),
+        "differ": len(found),
+        "core_differs_from_full": len(matrix_compare.compare(tables, kipferl, core)) if core is not None else None,
+        "cannot_make": cannot_make,
+        "causes": causes,
+        "values": {name: list(axis) for axis, name in axes.items()},
+        "constructs": constructs,
+    }
+
+
+def _alone_fails(tables: list[matrix.Table], answers: dict, label: str) -> bool:
+    """`bool(x)` needs only this one value, so its answer tells whether the value exists."""
+    for number, table in enumerate(tables):
+        if len(table.axes) == 1 and label in table.axes[0] and table.group != "syntax" and table.template != "CALL":
+            return answers[matrix.Row(number, 0)][table.axes[0].index(label)][0] == "V"
+    return False
+
+
+def measure(python: str, full: str, core: str | None, jobs: int) -> dict:
+    if gaps := syntax.gaps():
+        raise SystemExit("harness/syntax_values.py does not cover the grammar of this Python:\n" + "\n".join(gaps))
+    tables = matrix.tables(json.loads(SURFACE.read_text()))
+    hosts = [python_program(python), *(Program([str(Path(binary).resolve()), "case.py"]) for binary in (full, core) if binary)]
+    return section(tables, *(matrix.answers(host, tables, jobs) for host in hosts))
+
+
+def _differing(status: dict) -> Iterator[tuple[str, tuple[str, ...], str]]:
+    """Every combination that differs although its values exist: construct, labels and cause."""
+    for form, entry in status["constructs"].items():
+        for table in entry["tables"]:
+            axes = [status["values"][name] for name in table["values"]]
+            for cause, products in table.get("differs", {}).items():
+                for product in products:
+                    for labels in itertools.product(*(axis if part == "*" else part for part, axis in zip(product, axes))):
+                        yield form, labels, cause
+
+
+def worse(before: dict, after: dict) -> dict[str, list[str]]:
+    """What matched before and differs now, per construct. Both must come from the same generator."""
+    old = {(form, labels): cause for form, labels, cause in _differing(before)}
+    found: dict[str, list[str]] = collections.defaultdict(list)
+    for form, labels, cause in _differing(after):
+        known = old.get((form, labels)) or next((before["cannot_make"][label] for label in labels if label in before["cannot_make"]), None)
+        if known is None or cause == CRASH != known:
+            what = "crashes or hangs now" if cause == CRASH else f"differs now ({cause})"
+            found[form].append(f"{written(form, labels)} {what}")
+    for label in after["cannot_make"]:
+        if label not in before["cannot_make"]:
+            found[f"value {label}"].append(f"the value {label} cannot be made any more")
+    return found
+
+
+def smaller(before: dict, after: dict) -> list[str]:
+    """Constructs that nobody tries any more, or with fewer values."""
+    return sorted(form for form, entry in before["constructs"].items() if after["constructs"].get(form, {"tried": 0})["tried"] < entry["tried"])
+
+
+def _result(text: str, code: Callable[[str], str]) -> str:
+    kind, colon, value = text.partition(": ")
+    if not colon or " " in kind:  # an exception
+        name, _, message = text.partition(" ")
+        return f"{name}: {code(message[:90])}" if message else name
+    if value in ("some object", "something to call"):
+        return f"an object of the type {code(kind)}"
+    return code(value.replace("list[", "[")[:90]) if value else "nothing"
+
+
+def render(status: dict) -> list[str]:
+    cell = lambda text: text.replace("|", "\\|").replace("`", "'")
+    code = lambda text: "<br>".join(f"`` {cell(line)} ``" for line in text.split("\n"))
+    lines = [
+        "## The core of the language",
+        "",
+        "The matrix combines every operator, built-in function, method, special method and kind of syntax with values of all built-in types and",
+        "compares each combination with CPython. These are the causes of everything that differs. The example is one of many combinations.",
+    ]
+    titles = {matrix_causes.COMMON: "An ordinary script can meet these", matrix_causes.SOMETIMES: "Some scripts meet these", matrix_causes.RARE: "Few scripts meet these"}
+    order = [CRASH, matrix_causes.NEW, *(cause.key for cause in matrix_causes.CAUSES)]
+    for likely in matrix_causes.LIKELY:
+        keys = sorted((key for key, cause in status["causes"].items() if cause["likely"] == likely), key=order.index)
+        if keys:
+            lines += ["", f"### {titles[likely]}", "", "| What differs | Example | CPython | Kipferl | Case |", "| --- | --- | --- | --- | --- |"]
+        for key in keys:
+            cause = status["causes"][key]
+            example = cause["example"]
+            cases = ", ".join(f"[{name.rpartition('/')[2]}](cases/{name}.py)" for name in cause["cases"])
+            lines.append(f"| {cell(cause['about'])} | {code(example['code'])} | {_result(example['cpython'], code)} | {_result(example['kipferl'], code)} | {cases} |")
+    if not status["causes"]:
+        lines += ["", "Nothing differs."]
+    lines += [
+        "",
+        f"For background: {status['tried']:,} combinations, {status['differ']:,} differ. The number is no score, because one missing type counts in every combination",
+        "that contains it. The order inside a table is a judgement of people, not a measurement.",
+        "",
+    ]
+    return lines

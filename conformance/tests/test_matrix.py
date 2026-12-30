@@ -1,6 +1,9 @@
 """The matrix has to find a broken operator, survive a crash and a hang, and give no false alarm."""
 
+import ast
+import itertools
 import json
+import random
 import sys
 import tempfile
 import unittest
@@ -9,7 +12,7 @@ from unittest import mock
 
 from .support import HarnessTest  # First, because it makes `harness` importable.
 
-from harness import matrix, matrix_causes, matrix_compare  # isort: skip
+from harness import matrix, matrix_causes, matrix_compare, matrix_status, matrix_values, syntax, syntax_values  # isort: skip
 from harness.execute import Program, python_program
 
 # CPython with an operator + that refuses tuples, dies for two floats and hangs for two strings.
@@ -79,6 +82,94 @@ class Matrix(HarnessTest):
             self.assertEqual(matrix_compare.kind_of(python, kipferl), kind, (python, kipferl))
 
 
+    def test_a_program_that_breaks_is_isolated_too(self):
+        table = matrix.Table("place: if", (("module", "function"), ("Name", "Set")), "syntax")
+        self.assertEqual(self.compare([table]), [])
+        self.assertEqual(sum(len(row) for row in matrix.answers(python_program(self.python), [table], 1).values()), 4)
+
+
+class Syntax(unittest.TestCase):
+    def test_the_programs_cover_the_grammar(self):
+        self.assertEqual(syntax.gaps(), [])
+
+    def test_a_missing_program_is_named(self):
+        for collection, name, expected in [
+            ("SNIPPETS", "raise from", "Raise.cause present"), ("POSITIONS", "assert message", "Assert.msg"), ("BLOCKS", "try star finally", "TryStar.finalbody"),
+            ("PATTERN_POSITIONS", "in mapping", "MatchMapping.patterns"), ("EXPRESSIONS", "Lambda", "Lambda"), ("STATEMENTS", "Global", "Global"), ("PATTERNS", "MatchSingleton", "MatchSingleton"),
+        ]:  # fmt: skip
+            values = {key: value for key, value in getattr(syntax_values, collection).items() if key != name}
+            with mock.patch.object(syntax_values, collection, values):
+                self.assertIn(expected, "\n".join(syntax.gaps()), name)
+
+    def test_a_node_of_a_later_python_is_named(self):
+        class TemplateStr(ast.expr):
+            """TemplateStr(expr* values, int kind)"""
+
+        with mock.patch.object(ast, "TemplateStr", TemplateStr, create=True):
+            found = "\n".join(syntax.gaps())
+        for part in ("uses TemplateStr\n", "TemplateStr.values many", "TemplateStr.kind of a new kind", "something at TemplateStr.values"):
+            self.assertIn(part, found + "\n")
+
+
+class Section(HarnessTest):
+    """The section `matrix` of status.json, and what counts as worse."""
+
+    AXIS = ("(1,)", "('a', 1)", "2", "None")
+
+    def section(self, tables: list[matrix.Table], change: dict | None = None) -> dict:
+        python = matrix.answers(python_program(self.python), tables, 1)
+        kipferl = {row: list(answers) for row, answers in python.items()}
+        for (table, index, column), answer in (change or {}).items():
+            kipferl[matrix.Row(table, index)][column] = answer
+        return matrix_status.section(tables, python, kipferl)
+
+    def test_cover_keeps_every_combination(self):
+        axes = tuple(tuple(f"{letter}{number}" for number in range(4)) for letter in "abc")
+        for seed in range(20):
+            chosen = {item for item in itertools.product(range(4), repeat=3) if random.Random(f"{seed}{item}").random() < 0.4}
+            products = matrix_status.cover(chosen, axes)
+            found = [labels for product in products for labels in itertools.product(*(axis if part == "*" else part for part, axis in zip(product, axes)))]
+            self.assertEqual(sorted(found), sorted(tuple(axis[index] for axis, index in zip(axes, item)) for item in chosen))
+        self.assertEqual(matrix_status.cover(set(itertools.product(range(4), repeat=3)), axes), [["*", "*", "*"]])
+
+    def test_worse(self):
+        tables = [matrix.Table("x + y", (self.AXIS, self.AXIS), "operators"), matrix.Table("bool(x)", (self.AXIS,), "uses")]
+        good = self.section(tables)
+        self.assertEqual((good["tried"], good["differ"], good["causes"]), (20, 0, {}))
+        refused, crashed = "ETypeError\x1dno", "Kit hangs\x1d"
+        one, two = self.section(tables, {(0, 0, 1): refused}), self.section(tables, {(0, 0, 1): refused, (0, 1, 0): refused})
+        self.assertEqual(matrix_status.worse(good, good), {})
+        self.assertEqual(matrix_status.worse(two, one), {})
+        self.assertEqual(matrix_status.worse(one, two), {"x + y": ["('a', 1) + (1,) differs now (new)"]})
+        self.assertEqual(matrix_status.worse(one, self.section(tables, {(0, 0, 1): crashed})), {"x + y": ["(1,) + ('a', 1) crashes or hangs now"]})
+
+    def test_a_value_that_cannot_be_made(self):
+        tables = [matrix.Table("x + y", (self.AXIS, self.AXIS), "operators"), matrix.Table("bool(x)", (self.AXIS,), "uses")]
+        absent = "VNameError\x1dnone"
+        without = self.section(tables, {(1, 0, 0): absent} | {(0, 0, column): absent for column in range(4)} | {(0, row, 0): absent for row in range(4)})
+        self.assertEqual(set(without["cannot_make"]), {"(1,)"})
+        self.assertEqual(without["constructs"]["x + y"]["differ"], 7)
+        # Now the value exists, and one of its combinations is wrong. Nothing was lost.
+        self.assertEqual(matrix_status.worse(without, self.section(tables, {(0, 0, 0): "ETypeError\x1d"})), {})
+        self.assertIn("value (1,)", matrix_status.worse(self.section(tables), without))
+
+    def test_fewer_combinations(self):
+        large, small = (self.section([matrix.Table("x + y", (axis, self.AXIS), "operators")]) for axis in (self.AXIS, self.AXIS[1:]))
+        self.assertEqual(matrix_status.smaller(large, small), ["x + y"])
+        self.assertEqual(matrix_status.smaller(small, large), [])
+
+    def test_written(self):
+        for form, labels, text in [
+            ("x + y", ("()", "-3"), "() + (-3)"), ("result = x.count(y); [result, x]", ("'a'", "None"), "'a'.count(None)"), ("old = x; x += y; [x, old]", ("[]", "()"), "[] += ()"),
+            ("max(x, key=y)", ("5", "len"), "max(5, key=len)"), ("CALL", ("sum([])",), "sum([])"), ("f'{x:>8}'", ("None",), "f'{None:>8}'"),
+        ]:  # fmt: skip
+            self.assertEqual(matrix_status.written(form, labels), text)
+
+    def test_the_page_shows_causes_and_not_only_numbers(self):
+        page = "\n".join(matrix_status.render(self.section([matrix.Table("CALL", (("isinstance('a', int | str)",),), "functions")], {(0, 0, 0): "Rbool\x1dFalse"})))
+        self.assertIn("so isinstance('a', int \\| str) is False | `` isinstance('a', int \\| str) `` | `` True `` | `` False `` |", page)
+
+
 class Causes(unittest.TestCase):
     def test_every_recorded_case_exists(self):
         cases = Path(__file__).resolve().parents[1] / "cases"
@@ -90,6 +181,9 @@ class Causes(unittest.TestCase):
         keys = [cause.key for cause in matrix_causes.CAUSES]
         self.assertEqual(len(keys), len(set(keys)))
         self.assertLessEqual({cause.likely for cause in matrix_causes.CAUSES}, set(matrix_causes.LIKELY))
+
+    def test_every_example_belongs_to_a_cause(self):
+        self.assertLessEqual(set(matrix_values.EXAMPLES), {cause.key for cause in matrix_causes.CAUSES})
 
     def test_an_unknown_difference_stays_visible(self):
         found = matrix_causes.Difference("x + y", ("(1,)", "(1,)"), "raises", "Rtuple tuple[1, 1]", "ETypeError unsupported operand type(s) for +: 'tuple' and 'tuple'")

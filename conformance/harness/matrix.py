@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import matrix_values as data
+from . import syntax, syntax_values
 from .case import Case
 from .execute import Program, run
 
 ROWS_AT_ONCE = 12000  # combinations in one process
+PROGRAM_WEIGHT = 5  # a whole program takes longer than an expression
 MEMORY_KB = 3_000_000
 TIMEOUT = 30  # seconds for one process, which normally needs less than one
 HANG_AFTER = 5  # seconds for the rest of one row, after its process died or hung
@@ -93,6 +95,40 @@ def item(function, makers):
     except BaseException as error:
         return "S" + name_of(error) + "\x1d" + str(error)
 
+def program(source):
+    space = {"__name__": "__main__"}
+    exec(SETUP, space)
+    log = space["seen"]
+    end = ""
+    try:
+        exec(source, space)
+    except SyntaxError as error:
+        return "CSyntaxError\x1d" + str(error)
+    except BaseException as error:
+        end = ", then " + name_of(error)
+    try:
+        return "Rprogram\x1d" + ", ".join([show(values)[5:-1] for values in log])[:400] + end
+    except BaseException as error:
+        return "S" + name_of(error) + "\x1d" + str(error)
+
+def programs(number, sources, loud):
+    results = []
+    for column, source in sources:
+        result = " ".join(program(source).split("\n")).replace("\x1f", "?").replace("\x1e", "?")
+        if loud:
+            print("\n\x1eS|" + str(column) + "|" + result, flush=True)
+        results.append(result)
+    if not loud:
+        print("\n\x1eR|" + str(number) + "|" + "\x1f".join(results), flush=True)
+
+def clean():
+    """An engine may allow `int.attr = 5`. That may not change what a later combination sees."""
+    for owner in (int, Plain):
+        try:
+            del owner.attr
+        except BaseException:
+            pass
+
 def row(number, code, first, axes, skip, start, stop, loud):
     function, why = None, ""
     try:
@@ -112,6 +148,8 @@ def row(number, code, first, axes, skip, start, stop, loud):
                 rest = rest // len(axis)
             picked.reverse()
             result = item(function, first + picked)
+            if ".attr" in code:
+                clean()
         result = " ".join(result.split("\n")).replace("\x1f", "?").replace("\x1e", "?")
         if loud:
             print("\n\x1eS|" + str(column) + "|" + result, flush=True)
@@ -210,7 +248,12 @@ def tables(surface: dict) -> list[Table]:
             found += _calls(f"x.{method}", entry, tuple(data.RECEIVERS[owner]), values, small, tiny, "methods")
         if entry["kind"] == "class-method" and owner in data.CLASS_METHODS:
             found += _calls(path, entry, (), values, small, tiny, "methods")
-    found.append(Table("CALL", (tuple(data.CALLS),), "functions"))
+    for name, entry in surface.items():
+        owner, _, attribute = name.removeprefix("builtins.").partition(".")
+        if name.startswith("builtins.") and entry["kind"] == "attribute" and owner in data.RECEIVERS and not attribute.startswith("_"):
+            found.append(Table(f"x.{attribute}", (tuple(data.RECEIVERS[owner]),), "methods"))
+    found.append(Table("CALL", tuple([tuple(dict.fromkeys([*data.CALLS, *data.EXAMPLES.values()]))]), "functions"))
+    found += [Table(name, axes, "syntax") for name, axes in syntax.axes()]
     merged: dict[tuple, Table] = {}
     for table in found:  # str.count and bytes.count share a template, and the receivers tell them apart
         merged.setdefault((table.template, table.axes), table)
@@ -260,6 +303,10 @@ def _program(all_tables: list[Table], rows: list[tuple[Row, int, int]], loud: bo
     lines = []
     for number, (row, start, stop) in enumerate(rows):
         table = all_tables[row.table]
+        if table.group == "syntax":
+            sources = [(column, syntax.source(table.template, table.labels(row.index, column))) for column in range(start, stop)]
+            lines.append(f"programs({number}, {sources!r}, {loud})")
+            continue
         rest = table.axes if len(table.axes) < 2 else table.axes[1:]
         first = [] if len(table.axes) < 2 else [table.axes[0][row.index]]
         used.update(first, *rest)
@@ -280,6 +327,7 @@ def _program(all_tables: list[Table], rows: list[tuple[Row, int, int]], loud: bo
         'PLAIN = ("NoneType", "bool", "int", "float", "complex", "str", "bytes", "bytearray", "range", "slice", "ellipsis", "NotImplementedType")',
         f"MINE = {('Full', *(f'Only{index}' for index in range(len(ONE_MAKERS))))!r}",
         PRELUDE,
+        f"SETUP = {syntax_values.SETUP!r}",
         "def broken(error):\n    def fail(): raise error\n    return fail",
         "def maker(code):\n    try:\n        return make(code)\n    except BaseException as error:\n        return broken(error)",
         'print("\\n\\x1eBEGIN", flush=True)',
@@ -355,7 +403,8 @@ def answers(host: Program, all_tables: list[Table], jobs: int) -> dict[Row, list
     rows = [Row(number, index) for number, table in enumerate(all_tables) for index in range(table.rows)]
     batches, size = [[]], 0
     for row in rows:
-        columns = all_tables[row.table].columns
+        table = all_tables[row.table]
+        columns = table.columns * (PROGRAM_WEIGHT if table.group == "syntax" else 1)
         if size + columns > ROWS_AT_ONCE and batches[-1]:
             batches.append([])
             size = 0

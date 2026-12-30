@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import claims, corpus, edit, fuzz, inventory, matrix, matrix_causes, matrix_compare, ratchet, runner, status  # noqa: E402
+from harness import claims, corpus, edit, fuzz, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 
 SYMBOLS = {"pass": "ok", "known": "known", "fail": "FAIL", "changed": "CHANGED", "unexpected-pass": "PROMOTE", "invalid": "INVALID"}
@@ -257,7 +257,12 @@ def command_matrix(arguments: list[str]) -> int:
     parser.add_argument("--show", type=int, metavar="N", help="examples per cause (default: 1, with a filter 8)")
     parser.add_argument("--runtime", help="pocketpy-kipferl to test (default: the newest build in target/)")
     parser.add_argument("--jobs", "-j", type=int, default=4)
+    parser.add_argument("--json", type=Path, metavar="FILE", help="write everything in the format of status.json instead. The ratchet uses it")
     options = parser.parse_args(arguments)
+    if options.json:
+        measured = matrix_status.measure(find_python(), options.runtime or runner.default_binary("pocketpy-kipferl"), None, options.jobs)
+        options.json.write_text(json.dumps(measured))
+        return 0
     tables = matrix_compare.select(matrix.tables(json.loads((inventory.SURFACE / "cpython-3.12-linux.json").read_text())), options.forms, options.value)
     if not tables:
         print("no construct matches", *options.forms, options.value or "")
@@ -328,6 +333,7 @@ def command_control(arguments: list[str]) -> int:
     judged, _ = inventory.judge_surface(inventory.cpython_surface(python, options.jobs), inventory.Host(program), options.jobs)
     alarms += [f"{name}: {found.state} {'; '.join(found.reasons)}" for name, found in judged.items() if found.state in ("different", "missing")]
     alarms += [f"{name}: {entry['example']}" for name, entry in fuzz.fuzz(python_program(python), program, 0, 500, jobs=options.jobs).items() if entry["different"]]
+    alarms += [f"matrix: {cause['example']['code']}: {cause['about']}" for cause in matrix_status.measure(python, runtime.binary, None, options.jobs)["causes"].values()]
     print(*alarms, sep="\n")
     print(f"{len(alarms)} false alarms with CPython as the runtime; the inventory could not decide {sum(found.state == 'unknown' for found in judged.values())} of {len(judged)} names")
     return int(bool(alarms))

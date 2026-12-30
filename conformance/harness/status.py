@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from . import corpus as corpus_module
-from . import fuzz, inventory, runner
+from . import fuzz, inventory, matrix_status, runner
 from .case import MODES, ROOT, symbol_of
 from .execute import Program, pinned_version, python_program
 
@@ -60,7 +60,8 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
                 problems.append(f"{case.name} [{runtime.mode}, {runtime.profile}]: {result.outcome}\n{result.detail}")
                 continue
             else:
-                outcome = "pass" if result.outcome == "pass" else "fail"
+                # The status is about the published files. A failure that only they have counts, also when this run used another build.
+                outcome = "pass" if result.outcome == "pass" and not case.known_for(runtime.release_tags) else "fail"
                 for symbol, proof in result.evidence.items():
                     evidence.setdefault(symbol, {"parameters": set(), "proof": proof["proof"]})
                     if outcome == "pass":
@@ -124,6 +125,7 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
         "fuzz": tried,
         "corpus": {name: {"passes": corpus_module.passes(entry), "sha256": entry["sha256"]} for name, entry in scripts.items()},
         "only_in_kipferl": extra,
+        "matrix": matrix_status.measure(baseline.python, main, raw["core"].binary if "core" in raw and "full" in raw else None, jobs),
     }
 
 
@@ -172,12 +174,19 @@ def dump(status: dict) -> str:
         if key in ("cases", "behaviours", "symbols", "fuzz", "corpus", "only_in_kipferl"):
             lines = [f"    {json.dumps(name)}: {json.dumps(entry, sort_keys=True, ensure_ascii=False)}" for name, entry in sorted(value.items())]
             text = "{\n" + ",\n".join(lines) + "\n  }" if lines else "{}"
+        elif key == "matrix":
+            text = "{\n" + ",\n".join(f"    {json.dumps(name)}: {_lines(entry) if isinstance(entry, dict) else json.dumps(entry)}" for name, entry in value.items()) + "\n  }"
         elif key == "evidence":
             text = "[\n" + ",\n".join(f"    {json.dumps(entry, sort_keys=True)}" for entry in value) + "\n  ]"
         else:
             text = json.dumps(value, sort_keys=True)
         parts.append(f"  {json.dumps(key)}: {text}")
     return "{\n" + ",\n".join(parts) + "\n}\n"
+
+
+def _lines(entries: dict) -> str:
+    lines = [f"      {json.dumps(name)}: {json.dumps(entry, sort_keys=True, ensure_ascii=False)}" for name, entry in sorted(entries.items())]
+    return "{\n" + ",\n".join(lines) + "\n    }" if lines else "{}"
 
 
 def tested(status: dict) -> list[dict]:
@@ -211,6 +220,10 @@ def render(status: dict, surface: dict) -> str:
         "`raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function",
         "returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.",
         "",
+        "The results are those of the published files. On Linux these are static and bring the C library musl. Every change is tested with glibc",
+        "builds, and every release with the files that it publishes. Both have to give this page, so a difference that only the published files",
+        "have counts as a difference here.",
+        "",
         "## Summary",
         "",
         f"- Behaviours that match CPython: {summary['behaviours']['passing']}. Known to differ: {summary['behaviours']['failing']}.",
@@ -229,8 +242,10 @@ def render(status: dict, surface: dict) -> str:
     cell = lambda text: text.replace("|", "\\|")
     for name, entry in sorted(behaviours.items()):
         for tags, known in cases[entry["case"]].get("known_failures", {}).items():
-            where = "" if tags == "all" else f" (only {tags})"
+            where = "" if tags == "all" else " (only in the Linux release files)" if tags == runner.MUSL else f" (only {tags})"
             lines.append(f"| [`{name}`](cases/{entry['case']}.py) | {cell(known['reason'])}{where} | `` {cell(known['fails_as'][:110])} `` |")
+    if "matrix" in status:
+        lines += ["", *matrix_status.render(status["matrix"])[:-1]]
     skipped = {name: [" ".join(place) for place, result in sorted(places(entry).items()) if result == "not-applicable"] for name, entry in sorted(behaviours.items())}
     if any(skipped.values()):
         lines += ["", "## Behaviours that some modes do not test", ""]

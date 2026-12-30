@@ -11,6 +11,8 @@ A rule never makes a difference disappear. It only gives it a name.
 import re
 from typing import Callable, NamedTuple
 
+from .matrix_values import EXAMPLES
+
 COMMON, SOMETIMES, RARE = "common", "sometimes", "rare"
 LIKELY = (COMMON, SOMETIMES, RARE)
 NEW = "new"
@@ -72,22 +74,41 @@ def _any(*rules: Callable[[Difference], object]) -> Callable[[Difference], objec
 VIEW = r"\{.*\}\.(keys|values|items)\(\)$"
 
 CAUSES = (
+    Cause("crash", COMMON, "the program dies or hangs", (), lambda d: d.kind == "dies"),
     Cause("big-int", COMMON, "an int has at most 64 bits, a larger result raises OverflowError",
           ("language/big_integers",), _says(r"beyond 64 bits|fit in a 64-bit int")),
     Cause("subclass-of-built-in", COMMON, "a class cannot extend int, str, list or tuple",
           ("builtins/subclass_list", "enum/mixed_in_types", "collections/namedtuple_is_tuple"),
           _says("is not an acceptable base type")),
     Cause("async", COMMON, "async def and await are not supported", ("language/async_function",),
-          _says("async def")),
+          _says("'(async def|await)' is not supported")),
+    Cause("except-star", SOMETIMES, "except* and ExceptionGroup are not supported", (),
+          _says(r"'except\*' is not supported|'ExceptionGroup'")),
+    Cause("several-bases", COMMON, "a class has only one base class", ("builtins/class_several_bases",),
+          lambda d: d.labels == ("class with bases",)),
     Cause("memoryview", RARE, "memoryview is missing", (), _says("'memoryview' is not defined")),
     Cause("metaclass", SOMETIMES, "metaclasses are not supported", ("builtins/class_metaclass",),
           _says("does not support metaclasses")),
     Cause("bool-methods", RARE, "True and False lack the methods of int, such as to_bytes and bit_length",
           (), _says("^EAttributeError 'bool' object has no attribute '")),
     Cause("number-methods", SOMETIMES,
-          "int lacks is_integer, as_integer_ratio and conjugate, float lacks as_integer_ratio, conjugate, "
-          "hex and fromhex", (),
-          _says("'(int|float|type)' object has no attribute '(hex|fromhex|as_integer_ratio|conjugate|is_integer)'")),
+          "int lacks real, imag, numerator, denominator, is_integer, as_integer_ratio and conjugate; float lacks real, "
+          "imag, as_integer_ratio, conjugate, hex and fromhex", (),
+          _any(_says("'(int|float|type)' object has no attribute '(hex|fromhex|as_integer_ratio|conjugate|is_integer|"
+                     "real|imag|numerator|denominator)'"), lambda d: d.labels == ("attribute",))),
+    Cause("exception-context", SOMETIMES, "an exception raised while another one is handled has no __context__", (),
+          lambda d: d.labels == ("except in except",)),
+    Cause("type-parameters", RARE, "functions and classes have no __type_params__", (),
+          lambda d: d.template == "program" and "with type parameters" in d.labels[0]),
+    Cause("empty-annotations", RARE, "__annotations__ is missing if no plain name has an annotation", (),
+          lambda d: d.labels == ("annotation of an attribute",)),
+    Cause("accepts-wrong-syntax", RARE,
+          "some programs run that CPython refuses, for example := without parentheses as a dict key", (),
+          lambda d: d.kind == "accepts" and "SyntaxError" in d.python),
+    Cause("named-subject", RARE, "match value := 5: needs parentheses around the :=", (),
+          _form("^place: subject")),
+    Cause("yield-in-annotation", RARE, "a yield in the annotation of a local variable makes no generator", (),
+          _form("^place: annotation")),
     Cause("slice-indices", RARE, "a slice has no indices() method", (),
           _says("'slice' object has no attribute 'indices'")),
     Cause("exception-notes", SOMETIMES, "exceptions lack add_note() and with_traceback()", (),
@@ -114,7 +135,7 @@ CAUSES = (
           "bin(), hex() and chr() refuse True, False and objects with __index__", (),
           _says("expected 'int', got '(bool|Only\\d+)'")),
     Cause("slice-as-key", RARE, "a slice cannot be hashed, so it cannot be a key of a dict", (),
-          _says("unhashable type: 'slice'")),
+          _any(_says("unhashable type: 'slice'"), _all(_form("^place: (subscript of dict|two subscripts)"), _value("^Slice$")))),
     Cause("method-as-key", COMMON, "a bound method cannot be hashed, so it cannot be in a set or a key of a dict",
           (), _says("unhashable type: '(boundmethod|nativefunc)'")),
     Cause("empty-pop", RARE, "pop() of an empty dict hashes the key, CPython does not", (),
@@ -162,8 +183,9 @@ CAUSES = (
           "setting an attribute on a value of a built-in type raises TypeError instead of AttributeError, "
           "or works for complex and for classes", (), _any(_form(r"x\.attr"), _call("^setattr"))),
     Cause("class-subscript", RARE, "Class[0] gives the class for every class instead of raising TypeError", (),
-          _all(_value("^(int|Plain)$"), _any(_python("is not subscriptable|requires a mapping"),
-                                             _python("not all arguments converted")))),
+          _any(_all(_value("^(int|Plain)$"), _any(_python("is not subscriptable|requires a mapping"),
+                                                  _python("not all arguments converted"))),
+               _all(_form("^place: subscript of$"), _value("^class ")))),
     Cause("positional-sort-key", RARE, "sort(None) and sorted(values, None) accept a positional argument", (),
           _any(_form(r"\.sort\(y"), _call(r"^sorted\("))),
     Cause("get-without-key", RARE, "{}.get() without a key gives None", (), _form(r"\.get\(\)")),
@@ -175,8 +197,6 @@ CAUSES = (
           _any(_value(r"^\(1\+2j\)$"), _form(r"^complex|^pow\("), _value(r"^complex|__complex__"))),
     Cause("root-of-negative", SOMETIMES, "a negative number to a fractional power raises ValueError, "
           "CPython gives a complex number", (), _says("negative number cannot be raised")),
-    Cause("match-attribute", RARE, "case object(attr=a) matches a value that lacks the attribute", (),
-          _form("^match")),
     Cause("reflected-with-bytes", SOMETIMES,
           "bytes and list with +, * or == do not ask __radd__, __rmul__ or __eq__ of the other object", (),
           _value(r"^Full\(\)$")),
@@ -203,10 +223,13 @@ CAUSES = (
           _all(_value("bytearray"), _python("slice step cannot be zero"))),
 )
 
+_EXAMPLES = {code: key for key, code in EXAMPLES.items()}
 _KNOWN = {cause.key: cause for cause in CAUSES}
 
 
 def cause_of(difference: Difference) -> str:
+    if difference.template == "CALL" and difference.labels[0] in _EXAMPLES and difference.kind != "dies":
+        return _EXAMPLES[difference.labels[0]]
     for cause in CAUSES:
         if cause.match(difference):
             return cause.key

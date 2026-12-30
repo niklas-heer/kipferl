@@ -91,7 +91,7 @@ The header is the block of comment lines at the top of the file. Lines that are 
 | `targets` | `linux` | Where the case applies. The default is `linux, macos` |
 | `profiles` | `full` | `core`, `full` or both. Use `full` for modules that the core runtime leaves out |
 | `modes` | `raw` | `raw`, `run`, `built`. The default is all |
-| `known-failure`, `known-signature` | | Written by `--record-known`. `known-failure[core]` limits it to a tag |
+| `known-failure`, `known-signature` | | Written by `--record-known`. `known-failure[core]` limits it to a tag: a mode, a profile, `linux`, `macos` or `musl` (the static Linux release files) |
 | `known-about` | `builtins.oct, syntax.ClassDef` | The names that the reason is about. The default is the one name that the case claims |
 
 How to name the symbol:
@@ -178,6 +178,16 @@ What each mode proves:
 | `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
 | `corpus` | Per script: `passes` and `sha256` |
 | `only_in_kipferl` | Public names that CPython does not have |
+| `matrix` | Every combination of the [matrix](#matrix) that differs, by construct and by cause. See below |
+
+The section `matrix` has these parts:
+
+- `causes`: per cause a sentence `about` it, how `likely` a script meets it, the `cases` that record it, and an `example` with both results.
+- `constructs`: per construct, such as `x + y`, how many combinations were `tried` and `differ`, and its `tables`. A table names a list of
+  `values` for each letter. `differs` holds, per cause, products of values: `[["()", "(1,)"], ["3"]]` stands for `() + 3` and `(1,) + 3`, and
+  `"*"` stands for every value of the list.
+- `values`: the lists of values by name.
+- `cannot_make`: values that Kipferl cannot make. Every combination with one of them differs, and `differs` does not repeat them.
 
 A symbol has one of five states:
 
@@ -200,7 +210,8 @@ fails.
 2. **Ratchet.** Compared with the target branch and the last release that has a status file, nothing gets worse: no behaviour in any mode or
    profile, no verified symbol, no corpus script, no larger share of fuzz differences, no smaller inventory. The old text of an edited or
    deleted case runs again wherever it ran before. It has to pass where it passed, and take the same way through the program. Where it is a
-   known failure, it has to fail as before or get a new reason. So nobody can weaken a case until it passes. The corpus and the harness may
+   known failure, it has to fail as before or get a new reason. A combination of the matrix that matched has to match for ever. If the
+   generator of the matrix changed, the old generator runs again on the new runtime. So nobody can weaken a case until it passes. The corpus and the harness may
    not change together with the runtime.
 3. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
    the examples, the package descriptions and every Markdown file outside `conformance/` and `pocketpy/`. The release workflow checks its
@@ -209,6 +220,10 @@ fails.
 
 The release workflow runs the same gate on the files that it is about to publish, which are static musl builds. Nothing is published if it
 fails. It does so for linux-x86_64 only.
+
+Those files are static and use the C library musl, while pull requests test glibc builds. The status is about the published files, and both
+gates have to produce the same one. A difference that only the published files have is a `known-failure[musl]`. A glibc build passes such a
+case, and the status still says `fail`. If the published files pass it one day, the release gate asks to remove the line.
 
 The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs
 `run.py ratchet --lock-corpus`. Text that quotes an old number for a good reason, such as a dated blog post, goes into
@@ -260,6 +275,11 @@ a filter to find the names.
 Thousands of differences often have one cause, such as a missing type. `harness/matrix_causes.py` has a rule for each known cause, with a
 sentence for people and the cases that record it. A difference that no rule knows appears as `new`. The number of combinations says how many
 places a cause reaches. It does not say how important it is.
+
+The matrix also runs small programs for the syntax. They cover every node and every optional field of CPython's grammar, every kind of
+expression in every place of an expression and in every scope, every statement in every block and every pattern in every place. The list of
+nodes and fields comes from CPython's `ast` module, and `status` fails if a program for one of them is missing. Use
+`matrix 'place: decorator'`, `matrix 'block: finally'`, `matrix 'pattern: in list'` or `matrix program` to run a part.
 
 A combination counts as not comparable if Kipferl cannot make one of the values, for example an `int` beyond 64 bits. Nothing is known about
 such a combination until the value exists.

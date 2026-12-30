@@ -21,6 +21,35 @@ STATUS = {
 }
 
 
+class ReleaseFiles(HarnessTest):
+    """The status is about the static release files, also when a glibc build ran."""
+
+    CASE = b"# behaviour: math.sin.last-digit\n# known-failure[musl]: the last digits can differ in release builds\n# known-signature[musl]: %s\nprint(1)\n"
+
+    def elf(self, *segments: int) -> str:
+        path = Path(self.folder.name) / "program"
+        head = b"\x7fELF\x02\x01".ljust(32, b"\0") + (64).to_bytes(8, "little") + bytes(14) + (56).to_bytes(2, "little") + len(segments).to_bytes(2, "little")
+        path.write_bytes(head.ljust(64, b"\0") + b"".join(kind.to_bytes(4, "little").ljust(56, b"\0") for kind in segments))
+        return str(path)
+
+    def test_static(self):
+        self.assertTrue(runner.is_static(self.elf(1, 1, 2)))
+        self.assertFalse(runner.is_static(self.elf(6, 3, 1)))
+        self.assertFalse(runner.is_static(__file__))
+
+    @unittest.skipUnless(runner.target_os() == "linux", "only the Linux files are static")
+    def test_both_builds_give_the_same_status(self):
+        passes, signature = parse(self.CASE % b"x", Path("a.py"), "math/a"), "stdout line 1: expected '1', got '2'"
+        fails = parse(self.CASE % signature.encode(), Path("a.py"), "math/a")
+        found = []
+        for static, case, outcome in ((False, passes, "pass"), (True, fails, "known")):
+            result = runner.Result(case.name, "raw", outcome, case=case)
+            with mock.patch.object(self.runtime, "static", static), mock.patch.object(runner, "run_all", return_value=[result]):
+                self.assertEqual("musl" in self.runtime.tags, static)
+                found.append(status.run_cases([case], [self.runtime], self.baseline, 1)[0]["math.sin.last-digit"]["results"])
+        self.assertEqual(found, [{"full": "fail"}] * 2)
+
+
 class Inventory(HarnessTest):
     ENTRY = {"kind": "function", "signature": "(a, *, b=1)", "parameters": [["a", "POSITIONAL_OR_KEYWORD"], ["b", "KEYWORD_ONLY"]], "accepts": {"counts": [1], "keywords": ["a", "b"], "any_keyword": False}}
 
