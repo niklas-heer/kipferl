@@ -359,14 +359,9 @@ class date:
         return self._struct_time((0, 0, 0), -1)
 
     def _struct_time(self, clock, dst):
-        fields = (self._year, self._month, self._day, clock[0], clock[1], clock[2],
-                  date.weekday(self),
-                  _native.day_of_year(self._year, self._month, self._day), dst)
-        try:
-            return _time.struct_time(fields)
-        except TypeError:
-            # The engine's own struct_time cannot be constructed.
-            return fields
+        return _time.struct_time((
+            self._year, self._month, self._day, clock[0], clock[1], clock[2],
+            date.weekday(self), _native.day_of_year(self._year, self._month, self._day), dst))
 
     def toordinal(self):
         """Return proleptic Gregorian ordinal.  January 1 of year 1 is day 1."""
