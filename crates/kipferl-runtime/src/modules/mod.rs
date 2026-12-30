@@ -8,6 +8,7 @@ mod binascii;
 mod builtins_compat;
 mod bytearray;
 mod bytes_methods;
+mod codec;
 mod collections;
 mod configparser;
 mod contextlib;
@@ -17,6 +18,7 @@ mod dataclasses;
 mod datetime;
 mod encoding_core;
 mod errno;
+mod file_types;
 mod filesystem_core;
 mod fnmatch;
 mod fnmatch_core;
@@ -44,8 +46,10 @@ mod logging;
 mod math;
 mod operator;
 mod os;
+mod os_error;
 mod os_path;
 mod pathlib;
+mod py_api;
 mod random;
 #[cfg(feature = "regex")]
 mod re;
@@ -58,6 +62,7 @@ mod signal;
 mod sqlite3;
 mod statistics;
 mod statistics_core;
+mod stream;
 mod string_methods;
 mod struct_module;
 mod subprocess;
@@ -65,8 +70,10 @@ mod sys;
 #[cfg(feature = "archives")]
 mod tarfile;
 mod tempfile;
+mod temporary;
 mod term;
 mod term_core;
+mod text_stream;
 mod textwrap;
 mod textwrap_core;
 #[cfg(feature = "timezone")]
@@ -93,6 +100,7 @@ use crate::native::{NativeModule, register_modules};
 
 const MODULES: &[NativeModule] = &[
     builtins_compat::MODULE,
+    sys::MODULE,
     ansi::MODULE,
     argparse::MODULE,
     struct_module::MODULE,
@@ -156,7 +164,6 @@ const MODULES: &[NativeModule] = &[
     #[cfg(feature = "formats")]
     tomllib::MODULE,
     subprocess::MODULE,
-    sys::MODULE,
     unittest::MODULE,
     urllib_parse::MODULE,
     uuid::MODULE,

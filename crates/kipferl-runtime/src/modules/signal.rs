@@ -1,163 +1,373 @@
-use std::ffi::c_int;
+//! Python signal handlers on top of `sigaction`.
+//!
+//! The C handler only records the signal and asks the interpreter for a trace
+//! event. The interpreter then runs the Python handler before the next line,
+//! or right away when a blocking system call returns `EINTR`. Programs that
+//! receive no signals pay nothing for this.
+use std::ffi::{CStr, c_int, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use kipferl_pocketpy_sys as ffi;
 
-use crate::native::{
-    Arguments, NativeIntConstant, NativeModule, NativeModuleKind, NativeSignature, RootFrame,
-    Value, execute_module, return_value, type_error,
+use super::filesystem_core::c_integer;
+use super::os_error::raise_errno;
+use super::py_api::{
+    Args, Kept, Obj, Py, PyResult, bind, callback, module, new_module, raise_named, run_source,
+    set_trace, type_error, value_error,
 };
+use super::stream::last_error;
+use crate::native::{NativeModule, NativeModuleKind, Value};
 
-const CONSTANTS: &[NativeIntConstant] = &[
-    NativeIntConstant {
-        name: c"SIG_DFL",
-        value: 0,
-    },
-    NativeIntConstant {
-        name: c"SIG_IGN",
-        value: 1,
-    },
-    NativeIntConstant {
-        name: c"SIGHUP",
-        value: 1,
-    },
-    NativeIntConstant {
-        name: c"SIGINT",
-        value: 2,
-    },
-    NativeIntConstant {
-        name: c"SIGQUIT",
-        value: 3,
-    },
-    NativeIntConstant {
-        name: c"SIGILL",
-        value: 4,
-    },
-    NativeIntConstant {
-        name: c"SIGTRAP",
-        value: 5,
-    },
-    NativeIntConstant {
-        name: c"SIGABRT",
-        value: 6,
-    },
-    NativeIntConstant {
-        name: c"SIGBUS",
-        value: 7,
-    },
-    NativeIntConstant {
-        name: c"SIGFPE",
-        value: 8,
-    },
-    NativeIntConstant {
-        name: c"SIGKILL",
-        value: 9,
-    },
-    NativeIntConstant {
-        name: c"SIGUSR1",
-        value: 10,
-    },
-    NativeIntConstant {
-        name: c"SIGSEGV",
-        value: 11,
-    },
-    NativeIntConstant {
-        name: c"SIGUSR2",
-        value: 12,
-    },
-    NativeIntConstant {
-        name: c"SIGPIPE",
-        value: 13,
-    },
-    NativeIntConstant {
-        name: c"SIGALRM",
-        value: 14,
-    },
-    NativeIntConstant {
-        name: c"SIGTERM",
-        value: 15,
-    },
-    NativeIntConstant {
-        name: c"SIGCHLD",
-        value: 17,
-    },
-    NativeIntConstant {
-        name: c"SIGCONT",
-        value: 18,
-    },
-    NativeIntConstant {
-        name: c"SIGSTOP",
-        value: 19,
-    },
-    NativeIntConstant {
-        name: c"SIGTSTP",
-        value: 20,
-    },
+const SOURCE: &str = include_str!("python/signal.py");
+
+const SIGNALS: &[(&CStr, c_int)] = &[
+    (c"SIGHUP", libc::SIGHUP),
+    (c"SIGINT", libc::SIGINT),
+    (c"SIGQUIT", libc::SIGQUIT),
+    (c"SIGILL", libc::SIGILL),
+    (c"SIGTRAP", libc::SIGTRAP),
+    (c"SIGABRT", libc::SIGABRT),
+    (c"SIGBUS", libc::SIGBUS),
+    (c"SIGFPE", libc::SIGFPE),
+    (c"SIGKILL", libc::SIGKILL),
+    (c"SIGUSR1", libc::SIGUSR1),
+    (c"SIGSEGV", libc::SIGSEGV),
+    (c"SIGUSR2", libc::SIGUSR2),
+    (c"SIGPIPE", libc::SIGPIPE),
+    (c"SIGALRM", libc::SIGALRM),
+    (c"SIGTERM", libc::SIGTERM),
+    (c"SIGCHLD", libc::SIGCHLD),
+    (c"SIGCONT", libc::SIGCONT),
+    (c"SIGSTOP", libc::SIGSTOP),
+    (c"SIGTSTP", libc::SIGTSTP),
+    (c"SIGTTIN", libc::SIGTTIN),
+    (c"SIGTTOU", libc::SIGTTOU),
+    (c"SIGURG", libc::SIGURG),
+    (c"SIGXCPU", libc::SIGXCPU),
+    (c"SIGXFSZ", libc::SIGXFSZ),
+    (c"SIGVTALRM", libc::SIGVTALRM),
+    (c"SIGPROF", libc::SIGPROF),
+    (c"SIGWINCH", libc::SIGWINCH),
+    (c"SIGIO", libc::SIGIO),
+    (c"SIGSYS", libc::SIGSYS),
 ];
 
-const SIGNATURES: &[NativeSignature] = &[NativeSignature {
-    signature: c"raise_signal(signum)",
-    callback: raise_signal,
-}];
+#[cfg(target_os = "linux")]
+const COUNT: usize = 65;
+#[cfg(not(target_os = "linux"))]
+const COUNT: usize = 32;
 
-const COMPATIBILITY_SOURCE: &str = r"
-_handlers = {}
-
-
-def getsignal(signum):
-    if signum in _handlers:
-        return _handlers[signum]
-    return SIG_DFL
-
-
-def signal(signum, handler):
-    previous = getsignal(signum)
-    _handlers[signum] = handler
-    return previous
-
-
-def alarm(seconds):
-    return 0
-
-
-def pause():
-    return None
-";
+static PENDING: [AtomicBool; COUNT] = [const { AtomicBool::new(false) }; COUNT];
+static ANY_PENDING: AtomicBool = AtomicBool::new(false);
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"signal",
     kind: NativeModuleKind::Create,
     functions: &[],
-    signatures: SIGNATURES,
-    int_constants: CONSTANTS,
+    signatures: &[],
+    int_constants: &[],
     type_aliases: &[],
     initializer: Some(initialize),
 };
 
-#[expect(
-    clippy::panic,
-    reason = "Initialization runs before user code; failure to compile the checked-in compatibility source is a fatal runtime build defect."
-)]
-fn initialize(module: Value) {
-    if !execute_module(module, COMPATIBILITY_SOURCE) {
-        // SAFETY: initialization failed with a live PocketPy exception.
-        unsafe { ffi::py_printexc() };
-        panic!("embedded signal compatibility layer failed");
+fn initialize(_: Value) {
+    if let (Some(module), Some(core)) = (module(c"signal"), module(c"_signal")) {
+        for (name, value) in SIGNALS {
+            let _ = module.set_dict(name, &Py::Int(i64::from(*value)));
+        }
+        let names = SIGNALS
+            .iter()
+            .map(|(name, value)| {
+                Py::Tuple(vec![
+                    Py::from(name.to_string_lossy().into_owned()),
+                    Py::Int(i64::from(*value)),
+                ])
+            })
+            .collect();
+        let _ = core.set_dict(c"names", &Py::List(names));
+        run_source(module, c"signal.py", SOURCE);
     }
 }
 
-unsafe extern "C" fn raise_signal(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(signum) = arguments.get(0).and_then(Value::integer) else {
-        return type_error(c"signum must be an integer");
-    };
-    let Ok(signum) = c_int::try_from(signum) else {
-        return type_error(c"signum is out of range");
-    };
-    // SAFETY: libc validates the numeric signal. This intentionally preserves
-    // the legacy module's process-level raise semantics.
-    unsafe { libc::raise(signum) };
-    let mut roots = RootFrame::new();
-    let none = roots.none();
-    return_value(none)
+/// Create `_signal` and turn Ctrl-C into `KeyboardInterrupt`.
+pub fn register() {
+    let core = new_module(c"_signal");
+    let handlers = (0..COUNT).map(|_| Py::None).collect();
+    let _ = core.set_dict(c"handlers", &Py::List(handlers));
+    let _ = core.set_dict(c"NSIG", &Py::Int(i64::try_from(COUNT).unwrap_or(i64::MAX)));
+    let functions: &[(&CStr, crate::native::Callback)] = &[
+        (c"signal(signalnum, handler)", set_handler),
+        (c"getsignal(signalnum)", get_handler),
+        (c"raise_signal(signalnum)", raise_signal),
+        (c"default_int_handler(signalnum, frame)", interrupt),
+        (c"alarm(seconds)", alarm),
+        (c"setitimer(which, seconds, interval=0.0)", set_timer),
+        (c"getitimer(which)", get_timer),
+        (c"pause()", pause),
+        (c"strsignal(signalnum)", describe),
+    ];
+    for (signature, function) in functions {
+        bind(core, signature, *function);
+    }
+    if disposition(libc::SIGINT) == Some(libc::SIG_DFL)
+        && let Some(handler) = core.dict_attribute(c"default_int_handler")
+    {
+        store_handler(libc::SIGINT, &handler);
+        let _ = install(libc::SIGINT, record_address());
+    }
 }
+
+/// Record a signal. Only async-signal-safe operations are allowed here.
+extern "C" fn record(signal: c_int) {
+    if let Some(flag) = usize::try_from(signal)
+        .ok()
+        .and_then(|index| PENDING.get(index))
+    {
+        flag.store(true, Ordering::Release);
+        ANY_PENDING.store(true, Ordering::Release);
+        // This stores one pointer in the interpreter's state.
+        set_trace(Some(trace), false);
+    }
+}
+
+#[expect(
+    clippy::as_conversions,
+    reason = "Only a cast turns a function pointer into the integer that sigaction stores."
+)]
+fn record_address() -> libc::sighandler_t {
+    let handler: extern "C" fn(c_int) = record;
+    // A function item has an address by definition; libc wants it as integer.
+    (handler as *const c_void).expose_provenance()
+}
+
+unsafe extern "C" fn trace(_frame: *mut c_void, event: c_int) {
+    // 0 is the event for a new line, the only place where a handler may raise.
+    if event != 0 {
+        return;
+    }
+    set_trace(None, true);
+    // The interpreter may still need its return register after the handler.
+    // SAFETY: the VM is active; the register always holds a valid value.
+    let result = Kept::new(unsafe { Obj::read(ffi::py_retval()) });
+    if run_pending().is_ok() {
+        // SAFETY: the register is writable storage for one value.
+        unsafe { result.get().write(ffi::py_retval()) };
+    }
+}
+
+/// Run the Python handlers of all recorded signals.
+pub fn run_pending() -> PyResult<()> {
+    while ANY_PENDING.swap(false, Ordering::AcqRel) {
+        for (signal, flag) in PENDING.iter().enumerate() {
+            if !flag.swap(false, Ordering::AcqRel) {
+                continue;
+            }
+            let Ok(number) = c_int::try_from(signal) else {
+                continue;
+            };
+            if let Some(handler) = stored_handler(number).filter(|handler| !handler.is_none()) {
+                handler.call(&[Py::Int(i64::from(number)), Py::None])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn handlers() -> Option<Obj> {
+    module(c"_signal")?.dict_attribute(c"handlers")
+}
+
+fn stored_handler(signal: c_int) -> Option<Obj> {
+    let index = usize::try_from(signal).ok()?;
+    handlers()?.sequence()?.get(index).copied()
+}
+
+fn store_handler(signal: c_int, handler: &Obj) {
+    if let (Some(handlers), Ok(index)) = (handlers(), usize::try_from(signal)) {
+        handlers.value().list_set(index, handler.value());
+    }
+}
+
+fn disposition(signal: c_int) -> Option<libc::sighandler_t> {
+    let mut action = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: a null new action only queries; success initializes `action`.
+    unsafe {
+        (libc::sigaction(signal, std::ptr::null(), action.as_mut_ptr()) == 0)
+            .then(|| action.assume_init().sa_sigaction)
+    }
+}
+
+/// Install a disposition without `SA_RESTART`, so that blocking calls return
+/// and Python handlers run at once.
+fn install(signal: c_int, handler: libc::sighandler_t) -> bool {
+    // SAFETY: an all-zero `sigaction` is valid, the mask is initialized by
+    // `sigemptyset`, and `handler` is a disposition or an `extern "C"` handler.
+    unsafe {
+        let mut action = std::mem::zeroed::<libc::sigaction>();
+        action.sa_sigaction = handler;
+        libc::sigemptyset(&raw mut action.sa_mask);
+        libc::sigaction(signal, &raw const action, std::ptr::null_mut()) == 0
+    }
+}
+
+fn signal_number(arguments: &Args) -> PyResult<c_int> {
+    let number = c_integer(arguments.get(0)?)?;
+    if usize::try_from(number).is_ok_and(|number| (1..COUNT).contains(&number)) {
+        Ok(number)
+    } else {
+        Err(value_error("signal number out of range"))
+    }
+}
+
+/// The handler as Python sees it: a callable, `SIG_DFL`, `SIG_IGN` or `None`.
+fn current_handler(signal: c_int) -> Py {
+    match disposition(signal) {
+        Some(libc::SIG_DFL) => Py::Int(0),
+        Some(libc::SIG_IGN) => Py::Int(1),
+        _ => stored_handler(signal).map_or(Py::None, Obj::to_py),
+    }
+}
+
+callback!(get_handler, |arguments| {
+    Ok(current_handler(signal_number(arguments)?))
+});
+
+callback!(set_handler, |arguments| {
+    let signal = signal_number(arguments)?;
+    let handler = arguments.get(1)?;
+    let previous = Kept::build(&current_handler(signal))?;
+    let action = match handler.value().integer() {
+        Some(0) => libc::SIG_DFL,
+        Some(1) => libc::SIG_IGN,
+        None if handler.lookup(c"__call__")?.is_some() || is_function(handler) => record_address(),
+        _ => {
+            return Err(type_error(
+                "signal handler must be signal.SIG_IGN, signal.SIG_DFL, or a callable object",
+            ));
+        }
+    };
+    run_pending()?;
+    if !install(signal, action) {
+        return Err(raise_errno(last_error(), None, None));
+    }
+    store_handler(signal, &handler);
+    Ok(previous.get().to_py())
+});
+
+fn is_function(value: Obj) -> bool {
+    value.is(ffi::py_PredefinedType_tp_function)
+        || value.is(ffi::py_PredefinedType_tp_nativefunc)
+        || value.is(ffi::py_PredefinedType_tp_boundmethod)
+        || value.is(ffi::py_PredefinedType_tp_type)
+}
+
+callback!(raise_signal, |arguments| {
+    let signal = c_integer(arguments.get(0)?)?;
+    // SAFETY: `raise` validates the number itself.
+    if unsafe { libc::raise(signal) } != 0 {
+        return Err(raise_errno(last_error(), None, None));
+    }
+    run_pending()?;
+    Ok(Py::None)
+});
+
+callback!(interrupt, |_| Err(raise_named(c"KeyboardInterrupt", &[])));
+
+callback!(alarm, |arguments| {
+    let seconds = c_integer(arguments.get(0)?)?;
+    // SAFETY: `alarm` only takes an integer.
+    let left = unsafe { libc::alarm(seconds.unsigned_abs()) };
+    Ok(Py::Int(i64::from(left)))
+});
+
+callback!(pause, |_| {
+    if !ANY_PENDING.load(Ordering::Acquire) {
+        // SAFETY: `pause` takes no arguments and returns after a handler ran.
+        unsafe { libc::pause() };
+    }
+    run_pending()?;
+    Ok(Py::None)
+});
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "The caller bounds the value to one year, so both parts fit every platform's integer types."
+)]
+fn time_value(seconds: f64) -> libc::timeval {
+    let whole = seconds.trunc();
+    let mut micros = ((seconds - whole) * 1e6).ceil() as i64;
+    let mut whole = whole as i64;
+    if micros >= 1_000_000 {
+        whole = whole.saturating_add(1);
+        micros = 0;
+    }
+    libc::timeval {
+        tv_sec: whole,
+        tv_usec: micros as libc::suseconds_t,
+    }
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "Timer values stay far below 2^53."
+)]
+fn timer_result(timer: &libc::itimerval) -> Py {
+    let seconds = |value: libc::timeval| (value.tv_usec as f64).mul_add(1e-6, value.tv_sec as f64);
+    Py::Tuple(vec![
+        Py::Float(seconds(timer.it_value)),
+        Py::Float(seconds(timer.it_interval)),
+    ])
+}
+
+callback!(set_timer, |arguments| {
+    let which = c_integer(arguments.get(0)?)?;
+    let bounded = |index| -> PyResult<f64> {
+        let value = arguments.get(index)?.float()?;
+        if (0.0..31_536_000.0).contains(&value) {
+            Ok(value)
+        } else {
+            Err(raise_errno(libc::EINVAL, None, None))
+        }
+    };
+    let timer = libc::itimerval {
+        it_value: time_value(bounded(1)?),
+        it_interval: time_value(bounded(2)?),
+    };
+    let mut previous = timer;
+    // SAFETY: both pointers refer to valid timers.
+    if unsafe { libc::setitimer(which, &raw const timer, &raw mut previous) } != 0 {
+        return Err(raise_errno(last_error(), None, None));
+    }
+    Ok(timer_result(&previous))
+});
+
+callback!(get_timer, |arguments| {
+    let which = c_integer(arguments.get(0)?)?;
+    let mut timer = libc::itimerval {
+        it_value: time_value(0.0),
+        it_interval: time_value(0.0),
+    };
+    // SAFETY: the pointer refers to a valid timer.
+    if unsafe { libc::getitimer(which, &raw mut timer) } != 0 {
+        return Err(raise_errno(last_error(), None, None));
+    }
+    Ok(timer_result(&timer))
+});
+
+callback!(describe, |arguments| {
+    let signal = signal_number(arguments)?;
+    // SAFETY: the number was checked; the C library returns a static string
+    // or null.
+    let text = unsafe { libc::strsignal(signal) };
+    if text.is_null() {
+        return Ok(Py::None);
+    }
+    // SAFETY: non-null results are NUL-terminated.
+    let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
+    if text.starts_with("Unknown signal") {
+        return Ok(Py::None);
+    }
+    Ok(Py::from(text.into_owned()))
+});

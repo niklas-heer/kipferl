@@ -1,82 +1,30 @@
-use std::ffi::c_int;
+use crate::native::{NativeIntConstant, NativeModule, NativeModuleKind, RootFrame, Value};
 
-use kipferl_pocketpy_sys as ffi;
+macro_rules! constants {
+    ($($name:ident)*) => {
+        &[$(NativeIntConstant {
+            name: match std::ffi::CStr::from_bytes_with_nul(
+                concat!(stringify!($name), "\0").as_bytes(),
+            ) {
+                Ok(name) => name,
+                Err(_) => c"",
+            },
+            value: libc::$name as i64,
+        }),*]
+    };
+}
 
-use crate::native::{
-    Arguments, NativeIntConstant, NativeModule, NativeModuleKind, RootFrame, Value,
-    bind_type_method, call, type_error, type_magic,
+const CONSTANTS: &[NativeIntConstant] = constants! {
+    EPERM ENOENT ESRCH EINTR EIO ENXIO E2BIG ENOEXEC EBADF ECHILD EAGAIN ENOMEM EACCES EFAULT
+    ENOTBLK EBUSY EEXIST EXDEV ENODEV ENOTDIR EISDIR EINVAL ENFILE EMFILE ENOTTY ETXTBSY EFBIG
+    ENOSPC ESPIPE EROFS EMLINK EPIPE EDOM ERANGE EDEADLK ENAMETOOLONG ENOLCK ENOSYS ENOTEMPTY
+    ELOOP EIDRM ENOMSG ENOSTR ENODATA ETIME ENOSR EREMOTE ENOLINK EPROTO EMULTIHOP EBADMSG
+    EOVERFLOW EILSEQ EUSERS ENOTSOCK EDESTADDRREQ EMSGSIZE EPROTOTYPE ENOPROTOOPT
+    EPROTONOSUPPORT ESOCKTNOSUPPORT EOPNOTSUPP EPFNOSUPPORT EAFNOSUPPORT EADDRINUSE
+    EADDRNOTAVAIL ENETDOWN ENETUNREACH ENETRESET ECONNABORTED ECONNRESET ENOBUFS EISCONN
+    ENOTCONN ESHUTDOWN ETOOMANYREFS ETIMEDOUT ECONNREFUSED EHOSTDOWN EHOSTUNREACH EALREADY
+    EINPROGRESS ESTALE EDQUOT ECANCELED EOWNERDEAD ENOTRECOVERABLE
 };
-
-#[expect(
-    clippy::as_conversions,
-    reason = "libc errno constants are signed C ints; widening them to i64 is lossless on all supported targets."
-)]
-const CONSTANTS: &[NativeIntConstant] = &[
-    NativeIntConstant {
-        name: c"EPERM",
-        value: libc::EPERM as i64,
-    },
-    NativeIntConstant {
-        name: c"ENOENT",
-        value: libc::ENOENT as i64,
-    },
-    NativeIntConstant {
-        name: c"ESRCH",
-        value: libc::ESRCH as i64,
-    },
-    NativeIntConstant {
-        name: c"EINTR",
-        value: libc::EINTR as i64,
-    },
-    NativeIntConstant {
-        name: c"EIO",
-        value: libc::EIO as i64,
-    },
-    NativeIntConstant {
-        name: c"EBADF",
-        value: libc::EBADF as i64,
-    },
-    NativeIntConstant {
-        name: c"ECHILD",
-        value: libc::ECHILD as i64,
-    },
-    NativeIntConstant {
-        name: c"EAGAIN",
-        value: libc::EAGAIN as i64,
-    },
-    NativeIntConstant {
-        name: c"ENOMEM",
-        value: libc::ENOMEM as i64,
-    },
-    NativeIntConstant {
-        name: c"EACCES",
-        value: libc::EACCES as i64,
-    },
-    NativeIntConstant {
-        name: c"EEXIST",
-        value: libc::EEXIST as i64,
-    },
-    NativeIntConstant {
-        name: c"ENOTDIR",
-        value: libc::ENOTDIR as i64,
-    },
-    NativeIntConstant {
-        name: c"EISDIR",
-        value: libc::EISDIR as i64,
-    },
-    NativeIntConstant {
-        name: c"EINVAL",
-        value: libc::EINVAL as i64,
-    },
-    NativeIntConstant {
-        name: c"ENOSPC",
-        value: libc::ENOSPC as i64,
-    },
-    NativeIntConstant {
-        name: c"EPIPE",
-        value: libc::EPIPE as i64,
-    },
-];
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"errno",
@@ -113,32 +61,4 @@ fn initialize(module: Value) {
             "errno reverse mapping insertion"
         );
     }
-
-    bind_type_method(
-        crate::native::predefined_type(ffi::py_PredefinedType_tp_OSError),
-        c"__init__",
-        oserror_init,
-    );
-}
-
-unsafe extern "C" fn oserror_init(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 3) {
-        return false;
-    }
-    let Some(initializer) = type_magic(
-        crate::native::predefined_type(ffi::py_PredefinedType_tp_BaseException),
-        c"__init__",
-    ) else {
-        return type_error(c"BaseException.__init__ is unavailable");
-    };
-    let Some(self_value) = arguments.get(0) else {
-        crate::native::type_error(c"missing native argument");
-        return false;
-    };
-    arguments.get(1).map_or_else(
-        || call(initializer, &[self_value]),
-        |errno| call(initializer, &[self_value, errno]),
-    )
 }

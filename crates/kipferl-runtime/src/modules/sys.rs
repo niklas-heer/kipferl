@@ -1,73 +1,19 @@
-use std::ffi::{CString, c_int};
-use std::io::Write;
+//! `sys`, and the setup of the file, error and signal layers it exposes.
+use std::ffi::{CStr, CString};
 
 use kipferl_pocketpy_sys as ffi;
 
-use crate::native::{
-    Arguments, NativeModule, NativeModuleKind, NativeSignature, RootFrame, Value, execute_module,
-    return_value, type_error, value_error,
+use super::py_api::{
+    Error, Kept, Py, PyResult, callback, module, new_module, raise, run_source, type_error,
+    value_error,
 };
+use super::{file_types, os_error, signal, temporary};
+use crate::native::{NativeModule, NativeModuleKind, NativeSignature, Value};
 
-const SIGNATURES: &[NativeSignature] = &[
-    NativeSignature {
-        signature: c"_stream_write(error, text)",
-        callback: stream_write,
-    },
-    NativeSignature {
-        signature: c"_kipferl_compile_module(source, filename)",
-        callback: compile_module,
-    },
-];
-
-const SOURCE: &str = r"
-version_info = (3, 11, 0)
-path = []
-modules = {}
-stdin = None
-maxsize = 9223372036854775807
-executable = ''
-_interned = {}
-
-class _Implementation:
-    def __init__(self):
-        self.name = 'pocketpy'
-
-class _Flags:
-    pass
-
-class _Stream:
-    def __init__(self, error):
-        self.error = error
-
-    def write(self, text):
-        return _stream_write(self.error, text)
-
-    def flush(self):
-        return None
-
-implementation = _Implementation()
-flags = _Flags()
-stdout = _Stream(False)
-stderr = _Stream(True)
-
-def exit(code=None):
-    raise SystemExit(code)
-
-def getsizeof(value):
-    if isinstance(value, str):
-        return max(1, len(value))
-    if isinstance(value, (list, tuple, dict)):
-        return len(value) + 1
-    return 1
-
-def intern(value):
-    if not isinstance(value, str):
-        raise TypeError('expected string')
-    if value in _interned:
-        return _interned[value]
-    _interned[value] = value
-    return value
-";
+const SIGNATURES: &[NativeSignature] = &[NativeSignature {
+    signature: c"_kipferl_compile_module(source, filename)",
+    callback: compile_module,
+}];
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"sys",
@@ -79,102 +25,104 @@ pub(super) const MODULE: NativeModule = NativeModule {
     initializer: Some(initialize),
 };
 
-#[expect(
-    clippy::panic,
-    reason = "Initialization runs before user code; failure to compile the checked-in compatibility source is a fatal runtime build defect."
-)]
-#[expect(
-    clippy::expect_used,
-    reason = "The initializer just created sys.modules and uses the literal three-byte sys key."
-)]
-fn initialize(module: Value) {
-    if !execute_module(module, SOURCE) {
-        // SAFETY: initialization failed with a live PocketPy exception.
-        unsafe { ffi::py_printexc() };
-        panic!("embedded sys compatibility layer failed");
-    }
+const PLATFORM: &str = if cfg!(target_os = "macos") {
+    "darwin"
+} else {
+    "linux"
+};
 
-    let mut roots = RootFrame::new();
-    let platform = if cfg!(target_os = "macos") {
-        "darwin"
-    } else if cfg!(target_os = "linux") {
-        "linux"
-    } else if cfg!(target_os = "windows") {
-        "win32"
-    } else {
-        "unix"
-    };
-    if let Some(value) = roots.string(platform) {
-        module.set_attribute(c"platform", value);
-    }
-    if let Some(value) = roots.string(if cfg!(target_endian = "little") {
-        "little"
-    } else {
-        "big"
-    }) {
-        module.set_attribute(c"byteorder", value);
-    }
+const BYTE_ORDER: &str = if cfg!(target_endian = "little") {
+    "little"
+} else {
+    "big"
+};
 
-    let modules = module
-        .attribute(c"modules")
-        .expect("sys.modules created by compatibility source");
-    let key = roots.string("sys").expect("short sys.modules key");
-    assert!(modules.dict_set(key, module), "insert sys into sys.modules");
+fn initialize(_: Value) {
+    assert!(setup().is_ok(), "sys setup failed");
 }
 
-unsafe extern "C" fn stream_write(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(error) = arguments.get(0).and_then(Value::boolean) else {
-        return type_error(c"stream selector must be bool");
-    };
-    let Some(text) = arguments.get(1).and_then(Value::string) else {
-        return type_error(c"write() argument must be str");
-    };
-    // print() writes through C stdio, so flush it first and flush this write
-    // too, keeping print() and sys.stdout.write() output in program order.
-    // SAFETY: fflush(NULL) flushes every open C output stream.
-    unsafe { libc::fflush(std::ptr::null_mut()) };
-    let result = if error {
-        std::io::stderr().write_all(text.as_bytes())
-    } else {
-        let mut stdout = std::io::stdout();
-        stdout
-            .write_all(text.as_bytes())
-            .and_then(|()| stdout.flush())
-    };
-    if result.is_err() {
-        return type_error(c"failed to write stream");
+fn setup() -> PyResult<()> {
+    os_error::register();
+    signal::register();
+    file_types::register();
+    temporary::register();
+    run_source(
+        new_module(c"_structseq"),
+        c"_structseq.py",
+        include_str!("python/structseq.py"),
+    );
+    let sys = module(c"sys").ok_or_else(|| raise(Error::Runtime, "sys is missing"))?;
+    run_source(sys, c"sys.py", include_str!("python/sys.py"));
+    let engine = sys
+        .dict_attribute(c"version")
+        .and_then(|version| version.string())
+        .unwrap_or_default();
+    let executable = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .unwrap_or_default();
+    let prefix = std::path::Path::new(&executable)
+        .ancestors()
+        .nth(2)
+        .and_then(std::path::Path::to_str)
+        .unwrap_or("/");
+    let texts: [(&CStr, &str); 8] = [
+        (c"platform", PLATFORM),
+        (c"byteorder", BYTE_ORDER),
+        (c"executable", &executable),
+        (c"_base_executable", &executable),
+        (c"prefix", prefix),
+        (c"exec_prefix", prefix),
+        (c"base_prefix", prefix),
+        (c"base_exec_prefix", prefix),
+    ];
+    for (name, text) in texts {
+        sys.set_dict(name, &Py::from(text))?;
     }
-    let mut roots = RootFrame::new();
-    let length = roots.integer(i64::try_from(text.len()).unwrap_or(i64::MAX));
-    return_value(length)
+    let version = format!(
+        "3.12.0 (Kipferl {}, PocketPy {engine})",
+        env!("CARGO_PKG_VERSION")
+    );
+    sys.set_dict(c"version", &Py::from(version))?;
+    let modules = sys.attribute(c"modules")?;
+    modules.call_method(c"__setitem__", &[Py::from("sys"), sys.to_py()])?;
+    file_types::install_standard_streams(sys)
 }
 
-/// Return non-dynamic module code for generated wrappers to execute in their
-/// current module via exec(code), without replacing the module's namespace.
-unsafe extern "C" fn compile_module(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing argc values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(source) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"module source must be str");
-    };
-    let Some(filename) = arguments.get(1).and_then(Value::string) else {
-        return type_error(c"module filename must be str");
-    };
-    let (Ok(source), Ok(filename)) = (CString::new(source), CString::new(filename)) else {
-        return value_error(c"module source or filename contains a NUL byte");
-    };
-    // SAFETY: the callback runs in the active VM and owns both terminated
-    // strings throughout compilation. Module-mode compilation stores the code
-    // in the VM's return root but never executes it. The caller may explicitly
-    // exec the returned code in its own current module without globals/locals.
-    unsafe {
-        ffi::py_compile(
-            source.as_ptr(),
-            filename.as_ptr(),
-            ffi::py_CompileMode_EXEC_MODE,
-            false,
-        )
+callback!(
+    /// Return non-dynamic module code for generated wrappers to execute in
+    /// their current module via `exec(code)`, without replacing the module's
+    /// namespace.
+    compile_module,
+    |arguments| {
+        let text = |index, message| {
+            arguments
+                .get(index)?
+                .string()
+                .ok_or_else(|| type_error(message))
+        };
+        let source = text(0, "module source must be str")?;
+        let filename = text(1, "module filename must be str")?;
+        let (Ok(source), Ok(filename)) = (CString::new(source), CString::new(filename)) else {
+            return Err(value_error(
+                "module source or filename contains a NUL byte",
+            ));
+        };
+        // SAFETY: the callback runs in the active VM and owns both terminated
+        // strings throughout compilation, which never executes the code.
+        let compiled = unsafe {
+            ffi::py_compile(
+                source.as_ptr(),
+                filename.as_ptr(),
+                ffi::py_CompileMode_EXEC_MODE,
+                false,
+            )
+        };
+        if !compiled {
+            return Err(super::py_api::Raised);
+        }
+        // SAFETY: a successful compilation filled the return register.
+        let code = Kept::new(unsafe { super::py_api::Obj::read(ffi::py_retval()) });
+        Ok(code.get().to_py())
     }
-}
+);
