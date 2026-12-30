@@ -2,6 +2,7 @@
 mod archive;
 mod github;
 mod metadata;
+mod placement;
 mod text;
 
 use std::fmt::Write as _;
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::project_config::{self, ReleaseSettings};
-use crate::{build_command, run_command};
+use crate::{arguments, build_command};
 use metadata::Metadata;
 
 const RESET: &str = "\x1b[0m";
@@ -86,10 +87,12 @@ struct Options {
     download_url: Option<String>,
     output: Option<String>,
     targets: Vec<Platform>,
+    assets: Vec<PathBuf>,
     /// Options passed on to `kipferl build`.
     build: Vec<String>,
     dry_run: bool,
     github: bool,
+    confirm: Option<String>,
 }
 
 struct Plan {
@@ -100,6 +103,7 @@ struct Plan {
     /// The output as the user would write it, for messages.
     output_display: String,
     options: Options,
+    approval: Option<github::Approval>,
 }
 
 pub fn execute(
@@ -133,27 +137,23 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
     let mut options = Options::default();
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
-        let mut value = || {
-            arguments
-                .next()
-                .cloned()
-                .ok_or_else(|| format!("{argument} requires a value"))
-        };
+        let mut value = |what: &str| arguments::value(argument, what, &mut arguments);
+        let settings = &mut options.settings;
         match argument.as_str() {
-            "--name" => options.settings.name = Some(value()?),
-            "--version" => options.settings.version = Some(value()?),
-            "--description" => options.settings.description = Some(value()?),
-            "--homepage" => options.settings.homepage = Some(value()?),
-            "--license" => options.settings.license = Some(value()?),
-            "--repository" => options.settings.repository = Some(value()?),
-            "--download-url" => options.download_url = Some(value()?),
-            "-o" | "--output" => options.output = Some(value()?),
-            "--asset" => {
-                let asset = value()?;
-                options.build.extend([argument.clone(), asset]);
-            }
+            "--name" => once(argument, &mut settings.name, value("a name")?)?,
+            "--version" => once(argument, &mut settings.version, value("a version")?)?,
+            "--description" => once(argument, &mut settings.description, value("a text")?)?,
+            "--homepage" => once(argument, &mut settings.homepage, value("an address")?)?,
+            "--license" => once(argument, &mut settings.license, value("an identifier")?)?,
+            "--repository" => once(argument, &mut settings.repository, value("owner/name")?)?,
+            "--download-url" => once(argument, &mut options.download_url, value("an address")?)?,
+            "-o" | "--output" => once(argument, &mut options.output, value("a directory")?)?,
+            "--confirm" => once(argument, &mut options.confirm, value("the tag")?)?,
+            "--asset" => options
+                .assets
+                .push(PathBuf::from(value("a file or directory")?)),
             "-t" | "--target" => {
-                let name = value()?;
+                let name = value("a target")?;
                 let platform = PLATFORMS
                     .iter()
                     .find(|platform| platform.name == name)
@@ -187,6 +187,14 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             .position(|known| known.name == platform.name)
     });
     Ok(options)
+}
+
+/// Two values for one option mean that one of them is a mistake.
+fn once(option: &str, slot: &mut Option<String>, value: String) -> Result<(), String> {
+    match slot.replace(value) {
+        None => Ok(()),
+        Some(_) => Err(format!("{option} was given twice")),
+    }
 }
 
 fn plan(mut options: Options, current_directory: &Path) -> Result<Plan, String> {
@@ -247,12 +255,12 @@ fn plan(mut options: Options, current_directory: &Path) -> Result<Plan, String> 
         &default_name,
         options.download_url.take(),
     )?;
-    if options.github && metadata.repository.is_none() {
-        return Err(
-            "--github needs a repository. Add \"repository\": \"owner/name\" to kipferl.json or pass --repository owner/name"
-                .to_owned(),
-        );
-    }
+    let approval = github::approve(
+        &metadata,
+        options.github,
+        options.confirm.as_deref(),
+        options.dry_run,
+    )?;
     let output = options.output.as_ref().map_or_else(
         || root.join("dist/release").join(&metadata.version),
         |output| current_directory.join(output),
@@ -271,6 +279,7 @@ fn plan(mut options: Options, current_directory: &Path) -> Result<Plan, String> 
         output,
         output_display,
         options,
+        approval,
     })
 }
 
@@ -289,6 +298,10 @@ impl Plan {
         )
     }
 
+    fn archive_name(&self, platform: Platform) -> String {
+        format!("{}.tar.gz", self.package_name(platform))
+    }
+
     fn formula_name(&self) -> String {
         format!("{}.rb", self.metadata.name)
     }
@@ -305,6 +318,16 @@ impl Plan {
         files
     }
 
+    /// All files of the release, in the order they are shown.
+    fn files(&self) -> Vec<(String, &'static str)> {
+        let archives = self
+            .options
+            .targets
+            .iter()
+            .map(|platform| (self.archive_name(*platform), platform.display));
+        archives.chain(self.extras()).collect()
+    }
+
     fn has_macos(&self) -> bool {
         self.options
             .targets
@@ -315,11 +338,15 @@ impl Plan {
 
 fn run(plan: &Plan, stdout: &mut dyn Write, stderr: &mut dyn Write) -> io::Result<()> {
     write_plan(plan, stdout)?;
+    let license = license_file(&plan.root)?;
+    placement::check(plan, license.as_deref())?;
     if plan.options.dry_run {
-        if let Some(repository) = published_repository(plan) {
+        if plan.options.github
+            && let Some(repository) = &plan.metadata.repository
+        {
             writeln!(
                 stdout,
-                "Then gh would create the release {BOLD}{}{RESET} on {repository}.",
+                "With --confirm {0} instead of --dry-run, gh would create the release {BOLD}{0}{RESET} on {repository}.",
                 plan.metadata.tag()
             )?;
         }
@@ -329,19 +356,23 @@ fn run(plan: &Plan, stdout: &mut dyn Write, stderr: &mut dyn Write) -> io::Resul
         )?;
         return Ok(());
     }
-    fs::create_dir_all(&plan.output)?;
-    if let Some(repository) = published_repository(plan) {
-        github::ensure_absent(&plan.metadata, &repository, &plan.output)?;
+    if let Some(approval) = &plan.approval {
+        github::ensure_absent(approval, &plan.root)?;
     }
 
-    let license = license_file(&plan.root)?;
+    // The output directory changes only after everything has succeeded.
+    let staging = placement::Staging::new(&plan.output)?;
+    let license = license
+        .map(|path| Ok::<_, io::Error>((file_name(&path), fs::read(&path)?)))
+        .transpose()?;
     let mut packages = Vec::new();
     for platform in &plan.options.targets {
-        let package = build_package(plan, *platform, license.as_ref(), stdout, stderr)?;
+        let package = build_package(plan, *platform, license.as_ref(), &staging, stdout, stderr)?;
         writeln!(stdout, "{GREEN}✓{RESET} {}", package.archive)?;
         packages.push(package);
     }
-    let files = write_extras(plan, &packages, stdout)?;
+    let files = write_extras(plan, &packages, &staging, stdout)?;
+    staging.publish(&plan.output)?;
 
     writeln!(stdout, "\n{HEADER_LINE}")?;
     writeln!(
@@ -352,24 +383,11 @@ fn run(plan: &Plan, stdout: &mut dyn Write, stderr: &mut dyn Write) -> io::Resul
     if plan.has_macos() {
         writeln!(stdout, "\n{YELLOW}Note:{RESET} {}", text::NOTARISATION)?;
     }
-    if let Some(repository) = published_repository(plan) {
-        writeln!(
-            stdout,
-            "\nCreating the GitHub release {}",
-            plan.metadata.tag()
-        )?;
-        github::publish(&plan.metadata, &repository, &plan.output, &files, stdout)?;
+    if let Some(approval) = &plan.approval {
+        writeln!(stdout, "\nCreating the GitHub release {}", approval.tag())?;
+        github::publish(approval, &plan.metadata, &plan.output, &files, stdout)?;
     }
     write_next_steps(plan, stdout)
-}
-
-/// The repository to publish to, spelled so that `GH_HOST` cannot redirect it.
-fn published_repository(plan: &Plan) -> Option<String> {
-    plan.options
-        .github
-        .then_some(plan.metadata.repository.as_ref())
-        .flatten()
-        .map(|repository| format!("github.com/{repository}"))
 }
 
 fn write_plan(plan: &Plan, stdout: &mut dyn Write) -> io::Result<()> {
@@ -394,13 +412,7 @@ fn write_plan(plan: &Plan, stdout: &mut dyn Write) -> io::Result<()> {
             .unwrap_or("not set, so no install script and no Homebrew formula")
     )?;
     writeln!(stdout, "{HEADER_LINE}\n")?;
-    let archives = plan.options.targets.iter().map(|platform| {
-        (
-            format!("{}.tar.gz", plan.package_name(*platform)),
-            platform.display,
-        )
-    });
-    let files: Vec<_> = archives.chain(plan.extras()).collect();
+    let files = plan.files();
     let width = files.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
     for (name, description) in files {
         writeln!(stdout, "  {name:<width$}  {DIM}{description}{RESET}")?;
@@ -414,25 +426,32 @@ fn write_plan(plan: &Plan, stdout: &mut dyn Write) -> io::Result<()> {
     writeln!(stdout)
 }
 
-fn license_file(root: &Path) -> io::Result<Option<(String, Vec<u8>)>> {
+fn license_file(root: &Path) -> io::Result<Option<PathBuf>> {
     for name in LICENSE_FILES {
         let path = root.join(name);
-        if path.is_file() {
-            return Ok(Some((name.to_owned(), fs::read(path)?)));
+        if path.try_exists()? && path.is_file() {
+            return Ok(Some(path));
         }
     }
     Ok(None)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn build_package(
     plan: &Plan,
     platform: Platform,
     license: Option<&(String, Vec<u8>)>,
+    staging: &placement::Staging,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<Package> {
-    let staging = Staging::new(&plan.output)?;
-    let binary = staging.0.join(&plan.metadata.name);
+    let binary = staging.workspace.join(&plan.metadata.name);
     let mut arguments = vec![
         plan.script.to_string_lossy().into_owned(),
         "--output".to_owned(),
@@ -440,6 +459,9 @@ fn build_package(
         "--target".to_owned(),
         platform.name.to_owned(),
     ];
+    for asset in &plan.options.assets {
+        arguments.extend(["--asset".to_owned(), asset.to_string_lossy().into_owned()]);
+    }
     arguments.extend_from_slice(&plan.options.build);
     let mut output = Quiet {
         pending: Vec::new(),
@@ -467,8 +489,8 @@ fn build_package(
     }
     let directory = plan.package_name(platform);
     let packed = archive::pack(&directory, &entries)?;
-    let archive = format!("{directory}.tar.gz");
-    run_command::write_atomically(&plan.output.join(&archive), &[&packed], 0o644)?;
+    let archive = plan.archive_name(platform);
+    staging.write(&archive, &packed, 0o644)?;
     Ok(Package {
         platform,
         archive,
@@ -481,6 +503,7 @@ fn build_package(
 fn write_extras(
     plan: &Plan,
     packages: &[Package],
+    staging: &placement::Staging,
     stdout: &mut dyn Write,
 ) -> io::Result<Vec<String>> {
     let mut uploads: Vec<String> = Vec::new();
@@ -509,15 +532,15 @@ fn write_extras(
     ];
     for (name, content, mode) in generated {
         let Some(content) = content else { continue };
-        run_command::write_atomically(&plan.output.join(&name), &[content.as_bytes()], mode)?;
+        staging.write(&name, content.as_bytes(), mode)?;
         record(&sha256(content.as_bytes()), &name);
         writeln!(stdout, "{GREEN}✓{RESET} {name}")?;
         uploads.push(name);
     }
     let notes = text::notes(&plan.metadata, packages);
-    run_command::write_atomically(&plan.output.join(NOTES), &[notes.as_bytes()], 0o644)?;
+    staging.write(NOTES, notes.as_bytes(), 0o644)?;
     writeln!(stdout, "{GREEN}✓{RESET} {NOTES}")?;
-    run_command::write_atomically(&plan.output.join(CHECKSUMS), &[checksums.as_bytes()], 0o644)?;
+    staging.write(CHECKSUMS, checksums.as_bytes(), 0o644)?;
     writeln!(stdout, "{GREEN}✓{RESET} {CHECKSUMS}")?;
     uploads.push(CHECKSUMS.to_owned());
     Ok(uploads)
@@ -534,7 +557,8 @@ fn write_next_steps(plan: &Plan, stdout: &mut dyn Write) -> io::Result<()> {
         {
             writeln!(
                 stdout,
-                "{DIM}      Add --github to create the release on {repository} with your gh login.{RESET}"
+                "{DIM}      Add --github --confirm {} to create the release on {repository} with your gh login.{RESET}",
+                plan.metadata.tag()
             )?;
         }
     }
@@ -577,25 +601,9 @@ impl Write for Quiet<'_> {
     }
 }
 
-struct Staging(PathBuf);
-
-impl Staging {
-    fn new(parent: &Path) -> io::Result<Self> {
-        let path = parent.join(format!(".kipferl-release.{}", std::process::id()));
-        fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 pub fn help() -> String {
     format!(
-        "{BOLD}Kipferl release{RESET} - Build everything needed to share an app\n\n{DIM}USAGE:{RESET}\n    kipferl release [script.py] [OPTIONS]\n\n{DIM}DESCRIPTION:{RESET}\n    Builds the app for every platform and writes an archive for each one,\n    SHA-256 checksums, an install script and a Homebrew formula.\n    The same input always gives the same files.\n    Without a script, it releases the project in kipferl.json.\n\n{DIM}OPTIONS:{RESET}\n    -o, --output <dir>     Output directory (default: dist/release/<version>)\n    -t, --target <target>  Build only this platform (repeatable)\n    --asset <path>         Bundle a project-relative file/directory (repeatable)\n    --full-runtime         Disable tree shaking\n    -y, --yes              Download missing target components without asking\n    --dry-run              Show the plan and stop\n    --github               Create a GitHub release with your gh login.\n                           It never replaces an existing release\n    -h, --help             Show this help\n\n{DIM}ABOUT THE APP (kipferl.json has the same names):{RESET}\n    --name <name>          Command name (default: name of the output or script)\n    --version <version>    Version, such as 1.4.0 (required)\n    --description <text>   One line for Homebrew and the release page\n    --homepage <url>       Website (default: the GitHub repository)\n    --license <id>         SPDX identifier, such as MIT\n    --repository <repo>    GitHub repository, as owner/name\n    --download-url <url>   Where the files will be, if not on GitHub (flag only)\n\n{DIM}EXAMPLES:{RESET}\n    kipferl release --dry-run\n    kipferl release hello.py --version 1.0.0 --repository ada/hello\n    kipferl release --github\n\n{DIM}MACOS:{RESET}\n    The macOS binaries are not notarised by Apple. macOS blocks them after\n    a download with a browser. The install script and Homebrew still work.\n"
+        "{BOLD}Kipferl release{RESET} - Build everything needed to share an app\n\n{DIM}USAGE:{RESET}\n    kipferl release [script.py] [OPTIONS]\n\n{DIM}DESCRIPTION:{RESET}\n    Builds the app for every platform and writes an archive for each one,\n    SHA-256 checksums, an install script and a Homebrew formula.\n    The same input always gives the same files.\n    Without a script, it releases the project in kipferl.json.\n\n{DIM}OPTIONS:{RESET}\n    -o, --output <dir>     Output directory (default: dist/release/<version>)\n    -t, --target <target>  Build only this platform (repeatable)\n    --asset <path>         Bundle a project-relative file/directory (repeatable)\n    --full-runtime         Disable tree shaking\n    -y, --yes              Download missing target components without asking\n    --dry-run              Show the plan and stop\n    --github               Create a GitHub release with your gh login. It needs\n                           --confirm and never replaces an existing release\n    --confirm <tag>        Publish this tag, such as v1.4.0\n    -h, --help             Show this help\n\n{DIM}ABOUT THE APP (kipferl.json has the same names):{RESET}\n    --name <name>          Command name (default: name of the output or script)\n    --version <version>    Version, such as 1.4.0 (required)\n    --description <text>   One line for Homebrew and the release page\n    --homepage <url>       Website (default: the GitHub repository)\n    --license <id>         SPDX identifier, such as MIT\n    --repository <repo>    GitHub repository, as owner/name\n    --download-url <url>   Where the files will be, if not on GitHub (flag only)\n\n{DIM}EXAMPLES:{RESET}\n    kipferl release --dry-run\n    kipferl release hello.py --version 1.0.0 --repository ada/hello\n    kipferl release --github --dry-run\n    kipferl release --github --confirm v1.0.0\n\n{DIM}MACOS:{RESET}\n    The macOS binaries are not notarised by Apple. macOS blocks them after\n    a download with a browser. The install script and Homebrew still work.\n"
     )
 }
 

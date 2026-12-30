@@ -158,9 +158,9 @@ fn check_repository(value: &str) -> Result<String, String> {
 }
 
 fn check_url(value: &str, what: &str) -> Result<String, String> {
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"));
+    // Users pipe a script from this address into a shell, so nobody on the way
+    // may be able to change it.
+    let rest = value.strip_prefix("https://");
     let valid = rest.is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
         && value.len() <= 500
         && value.chars().all(|c| {

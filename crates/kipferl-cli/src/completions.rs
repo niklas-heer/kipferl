@@ -52,7 +52,7 @@ _kipferl() {
             init) choices="--stubs --ai --all --help" ;;
             check) choices="--json --schema --strict --status --help" ;;
             build) choices="--output --mode --target --asset --targets --full-runtime --yes --help" ;;
-            release) choices="--output --target --asset --full-runtime --yes --dry-run --github --name --version --description --homepage --license --repository --download-url --help" ;;
+            release) choices="--output --target --asset --full-runtime --yes --dry-run --github --confirm --name --version --description --homepage --license --repository --download-url --help" ;;
             dev) choices="--watch --clear --debounce --help" ;;
             add) choices="--allow-unverified --help" ;;
             sync) choices="--locked --offline --help" ;;
@@ -94,7 +94,7 @@ _kipferl() {
         init) _arguments '--stubs[Add editor stubs]' '--ai[AI instructions]:type:(agents claude copilot all)' '--all[Add editor and AI support]' '--help[Show help]' ;;
         check) _arguments '--json[Print the result as JSON]' '--schema[Print the JSON Schema of the output]' '--strict[Fail on differences and unknowns too]' '--status[Conformance status file]:path:_files' '--help[Show help]' '*:script or directory:_files' ;;
         build) _arguments '--output[Output path]:path:_files' '*--asset[Bundle a path]:path:_files' '--mode[Build mode]:mode:(universal executable single)' '--target[Target platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '--full-runtime[Include all modules]' '--yes[Download missing components without asking]' '--targets[List targets]' '--help[Show help]' '*:script:_files' ;;
-        release) _arguments '--output[Output directory]:path:_files -/' '*--target[Build only this platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '*--asset[Bundle a path]:path:_files' '--full-runtime[Include all modules]' '--yes[Download missing components without asking]' '--dry-run[Show the plan and stop]' '--github[Create a GitHub release with gh]' '--name[Command name]:name:' '--version[Version]:version:' '--description[One line]:text:' '--homepage[Website]:url:' '--license[SPDX identifier]:license:' '--repository[GitHub repository]:owner/name:' '--download-url[Where the files will be]:url:' '--help[Show help]' '*:script:_files' ;;
+        release) _arguments '--output[Output directory]:path:_files -/' '*--target[Build only this platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '*--asset[Bundle a path]:path:_files' '--full-runtime[Include all modules]' '--yes[Download missing components without asking]' '--dry-run[Show the plan and stop]' '--github[Create a GitHub release with gh]' '--confirm[Tag to publish]:tag:' '--name[Command name]:name:' '--version[Version]:version:' '--description[One line]:text:' '--homepage[Website]:url:' '--license[SPDX identifier]:license:' '--repository[GitHub repository]:owner/name:' '--download-url[Where the files will be]:url:' '--help[Show help]' '*:script:_files' ;;
         dev) _arguments '*--watch[Watch a path]:path:_files' '--clear[Clear terminal]' '--debounce[Debounce milliseconds]:milliseconds:' '--help[Show help]' '*:script:_files' ;;
         add) _arguments '--allow-unverified[Accept packages without matching compatibility tests]' '--help[Show help]' '*:requirement:' ;;
         sync) _arguments '--locked[Restore exact locked packages]' '--offline[Use cached wheels only]' '--help[Show help]' ;;
@@ -133,6 +133,7 @@ complete -c kipferl -n '__fish_seen_subcommand_from release' -l full-runtime
 complete -c kipferl -n '__fish_seen_subcommand_from release' -s y -l yes -d 'Download missing components without asking'
 complete -c kipferl -n '__fish_seen_subcommand_from release' -l dry-run -d 'Show the plan and stop'
 complete -c kipferl -n '__fish_seen_subcommand_from release' -l github -d 'Create a GitHub release with gh'
+complete -c kipferl -n '__fish_seen_subcommand_from release' -l confirm -x -d 'Tag to publish'
 complete -c kipferl -n '__fish_seen_subcommand_from release' -l name -x -d 'Command name'
 complete -c kipferl -n '__fish_seen_subcommand_from release' -l version -x -d 'Version of the app'
 complete -c kipferl -n '__fish_seen_subcommand_from release' -l description -x -d 'One line about the app'

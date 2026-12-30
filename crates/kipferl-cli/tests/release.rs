@@ -28,7 +28,22 @@ impl Fixture {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&root).unwrap();
-        Self(root.canonicalize().unwrap())
+        let fixture = Self(root.canonicalize().unwrap());
+        // No test may reach the real `gh`, whatever goes wrong.
+        fixture.tool("gh", "echo \"$*\" >> \"$HOME/gh.log\"\nexit 99");
+        fixture
+    }
+
+    /// Put a shell script in front of the programs of this machine.
+    fn tool(&self, name: &str, body: &str) {
+        let name = format!("tools/{name}");
+        self.write(&name, format!("#!/bin/sh\n{body}\n"));
+        fs::set_permissions(self.0.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Everything that `gh` was asked to do.
+    fn gh_calls(&self) -> String {
+        fs::read_to_string(self.0.join("gh.log")).unwrap_or_default()
     }
 
     fn write(&self, name: &str, content: impl AsRef<[u8]>) {
@@ -43,9 +58,11 @@ impl Fixture {
 
     fn command(&self, program: impl AsRef<std::ffi::OsStr>, arguments: &[&str]) -> Command {
         let mut command = Command::new(program);
+        let path = std::env::var("PATH").unwrap_or_default();
         command
             .args(arguments)
             .current_dir(&self.0)
+            .env("PATH", format!("{}:{path}", self.0.join("tools").display()))
             .env("HOME", &self.0)
             .env("KIPFERL_CACHE_DIR", self.0.join("cache"))
             // Files in it come first; without them the CLI uses its own runtimes.
@@ -68,10 +85,26 @@ impl Fixture {
         }
     }
 
+    /// Run Kipferl and insist that it leaves `gh` alone.
+    #[track_caller]
     fn kipferl(&self, arguments: &[&str]) -> Output {
+        let output = self.kipferl_with_gh(arguments);
+        assert_eq!(self.gh_calls(), "", "gh was called by {arguments:?}");
+        output
+    }
+
+    fn kipferl_with_gh(&self, arguments: &[&str]) -> Output {
         self.command(env!("CARGO_BIN_EXE_kipferl"), arguments)
             .output()
             .unwrap()
+    }
+
+    /// Point the finished install script at a server of this test.
+    fn serve_installer_from(&self, server: &Server) {
+        let name = "dist/release/1.2.0/install.sh";
+        let script = self.read(name);
+        assert!(script.contains(ADDRESS), "{script}");
+        self.write(name, script.replace(ADDRESS, &server.url));
     }
 
     fn installer(&self, script: &str, arguments: &[&str]) -> Output {
@@ -80,6 +113,9 @@ impl Fixture {
         self.command("sh", &all).output().unwrap()
     }
 }
+
+/// Releases accept only https, which the server of these tests does not speak.
+const ADDRESS: &str = "https://files.example/hello";
 
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -184,6 +220,29 @@ fn project(fixture: &Fixture) {
     );
 }
 
+/// Every file below a directory with its content, without the cache.
+#[expect(
+    clippy::unwrap_used,
+    reason = "An unreadable fixture must fail the test immediately"
+)]
+fn files_below(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            if entry.file_name() != "cache" {
+                files.insert(path.clone(), Vec::new());
+                files.extend(files_below(&path));
+            }
+        } else {
+            let content = fs::read(&path).unwrap_or_default();
+            files.insert(path, content);
+        }
+    }
+    files
+}
+
 /// Every file of a release directory with its content.
 #[expect(
     clippy::unwrap_used,
@@ -207,8 +266,9 @@ fn a_release_installs_from_a_web_server_and_refuses_a_changed_archive() {
     let fixture = Fixture::new();
     project(&fixture);
     let (server, directory) = Server::new();
-    let output = fixture.kipferl(&["release", "--target", host(), "--download-url", &server.url]);
+    let output = fixture.kipferl(&["release", "--target", host(), "--download-url", ADDRESS]);
     success(&output);
+    fixture.serve_installer_from(&server);
     let release = fixture.0.join("dist/release/1.2.0");
     *directory.lock().unwrap() = release.clone();
 
@@ -258,8 +318,9 @@ fn the_install_script_picks_the_platform_and_explains_what_is_missing() {
         "--target",
         "macos-aarch64",
         "--download-url",
-        &server.url,
+        ADDRESS,
     ]));
+    fixture.serve_installer_from(&server);
     *directory.lock().unwrap() = fixture.0.join("dist/release/1.2.0");
     let script = "dist/release/1.2.0/install.sh";
     let path = format!(
@@ -384,7 +445,7 @@ fn every_platform_is_packed_and_the_same_input_gives_the_same_files() {
 fn a_dry_run_shows_the_plan_and_changes_nothing() {
     let fixture = Fixture::new();
     fixture.write("tool.py", "print('x')\n");
-    let before = contents(&fixture.0);
+    let before = files_below(&fixture.0);
     let output = success(&fixture.kipferl(&[
         "release",
         "tool.py",
@@ -406,7 +467,7 @@ fn a_dry_run_shows_the_plan_and_changes_nothing() {
     ] {
         assert!(output.contains(expected), "missing {expected}:\n{output}");
     }
-    assert_eq!(contents(&fixture.0), before);
+    assert_eq!(files_below(&fixture.0), before);
 }
 
 #[test]
@@ -421,7 +482,7 @@ fn mistakes_are_explained_before_anything_is_built() {
             &["release", "tool.py", "--version", "v1"],
             "without a leading 'v'",
         ),
-        (&["release", "tool.py", "--version"], "requires a value"),
+        (&["release", "tool.py", "--version"], "requires a version"),
         (
             &["release", "tool.py", "--target", "windows"],
             "unknown target",
@@ -442,6 +503,17 @@ fn mistakes_are_explained_before_anything_is_built() {
             "--repository",
         ),
         (&["release", "tool.py", "--wrong"], "unknown option"),
+        (
+            &[
+                "release",
+                "tool.py",
+                "--version",
+                "1.0",
+                "--download-url",
+                "http://files.example",
+            ],
+            "starts with https://",
+        ),
     ] {
         let message = failure(&fixture.kipferl(arguments));
         assert!(message.contains(expected), "{arguments:?}: {message}");
@@ -452,12 +524,7 @@ fn mistakes_are_explained_before_anything_is_built() {
     fixture.write("broken.py", "def broken(:\n");
     let output = fixture.kipferl(&["release", "broken.py", "--version", "1.0", "-t", host()]);
     assert!(failure(&output).contains("there is no release"));
-    assert_eq!(
-        fs::read_dir(fixture.0.join("dist/release/1.0"))
-            .unwrap()
-            .count(),
-        0
-    );
+    assert!(!fixture.0.join("dist").exists());
 
     // Without an address the archives are still useful.
     let output =
@@ -467,62 +534,206 @@ fn mistakes_are_explained_before_anything_is_built() {
     assert!(fixture.0.join("dist/release/1.0/SHA256SUMS").is_file());
 }
 
-/// A stand-in for `gh` that logs its arguments and answers like the real one.
-fn fake_gh(fixture: &Fixture, view: &str) -> String {
-    fixture.write(
-        "tools/gh",
-        format!(
-            "#!/bin/sh\necho \"$*\" >> \"$HOME/gh.log\"\nif [ \"$2\" = view ]; then\n{view}\nfi\necho https://github.com/ada/hello/releases/tag/v1.2.0\n"
+#[test]
+fn an_option_is_never_taken_as_the_value_of_another_one() {
+    let fixture = Fixture::new();
+    fixture.write("tool.py", "print('x')\n");
+    let before = files_below(&fixture.0);
+    for option in [
+        "--name",
+        "--version",
+        "--description",
+        "--homepage",
+        "--license",
+        "--repository",
+        "--download-url",
+        "--output",
+        "-o",
+        "--asset",
+        "--target",
+        "-t",
+        "--confirm",
+    ] {
+        // Without the check, the first one publishes: the dry run is gone.
+        for rest in [&["--dry-run"][..], &["-y"], &[""], &[]] {
+            let mut arguments = vec!["release", "tool.py", "--github", option];
+            arguments.extend(rest);
+            for (name, value) in [
+                ("--version", "1.0"),
+                ("--repository", "ada/tool"),
+                ("--confirm", "v1.0"),
+            ] {
+                if name != option && !rest.is_empty() {
+                    arguments.extend([name, value]);
+                }
+            }
+            let message = failure(&fixture.kipferl(&arguments));
+            assert!(
+                message.contains(&format!("{option} requires ")),
+                "{arguments:?}: {message}"
+            );
+        }
+    }
+    assert_eq!(files_below(&fixture.0), before);
+}
+
+#[test]
+fn no_single_mistake_publishes() {
+    let fixture = Fixture::new();
+    project(&fixture);
+    let before = files_below(&fixture.0);
+    let complete = ["release", "-t", host(), "--github", "--confirm", "v1.2.0"];
+    for (arguments, expected) in [
+        // A forgotten --dry-run.
+        (&["release", "--github"][..], "add --confirm v1.2.0"),
+        // A misspelled or misplaced one, next to everything else.
+        (&[&complete[..], &["--dryrun"]].concat(), "unknown option"),
+        (&[&complete[..], &["-dry-run"]].concat(), "unknown option"),
+        (&[&complete[..], &["—dry-run"]].concat(), "not found"),
+        (&[&complete[..], &["dry-run"]].concat(), "not found"),
+        (
+            &[&complete[..], &["--dry-run"]].concat(),
+            "only one of them",
         ),
+        // Another release than the one the user has in mind.
+        (
+            &["release", "--github", "--confirm", "v1.3.0"],
+            "this release is v1.2.0",
+        ),
+        (
+            &["release", "--github", "--confirm", "1.2.0"],
+            "this release is v1.2.0",
+        ),
+        (
+            &[&complete[..], &["--version", "1.4.0"]].concat(),
+            "this release is v1.4.0",
+        ),
+        (
+            &[&complete[..], &["--confirm", "v1.2.0"]].concat(),
+            "given twice",
+        ),
+        (&["release", "--confirm", "v1.2.0"], "--github"),
+        (
+            &["release", "--githb", "--confirm", "v1.2.0"],
+            "unknown option",
+        ),
+    ] {
+        let message = failure(&fixture.kipferl(arguments));
+        assert!(message.contains(expected), "{arguments:?}: {message}");
+    }
+    assert_eq!(files_below(&fixture.0), before);
+}
+
+#[test]
+fn a_release_never_replaces_what_it_is_made_from() {
+    let fixture = Fixture::new();
+    project(&fixture);
+    fixture.write("install.sh", "my original installer\n");
+    fixture.write("data/RELEASE_NOTES.md", "my notes\n");
+    std::os::unix::fs::symlink(&fixture.0, fixture.0.join("link")).unwrap();
+    let before = files_below(&fixture.0);
+    let release = |rest: &[&str]| {
+        let mut arguments = vec!["release", "-t", host()];
+        arguments.extend(rest);
+        fixture.kipferl(&arguments)
+    };
+    for (arguments, expected) in [
+        (&["--asset", "install.sh", "-o", "."][..], "install.sh"),
+        // The same file under another name.
+        (&["--asset", "install.sh", "-o", "link"], "install.sh"),
+        (&["--asset", "data", "-o", "data"], "inside data"),
+        (&["--asset", "data", "-o", "data/new/one"], "inside data"),
+        (
+            &["--asset", "data/RELEASE_NOTES.md", "-o", "data"],
+            "data/RELEASE_NOTES.md",
+        ),
+        (
+            &["--asset", "install.sh", "-o", ".", "--dry-run"],
+            "install.sh",
+        ),
+    ] {
+        let message = failure(&release(arguments));
+        assert!(
+            message.contains(expected) && message.contains("--output"),
+            "{arguments:?}: {message}"
+        );
+        assert_eq!(files_below(&fixture.0), before, "{arguments:?}");
+    }
+
+    // A file that is in the way is found before the build, too.
+    fs::create_dir_all(fixture.0.join("other/hello.rb")).unwrap();
+    assert!(failure(&release(&["-o", "other"])).contains("is a directory"));
+    assert_eq!(fs::read_dir(fixture.0.join("other")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_failed_release_leaves_the_last_one_alone() {
+    let fixture = Fixture::new();
+    project(&fixture);
+    let release = |rest: &[&str]| {
+        let mut arguments = vec!["release", "-t", host()];
+        arguments.extend(rest);
+        fixture.kipferl(&arguments)
+    };
+    success(&release(&[]));
+    let finished = files_below(&fixture.0.join("dist"));
+    // The second platform fails, so the first one is already built.
+    fixture.provide_macos_runtimes();
+    fixture.write("runtimes/pocketpy-kipferl-macos-x86_64", "not a program");
+    fixture.write(
+        "runtimes/pocketpy-kipferl-core-macos-x86_64",
+        "not a program",
     );
-    let _ = fs::set_permissions(
-        fixture.0.join("tools/gh"),
-        fs::Permissions::from_mode(0o755),
-    );
-    format!(
-        "{}:{}",
-        fixture.0.join("tools").display(),
-        std::env::var("PATH").unwrap_or_default()
-    )
+    fixture.write("hello.py", "print('changed')\n");
+    let message = failure(&release(&["-t", "macos-aarch64", "-t", "macos-x86_64"]));
+    assert!(message.contains("there is no release"), "{message}");
+    assert_eq!(files_below(&fixture.0.join("dist")), finished);
+
+    // A repeated release replaces its own files.
+    success(&release(&[]));
+    let again = files_below(&fixture.0.join("dist"));
+    assert!(again.keys().eq(finished.keys()));
+    assert_ne!(again, finished);
 }
 
 #[test]
 fn github_uploads_only_when_asked_and_never_replaces_a_release() {
     let fixture = Fixture::new();
     project(&fixture);
-    let release = |view: &str, arguments: &[&str]| {
-        let path = fake_gh(&fixture, view);
-        let mut all = vec!["release", "--target", host()];
-        all.extend(arguments);
-        fixture
-            .command(env!("CARGO_BIN_EXE_kipferl"), &all)
-            .env("PATH", path)
-            .output()
-            .unwrap()
-    };
-    success(&release("exit 0", &[]));
+    let target = ["release", "--target", host()];
+    // `kipferl` fails the test when gh is called.
+    success(&fixture.kipferl(&target));
+    fs::remove_dir_all(fixture.0.join("dist")).unwrap();
+    let preview = success(&fixture.kipferl(&["release", "--github", "--dry-run"]));
     assert!(
-        !fixture.0.join("gh.log").exists(),
-        "gh ran without --github"
+        preview.contains("--confirm v1.2.0") && preview.contains("on ada/hello"),
+        "{preview}"
     );
 
-    fs::remove_dir_all(fixture.0.join("dist")).unwrap();
-    let message = failure(&release("exit 0", &["--github"]));
+    // Answers like the real one.
+    let release = |view: &str| {
+        fixture.tool(
+            "gh",
+            &format!(
+                "echo \"$*\" >> \"$HOME/gh.log\"\nif [ \"$2\" = view ]; then\n{view}\nfi\necho https://github.com/ada/hello/releases/tag/v1.2.0"
+            ),
+        );
+        let publish = ["--github", "--confirm", "v1.2.0"];
+        fixture.kipferl_with_gh(&[&target[..], &publish].concat())
+    };
+    let message = failure(&release("exit 0"));
     assert!(
         message.contains("already has a release v1.2.0"),
         "{message}"
     );
-    let message = failure(&release("echo 'HTTP 401' >&2; exit 1", &["--github"]));
+    let message = failure(&release("echo 'HTTP 401' >&2; exit 1"));
     assert!(message.contains("HTTP 401"), "{message}");
-    assert!(!fixture.read("gh.log").contains("create"));
-    assert_eq!(contents(&fixture.0.join("dist/release/1.2.0")).len(), 0);
+    assert!(!fixture.gh_calls().contains("create"));
+    assert!(!fixture.0.join("dist").exists());
 
-    let output = success(&release(
-        "echo 'release not found' >&2; exit 1",
-        &["--github"],
-    ));
+    let output = success(&release("echo 'release not found' >&2; exit 1"));
     assert!(output.contains("/releases/tag/v1.2.0"), "{output}");
-    let log = fixture.read("gh.log");
+    let log = fixture.gh_calls();
     let create = log.lines().last().unwrap();
     assert_eq!(
         create,
