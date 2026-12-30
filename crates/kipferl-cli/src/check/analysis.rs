@@ -3,16 +3,17 @@ use std::collections::BTreeSet;
 
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{
-    Alias, Arguments, Comprehension, ElifElseClause, ExceptHandler, Expr, ExprCall, ExprContext,
+    Alias, Arguments, Comprehension, ExceptHandler, Expr, ExprCall, ExprContext,
     InterpolatedStringElement, Mod, Number, Operator, Pattern, PythonVersion, Stmt, StmtClassDef,
-    StmtImportFrom, TypeParam,
+    StmtIf, StmtImportFrom, TypeParam, UnaryOp,
 };
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ruff_text_size::{Ranged, TextRange};
 use serde::Serialize;
 
 use super::advice;
-use super::classes::{Bases, Classes};
+use super::classes::{self, Bases, Classes};
+use super::conditions::{self, Condition};
 use super::names::{Names, Value, defined_members};
 use super::support::{Entry, Status, Support};
 
@@ -562,7 +563,28 @@ impl<'a> Checker<'a> {
             {
                 owner
             }
-            Value::Instance(class) => class,
+            Value::Instance(class) => {
+                let full = format!("{class}.{member}");
+                if self.support.is(&full, "attribute")
+                    && self.support.missing_parent(&full).is_none()
+                    && self
+                        .support
+                        .get(&full)
+                        .is_some_and(|entry| entry.status == Status::Missing)
+                {
+                    // The measurement looks at the class. Many attributes
+                    // exist only on its objects.
+                    self.report(
+                        attribute.attr.range,
+                        Verdict::Unknown,
+                        Kind::Name,
+                        &full,
+                        format!("Kipferl's class {class} does not list the attribute {member}. Its objects may still have it."),
+                    );
+                    return;
+                }
+                class
+            }
             Value::Named(object) => match self.names.object(&object) {
                 Some(class) => class.to_owned(),
                 None => return,
@@ -598,32 +620,15 @@ impl<'a> Checker<'a> {
     }
 
     fn number(&mut self, expression: &'a Expr) {
+        // Report the step that leaves the range, not everything around it.
         let too_large = match expression {
             Expr::NumberLiteral(literal) => {
                 matches!(&literal.value, Number::Int(value) if value.as_i64().is_none())
             }
-            // `2**64` and `1 << 64` are the usual spellings of large constants.
             Expr::BinOp(operation) => {
-                let value = |side: &Expr| match side {
-                    Expr::NumberLiteral(literal) => match &literal.value {
-                        Number::Int(value) => value.as_i64(),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                match (
-                    value(&operation.left),
-                    operation.op,
-                    value(&operation.right),
-                ) {
-                    (Some(base), Operator::Pow, Some(exponent)) => {
-                        base.unsigned_abs() > 1
-                            && u32::try_from(exponent).map_or(exponent > 0, |exponent| {
-                                base.checked_pow(exponent).is_none()
-                            })
-                    }
-                    (Some(base), Operator::LShift, Some(bits)) => {
-                        base != 0 && bits > i64::from(base.leading_zeros()).saturating_sub(1)
+                match (constant(&operation.left), constant(&operation.right)) {
+                    (Some(left), Some(right)) => {
+                        calculated(left, operation.op, right) == Some(None)
                     }
                     _ => false,
                 }
@@ -639,58 +644,46 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn conditional(&mut self, test: Option<&'a Expr>, body: &'a [Stmt]) {
-        match test {
-            Some(test) => {
-                self.visit_expr(test);
-                if self.is_type_checking(test) {
-                    return;
+    fn branches(&mut self, branch: &'a StmtIf) {
+        // What the conditions so far say about the remaining branches.
+        let mut before = self.conditional(&branch.test, &branch.body);
+        for clause in &branch.elif_else_clauses {
+            match (&clause.test, before) {
+                (test, Condition::Always) => self.guarded(|checker| {
+                    if let Some(test) = test {
+                        checker.visit_expr(test);
+                    }
+                    checker.visit_body(&clause.body);
+                }),
+                (Some(test), _) => match self.conditional(test, &clause.body) {
+                    Condition::Open | Condition::Never => {}
+                    decided => before = decided,
+                },
+                (None, Condition::Feature) => {
+                    self.guarded(|checker| checker.visit_body(&clause.body));
                 }
-                if self.asks_for_support(test) {
-                    self.guarded(|checker| checker.visit_body(body));
-                } else {
-                    self.visit_body(body);
-                }
+                (None, _) => self.visit_body(&clause.body),
             }
-            None => self.visit_body(body),
         }
+    }
+
+    fn conditional(&mut self, test: &'a Expr, body: &'a [Stmt]) -> Condition {
+        self.visit_expr(test);
+        let condition = conditions::evaluate(test, &self.names, self.scope);
+        match condition {
+            // These imports and names are for type checkers.
+            Condition::Never if self.is_type_checking(test) => {}
+            Condition::Never | Condition::Feature => {
+                self.guarded(|checker| checker.visit_body(body));
+            }
+            Condition::Always | Condition::Open => self.visit_body(body),
+        }
+        condition
     }
 
     /// `if TYPE_CHECKING:` never runs.
     fn is_type_checking(&self, test: &Expr) -> bool {
         self.names.resolve(test, self.scope) == Value::Named("typing.TYPE_CHECKING".to_owned())
-    }
-
-    /// Whether a condition looks at the platform, the version or a feature.
-    fn asks_for_support(&self, test: &'a Expr) -> bool {
-        struct Search<'b, 'a> {
-            checker: &'b Checker<'a>,
-            found: bool,
-        }
-        impl<'a> Visitor<'a> for Search<'_, 'a> {
-            fn visit_expr(&mut self, expression: &'a Expr) {
-                if let Value::Named(name) =
-                    self.checker.names.resolve(expression, self.checker.scope)
-                {
-                    self.found |= matches!(
-                        name.as_str(),
-                        "sys.version_info"
-                            | "sys.platform"
-                            | "sys.implementation"
-                            | "os.name"
-                            | "platform.system"
-                            | "builtins.hasattr"
-                    );
-                }
-                visitor::walk_expr(self, expression);
-            }
-        }
-        let mut search = Search {
-            checker: self,
-            found: false,
-        };
-        search.visit_expr(test);
-        search.found
     }
 
     fn handles_absence(&self, handlers: &'a [ExceptHandler]) -> bool {
@@ -722,7 +715,7 @@ impl<'a> Checker<'a> {
         let name = "syntax.ClassDef.several-bases";
         let range = class.name.range;
         match self.classes.bases(class, &self.names, self.scope) {
-            Bases::Supported => {}
+            Bases::Supported => self.closed_bases(arguments),
             Bases::Several(first, second) => self.report(
                 range,
                 Verdict::Unsupported,
@@ -749,6 +742,44 @@ impl<'a> Checker<'a> {
                 "syntax.ClassDef.metaclass",
                 "Kipferl does not support metaclasses yet.".to_owned(),
             );
+        }
+    }
+
+    /// Report built-in classes that only Python can extend.
+    fn closed_bases(&mut self, arguments: &'a Arguments) {
+        for base in &arguments.args {
+            if let Value::Named(base_name) = self
+                .names
+                .resolve(classes::without_parameters(base), self.scope)
+                && classes::is_sealed(&base_name)
+            {
+                self.report(
+                    base.range(),
+                    Verdict::Unsupported,
+                    Kind::Syntax,
+                    "syntax.ClassDef.builtin-base",
+                    format!(
+                        "Kipferl does not support classes that extend {} yet.",
+                        describe(&base_name, "")
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Report special methods that Kipferl never calls. Such a program does
+    /// something else without any error.
+    fn special_methods(&mut self, class: &'a StmtClassDef) {
+        for statement in &class.body {
+            if let Stmt::FunctionDef(method) = statement
+                && let Some(behaviour) = uncalled_method(method.name.as_str())
+            {
+                self.behaviour(
+                    behaviour,
+                    &format!("{} in a class", method.name),
+                    method.name.range,
+                );
+            }
         }
     }
 
@@ -848,6 +879,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     self.visit_arguments(arguments);
                     self.class_header(class, arguments);
                 }
+                self.special_methods(class);
                 let around = std::mem::replace(&mut self.in_function, false);
                 let outer = std::mem::replace(&mut self.scope, self.names.scope_of(class.range));
                 self.visit_body(&class.body);
@@ -864,17 +896,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                 }
                 self.visit_expr(&assignment.target);
             }
-            Stmt::If(branch) => {
-                self.conditional(Some(&branch.test), &branch.body);
-                let platform = self.asks_for_support(&branch.test);
-                for clause in &branch.elif_else_clauses {
-                    if platform && clause.test.is_none() {
-                        self.guarded(|checker| checker.visit_body(&clause.body));
-                    } else {
-                        self.visit_elif_else_clause(clause);
-                    }
-                }
-            }
+            Stmt::If(branch) => self.branches(branch),
             Stmt::Try(attempt) => {
                 if self.handles_absence(&attempt.handlers) {
                     self.guarded(|checker| checker.visit_body(&attempt.body));
@@ -889,10 +911,6 @@ impl<'a> Visitor<'a> for Checker<'a> {
             }
             _ => visitor::walk_stmt(self, statement),
         }
-    }
-
-    fn visit_elif_else_clause(&mut self, clause: &'a ElifElseClause) {
-        self.conditional(clause.test.as_ref(), &clause.body);
     }
 
     /// Annotations run when the function or class is defined.
@@ -959,6 +977,8 @@ impl<'a> Visitor<'a> for Checker<'a> {
                 self.call(call);
                 visitor::walk_expr(self, expression);
             }
+            // The smallest number has no positive counterpart.
+            Expr::UnaryOp(minus) if minus.op == UnaryOp::USub && is_two_to_63(&minus.operand) => {}
             Expr::Lambda(lambda) => {
                 if let Some(parameters) = &lambda.parameters {
                     self.visit_parameters(parameters);
@@ -1048,11 +1068,99 @@ fn keeps_annotations(body: &[Stmt]) -> bool {
 const BIG_INTEGERS: &str = "builtins.int.keeps-values-over-64-bits";
 const DEBUG_SPECIFIER: &str = "syntax.FormattedValue.equals-sign-shows-expression";
 const MAPPING_CAPTURES: &str = "syntax.MatchMapping.captures-values";
+const SETATTR: &str = "builtins.object.__setattr__.override-is-called";
+const DELATTR: &str = "builtins.object.__delattr__.override-is-called";
+const GETATTRIBUTE: &str = "builtins.object.__getattribute__.override-is-called";
+const GET: &str = "syntax.Attribute.calls-get-of-a-descriptor";
+const GET_AND_SET: &str = "syntax.Attribute.calls-get-set-and-delete-of-a-descriptor";
 
 /// Behaviours that are reported where they occur, so not for every use of the
 /// name they belong to.
 pub fn is_located(behaviour: &str) -> bool {
-    matches!(behaviour, BIG_INTEGERS | DEBUG_SPECIFIER | MAPPING_CAPTURES)
+    matches!(
+        behaviour,
+        BIG_INTEGERS
+            | DEBUG_SPECIFIER
+            | MAPPING_CAPTURES
+            | SETATTR
+            | DELATTR
+            | GETATTRIBUTE
+            | GET
+            | GET_AND_SET
+    )
+}
+
+/// The behaviour that says whether a special method is called.
+fn uncalled_method(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "__setattr__" => SETATTR,
+        "__delattr__" => DELATTR,
+        "__getattribute__" => GETATTRIBUTE,
+        "__get__" => GET,
+        "__set__" | "__delete__" => GET_AND_SET,
+        _ => return None,
+    })
+}
+
+/// The value of a whole number that the source spells out.
+fn constant(expression: &Expr) -> Option<i64> {
+    match expression {
+        Expr::NumberLiteral(literal) => match &literal.value {
+            Number::Int(value) => value.as_i64(),
+            _ => None,
+        },
+        Expr::UnaryOp(operation) => match operation.op {
+            UnaryOp::USub if is_two_to_63(&operation.operand) => Some(i64::MIN),
+            UnaryOp::USub => constant(&operation.operand)?.checked_neg(),
+            UnaryOp::UAdd => constant(&operation.operand),
+            UnaryOp::Invert => constant(&operation.operand).map(|value| !value),
+            UnaryOp::Not => None,
+        },
+        Expr::BinOp(operation) => calculated(
+            constant(&operation.left)?,
+            operation.op,
+            constant(&operation.right)?,
+        )?,
+        _ => None,
+    }
+}
+
+fn is_two_to_63(expression: &Expr) -> bool {
+    matches!(expression, Expr::NumberLiteral(literal)
+        if matches!(&literal.value, Number::Int(value) if value.as_u64() == Some(1 << 63)))
+}
+
+/// The result of an operation, `Some(None)` when it needs more than 64 bits.
+#[expect(
+    clippy::option_option,
+    reason = "An operation without a whole result and one that is too large mean different things"
+)]
+fn calculated(left: i64, operator: Operator, right: i64) -> Option<Option<i64>> {
+    Some(match operator {
+        Operator::Add => left.checked_add(right),
+        Operator::Sub => left.checked_sub(right),
+        Operator::Mult => left.checked_mul(right),
+        // Every larger exponent gives the same answer for these three.
+        Operator::Pow if right >= 0 && (-1..=1).contains(&left) => {
+            left.checked_pow(if right == 0 {
+                0
+            } else if right % 2 == 0 {
+                2
+            } else {
+                1
+            })
+        }
+        Operator::Pow if right >= 0 => u32::try_from(right)
+            .ok()
+            .and_then(|right| left.checked_pow(right)),
+        Operator::LShift if right >= 0 && left == 0 => Some(0),
+        // More than 63 places never fit, and the wide type holds the others.
+        Operator::LShift if right >= 0 => u32::try_from(right.min(64))
+            .ok()
+            .and_then(|places| i128::from(left).checked_mul(2_i128.checked_pow(places)?))
+            .and_then(|value| i64::try_from(value).ok()),
+        _ => return None,
+    })
 }
 
 /// Whether a pattern gives a value a name.

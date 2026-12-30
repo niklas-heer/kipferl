@@ -2,15 +2,31 @@
  "schema": 1,
  "python": "3.12.14",
  "cases": {
-  "os/basename": {
+  "builtins/setattr": {
    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
    "behaviours": [
-    "os.path.basename.accepts-a-path"
+    "builtins.object.__setattr__.override-is-called"
    ],
    "known_failures": {
     "all": {
-     "reason": "rejects a Path",
-     "fails_as": "TypeError"
+     "reason": "it is never called",
+     "fails_as": "AssertionError"
+    }
+   }
+  },
+  "gzip/both": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "gzip.compress.is-stable",
+    "gzip.decompress.names-the-damage"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "another error text",
+     "fails_as": "AssertionError",
+     "about": [
+      "gzip.decompress"
+     ]
     }
    }
   },
@@ -23,6 +39,30 @@
     "all": {
      "reason": "int is limited to 64 bits",
      "fails_as": "SyntaxError"
+    }
+   }
+  },
+  "language/descriptor": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "syntax.Attribute.calls-get-of-a-descriptor"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "descriptors are never called",
+     "fails_as": "AssertionError"
+    }
+   }
+  },
+  "language/descriptors": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "syntax.Attribute.calls-get-set-and-delete-of-a-descriptor"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "descriptors are never called",
+     "fails_as": "AssertionError"
     }
    }
   },
@@ -49,9 +89,77 @@
      "fails_as": "SyntaxError"
     }
    }
+  },
+  "os/basename": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "os.path.basename.accepts-a-path"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "rejects a Path",
+     "fails_as": "TypeError"
+    }
+   }
+  },
+  "pathlib/stat": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "pathlib.Path.stat.reports-size"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "there is no oct()",
+     "fails_as": "AssertionError",
+     "about": [
+      "builtins.oct"
+     ]
+    }
+   }
+  },
+  "re/syntax": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "behaviours": [
+    "re.search.supports-lookaround",
+    "re.VERBOSE.ignores-comments"
+   ],
+   "known_failures": {
+    "all": {
+     "reason": "flags are plain numbers",
+     "fails_as": "AssertionError"
+    }
+   }
   }
  },
  "behaviours": {
+  "builtins.int.keeps-values-over-64-bits": {
+   "case": "language/big_integers",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "builtins.object.__setattr__.override-is-called": {
+   "case": "builtins/setattr",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "gzip.compress.is-stable": {
+   "case": "gzip/both",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "gzip.decompress.names-the-damage": {
+   "case": "gzip/both",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
   "os.path.basename.accepts-a-path": {
    "case": "os/basename",
    "results": {
@@ -59,8 +167,36 @@
    },
    "proof": "call"
   },
-  "builtins.int.keeps-values-over-64-bits": {
-   "case": "language/big_integers",
+  "pathlib.Path.stat.reports-size": {
+   "case": "pathlib/stat",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "re.VERBOSE.ignores-comments": {
+   "case": "re/syntax",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "re.search.supports-lookaround": {
+   "case": "re/syntax",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "syntax.Attribute.calls-get-of-a-descriptor": {
+   "case": "language/descriptor",
+   "results": {
+    "full": "fail"
+   },
+   "proof": "call"
+  },
+  "syntax.Attribute.calls-get-set-and-delete-of-a-descriptor": {
+   "case": "language/descriptors",
    "results": {
     "full": "fail"
    },
@@ -114,6 +250,14 @@
    "kind": "class",
    "status": "verified"
   },
+  "builtins.BaseExceptionGroup": {
+   "kind": "class",
+   "status": "missing"
+  },
+  "builtins.BaseExceptionGroup.derive": {
+   "kind": "method",
+   "status": "missing"
+  },
   "builtins.BinaryFile.peek": {
    "kind": "method",
    "status": "missing"
@@ -129,6 +273,10 @@
   "builtins.ImportError": {
    "kind": "class",
    "status": "verified"
+  },
+  "builtins.ImportError.path": {
+   "kind": "attribute",
+   "status": "missing"
   },
   "builtins.ModuleNotFoundError": {
    "kind": "class",
@@ -310,6 +458,24 @@
    "kind": "module",
    "status": "missing"
   },
+  "gzip": {
+   "kind": "module",
+   "status": "untested"
+  },
+  "gzip.compress": {
+   "kind": "function",
+   "status": "different",
+   "failing": [
+    "gzip.compress.is-stable"
+   ]
+  },
+  "gzip.decompress": {
+   "kind": "function",
+   "status": "different",
+   "failing": [
+    "gzip.decompress.names-the-damage"
+   ]
+  },
   "http": {
    "kind": "module",
    "status": "untested"
@@ -405,6 +571,13 @@
    "kind": "method",
    "status": "missing"
   },
+  "pathlib.Path.stat": {
+   "kind": "method",
+   "status": "different",
+   "failing": [
+    "pathlib.Path.stat.reports-size"
+   ]
+  },
   "pathlib.Path.walk": {
    "kind": "method",
    "status": "missing"
@@ -412,6 +585,20 @@
   "re": {
    "kind": "module",
    "status": "untested"
+  },
+  "re.VERBOSE": {
+   "kind": "constant",
+   "status": "different",
+   "failing": [
+    "re.VERBOSE.ignores-comments"
+   ]
+  },
+  "re.search": {
+   "kind": "function",
+   "status": "different",
+   "failing": [
+    "re.search.supports-lookaround"
+   ]
   },
   "statistics": {
    "kind": "module",

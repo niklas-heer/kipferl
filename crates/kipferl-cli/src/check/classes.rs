@@ -100,10 +100,7 @@ impl<'a> Classes<'a> {
     }
 
     fn follow(&self, class: &Expr, names: &Names, scope: usize, depth: usize, line: &mut Line) {
-        let class = match class {
-            Expr::Subscript(generic) => &*generic.value,
-            class => class,
-        };
+        let class = without_parameters(class);
         if let Value::Named(name) = names.resolve(class, scope)
             && self.support.get(&name).is_some()
         {
@@ -132,6 +129,41 @@ impl<'a> Classes<'a> {
             self.follow(base, names, scope, depth.saturating_add(1), line);
         }
     }
+}
+
+/// `dict` for `dict[str, int]`.
+pub fn without_parameters(class: &Expr) -> &Expr {
+    match class {
+        Expr::Subscript(generic) => &generic.value,
+        class => class,
+    }
+}
+
+/// Whether Python allows classes that extend this one and Kipferl does not.
+/// A test in `tests/check.rs` compares the list with the engine.
+pub fn is_sealed(class: &str) -> bool {
+    class.strip_prefix("builtins.").is_some_and(|name| {
+        matches!(
+            name,
+            "bytes"
+                | "classmethod"
+                | "complex"
+                | "enumerate"
+                | "filter"
+                | "float"
+                | "int"
+                | "list"
+                | "map"
+                | "property"
+                | "reversed"
+                | "staticmethod"
+                | "str"
+                | "super"
+                | "tuple"
+                | "type"
+                | "zip"
+        )
+    })
 }
 
 const TYPED_DICT: &str = "typing.TypedDict";

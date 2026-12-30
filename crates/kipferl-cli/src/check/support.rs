@@ -86,12 +86,17 @@ struct Behaviour {
 #[derive(Debug, Deserialize)]
 struct Case {
     #[serde(default)]
+    behaviours: Vec<String>,
+    #[serde(default)]
     known_failures: BTreeMap<String, KnownFailure>,
 }
 
 #[derive(Debug, Deserialize)]
 struct KnownFailure {
     reason: String,
+    /// The names that the reason is about. Without them, it can be about any
+    /// name that the case uses.
+    about: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default)]
@@ -128,7 +133,7 @@ impl Support {
                         .clone()
                         .or_else(|| Some(kinds?.get(name)?.kind.clone()))
                         .unwrap_or_else(|| "name".to_owned());
-                    (name.clone(), document.entry(symbol, kind))
+                    (name.clone(), document.entry(name, symbol, kind))
                 })
                 .collect();
             for (name, behaviour) in &document.behaviours {
@@ -232,6 +237,16 @@ impl Support {
                 continue;
             }
             if entry.status == Status::Missing {
+                // The measurement looks at classes, so it misses attributes
+                // that only their objects have. Names such as `path` also
+                // belong to many other classes. Methods are a better sign.
+                let is_method = matches!(entry.kind.as_str(), "method" | "class-method");
+                let is_reported = self
+                    .get(owner)
+                    .is_none_or(|owner| owner.status == Status::Missing);
+                if !is_method || is_reported {
+                    continue;
+                }
                 self.missing_members
                     .entry(member.to_owned())
                     .or_default()
@@ -298,7 +313,7 @@ impl Support {
 }
 
 impl Document {
-    fn entry(&self, symbol: &Symbol, kind: String) -> Entry {
+    fn entry(&self, name: &str, symbol: &Symbol, kind: String) -> Entry {
         let mut entry = Entry {
             kind,
             status: symbol.status,
@@ -324,12 +339,22 @@ impl Document {
             }
         }
         for behaviour in symbol.failing.iter().filter(|name| !is_located(name)) {
-            let failures = self
+            let Some(case) = self
                 .behaviours
                 .get(behaviour)
                 .and_then(|behaviour| self.cases.get(&behaviour.case))
-                .map(|case| &case.known_failures);
-            for failure in failures.into_iter().flat_map(BTreeMap::values) {
+            else {
+                continue;
+            };
+            // A case stops at its first error, which may not concern the other
+            // names it was written for.
+            let is_about = |failure: &&KnownFailure| {
+                failure.about.as_ref().map_or_else(
+                    || case.behaviours.len() < 2,
+                    |names| names.iter().any(|about| about == name),
+                )
+            };
+            for failure in case.known_failures.values().filter(is_about) {
                 if !entry.reasons.contains(&failure.reason) {
                     entry.reasons.push(failure.reason.clone());
                 }

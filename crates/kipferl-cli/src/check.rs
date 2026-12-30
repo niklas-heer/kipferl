@@ -5,6 +5,7 @@ mod advice;
 mod analysis;
 mod classes;
 mod compiler;
+mod conditions;
 mod names;
 mod support;
 

@@ -341,3 +341,73 @@ fn what_python_refuses_as_well_is_invalid() {
     assert_eq!(output.status.code(), Some(1));
     assert!(!text(&output.stdout).contains("valid Python:"));
 }
+
+#[test]
+fn check_and_the_engine_agree_about_builtin_base_classes() {
+    let fixture = Fixture::new();
+    // `bool`, `range`, `slice` and `memoryview` are closed in Python as well.
+    let names = [
+        "BaseException",
+        "Exception",
+        "KeyError",
+        "OSError",
+        "bytearray",
+        "bytes",
+        "classmethod",
+        "complex",
+        "dict",
+        "enumerate",
+        "filter",
+        "float",
+        "frozenset",
+        "int",
+        "list",
+        "map",
+        "object",
+        "property",
+        "reversed",
+        "set",
+        "staticmethod",
+        "str",
+        "super",
+        "tuple",
+        "type",
+        "zip",
+    ];
+    let mut program = String::new();
+    let mut classes = String::new();
+    for name in names {
+        use std::fmt::Write as _;
+        writeln!(
+            program,
+            "try:\n    class X({name}): pass\nexcept TypeError:\n    print('{name}')"
+        )
+        .expect("text");
+        writeln!(classes, "class X_{name}({name}): pass").expect("text");
+    }
+    fixture.write("run.py", &program);
+    fixture.write("app.py", &classes);
+    // The real data knows all these names.
+    let kipferl = |arguments: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kipferl"))
+            .args(arguments)
+            .current_dir(&fixture.0)
+            .env("KIPFERL_CACHE_DIR", fixture.0.join("cache"))
+            .output()
+            .expect("kipferl")
+    };
+    let ran = kipferl(&["run", "run.py"]);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let checked = kipferl(&["check", "--json", "app.py"]);
+    let report: Value = serde_json::from_slice(&checked.stdout).expect("JSON");
+    let reported: Vec<_> = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| finding["name"] == "syntax.ClassDef.builtin-base")
+        .filter_map(|finding| names.get(usize::try_from(finding["line"].as_u64()?).ok()? - 1))
+        .map(ToString::to_string)
+        .collect();
+    let refused: Vec<_> = text(&ran.stdout).lines().map(str::to_owned).collect();
+    assert_eq!(reported, refused);
+}

@@ -91,7 +91,7 @@ fn members_are_found_through_the_type_of_an_object() {
         check(
             "import subprocess\nresult = subprocess.run(['ls'])\nprint(result.stdout, result.returncode)\n"
         ),
-        ["3:14 unsupported subprocess.CompletedProcess.stdout"]
+        ["3:14 unknown subprocess.CompletedProcess.stdout"]
     );
     assert_eq!(check("'a'.casefold()\n'a'.upper().casefold()\n").len(), 2);
 }
@@ -204,7 +204,7 @@ fn code_that_handles_a_gap_is_marked() {
         ),
         [
             "3:12 unsupported msvcrt (guarded)",
-            "5:12 unsupported asyncio (guarded)"
+            "5:12 unsupported asyncio"
         ]
     );
     assert_eq!(
@@ -327,7 +327,10 @@ fn what_a_class_is_matters_only_where_it_stands_for_itself() {
     );
     assert_eq!(
         check("class Mine(map):\n    pass\n"),
-        ["1:12 different builtins.map"]
+        [
+            "1:12 unsupported syntax.ClassDef.builtin-base",
+            "1:12 different builtins.map"
+        ]
     );
 }
 
@@ -727,4 +730,167 @@ fn bases_that_add_nothing_are_not_reported() {
     ] {
         assert_eq!(check_classes(source), Vec::<String>::new(), "{source}");
     }
+}
+
+#[test]
+fn a_branch_that_kipferl_takes_is_not_guarded() {
+    let import = |condition: &str| {
+        check(&format!(
+            "import sys, os\nif {condition}:\n    import asyncio\nelse:\n    import threading\n"
+        ))
+    };
+    let first = [
+        "3:12 unsupported asyncio",
+        "5:12 unsupported threading (guarded)",
+    ];
+    let second = [
+        "3:12 unsupported asyncio (guarded)",
+        "5:12 unsupported threading",
+    ];
+    let both = ["3:12 unsupported asyncio", "5:12 unsupported threading"];
+    let neither = [
+        "3:12 unsupported asyncio (guarded)",
+        "5:12 unsupported threading (guarded)",
+    ];
+    for (condition, expected) in [
+        ("sys.version_info >= (3, 10)", first),
+        ("sys.version_info > (3, 12)", first),
+        ("sys.version_info[:2] == (3, 12)", first),
+        ("sys.version_info[0] == 3", first),
+        ("sys.version_info.major >= 3", first),
+        ("sys.version_info >= (3, 13)", second),
+        ("sys.version_info < (3,)", second),
+        ("sys.version_info[0] == 2", second),
+        ("not sys.version_info >= (3, 10)", second),
+        ("sys.platform == 'win32'", second),
+        ("sys.platform != 'win32'", first),
+        ("sys.platform in ('win32', 'cygwin')", second),
+        ("sys.platform.startswith('win')", second),
+        ("os.name == 'posix'", first),
+        // Kipferl runs on both systems.
+        ("sys.platform == 'linux'", both),
+        ("sys.version_info >= (3, 8) and ready", both),
+        ("sys.version_info < (3, 8) and ready", second),
+        ("sys.version_info >= (3, 8) or ready", first),
+        ("hasattr(os, 'fork')", neither),
+        (
+            "sys.version_info >= (3, 8) and hasattr(os, 'fork')",
+            neither,
+        ),
+        ("sys.version_info >= needed", neither),
+        ("ready", both),
+    ] {
+        assert_eq!(import(condition), expected, "{condition}");
+    }
+    assert_eq!(
+        check(
+            "import sys\nif sys.version_info < (3, 8):\n    import asyncio\nelif sys.version_info < (3, 14):\n    import threading\nelse:\n    import decimal\n"
+        ),
+        [
+            "3:12 unsupported asyncio (guarded)",
+            "5:12 unsupported threading",
+            "7:12 unsupported decimal (guarded)"
+        ]
+    );
+}
+
+#[test]
+fn special_methods_that_are_never_called_are_reported() {
+    assert_eq!(
+        check(
+            "class A:\n    def __setattr__(self, name, value): pass\n    def __get__(self, a, b): pass\n    def __set__(self, a, b): pass\n    def __init__(self): pass\n"
+        ),
+        [
+            "2:9 unsupported builtins.object.__setattr__.override-is-called",
+            "3:9 unsupported syntax.Attribute.calls-get-of-a-descriptor",
+            "4:9 unsupported syntax.Attribute.calls-get-set-and-delete-of-a-descriptor",
+        ]
+    );
+    assert_eq!(check("def __setattr__(name): pass\n"), Vec::<String>::new());
+}
+
+#[test]
+fn large_whole_numbers_are_found_in_every_spelling() {
+    for source in [
+        "x = (-1) << 64\n",
+        "x = -1 << 64\n",
+        "x = 1 << 63\n",
+        "x = 3 << 62\n",
+        "x = 2 ** 63\n",
+        "x = -(2 ** 63)\n",
+        "x = -3 ** 50\n",
+        "x = 9223372036854775807 + 1\n",
+        "x = 4294967296 * 4294967296\n",
+        "x = 9223372036854775808\n",
+        "x = 1 << 1000000000000\n",
+    ] {
+        assert_eq!(check(source).len(), 1, "{source}{:?}", check(source));
+    }
+    for source in [
+        "x = -9223372036854775808\n",
+        "x = -1 << 63\n",
+        "x = 1 << 62\n",
+        "x = 0 << 1000000000000\n",
+        "x = 1 ** 1000000000000\n",
+        "x = (-1) ** 1000000000001\n",
+        "x = 2 ** -1\n",
+        "x = 7 // 0\n",
+        "x = 1 << -1\n",
+    ] {
+        assert_eq!(check(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn a_member_with_a_common_name_is_not_guessed() {
+    // `path` exists on many objects, and a group of exceptions is missing itself.
+    assert_eq!(
+        check("def f(thing):\n    return thing.path, thing.derive()\n"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_known_failure_is_attached_only_to_its_own_name() {
+    let support = support();
+    let reasons = |name: &str| support.get(name).expect("entry").reasons.clone();
+    // The case has two names and does not say which one the reason is about.
+    assert_eq!(reasons("re.search"), Vec::<String>::new());
+    assert_eq!(reasons("re.VERBOSE"), Vec::<String>::new());
+    assert_eq!(reasons("pathlib.Path.stat"), Vec::<String>::new());
+    assert_eq!(reasons("gzip.compress"), Vec::<String>::new());
+    assert_eq!(reasons("gzip.decompress"), ["another error text"]);
+}
+
+#[test]
+fn scripts_that_run_cause_no_false_alarm() {
+    // The conformance suite runs these scripts and records which ones behave
+    // as in CPython. Their verdict must not be "unsupported".
+    let conformance = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
+    let status = std::fs::read(conformance.join("status.json")).expect("status");
+    let status: serde_json::Value = serde_json::from_slice(&status).expect("JSON");
+    let corpus = status["corpus"].as_object().expect("corpus");
+    let mut alarms = Vec::new();
+    let mut checked = 0;
+    for (name, _) in corpus.iter().filter(|(_, script)| script["passes"] == true) {
+        let options = super::Options {
+            path: Some("script.py".to_owned()),
+            ..super::Options::default()
+        };
+        let directory = conformance.join("corpus").join(name);
+        let report = super::check(&options, &directory).expect("report");
+        checked += 1;
+        alarms.extend(
+            report
+                .findings
+                .into_iter()
+                .filter(|finding| {
+                    matches!(finding.status, Verdict::Unsupported | Verdict::Invalid)
+                        && !finding.guarded
+                })
+                .map(|finding| format!("{name}:{} {}", finding.line, finding.reason)),
+        );
+    }
+    assert!(checked > 0);
+    assert_eq!(alarms, Vec::<String>::new());
 }
