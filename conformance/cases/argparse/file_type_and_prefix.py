@@ -1,6 +1,6 @@
 # behaviour: argparse.ArgumentParser.fromfile-prefix-and-file-type
-# known-failure: Path has no write_text()
-# known-signature: AttributeError: 'Path' object has no attribute 'write_text'
+# known-failure: vars() lists attributes in an order that changes from run to run, so Namespace prints them unsorted
+# known-signature: gives another result from run to run
 import argparse
 import sys
 from pathlib import Path

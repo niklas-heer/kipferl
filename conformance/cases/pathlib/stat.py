@@ -1,7 +1,7 @@
 # behaviour: pathlib.Path.stat.reports-size-and-mode
 # file: in.txt "hello"
-# known-failure: Path.stat() does not exist
-# known-signature: AttributeError: 'Path' object has no attribute 'stat'
+# known-failure: there is no oct()
+# known-signature: NameError: name 'oct' is not defined
 from pathlib import Path
 
 info = Path("in.txt").stat()

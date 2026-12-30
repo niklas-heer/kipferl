@@ -1,7 +1,7 @@
 # behaviour: json.dump.writes-to-a-file
 # behaviour: json.load.reads-from-a-file
-# known-failure: importing io brings back the old open(), which takes no keyword arguments
-# known-signature: TypeError: nativefunc does not accept keyword arguments
+# known-failure: bytes() cannot convert a str or bytes-like value, so json.load() rejects a binary file
+# known-signature: TypeError: bytes() argument must be a list or tuple
 import io
 import json
 

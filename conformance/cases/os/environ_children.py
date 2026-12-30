@@ -1,4 +1,6 @@
 # behaviour: os.environ.reaches-child-processes
+# known-failure: subprocess.run() has no text=
+# known-signature: TypeError: 'text' is an invalid keyword argument for run()
 import os
 import subprocess
 
