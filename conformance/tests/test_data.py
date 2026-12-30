@@ -125,6 +125,24 @@ json.f = f
             inventory.require_listed(judged)
         inventory.require_listed({"json": judged["json"]})
 
+    def test_every_module_of_kipferl_is_known(self):
+        self.assertEqual(inventory.module_problems(inventory.shipped()), [])
+
+    def test_a_new_module_and_a_needless_reason(self):
+        modules = {"json", "copyreg", "tui", "xml"}
+        self.assertEqual(inventory.module_problems(modules, {"tui": "a reason"}), [])
+        self.assertIn("ships shelve", *inventory.module_problems(modules | {"shelve"}, {"tui": "a reason"}))
+        self.assertIn("ships json.tool", *inventory.module_problems(modules | {"json.tool"}, {"tui": "a reason"}))
+        self.assertIn("ships tui", *inventory.module_problems(modules, {}))
+        self.assertIn("does not ship pkpy", *inventory.module_problems(modules, {"tui": "a reason", "pkpy": "a reason"}))
+        self.assertIn("json stands in DETAILED", *inventory.module_problems(modules, {"tui": "a reason", "json": "a reason"}))
+
+    def test_a_list_of_modules_that_nobody_can_read(self):
+        path = Path(self.folder.name) / "modules.rs"
+        path.write_text("pub const MODULES: &[Module] = &[];\n")
+        with self.assertRaisesRegex(SystemExit, "cannot read"):
+            inventory.shipped(path)
+
     def test_documented_names_outside_all_and_bases_of_a_module(self):
         surface = json.loads(inventory.surface_path("linux").read_text())
         self.assertIn("os.PathLike", surface)

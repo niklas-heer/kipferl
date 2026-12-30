@@ -232,8 +232,9 @@ A symbol has one of five states:
 
 The inventory compares arguments by calling, because Kipferl has no `inspect`. It does not compare default values. `not_compared` lists the
 keywords that got no clear answer. CPython has no signature for some functions, such as `min` and `itertools.product`. Their keywords are in
-`KEYWORDS` in `harness/surface_config.py`, and a test looks in CPython's documentation for forgotten ones. A standard module that Kipferl ships has to be in `DETAILED` in `harness/surface_config.py`, or `status`
-fails.
+`KEYWORDS` in `harness/surface_config.py`, and a test looks in CPython's documentation for forgotten ones. Every module that Kipferl ships has to be in
+`DETAILED` in `harness/surface_config.py`, or in `NOT_COMPARED` with a reason, such as a module that CPython does not have. Otherwise `status`
+and a unit test fail. They read the shipped modules from `generated_modules.rs`, which a test of the runtime compares with the runtime itself.
 
 ### Forms of a call
 
@@ -298,7 +299,7 @@ job runs this with a new seed. It is no part of the gate, because a new seed can
 
 Some modules change the computer, wait, or answer differently each time: `NOT_RANDOM` in `harness/surface_config.py` has them. Of `os`, `shutil`,
 `signal`, `subprocess`, `sys`, `time`, `inspect`, `http` and `random` only the functions in `SAFE_CALLS` take part. `asyncio`, `atexit`,
-`concurrent.futures`, `dis`, `faulthandler`, `gc`, `getpass`, `glob`, `grp`, `http.client`, `importlib`, `platform`, `pwd`, `queue`, `secrets`,
+`concurrent.futures`, `copyreg`, `dis`, `faulthandler`, `gc`, `getpass`, `glob`, `grp`, `http.client`, `importlib`, `platform`, `pwd`, `queue`, `secrets`,
 `tempfile`, `threading`, `unittest` and `urllib.request` do not. Cases have to cover those.
 
 ### Causes of differences

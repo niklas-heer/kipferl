@@ -2,22 +2,29 @@
 
 from .returned import RETURNED
 
-# Modules listed name by name. A standard module that Kipferl ships and that is absent here makes `run.py status` fail.
+# Modules listed name by name. A module that Kipferl ships and that is absent here and in NOT_COMPARED makes `run.py status` fail.
 DETAILED = """
 __future__ abc argparse array atexit base64 binascii bisect builtins calendar cmath collections collections.abc concurrent.futures configparser
-contextlib copy csv dataclasses datetime decimal difflib dis enum errno fileinput fnmatch fractions functools gc getopt getpass glob grp gzip hashlib heapq hmac html
+contextlib copy copyreg csv dataclasses datetime decimal difflib dis enum errno fileinput fnmatch fractions functools gc getopt getpass glob grp gzip hashlib heapq hmac html
 http http.client importlib inspect io itertools json keyword linecache logging math operator optparse os os.path pathlib
 pickle platform posixpath pprint pwd queue random re reprlib secrets shlex shutil signal sqlite3 stat statistics string struct subprocess sys tarfile
 tempfile textwrap threading time tomllib traceback types typing unicodedata unittest urllib urllib.error urllib.parse
 urllib.request uuid warnings xml xml.etree xml.etree.ElementTree zipfile zlib zoneinfo
 """.split()
 
+# Every other module that Kipferl ships, and why nobody compares its names with CPython. A new module has to stand here or in DETAILED, or the gate fails.
+NOT_COMPARED = {
+    **dict.fromkeys(("ansi", "args", "input", "kdl", "term", "toml", "tui", "yaml"), "a module of Kipferl itself. CPython has none with that name"),
+    **dict.fromkeys(("array2d", "conio", "easing", "pkpy", "vmath"), "PocketPy, the engine, brings it. CPython has none with that name"),
+    **dict.fromkeys(("json.decoder", "json.encoder"), "the documentation of CPython names no such module. Its classes are compared as names of json"),
+}
+
 # Not useful in a command-line program, or only for CPython's own tests. The names of posix are listed under os, as its documentation says.
 IGNORED = set("antigravity idlelib lib2to3 this turtle turtledemo test msilib nt ntpath winreg winsound msvcrt posix pydoc_data".split())
 
 # Documented names that the module leaves out of __all__.
 ALSO_PUBLIC = {
-    "configparser": ["Error"], "contextlib": ["AsyncContextDecorator"], "enum": ["show_flag_values"],
+    "configparser": ["Error"], "contextlib": ["AsyncContextDecorator"], "copyreg": ["dispatch_table"], "enum": ["show_flag_values"],
     "http.client": ["HTTPMessage", "HTTPS_PORT", "HTTP_PORT", "parse_headers"],
     "logging": ["logAsyncioTasks", "logMultiprocessing", "logProcesses", "logThreads"],
     "os": ["PathLike", "supports_dir_fd", "supports_effective_ids", "supports_fd", "supports_follow_symlinks"],
@@ -259,7 +266,7 @@ NEVER_CALL = {
 
 # For the random calls of calls.py. Modules that change the computer, wait, or answer differently each time. SAFE_CALLS are the exceptions.
 NOT_RANDOM = set("""
-asyncio atexit concurrent.futures dis faulthandler gc getpass glob grp http http.client importlib inspect os platform pwd queue random secrets shutil
+asyncio atexit concurrent.futures copyreg dis faulthandler gc getpass glob grp http http.client importlib inspect os platform pwd queue random secrets shutil
 signal subprocess sys tempfile threading time unittest urllib.request
 """.split())
 SAFE_CALLS = {

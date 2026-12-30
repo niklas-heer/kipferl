@@ -82,6 +82,8 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
 
 def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseline, jobs: int) -> dict:
     """Run every case in every given mode, and every probe on the raw runtime with the most modules."""
+    if problems := inventory.module_problems(inventory.shipped()):
+        raise SystemExit("\n".join(problems))
     cases, broken = runner.select([])
     if broken:
         raise SystemExit("\n".join(result.detail for result in broken))

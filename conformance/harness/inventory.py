@@ -16,7 +16,7 @@ from .case import ROOT, Case
 from .execute import Program, python_program, run
 from .lint import RUNTIME_FACTS
 from .returned import RETURNED
-from .surface_config import ALSO_PUBLIC, COUNTS, DETAILED, FORWARDS, IGNORED, INSTANCES, KEYWORDS, NEVER_CALL, PROTOCOLS, SAMPLES, SYNTAX
+from .surface_config import ALSO_PUBLIC, COUNTS, DETAILED, FORWARDS, IGNORED, INSTANCES, KEYWORDS, NEVER_CALL, NOT_COMPARED, PROTOCOLS, SAMPLES, SYNTAX
 
 SURFACE = ROOT / "conformance" / "surface"
 UNLISTED = "it exists, but its names are not listed, so nobody compared them"
@@ -413,6 +413,25 @@ def judge_surface(surface: dict, host: Host, jobs: int = 4) -> tuple[dict[str, J
         if unknown:
             extra[module] = unknown
     return judged, extra
+
+
+def shipped(path: Path = ROOT / "crates" / "kipferl-cli" / "src" / "generated_modules.rs") -> set[str]:
+    """Every module that a program can import. A test of the runtime makes this list from the runtime and fails if it is old."""
+    modules, _, namespaces = path.read_text().partition("NAMESPACES")
+    found = set(re.findall(r'^    \("([\w.]+)", (?:None|Some)', modules, re.M)) | set(re.findall(r'^    "([\w.]+)",$', namespaces, re.M))
+    if len(found) < 50:
+        raise SystemExit(f"cannot read the list of modules in {path}")
+    return found
+
+
+def module_problems(modules: set[str], known: dict[str, str] = NOT_COMPARED) -> list[str]:
+    """A module that the inventory does not know, and a reason that nothing needs."""
+    place = "in conformance/harness/surface_config.py"
+    return (
+        [f"Kipferl ships {name}, and the inventory does not know it. Add it to DETAILED {place}, or to NOT_COMPARED with a reason if CPython has no such module" for name in sorted(modules - set(DETAILED) - set(known))]
+        + [f"Kipferl does not ship {name}. Remove it from NOT_COMPARED {place}" for name in sorted(set(known) - modules)]
+        + [f"{name} stands in DETAILED and in NOT_COMPARED {place}" for name in sorted(set(known) & set(DETAILED))]
+    )
 
 
 def require_listed(judged: dict[str, Judgement]) -> None:
