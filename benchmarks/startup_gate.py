@@ -39,6 +39,7 @@ import json
 import os
 import platform
 import random
+import shutil
 import signal
 import statistics
 import subprocess
@@ -201,6 +202,77 @@ def measure(
                 elapsed[binary] = (time.perf_counter_ns() - start) / 1_000_000.0
         pairs.append((elapsed[baseline], elapsed[candidate]))
     return pairs
+
+
+def measure_single(
+    binary: Path, rounds: int, warmups: int, timeout: float
+) -> dict[str, Any]:
+    """Run one program repeatedly and return its timing summary in ms."""
+    for _ in range(warmups):
+        with time_limit(binary, timeout):
+            subprocess.run([str(binary)], stdout=subprocess.DEVNULL, check=True)
+    samples = []
+    for _ in range(rounds):
+        with time_limit(binary, timeout):
+            start = time.perf_counter_ns()
+            subprocess.run([str(binary)], stdout=subprocess.DEVNULL, check=True)
+            samples.append((time.perf_counter_ns() - start) / 1_000_000.0)
+    ordered = sorted(samples)
+    return {
+        "rounds": rounds,
+        "median_ms": statistics.median(ordered),
+        "p10_ms": ordered[len(ordered) // 10],
+        "min_ms": ordered[0],
+        "samples_ms": [round(value, 4) for value in samples],
+    }
+
+
+def measure_native_baseline(
+    tmp_path: Path, rounds: int, warmups: int, timeout: float
+) -> dict[str, Any]:
+    """Measure empty native processes to separate OS launch cost from Kipferl."""
+    baseline: dict[str, Any] = {}
+    sample_rounds = min(rounds, 40)
+    sample_warmups = min(warmups, 5)
+
+    true_bin = next(
+        (Path(path) for path in ("/usr/bin/true", "/bin/true") if Path(path).is_file()),
+        None,
+    )
+    if true_bin is None:
+        found = shutil.which("true")
+        if found:
+            true_bin = Path(found)
+    if true_bin is not None:
+        try:
+            entry = measure_single(true_bin, sample_rounds, sample_warmups, timeout)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        else:
+            entry["path"] = str(true_bin)
+            baseline["true"] = entry
+
+    cc = shutil.which("cc")
+    if cc:
+        source = tmp_path / "native_empty.c"
+        output = tmp_path / "native_empty"
+        try:
+            source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            compiled = subprocess.run(
+                [cc, "-O2", str(source), "-o", str(output)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                check=False,
+            )
+            if compiled.returncode == 0 and output.is_file():
+                baseline["compiled_empty"] = measure_single(
+                    output, sample_rounds, sample_warmups, timeout
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    return baseline
 
 
 def median_ratio(pairs: list[tuple[float, float]]) -> float:
@@ -428,10 +500,28 @@ def run() -> int:
             verify_output(cand_bin, EXPECTED_OUTPUT[name], f"candidate {name}", args.timeout)
 
         load_avg = os.getloadavg()[0]
+        native_baseline = measure_native_baseline(
+            tmp_path, args.rounds, args.warmups, args.timeout
+        )
         print(f"Host: {platform.platform()}  load={load_avg:.2f}")
         print(
             f"Rounds: {args.rounds} to {args.max_rounds} (+{args.warmups} warmups, interleaved)"
         )
+        if native_baseline:
+            parts = []
+            if "true" in native_baseline:
+                entry = native_baseline["true"]
+                parts.append(
+                    f"{entry['path']} med={entry['median_ms']:.2f}ms "
+                    f"(p10={entry['p10_ms']:.2f}ms, min={entry['min_ms']:.2f}ms)"
+                )
+            if "compiled_empty" in native_baseline:
+                entry = native_baseline["compiled_empty"]
+                parts.append(
+                    f"empty C med={entry['median_ms']:.2f}ms "
+                    f"(p10={entry['p10_ms']:.2f}ms, min={entry['min_ms']:.2f}ms)"
+                )
+            print("Native baseline: " + "; ".join(parts))
         print()
         print(
             f"{'Workload':<8} {'Role':<10} {'Median':>10} {'p10':>10} {'Min':>10} {'Size':>10}"
@@ -479,6 +569,7 @@ def run() -> int:
             "warmups": args.warmups,
             "max_ratio": args.max_ratio,
             "fail_ratio": args.fail_ratio,
+            "native_baseline": native_baseline,
             "workloads": workload_results,
         }
         args.json.parent.mkdir(parents=True, exist_ok=True)

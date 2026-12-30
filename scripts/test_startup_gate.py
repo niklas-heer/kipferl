@@ -212,26 +212,32 @@ class WholeProgram(unittest.TestCase):
                 text=True,
                 env={**os.environ, "GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(summary)},
             )
+            report_data = {}
             statuses = {}
             if report.exists():
-                workloads = json.loads(report.read_text())["workloads"]
+                report_data = json.loads(report.read_text())
+                workloads = report_data["workloads"]
                 statuses = {name: item["status"] for name, item in workloads.items()}
-            return completed, statuses, summary.read_text() if summary.exists() else ""
+            return completed, statuses, summary.read_text() if summary.exists() else "", report_data
 
     def test_a_slow_candidate_fails(self) -> None:
-        completed, statuses, summary = self.run_gate("0.06")
+        completed, statuses, summary, report = self.run_gate("0.06")
         self.assertEqual(completed.returncode, 1, completed.stderr)
         self.assertEqual(statuses, dict.fromkeys(gate.EXPECTED_OUTPUT, "failed"))
         self.assertIn("::error title=Startup gate::hi", completed.stdout)
         self.assertIn("TOO SLOW", summary)
+        native = report.get("native_baseline", {})
+        self.assertIn("true", native)
+        self.assertGreater(native["true"]["median_ms"], 0)
+        self.assertEqual(native["true"]["rounds"], 8)
 
     def test_a_program_that_hangs_ends_the_gate(self) -> None:
-        completed, statuses, _ = self.run_gate("2", None, "--timeout", "0.5")
+        completed, statuses, _, _ = self.run_gate("2", None, "--timeout", "0.5")
         self.assertEqual((completed.returncode, statuses), (2, {}))
         self.assertIn("timed out after 0.5 seconds", completed.stderr)
 
     def test_a_program_with_wrong_output_is_not_measured(self) -> None:
-        completed, statuses, _ = self.run_gate("0", output="wrong")
+        completed, statuses, _, _ = self.run_gate("0", output="wrong")
         self.assertEqual((completed.returncode, statuses), (2, {}))
         self.assertIn("did not measure", completed.stderr)
 
