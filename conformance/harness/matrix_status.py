@@ -131,9 +131,30 @@ def section(tables: list[matrix.Table], python: dict, kipferl: dict, core: dict 
     }
 
 
-def _error_texts(tables: list[matrix.Table], python: dict, kipferl: dict) -> dict[str, int]:
+def _error_texts(tables: list[matrix.Table], python: dict, kipferl: dict) -> dict:
+    """How often the text of the right exception differs. The example is one that people chose, or the shortest of the most frequent wording."""
     count, groups = matrix_compare.other_texts(tables, python, kipferl)
-    return {"compared": count, "differ": sum(map(len, groups.values()))}
+    found: dict = {"compared": count, "differ": sum(map(len, groups.values()))}
+    if groups:
+        _, items = min(groups.items(), key=lambda group: (-len(group[1]), group[0]))
+        code = lambda item: matrix_values.TEXT_EXAMPLES.get((item.template, item.labels)) or _source(item.template, item.labels)
+        colon = lambda answer: answer.replace(" ", ": ", 1)[:160]
+        everyday = {(item.template, item.labels): item for group in groups.values() for item in group}
+        chosen = next((everyday[key] for key in matrix_values.TEXT_EXAMPLES if key in everyday), None)
+        first = chosen or min(items, key=lambda item: (len(code(item)), code(item)))
+        found["example"] = {"code": code(first), "cpython": colon(first.python), "kipferl": colon(first.kipferl)}
+    return found
+
+
+def _about_texts(texts: dict, code: Callable[[str], str]) -> str:
+    """One sentence for STATUS.md."""
+    if not texts["differ"]:
+        return f"The text of the error is the same in all {texts['compared']:,} combinations that raise the right type of exception."
+    example = texts["example"]
+    return (
+        f"The text of an error does not count as a difference above, but it differs in {texts['differ']:,} of the {texts['compared']:,} combinations that raise the right type of "
+        f"exception: {code(example['code'])} gives {code(example['cpython'])} in CPython and {code(example['kipferl'])} in Kipferl."
+    )
 
 
 def _alone_fails(tables: list[matrix.Table], answers: dict, label: str) -> bool:
@@ -220,8 +241,7 @@ def render(status: dict) -> list[str]:
         f"For background: {status['tried']:,} combinations, {status['differ']:,} differ. The number is no score, because one missing type counts in every combination",
         "that contains it. The order inside a table is a judgement of people, not a measurement.",
         "",
-        "The text of an error is not part of this comparison. A combination counts as equal if both raise the same type of exception. That is so",
-        f"for {status['error_texts']['compared']:,} combinations, and the text differs in {status['error_texts']['differ']:,} of them. A script that prints or searches such a text can notice.",
+        _about_texts(status["error_texts"], code),
         "",
     ]
     return lines

@@ -208,8 +208,8 @@ The section `matrix` has these parts:
   `values` for each letter. `differs` holds, per cause, products of values: `[["()", "(1,)"], ["3"]]` stands for `() + 3` and `(1,) + 3`, and
   `"*"` stands for every value of the list.
 - `values`: the lists of values by name.
-- `error_texts`: how many combinations raise the same type of exception in both, and how many of these texts `differ`. They do not count as
-  differences.
+- `error_texts`: how many combinations raise the same type of exception in both, and how many of these texts `differ`, with an `example`.
+  They do not count as differences.
 - `cannot_make`: values that Kipferl cannot make. Every combination with one of them differs, and `differs` does not repeat them.
 
 A symbol has one of five states:

@@ -148,6 +148,11 @@ CALLS = [
 ]
 
 # The example of each cause in STATUS.md. Both engines run it, so the page shows real results. The last line is the value.
+# Errors that an ordinary mistake raises. STATUS.md shows the first one whose text differs.
+TEXT_EXAMPLES = {
+    ("old = x; x += y; [x, old]", ("1", "'a'")): "x = 1; x += 'a'", ("x + y", ("1", "'a'")): "1 + 'a'", ("len(x)", ("1",)): "len(1)", ("x[0]", ("None",)): "None[0]", ("x()", ("1",)): "1()",
+    ("int(x)", ("[]",)): "int([])", ("x < y", ("1", "'a'")): "1 < 'a'", ("next(x)", ("[]",)): "next([])",
+}
 EXAMPLES = {
     "big-int": "2 ** 64",
     "subclass-of-built-in": "class Stack(list): pass\nlen(Stack([1, 2]))",

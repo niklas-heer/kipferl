@@ -3,16 +3,20 @@
 Each normalisation hides something. These tests change the text next to the hidden part, and the change must count.
 """
 
+import os
 import sys
+import tarfile
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
 from .support import HarnessTest  # First, because it makes `harness` importable.
 
-from harness import case, compare, corpus, fuzz, matrix, matrix_compare, runner  # isort: skip
+from harness import case, compare, corpus, fuzz, inventory, matrix, matrix_compare, matrix_status, runner, trace  # isort: skip
 from harness.compare import Observation, normalise, signature
-from harness.execute import Program, python_program
+from harness.execute import Program, python_program, run
 
 WORK = "/tmp/kfc-1/work"
 ERROR = f"""before
@@ -73,6 +77,65 @@ class Case(unittest.TestCase):
             self.assertFalse(self.equal(["address"], one, two), one)
 
 
+class Files(HarnessTest):
+    def files(self, source: str) -> dict[str, str]:
+        item = case.Case(Path("a.py"), "a", f"import os\n{source}\n".encode(), files={"a.txt": b"one"})
+        return run(item, python_program(self.python))[0].files
+
+    def test_the_time_and_a_write_of_the_same_content_do_not_count(self):
+        self.assertEqual(self.files("os.utime('a.txt', (1, 1))"), {})
+        self.assertEqual(self.files("open('a.txt', 'w').write('one')"), {})
+        self.assertEqual(self.files("open('b', 'w').close(); os.utime('b', (1, 1))"), self.files("open('b', 'w').close()"))
+
+    def test_everything_else_counts(self):
+        seen = [self.files(source) for source in ("open('a.txt', 'w').write('two')", "os.chmod('a.txt', 0o600)", "os.remove('a.txt')", "os.rename('a.txt', 'b.txt')", "os.mkdir('b')", "os.symlink('a.txt', 'b')")]
+        for index, files in enumerate(seen):
+            self.assertTrue(files)
+            self.assertNotIn(files, seen[:index])
+
+
+class Threads(HarnessTest):
+    POINTS = [(1, "one"), (2, "two"), (3, "three")]
+
+    def test_only_the_order_is_free(self):
+        self.assertEqual(trace.divergence(self.POINTS, [0, 1, 2], [2, 0, 1], True), "")
+        for other in ([0, 1], [0, 1, 1], [0, 1, 2, 2]):
+            self.assertIn("another path", trace.divergence(self.POINTS, [0, 1, 2], other, True))
+        self.assertEqual(trace.other_kind("\x1e=int\x1f\x1e=str\x1f", "\x1e=str\x1f\x1e=int\x1f", True), "")
+        self.assertIn("gives", trace.other_kind("\x1e=int\x1f\x1e=str\x1f", "\x1e=int\x1f\x1e=int\x1f", True))
+
+    def test_without_threads_the_order_counts(self):
+        self.assertIn("another path", trace.divergence(self.POINTS, [0, 1, 2], [0, 2, 1], False))
+        for start, free in (("", False), ("import threading\n", True)):
+            source = f"# behaviour: os.path.join.joins-parts\nimport os.path\n{start}print(os.path.join('a', 'b'))\n"
+            with mock.patch.object(trace, "divergence", return_value="") as divergence:
+                runner.judge(self.case(source), self.runtime, self.baseline, lint_case=False)
+            self.assertEqual({call.args[3] for call in divergence.call_args_list}, {free})
+
+    def test_the_output_of_threads_counts(self):
+        self.assertTrue(compare.compare(Observation("exit:0", "a\nb\n", ""), Observation("exit:0", "b\na\n", "")))
+
+
+class ClassOrFunction(HarnessTest):
+    PARAMETERS = [["a", "POSITIONAL_OR_KEYWORD"], ["b", "KEYWORD_ONLY"]]
+    ACCEPTS = {"counts": [1], "keywords": ["a", "b"], "any_keyword": False}
+
+    def judge_name(self, kind: str, definition: str) -> inventory.Judgement:
+        entry = {"kind": kind, "signature": "(a, *, b=1)", "parameters": self.PARAMETERS, "accepts": self.ACCEPTS}
+        source = f"{inventory.PRELUDE}import json\n{definition}\n" + inventory._probe_line("json.f", {"json": {"kind": "module"}, "json.f": entry})
+        _, lines = inventory.Host(python_program(self.python)).execute(source)
+        return inventory.judge_symbol("json.f", entry, {what: inventory.ast.literal_eval(detail) for _, what, detail in lines})
+
+    def test_a_class_may_stand_in_for_a_function(self):
+        made = "class F:\n    def __init__(self, a{}): pass\njson.f = F"
+        self.assertEqual(self.judge_name("function", made.format(", *, b=1")).state, "same")
+        self.assertEqual(self.judge_name("function", made.format("")).reasons, ["rejects the keywords b"])
+
+    def test_nothing_else_may(self):
+        self.assertEqual(self.judge_name("class", "json.f = lambda a, *, b=1: 0").reasons, ["is a function, not a class"])
+        self.assertEqual(self.judge_name("function", "json.f = 5").reasons, ["is a constant, not a function"])
+
+
 class Signature(unittest.TestCase):
     def signature(self, expected: str, actual: str, status: str = "exit:1") -> str:
         left, right = Observation("exit:1", "", expected), Observation(status, "", actual)
@@ -128,6 +191,35 @@ class Corpus(unittest.TestCase):
         self.assertEqual((runs.count(["stdout", "stderr_last_line", "exit_code"]), runs.count(["stdout", "exit_code"]), sum("stderr" not in run for run in runs)), (8, 3, 11))
 
 
+class Archives(unittest.TestCase):
+    MEMBERS = (("a", b"1"), ("b", b"2"))
+
+    def listed(self, members: tuple = MEMBERS, year: int = 2024, mode: int = 0o644, packed: bool = False) -> tuple:
+        """The same members as a zip file and as a tar file, as the corpus compares them."""
+        with tempfile.TemporaryDirectory() as folder:
+            one, two, content = (os.path.join(folder, name) for name in ("a.zip", "a.tar", "content"))
+            with zipfile.ZipFile(one, "w", zipfile.ZIP_DEFLATED if packed else zipfile.ZIP_STORED) as archive:
+                for name, data in members:
+                    archive.writestr(zipfile.ZipInfo(name, (year, 1, 1, 0, 0, 0)), data)
+            with tarfile.open(two, "w:gz" if packed else "w") as archive:
+                for name, data in members:
+                    Path(content).write_bytes(data)
+                    os.chmod(content, mode)
+                    os.utime(content, (year, year))
+                    archive.add(content, name)
+            return tuple(corpus._validator().list_archive(Path(path)) for path in (one, two))
+
+    def test_order_time_mode_and_compression_do_not_count(self):
+        same = self.listed()
+        for other in (self.listed(self.MEMBERS[::-1]), self.listed(year=1999), self.listed(mode=0o600), self.listed(packed=True)):
+            self.assertEqual(other, same)
+
+    def test_names_and_content_count(self):
+        for members in ((("a", b"1"),), (("a", b"1"), ("c", b"2")), (("a", b"1"), ("b", b"3"))):
+            for other, same in zip(self.listed(members), self.listed()):
+                self.assertNotEqual(other, same)
+
+
 class Fuzzer(HarnessTest):
     def test_a_line_on_stderr_is_no_longer_removed(self):
         noise = Program([sys.executable, "-c", "import sys; sys.exit('SyntaxError: x\\nerror: Python execution failed')", "case.py"])
@@ -176,6 +268,10 @@ class Matrix(HarnessTest):
         self.assertEqual((count, [len(items) for items in groups.values()]), (2, [1]))
         self.assertIn("Kipferl  ValueError wrong", "\n".join(matrix_compare.report_texts(count, groups, 5)))
         self.assertEqual(matrix_compare.compare([table], python, kipferl), [])
+        page = "\n".join(matrix_status.render(matrix_status.section([table], python, kipferl)))
+        self.assertIn("differs in 1 of the 2 combinations", page)
+        self.assertIn("`` int('a') `` gives `` ValueError: invalid literal for int() with base 10: 'a' `` in CPython and `` ValueError: wrong `` in Kipferl.", page)
+        self.assertIn("the same in all 2 combinations", "\n".join(matrix_status.render(matrix_status.section([table], python, python))))
 
 
 if __name__ == "__main__":
