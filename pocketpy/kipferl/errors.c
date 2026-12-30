@@ -417,9 +417,8 @@ static bool k_missing_attribute(py_Ref object, py_Name name) {
     if(object->type == tp_type) {
         const py_TypeInfo* ti = py_touserdata(object);
         py_exception(tp_AttributeError, "type object '%n' has no attribute '%n'", ti->name, name);
-    } else if(object->type == tp_module) {
-        const py_ModuleInfo* module = py_touserdata(object);
-        py_exception(tp_AttributeError, "module '%s' has no attribute '%n'", module->path->data, name);
+    } else if(py_isinstance(object, tp_module)) {
+        py_exception(tp_AttributeError, "module '%v' has no attribute '%n'", k_module_name(object), name);
     } else {
         py_exception(tp_AttributeError, "'%t' object has no attribute '%n'", object->type, name);
     }

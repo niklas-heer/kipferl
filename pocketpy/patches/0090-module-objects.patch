@@ -1,0 +1,106 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 27f8474..0f4cff7 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -15436,7 +15436,8 @@ py_Frame* Frame__new(const CodeObject* co,
+                      py_Ref locals,
+                      bool is_locals_special) {
+     assert(module->type == tp_module);
+-    assert(globals->type == tp_module || globals->type == tp_dict);
++    // kipferl patch: a dict, or the object whose `__dict__` has the names
++    assert(globals->type == tp_dict || (globals->is_ptr && globals->_obj->slots == -1));
+     if(is_locals_special) {
+         assert(locals->type == tp_nil || locals->type == tp_dict);
+     }
+@@ -15518,7 +15519,7 @@ int Frame__lineno(const py_Frame* self) {
+ }
+ 
+ int Frame__getglobal(py_Frame* self, py_Name name) {
+-    if(self->globals->type == tp_module) {
++    if(self->globals->type != tp_dict) {
+         py_ItemRef item = py_getdict(self->globals, name);
+         if(item != NULL) {
+             py_assign(py_retval(), item);
+@@ -15531,7 +15532,7 @@ int Frame__getglobal(py_Frame* self, py_Name name) {
+ }
+ 
+ bool Frame__setglobal(py_Frame* self, py_Name name, py_TValue* val) {
+-    if(self->globals->type == tp_module) {
++    if(self->globals->type != tp_dict) {
+         py_setdict(self->globals, name, val);
+         return true;
+     } else {
+@@ -15540,7 +15541,7 @@ bool Frame__setglobal(py_Frame* self, py_Name name, py_TValue* val) {
+ }
+ 
+ int Frame__delglobal(py_Frame* self, py_Name name) {
+-    if(self->globals->type == tp_module) {
++    if(self->globals->type != tp_dict) {
+         bool found = py_deldict(self->globals, name);
+         return found ? 1 : 0;
+     } else {
+@@ -19735,6 +19736,9 @@ static bool _builtins_execdyn(const char* title, int argc, py_Ref argv, enum py_
+         }
+         default: return TypeError("%s() takes at most 3 arguments", title);
+     }
++    if(py_istype(py_peek(-2), tp_namedict) && py_getslot(py_peek(-2), 0)->type == tp_type) {
++        return TypeError("%s() globals must be a dict, not mappingproxy", title);  // kipferl patch
++    }
+ 
+     if(py_isstr(argv)) {
+         if(!k_check_source(argv)) return false;  // kipferl patch
+@@ -26286,7 +26290,8 @@ bool pk_execdyn(CodeObject* co, py_Ref module, py_Ref globals, py_Ref locals) {
+     // check globals
+     if(globals->type == tp_namedict) {
+         globals = py_getslot(globals, 0);
+-        assert(globals->type == tp_module);
++        // kipferl patch: any object, and what the code makes belongs to the module that it runs in
++        if(globals->type == tp_module) module = ((py_ModuleInfo*)py_touserdata(globals))->self;
+     } else {
+         if(!py_istype(globals, tp_dict)) { return TypeError("globals must be a dict object"); }
+     }
+@@ -26623,7 +26628,7 @@ void py_Frame_newglobals(py_Frame* frame, py_OutRef out) {
+         pk_mappingproxy__namedict(out, pk_current_vm->main);
+         return;
+     }
+-    if(frame->globals->type == tp_module) {
++    if(frame->globals->type != tp_dict) {
+         pk_mappingproxy__namedict(out, frame->globals);
+     } else {
+         *out = *frame->globals;  // dict
+@@ -27185,26 +27190,6 @@ PK_API py_GlobalRef py_load_builtin_module(const char* name) {
+     return module;
+ }
+ 
+-static void py_ModuleInfo__dtor(py_ModuleInfo* mi) {
+-    c11_string__delete(mi->package);
+-    c11_string__delete(mi->path);
+-}
+-
+-static bool module__repr__(int argc, py_Ref argv) {
+-    PY_CHECK_ARGC(1);
+-    py_ModuleInfo* self = py_touserdata(argv);
+-    c11_sbuf buf;
+-    c11_sbuf__ctor(&buf);
+-    pk_sprintf(&buf, "<module '%s'>", self->path->data);
+-    return c11_sbuf__py_submit(&buf, py_retval());
+-}
+-
+-py_Type pk_module__register() {
+-    py_Type type = pk_newtype("module", tp_object, NULL, (py_Dtor)py_ModuleInfo__dtor, false, true);
+-    py_bindmagic(type, __repr__, module__repr__);
+-    return type;
+-}
+-
+ #include "../kipferl/import.c"
+ 
+ // src/public\PyDict.c
+@@ -29206,7 +29191,7 @@ bool py_getattr(py_Ref self, py_Name name) {
+         py_clearexc(NULL);
+     }
+ 
+-    if(self->type == tp_module) {
++    if(py_isinstance(self, tp_module)) {
+         // kipferl patch: a module can define a function for the names that it lacks
+         py_Ref function = py_getdict(self, __getattr__);
+         if(function) return py_call(function, 1, py_name2ref(name));

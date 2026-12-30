@@ -154,6 +154,8 @@ static bool builtins_exit(int argc, py_Ref argv);
 static bool builtins_round(int argc, py_Ref argv);
 static bool builtins_compile(int argc, py_Ref argv);
 static bool builtins__import__(int argc, py_Ref argv);
+static bool module__new__(int argc, py_Ref argv);
+static bool module__init__(int argc, py_Ref argv);
 
 static bool k_no_keywords(py_CFunction function);
 
@@ -175,6 +177,7 @@ static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int 
         {str__new__, "str", 1, 0, 3, {"object", "encoding", "errors"}},
         {int__new__, "int", 1, 0, 2, {"", "base"}},
         {complex__new__, "complex", 1, 0, 2, {"real", "imag"}},
+        {module__init__, "module", 1, 1, 2, {"name", "doc"}},
         {builtins_round, "round", 0, 1, 2, {"number", "ndigits"}},
         {builtins_exit, "exit", 0, 0, 1, {"code"}},
         {builtins_compile, "compile", 0, 3, 6,
@@ -183,6 +186,7 @@ static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int 
          {"name", "globals", "locals", "fromlist", "level"}},
     };
     const int length = (int)(sizeof(natives) / sizeof(natives[0]));
+    if(function == module__new__) return (int)(p1 - argv);  // `__init__` reads them
     int n = 0;
     while(n < length && natives[n].function != function) n++;
     if(n == length) {
@@ -492,7 +496,7 @@ static void k_add_names(py_Ref names, py_Ref object) {
 static void k_names_of(py_Ref object, py_Ref names) {
     py_newdict(names);
     if(object->is_ptr && object->_obj->slots == -1) k_add_names(names, object);
-    if(object->type == tp_module) return;
+    if(py_isinstance(object, tp_module)) return;
     py_Type type = object->type == tp_type ? pk_typeinfo(py_totype(object))->base : object->type;
     for(; type; type = pk_typeinfo(type)->base)
         k_add_names(names, py_tpobject(type));

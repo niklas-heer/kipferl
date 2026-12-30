@@ -621,7 +621,8 @@ static bool k_import_star(py_Frame* frame, py_StackRef module) {
 bool py_importlib_reload(py_Ref argument) {
     // Functions keep a pointer to the module, so it must be the engine's own.
     py_Ref module = ((py_ModuleInfo*)py_touserdata(argument))->self;
-    const char* path = ((py_ModuleInfo*)py_touserdata(module))->path->data;
+    // The name, because the code that runs can free the text of the module
+    const char* path = py_name2str(py_name(((py_ModuleInfo*)py_touserdata(module))->path->data));
     int status = k_get_loaded(path);
     if(status == -1) return false;
     if(status == 0 || !py_isidentical(py_retval(), module)) {
@@ -678,6 +679,76 @@ bool py_importlib_reload(py_Ref argument) {
     }
     py_pop();
     return ok;
+}
+
+/************ module objects ************/
+
+static void py_ModuleInfo__dtor(py_ModuleInfo* mi) {
+    c11_string__delete(mi->package);
+    c11_string__delete(mi->path);
+}
+
+static c11_sv k_module_name(py_Ref module) {
+    py_Ref name = py_getdict(module, __name__);
+    if(name && py_isstr(name)) return py_tosv(name);
+    return c11_string__sv(((py_ModuleInfo*)py_touserdata(module))->path);
+}
+
+static bool module__repr__(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    py_TValue name;
+    py_newstrv(&name, k_module_name(argv));
+    if(!py_repr(&name)) return false;
+    c11_sbuf buf;
+    c11_sbuf__ctor(&buf);
+    pk_sprintf(&buf, "<module %v>", py_tosv(py_retval()));
+    return c11_sbuf__py_submit(&buf, py_retval());
+}
+
+// A module that a program makes. The engine does not list it, and only the program can put it in
+// `sys.modules`. It is empty until `__init__`, which also gives it its name.
+static bool module__new__(int argc, py_Ref argv) {
+    if(argc == 0 || argv->type != tp_type || !py_issubclass(py_totype(argv), tp_module)) {
+        return TypeError("module.__new__(X): X is not a subtype of module");
+    }
+    py_ModuleInfo* mi = py_newobject(py_retval(), py_totype(argv), -1, sizeof(py_ModuleInfo));
+    memset(mi, 0, sizeof(py_ModuleInfo));
+    mi->package = c11_string__new("");
+    mi->path = c11_string__new("?");
+    mi->value = *py_retval();
+    mi->self = &mi->value;
+    mi->is_source = true;  // no native part of the engine is behind it
+    return true;
+}
+
+static bool module__init__(int argc, py_Ref argv) {
+    if(argc == 1) return TypeError("module() missing required argument 'name' (pos 1)");
+    if(argc > 3) return TypeError("module() takes at most 2 arguments (%d given)", argc - 1);
+    if(!py_isstr(&argv[1])) {
+        return TypeError("module() argument 'name' must be str, not %s",
+                         py_isnone(&argv[1]) ? "None" : py_tpname(argv[1].type));
+    }
+    py_ModuleInfo* mi = py_touserdata(argv);
+    // Only once: code that runs in the module can still use the old text
+    if(c11__sveq2(c11_string__sv(mi->path), "?")) {
+        c11_string__delete(mi->path);
+        mi->path = c11_string__new2(py_tosv(&argv[1]).data, py_tosv(&argv[1]).size);
+    }
+    py_setdict(argv, __name__, &argv[1]);
+    py_setdict(argv, py_name("__doc__"), argc == 3 ? &argv[2] : py_None());
+    py_setdict(argv, __package__, py_None());
+    py_setdict(argv, py_name("__loader__"), py_None());
+    py_setdict(argv, py_name("__spec__"), py_None());
+    py_newnone(py_retval());
+    return true;
+}
+
+py_Type pk_module__register() {
+    py_Type type = pk_newtype("module", tp_object, NULL, (py_Dtor)py_ModuleInfo__dtor, false, false);
+    py_bindmagic(type, __new__, module__new__);
+    py_bindmagic(type, __init__, module__init__);
+    py_bindmagic(type, __repr__, module__repr__);
+    return type;
 }
 
 /************ the folders ************/

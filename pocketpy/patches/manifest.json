@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 84,
+  "patchset_version": 85,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -289,7 +289,9 @@
         "kipferl patch: see pk_sys_modules()",
         "kipferl patch: the first `sys.modules`",
         "kipferl patch: the first `sys.modules` stays in use when a program puts another dict there. New",
-        "kipferl patch: what a program put there stays, for example a fake for a test"
+        "kipferl patch: what a program put there stays, for example a fake for a test",
+        "kipferl patch: a dict, or the object whose `__dict__` has the names",
+        "kipferl patch: any object, and what the code makes belongs to the module that it runs in"
       ]
     }
   ],
@@ -649,6 +651,10 @@
     {
       "id": "0089-sys-modules",
       "file": "pocketpy/patches/0089-sys-modules.patch"
+    },
+    {
+      "id": "0090-module-objects",
+      "file": "pocketpy/patches/0090-module-objects.patch"
     }
   ]
 }

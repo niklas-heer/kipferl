@@ -1261,3 +1261,15 @@ Different from CPython: a NaN from `array.array` or `json.loads` is a new or the
 - A built-in module cannot load twice. After its removal, an import gives the same object again, and
   `importlib.reload` raises ImportError.
 - `from x import a` and `from x import *` work with any object, also with one that is no module.
+
+## 0090: modules that a program makes
+
+`0090-module-objects.patch` gives the type `module` a `__new__` and an `__init__`, both in `pocketpy/kipferl/import.c`.
+
+- The engine does not list such a module. Its data are its own, so it can have the name of a loaded module, and the
+  garbage collector frees it like any object.
+- `module` can be a base class. An instance has the data of a module, but the engine treats it as an ordinary object:
+  `importlib.reload` refuses it.
+- The global names of a frame come from a dict or from an object with a `__dict__`. Only modules were allowed, and
+  `exec(code, obj.__dict__)` crashed for other objects. The names of a class are an error, as in CPython.
+- Functions and classes that `exec()` makes in the names of a module have the name of this module in `__module__`.
