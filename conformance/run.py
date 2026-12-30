@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import claims, corpus, edit, forms, fuzz, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
+from harness import claims, corpus, differences, edit, forms, fuzz, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 from harness.surface_config import EXCEPTIONS  # noqa: E402
 
@@ -359,6 +359,34 @@ def command_identity(arguments: list[str]) -> int:
     return 1 if problems else 0
 
 
+def command_differences(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py differences", description="Check that every name that is different in status.json has a cause in differences.toml. Needs no build.")
+    parser.add_argument("names", nargs="*", help="with --cause: only these names (default: every name without a cause)")
+    parser.add_argument("--cause", help="write the names without a cause under this one. Add its [name] and `about` to differences.toml first")
+    parser.add_argument("--prune", action="store_true", help="remove the lines that are no longer true")
+    parser.add_argument("--status", type=Path, default=status.STATUS, help="another status.json, such as one from status --output")
+    options = parser.parse_args(arguments)
+    if options.names and not options.cause:
+        parser.error("names need --cause")
+    measured = json.loads(options.status.read_text())
+    found, causes = differences.from_status(measured), differences.load()
+    if unknown := [name for name in options.names if name not in found and f"builtins.{name}" not in found]:
+        parser.error(f"not different: {', '.join(unknown)}")
+    if options.prune:
+        causes = differences.prune(found, causes)
+    if options.cause:
+        causes = differences.assign(found, causes, options.cause, options.names)
+    if options.prune or options.cause:
+        differences.FILE.write_text(differences.dump(causes))
+        if options.status == status.STATUS:
+            status.PAGE.write_text(status.render(measured, json.loads(inventory.surface_path(runner.target_os()).read_text())))
+    problems = differences.problems(found, causes)
+    print(*problems, f"{len(found)} names are different, {len(causes)} causes, {len(problems)} problems", sep="\n")
+    if problems:
+        print("Fix them, or write down the cause: python3 conformance/run.py differences --cause NAME-OF-THE-CAUSE [name ...]. Remove old lines with --prune")
+    return 1 if problems else 0
+
+
 def command_gate(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py gate", description="Run every check that a pull request must pass, and go on after a failure.")
     parser.add_argument("--core-runtime", required=True, help="the core runtime of the same commit")
@@ -374,6 +402,7 @@ def command_gate(arguments: list[str]) -> int:
         "Nothing was lost": ["ratchet", *(part for base in options.base for part in ("--base", base)), *programs, *shared],
         "Every refused form of a call has a reason": ["forms", "--refused", "--runtime", options.runtime, "--jobs", str(options.jobs)],
         "Every exception class is the right one, or has a reason": ["identity", "--runtime", options.runtime],
+        "Every different name has a cause": ["differences"],
         "Claims come from the data": ["claims"],
     }
     rows = []
@@ -422,7 +451,7 @@ def command_control(arguments: list[str]) -> int:
     return int(bool(alarms))
 
 
-COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity}
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences}
 
 
 def use_pinned_python() -> None:

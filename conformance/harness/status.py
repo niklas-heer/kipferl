@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from . import corpus as corpus_module
-from . import forms, fuzz, identity, inventory, matrix_status, runner
+from . import differences, forms, fuzz, identity, inventory, matrix_status, runner
 from .case import MODES, ROOT, symbol_of
 from .execute import Program, pinned_version, python_program
 
@@ -256,6 +256,7 @@ def render(status: dict, surface: dict) -> str:
         for tags, known in cases[entry["case"]].get("known_failures", {}).items():
             where = "" if tags == "all" else " (only in the Linux release files)" if tags == runner.MUSL else f" (only {tags})"
             lines.append(f"| [`{name}`](cases/{entry['case']}.py) | {cell(known['reason'])}{where} | `` {cell(known['fails_as'][:110])} `` |")
+    lines += ["", *differences.render(status, differences.load())]
     if "matrix" in status:
         lines += ["", *matrix_status.render(status["matrix"])[:-1]]
     lines += ["", *forms.render(symbols, surface)]

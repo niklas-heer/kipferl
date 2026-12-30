@@ -56,6 +56,7 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `python3 conformance/run.py matrix [construct ...]` | Compare operators, built-in functions and methods for every combination of values |
 | `python3 conformance/run.py forms [name ...]` | List the forms of a call that no case checks, for a module, a class or a function |
 | `python3 conformance/run.py identity [name ...] --runtime PATH` | Compare the names, bases and identity of public classes and functions. It fails for an exception class without a reason |
+| `python3 conformance/run.py differences` | Check that every name that is `different` has a written cause. Needs no build |
 | `python3 conformance/run.py forms --refused [name ...] --runtime PATH` | List the forms that a build refuses and CPython accepts, in about 5 seconds |
 | `python3 conformance/run.py control` | Test the harness: CPython plays the runtime, so every difference is a false alarm |
 | `mise run conformance-gate` | Build everything and run all checks of a pull request |
@@ -269,6 +270,25 @@ asks both runtimes for each public class and function: its names, the names in i
 An exception class with another base or identity than in CPython fails the gate, unless `EXCEPTIONS` in `harness/surface_config.py` gives a
 reason. The line has to go when the class is right. STATUS.md lists the other differences, and `status.json` has them in `identity`.
 
+### Causes of differences
+
+A dangerous difference can hide among hundreds of harmless ones. So every name that is `different` needs a cause that a person has written down.
+[differences.toml](differences.toml) groups the names by cause and holds the exact text of each reason. A name that is new there, or whose
+reason text changes, fails the gate. So does a line that is no longer true. A name that is different only because of a known failure needs no
+line, because the case gives the reason.
+
+A cause has `about`, and `wrong_result` if it can give a wrong result without an error. Look for that before you write a cause: try the name in
+both runtimes. STATUS.md shows these causes first. To record a new one, write its `[name]` and `about` into the file, then let the command add
+the names:
+
+```sh
+python3 conformance/run.py differences                                     # what has no cause, and which lines are old
+python3 conformance/run.py differences --cause plain-signal-numbers signal.SIGINT
+python3 conformance/run.py differences --prune                             # remove the old lines
+```
+
+The command reads `status.json`, so run `status` first. It also updates STATUS.md.
+
 ## What a pull request must pass
 
 `run.py gate` runs these checks and goes on after a failure:
@@ -283,7 +303,8 @@ reason. The line has to go when the class is right. STATUS.md lists the other di
    not change together with the runtime.
 3. **Refused forms.** Kipferl refuses no [form of a call](#forms-of-a-call) without a reason in `REFUSED`.
 4. **Exception classes.** Each one has the bases and the identity of CPython, or a reason in `EXCEPTIONS`.
-5. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
+5. **Causes.** Every name that is `different` has a [cause](#causes-of-differences).
+6. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
    the examples, the package descriptions and every Markdown file outside `conformance/` and `pocketpy/`. The release workflow checks its
    generated notes with `run.py claims --file`. Numbers belong between `<!-- conformance:summary -->` and
    `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.
