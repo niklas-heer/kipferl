@@ -443,6 +443,7 @@ fn restores_real_terminal_settings_after_interaction() {
 fn ratatui_select_renders_in_a_real_terminal_and_restores_it() {
     let output = run_ratatui_in_pty(
         "import input; print(repr(input.select('Choose:', ['Build', 'Test', 'Deploy'])))",
+        "[Enter] select",
         b"j\r",
     );
     assert!(output.contains('╭') && output.contains('╯'), "{output:?}");
@@ -454,6 +455,7 @@ fn ratatui_select_renders_in_a_real_terminal_and_restores_it() {
 fn ratatui_multiselect_handles_batched_keys_in_a_real_terminal() {
     let output = run_ratatui_in_pty(
         "import input; print(repr(input.multiselect('Features:', ['Logging', 'HTTP', 'Config'])))",
+        "[Space] toggle",
         b" j \r",
     );
     assert!(output.contains("[Space] toggle"), "{output:?}");
@@ -463,7 +465,7 @@ fn ratatui_multiselect_handles_batched_keys_in_a_real_terminal() {
     clippy::expect_used,
     reason = "This test-only helper fails the test immediately when its explicitly described process or fixture setup fails."
 )]
-fn run_ratatui_in_pty(source: &str, keys: &[u8]) -> String {
+fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[u8]) -> String {
     let _pty_guard = PTY_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -496,7 +498,12 @@ fn run_ratatui_in_pty(source: &str, keys: &[u8]) -> String {
             write_descriptor(master.0, b"\x1b[1;1R");
             answered_cursor_query = true;
         }
-        if output.contains(&b'?') && answered_cursor_query && !sent_selection {
+        // Terminal codes such as ESC[?25l come earlier, so wait for the help line
+        // of the drawn list. Keys sent before that can get lost.
+        let drawn = output
+            .windows(ready.len())
+            .any(|window| window == ready.as_bytes());
+        if drawn && answered_cursor_query && !sent_selection {
             write_descriptor(master.0, keys);
             sent_selection = true;
         }
