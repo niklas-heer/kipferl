@@ -98,7 +98,7 @@ The header is the block of comment lines at the top of the file. Lines that are 
 | `targets` | `linux` | Where the case applies. The default is `linux, macos` |
 | `profiles` | `full` | `core`, `full` or both. Use `full` for modules that the core runtime leaves out |
 | `modes` | `raw` | `raw`, `run`, `built`. The default is all |
-| `known-failure`, `known-signature` | | Written by `--record-known`. `known-failure[core]` limits it to a tag: a mode, a profile, `linux`, `macos` or `musl` (the static Linux release files) |
+| `known-failure`, `known-signature` | | Written by `--record-known`. `known-failure[core]` limits it to a tag: a mode, a profile, `linux`, `macos` or `musl` (the static Linux release files). The reason has to be a sentence |
 | `known-about` | `builtins.oct, syntax.ClassDef` | The names that the reason is about. The default is the one name that the case claims |
 
 How to name the symbol:
@@ -200,7 +200,7 @@ What each mode proves:
 | `evidence` | One entry per tested runtime: `target`, `profile`, `mode`, `kipferl` (its version) and `sha256`. `--check` ignores only the digest, because every rebuild changes it |
 | `surface_sha256` | Digest of `surface/cpython-3.12-linux.json`, the generated list of what CPython offers |
 | `summary` | The counts of the sections below |
-| `cases` | Per case: `sha256` of its text without the known-failure lines, `behaviours`, and `known_failures` with `reason`, `fails_as` and `about` for each tag |
+| `cases` | Per case: `sha256` of its text without the known-failure lines, `behaviours`, and `known_failures` with `reason`, `fails_as`, `about` and the measured `effect` for each tag. `wrong_before` is the first wrong output before an error. See [Causes of differences](#causes-of-differences) |
 | `behaviours` | Per behaviour: `case`, `results` of the raw mode for each profile, `modes` with the results of `run` and `built` (each `pass`, `fail` or `not-applicable`), and `proof`, how the harness showed that the case tests the symbol |
 | `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `passing`, `failing`, `parameters_untested`, `forms` and `forms_unchecked` (see [Forms of a call](#forms-of-a-call)) |
 | `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
@@ -212,7 +212,8 @@ What each mode proves:
 
 The section `matrix` has these parts:
 
-- `causes`: per cause a sentence `about` it, how `likely` a script meets it, the `cases` that record it, and an `example` with both results.
+- `causes`: per cause a sentence `about` it, how `likely` a script meets it, the `cases` that record it, and an `example` with both results and its `effect`.
+  `hook` names the special method that shows the same.
 - `constructs`: per construct, such as `x + y`, how many combinations were `tried` and `differ`, and its `tables`. A table names a list of
   `values` for each letter. `differs` holds, per cause, products of values: `[["()", "(1,)"], ["3"]]` stands for `() + 3` and `(1,) + 3`, and
   `"*"` stands for every value of the list.
@@ -309,22 +310,30 @@ written down. [differences.toml](differences.toml) groups the names by cause and
 or whose reason text changes, fails the gate. So does a line that is no longer true. A name that is different only because of a known failure
 needs no line, because the case gives the reason. An unknown name with a passing case needs none either.
 
-A cause has `about` and an `effect`:
+A cause has `about`, an `effect` and an `example`:
 
 | Effect | Meaning |
 | --- | --- |
-| `result` | A program goes on with another value and no error says so. `wrong_result` has an example |
-| `error` | The program stops with an error |
-| `accepts-more` | Only calls that CPython refuses, because they have too many arguments or a wrong one |
-| `unknown` | Nobody could compare the names, and `about` says why |
+| `result` | A program goes on with another result and no error says so |
+| `error` | The program stops with an error, and everything it wrote before is right |
+| `unknown` | Nobody could compare the names, and `about` says why. This one needs no example |
+| `message` | Only the text of a warning or an error differs |
+| `accepts-more` | Only calls that CPython refuses |
+
+`example` holds a line of Python, its result in CPython and its result in Kipferl. `run.py examples` runs it in both programs. It fails if the
+example no longer differs, if it shows another effect than the file says, or if a result is another one now. Write no more into `about` than
+the example shows, because nothing checks the rest of the sentence. The text of a reason also says how bad the difference is at least:
+"is an alias of" can never stand under `accepts-more`. `cases` names known failures that show the same difference, so that the list has it once.
 
 A function that takes too few arguments is never harmless, because it reads something that nobody passed. If such a call gives a value, the gate
 fails and no cause can excuse it. If it raises another error than the one about the number of arguments, the cause has to say why.
 
-Try the name in both runtimes before you choose. STATUS.md shows everything that gives another result first, in a part of its own, and then what
-raises an error. It sorts the known failures of cases by their recorded signature, and the matrix by the results of the example.
+Nobody writes the effect of a known failure. The harness measures it: if a program prints something wrong and then stops with an error, it is a
+`result` and not an `error`. A cause of the matrix is a `result` as soon as one of its combinations is.
 
-To record a new cause, write its `[name]`, `about` and `effect` into the file, then let the command add the names:
+STATUS.md shows everything that gives another result first, in a part of its own, and then what raises an error.
+
+To record a new cause, write its `[name]`, `about`, `effect` and `example` into the file, then let the command add the names:
 
 ```sh
 python3 conformance/run.py differences                                     # what has no cause, and which lines are old
@@ -353,11 +362,10 @@ The command reads `status.json`, so run `status` first. It also updates STATUS.m
    build. This covers the files in `modules/python/`, the Python text in the Rust files and in `pocketpy.c`. A function with such a name works
    until somebody calls it. An exception needs a reason in `ALLOWED` in `harness/undefined.py`.
 7. **Causes.** Every name that is `different` or `unknown` has a [cause](#causes-of-differences).
-8. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
-   the examples, the package descriptions and every Markdown file outside `conformance/` and `pocketpy/`. The release workflow checks its
-   generated notes with `run.py claims --file`. Numbers belong between `<!-- conformance:summary -->` and
-   `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.
-   The block `conformance:differences` has the list of what gives another result and what raises an error.
+8. **Examples.** Every example of a cause, here and in the [matrix](#matrix), still differs in the way that the file says.
+9. **Claims.** Everything that people read about compatibility comes from the data or was checked by a person. See [Claims](#claims).
+
+Before these, `run.py tests` runs the unit tests of the harness. They try every known way to cheat.
 
 The release workflow runs the same gate on the files that it is about to publish, which are static musl builds. Nothing is published if it
 fails. It does so for linux-x86_64 only.
@@ -367,8 +375,42 @@ gates have to produce the same one. A difference that only the published files h
 case, and the status still says `fail`. If the published files pass it one day, the release gate asks to remove the line.
 
 The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs
-`run.py ratchet --lock-corpus`. Text that quotes an old number for a good reason, such as a dated blog post, goes into
-`allowed-claims.toml`:
+`run.py ratchet --lock-corpus`.
+
+The nightly job fuzzes with a new seed and many more expressions, writes each new difference as a case file, runs every case in every mode
+on the full and the core runtime, and runs `control`.
+
+### Claims
+
+Numbers belong between `<!-- conformance:summary -->` and `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and
+`{/* /conformance */}`). The block `conformance:differences` has the list of what gives another result and what raises an error.
+`run.py claims --write` fills both in.
+
+Two checks read the other text:
+
+- Patterns look for hand-written numbers and for "fully compatible" and its relatives, in the website, the CLI, the source code, the examples
+  and every Markdown file outside `conformance/` and `pocketpy/`.
+- In the text that people read about Kipferl, each sentence about compatibility has to stand in
+  [reviewed-claims.toml](reviewed-claims.toml). That text is the README, the website, the package descriptions, the messages and the help of
+  the CLI, the script for the release notes, the newest release notes, and the newest part of the changelog. Posts about old versions are left
+  out. `harness/public_text.py` decides what a sentence about compatibility is: it names CPython, Python 3, compatibility, a difference or a
+  number of tests, or it says that Kipferl supports a module.
+
+A new or changed sentence fails, and the error prints the line to add. Check first whether the sentence is true, then add it with a reason:
+
+```toml
+[[reviewed]]
+file = "README.md"
+reason = "It says what Kipferl does not do or does not promise"
+sentences = [
+    "Kipferl does not run every Python program.",
+]
+```
+
+A sentence that offers a module which `status.json` lists as missing fails even with a review. A line that no text needs any more fails too.
+The release workflow checks its generated notes with `run.py claims --file`.
+
+Text that quotes an old number for a good reason, such as a dated blog post, goes into `allowed-claims.toml`:
 
 ```toml
 [[allowed]]
@@ -379,9 +421,6 @@ reason = "Dated release post, and the text says that the number was wrong"
 
 An old record with many such numbers gets a correction near its top and a `[[corrected]]` entry with `file` and `correction`. The check then
 skips the text after the correction, and fails if the correction disappears.
-
-The nightly job fuzzes with a new seed and many more expressions, writes each new difference as a case file, runs every case in every mode
-on the full and the core runtime, and runs `control`.
 
 ## Fuzzer
 
@@ -415,7 +454,8 @@ A filter is part of a construct as the output shows it. The letters `x`, `y`, `z
 a filter to find the names.
 
 Thousands of differences often have one cause, such as a missing type. `harness/matrix_causes.py` has a rule for each known cause, with a
-sentence for people and the cases that record it. A difference that no rule knows appears as `new`. The number of combinations says how many
+sentence for people and the cases that record it. The sentence needs examples in `EXAMPLES` in `harness/matrix_values.py`. When one of them
+works, correct the sentence and move the example to `FIXED`, so that the matrix still tries it. A difference that no rule knows appears as `new`. The number of combinations says how many
 places a cause reaches. It does not say how important it is.
 
 The matrix also runs small programs for the syntax. They cover every node and every optional field of CPython's grammar, every kind of
@@ -443,7 +483,10 @@ few seconds. That is why `tests/compat_runner.py` stays as a check, prints no sh
   simple call passes every automatic check.
 - The gate runs the harness of the pull request itself. The ratchet forces a harness change into a pull request of its own, and a reviewer
   has to read it.
-- The claims check knows many phrases, not every possible one.
+- Nobody but a person checks that a sentence in `reviewed-claims.toml` is true, and whether `about` says more than its example shows.
+- A claim without any of the words in `harness/public_text.py`, such as "it runs what you have", is not found. Pictures and the text on
+  GitHub, Homebrew and other sites are not read.
+- The example of a cause covers one of its names. The others have only the text of their reason.
 - The harness follows a claimed function under another name, but not a claimed class: `P = subprocess.Popen; P(...)` does not report what
   kind of object it gives. The output and the path through the file still count.
 - A function that the standard library calls in another thread on behalf of the case is not counted as a use of the claimed name.
