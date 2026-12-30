@@ -615,7 +615,7 @@ static bool k_print_pieces(py_Ref file) {
     }
     for(int i = 0; i < py_list_len(py_peek(-2)); i++) {
         py_push(py_peek(-1));
-        if(!py_pushmethod(py_name("write"))) return AttributeError(py_peek(-1), py_name("write"));
+        if(!k_push_attribute(py_name("write"))) return false;
         // [pieces, file, write, file]
         py_push(py_list_getitem(py_peek(-4), i));
         if(!py_vectorcall(1, 0)) return false;

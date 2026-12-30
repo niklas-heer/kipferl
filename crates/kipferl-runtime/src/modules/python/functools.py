@@ -469,23 +469,38 @@ def singledispatchmethod(func):
     return method
 
 
-def cached_property(func):
+_NOT_FOUND = object()
+
+
+class cached_property:
     """A property whose value is computed once per instance and then kept in its __dict__."""
-    name = func.__name__
 
-    def get(self):
-        namespace = self.__dict__
-        if name in namespace:
-            return namespace[name]
-        value = namespace[name] = func(self)
+    def __init__(self, func):
+        self.func = func
+        self.attrname = None
+        self.__doc__ = getattr(func, "__doc__", None)
+
+    def __set_name__(self, owner, name):
+        if self.attrname is None:
+            self.attrname = name
+        elif name != self.attrname:
+            raise TypeError(
+                "Cannot assign the same cached_property to two different names "
+                f"({self.attrname!r} and {name!r}).")
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        if self.attrname is None:
+            raise TypeError(
+                "Cannot use cached_property instance without calling __set_name__ on it.")
+        try:
+            cache = instance.__dict__
+        except AttributeError:
+            raise TypeError(
+                f"No '__dict__' attribute on {type(instance).__name__!r} "
+                f"instance to cache {self.attrname!r} property.") from None
+        value = cache.get(self.attrname, _NOT_FOUND)
+        if value is _NOT_FOUND:
+            value = cache[self.attrname] = self.func(instance)
         return value
-
-    def put(self, value):
-        self.__dict__[name] = value
-
-    def remove(self):
-        if name not in self.__dict__:
-            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
-        del self.__dict__[name]
-
-    return property(get, put, remove)

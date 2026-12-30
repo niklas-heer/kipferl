@@ -1162,3 +1162,22 @@ was ignored without an error. The precision of `%c` has no effect.
 ## 0080: the recursion limit counts like CPython
 
 `0080-recursion-limit.patch` allows as many calls as `sys.getrecursionlimit()` says. The error came one call too early.
+
+## 0081: attribute hooks and descriptors
+
+`0081-attribute-hooks.patch` adds `pocketpy/kipferl/attribute.c`.
+
+- A class can define `__getattribute__`, `__setattr__` and `__delattr__`. They were ignored without an error.
+- An attribute of a class can be a descriptor, an object with `__get__`, `__set__` or `__delete__`. A special method can
+  be one too.
+- `py_TypeInfo` has two new fields. `methods` keeps the hooks of a class, and the garbage collector marks them.
+  `descriptor` says which of the three methods the instances have. Both change when a class or one of its bases
+  changes, so an ordinary attribute costs one comparison at most.
+- An error in `__set_name__` gets a note that names the attribute and the class.
+- `del page.title`, where only the class has `title`, says that the object has no such attribute.
+
+`py_tpfindmagic` is inline in optimised builds only. In a debug build one more variable per level used up the C stack
+just before 10,000 nested dicts. The margin there is about 100 KB, so watch the frames of `k_binaryop_counted` and
+`k_call_checked`.
+
+Different from CPython: `reversed(x)` does not take a descriptor object as `__reversed__`.

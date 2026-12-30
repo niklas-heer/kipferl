@@ -94,7 +94,10 @@ static bool super__getattribute(py_Ref self, py_Name name) {
         case tp_property:
             if(super->on_class) break;
             return k_call_property(found, 0, name, 1, object);
-        default: break;
+        default:
+            if(!k_has_get(found)) break;
+            return k_call_get(found, super->on_class ? NULL : object,
+                              py_totype(k_class_of_super(self)));
     }
     py_assign(py_retval(), found);
     return true;

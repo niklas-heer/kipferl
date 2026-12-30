@@ -4339,6 +4339,13 @@ MAGIC_METHOD(__all__)
 MAGIC_METHOD(__package__)
 MAGIC_METHOD(__class__)
 MAGIC_METHOD(__getattr__)
+// kipferl patch: see kipferl/attribute.c
+MAGIC_METHOD(__getattribute__)
+MAGIC_METHOD(__setattr__)
+MAGIC_METHOD(__delattr__)
+MAGIC_METHOD(__get__)
+MAGIC_METHOD(__set__)
+MAGIC_METHOD(__delete__)
 MAGIC_METHOD(__reduce__)
 MAGIC_METHOD(__missing__)
 
@@ -6001,6 +6008,10 @@ typedef struct py_TypeInfo {
     bool (*delattribute)(py_Ref self, py_Name name) PY_RAISE;
     bool (*getunboundmethod)(py_Ref self, py_Name name) PY_RETURN;
 
+    // kipferl patch: see kipferl/attribute.c
+    uint8_t descriptor;  // what the instances do as attributes of a class
+    py_TValue methods;   // special methods that are objects
+
     py_TValue annotations;
     py_Dtor dtor;  // destructor for this type, NULL if no dtor
     void (*on_end_subclass)(struct py_TypeInfo*);  // backdoor for enum module
@@ -6580,6 +6591,7 @@ typedef struct VM {
     py_Type tp_frame;
     py_Type tp_frame_code;
     py_Type tp_dict_views[3];  // kipferl patch: dict_keys, dict_values and dict_items
+    py_Type tp_method_object;  // kipferl patch: see kipferl/attribute.c
     py_Type tp_callable_iterator;  // kipferl patch: the result of iter(function, stop)
     py_Type tp_list_reverseiterator;  // kipferl patch: the result of reversed(list)
     
@@ -6750,6 +6762,17 @@ char* safe_stringify_exception(py_Ref exc);
 static char* k_safe_text(py_Ref exc, bool (*convert)(py_Ref), const char* message);
 static void k_new_traceback(py_OutRef out, py_Ref exc);  // kipferl patch
 static bool k_wrap_builtin_function(py_Ref value, py_OutRef out);  // kipferl patch
+// kipferl patch: see kipferl/attribute.c
+static bool k_has_get(py_Ref attribute);
+static bool k_call_get(py_Ref descriptor, py_Ref object, py_Type owner);
+static bool k_bind_method_object(py_StackRef method, py_Ref self);
+static void k_find_attribute_methods(py_TypeInfo* ti);
+static void k_inherit_attribute_methods(py_TypeInfo* ti);
+static bool k_is_attribute_method(py_Name name);
+static void k_attributes_register(void);
+static bool k_can_claim_class(py_Ref self);
+static bool k_claimed_class(py_Ref self, py_Type* claimed);
+static py_Ref k_method_object(py_TypeInfo* ti, py_Name name, py_Ref found);
 static void k_traceback_register(void);  // kipferl patch
 static void k_errors_register(void);  // kipferl patch
 static void k_errors_bind_signatures(void);  // kipferl patch
@@ -9610,6 +9633,13 @@ MAGIC_METHOD(__all__)
 MAGIC_METHOD(__package__)
 MAGIC_METHOD(__class__)
 MAGIC_METHOD(__getattr__)
+// kipferl patch: see kipferl/attribute.c
+MAGIC_METHOD(__getattribute__)
+MAGIC_METHOD(__setattr__)
+MAGIC_METHOD(__delattr__)
+MAGIC_METHOD(__get__)
+MAGIC_METHOD(__set__)
+MAGIC_METHOD(__delete__)
 MAGIC_METHOD(__reduce__)
 MAGIC_METHOD(__missing__)
 
@@ -9679,6 +9709,13 @@ MAGIC_METHOD(__all__)
 MAGIC_METHOD(__package__)
 MAGIC_METHOD(__class__)
 MAGIC_METHOD(__getattr__)
+// kipferl patch: see kipferl/attribute.c
+MAGIC_METHOD(__getattribute__)
+MAGIC_METHOD(__setattr__)
+MAGIC_METHOD(__delattr__)
+MAGIC_METHOD(__get__)
+MAGIC_METHOD(__set__)
+MAGIC_METHOD(__delete__)
 MAGIC_METHOD(__reduce__)
 MAGIC_METHOD(__missing__)
 
@@ -14279,7 +14316,7 @@ __NEXT_STEP:
             DISPATCH();
         }
         case OP_UNARY_POSITIVE: {
-            py_Ref magic = py_tpfindname(TOP()->type, py_name("__pos__"));
+            py_Ref magic = py_tpfindmagic(TOP()->type, py_name("__pos__"));
             if(magic) {
                 if(!py_call(magic, 1, TOP())) goto __ERROR;
                 *TOP() = self->last_retval;
@@ -14844,7 +14881,7 @@ int pk_stack_inplaceop(VM* self, py_Name op) {
     else if(op == __xor__) name = "__ixor__";
     else if(op == __matmul__) name = "__imatmul__";
     else return 0;
-    py_Ref magic = py_tpfindname(SECOND()->type, py_name(name));
+    py_Ref magic = py_tpfindmagic(SECOND()->type, py_name(name));
     if(!magic) return 0;
     // `sequence += b` asks b.__radd__(sequence) before it changes the sequence
     bool asked = false;
@@ -15283,7 +15320,7 @@ bool pk_format_object(VM* self, py_Ref val, c11_sv spec) {
     // a class may define its own formatting
     if(val->type != tp_int && val->type != tp_float && val->type != tp_str &&
        val->type != tp_bool) {
-        py_Ref method = py_tpfindname(val->type, py_name("__format__"));
+        py_Ref method = py_tpfindmagic(val->type, py_name("__format__"));
         if(method != NULL) {
             py_TValue args[2];
             args[0] = *val;
@@ -16220,6 +16257,8 @@ static void py_TypeInfo__common_init(py_Name name,
     self->delattribute = NULL;
     self->getunboundmethod = NULL;
 
+    self->descriptor = 0;  // kipferl patch
+    self->methods = *py_NIL();
     self->annotations = *py_NIL();
     self->dtor = dtor;
     self->on_end_subclass = NULL;
@@ -16606,6 +16645,7 @@ void VM__ctor(VM* self) {
     k_views_register();
     k_list_reverseiterator_register();  // kipferl patch
     k_callable_iterator_register();
+    k_attributes_register();
     // kipferl patch: integers are 64-bit, so results beyond that raise OverflowError
     self->tp_OverflowError =
         pk_newtype("OverflowError", tp_Exception, self->builtins, NULL, false, false);
@@ -17107,6 +17147,7 @@ void ManagedHeap__mark(ManagedHeap* self) {
         pk__mark_value(&ti->self);
         if(ti->module) pk__mark_value(ti->module);
         pk__mark_value(&ti->annotations);
+        pk__mark_value(&ti->methods);  // kipferl patch
     }
     // mark frame
     for(py_Frame* frame = vm->top_frame; frame; frame = frame->f_back) {
@@ -19421,10 +19462,13 @@ static int k_matches_class(py_Type type, py_Ref parent, const char* error, const
 
 static bool builtins_isinstance(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
-    int result = k_matches_class(k_type_of(py_arg(0)),
-                                 py_arg(1),
-                                 "isinstance() arg 2 must be a type, a tuple of types, or a union",
-                                 " in __instancecheck__");
+    const char* message = "isinstance() arg 2 must be a type, a tuple of types, or a union";
+    const char* activity = " in __instancecheck__";
+    int result = k_matches_class(k_type_of(py_arg(0)), py_arg(1), message, activity);
+    // kipferl patch: an object can say that it is of another class
+    py_Type claimed = 0;
+    if(result == 0 && !k_claimed_class(argv, &claimed)) return false;
+    if(claimed) result = k_matches_class(claimed, py_arg(1), message, activity);
     if(result < 0) return false;
     py_newbool(py_retval(), result);
     return true;
@@ -19449,10 +19493,16 @@ static bool builtins_callable(int argc, py_Ref argv) {
     return true;
 }
 
+// kipferl patch
+static bool k_check_attribute_name(py_Ref argv) {
+    if(py_isstr(&argv[1])) return true;
+    return TypeError("attribute name must be string, not '%t'", argv[1].type);
+}
+
 static bool builtins_getattr(int argc, py_Ref argv) {
     // kipferl patch: count before reading an argument
     if(argc < 2) return TypeError("getattr expected at least 2 arguments, got %d", argc);
-    PY_CHECK_ARG_TYPE(1, tp_str);
+    if(!k_check_attribute_name(argv)) return false;
     py_Name name = py_namev(py_tosv(py_arg(1)));
     if(argc == 2) {
         if(py_getattr(py_arg(0), name)) return true;
@@ -19474,7 +19524,7 @@ static bool builtins_getattr(int argc, py_Ref argv) {
 
 static bool builtins_setattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(3);
-    PY_CHECK_ARG_TYPE(1, tp_str);
+    if(!k_check_attribute_name(argv)) return false;  // kipferl patch
     py_Name name = py_namev(py_tosv(py_arg(1)));
     py_newnone(py_retval());
     return py_setattr(py_arg(0), name, py_arg(2));
@@ -19482,7 +19532,7 @@ static bool builtins_setattr(int argc, py_Ref argv) {
 
 static bool builtins_hasattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
-    PY_CHECK_ARG_TYPE(1, tp_str);
+    if(!k_check_attribute_name(argv)) return false;  // kipferl patch
     py_Name name = py_namev(py_tosv(py_arg(1)));
     bool ok = py_getattr(py_arg(0), name);
     if(ok) {
@@ -19499,7 +19549,7 @@ static bool builtins_hasattr(int argc, py_Ref argv) {
 
 static bool builtins_delattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
-    PY_CHECK_ARG_TYPE(1, tp_str);
+    if(!k_check_attribute_name(argv)) return false;  // kipferl patch
     py_Name name = py_namev(py_tosv(py_arg(1)));
     py_newnone(py_retval());
     return py_delattr(py_arg(0), name);
@@ -30334,6 +30384,7 @@ bool py_hash(py_Ref val, int64_t* out) {
         if(slot_hash) {
             // kipferl patch: CPython does not count nested hashes, so only the stack limits them
             if(k_stack_low(pk_current_vm)) return k_recursion_error(pk_current_vm, "");
+            if(slot_hash->type > tp_KeyError) slot_hash = k_method_object(ti, __hash__, slot_hash);
             if(!k_call_counted(slot_hash, 1, val)) return false;
             if(!py_istype(py_retval(), tp_int) && !py_istype(py_retval(), tp_bool)) {
                 return TypeError("__hash__ method should return an integer");
@@ -30441,17 +30492,24 @@ bool py_len(py_Ref val) {
     return k_call_len(method, val);
 }
 
-bool py_getattr(py_Ref self, py_Name name) {
-    // https://docs.python.org/3/howto/descriptor.html#invocation-from-an-instance
-    py_TypeInfo* ti = pk_typeinfo(self->type);
-    if(ti->getattribute) return ti->getattribute(self, name);
+// kipferl patch: descriptors and the special methods for attributes
+#include "../kipferl/attribute.c"
 
+// kipferl patch: what object.__getattribute__() does, which does not call `__getattr__`
+K_ALWAYS_INLINE int k_find_attribute(py_Ref self, py_TypeInfo* ti, py_Name name) {
+    // https://docs.python.org/3/howto/descriptor.html#invocation-from-an-instance
     py_Ref cls_var = pk_tpfindname(ti, name);
     if(cls_var && self->type == tp_type && k_is_enum_only(self, cls_var, name)) cls_var = NULL;  // kipferl patch
     if(cls_var) {
         // handle descriptor
         if(py_istype(cls_var, tp_property)) {
-            return k_call_property(cls_var, K_GETTER, name, 1, self);  // kipferl patch
+            // kipferl patch
+            return k_call_property(cls_var, K_GETTER, name, 1, self) ? K_ATTRIBUTE_FOUND
+                                                                     : K_ATTRIBUTE_ERROR;
+        }
+        // kipferl patch: a data descriptor comes before the attributes of the object
+        if(k_descriptor_has(cls_var, K_HAS_GET | K_HAS_SET)) {
+            return k_call_get(cls_var, self, self->type) ? K_ATTRIBUTE_FOUND : K_ATTRIBUTE_ERROR;
         }
     }
     // handle instance __dict__
@@ -30460,7 +30518,7 @@ bool py_getattr(py_Ref self, py_Name name) {
             py_Ref res = py_getdict(self, name);
             if(res) {
                 py_assign(py_retval(), res);
-                return true;
+                return K_ATTRIBUTE_FOUND;
             }
         } else {
             // self is a type object
@@ -30472,10 +30530,13 @@ bool py_getattr(py_Ref self, py_Name name) {
                 } else if(py_istype(res, tp_classmethod)) {
                     res = py_getslot(res, 0);
                     py_newboundmethod(py_retval(), self, res);
-                    return true;
+                    return K_ATTRIBUTE_FOUND;
+                } else if(k_descriptor_has(res, K_HAS_GET)) {  // kipferl patch
+                    return k_call_get(res, NULL, inner_type->index) ? K_ATTRIBUTE_FOUND
+                                                                    : K_ATTRIBUTE_ERROR;
                 }
                 py_assign(py_retval(), res);
-                return true;
+                return K_ATTRIBUTE_FOUND;
             }
         }
     }
@@ -30486,34 +30547,54 @@ bool py_getattr(py_Ref self, py_Name name) {
             case tp_function: {
                 if(name == __new__) goto __STATIC_NEW;
                 py_newboundmethod(py_retval(), self, cls_var);
-                return true;
+                return K_ATTRIBUTE_FOUND;
             }
             case tp_nativefunc: {
                 if(name == __new__) goto __STATIC_NEW;
                 py_newboundmethod(py_retval(), self, cls_var);
-                return true;
+                return K_ATTRIBUTE_FOUND;
             }
             case tp_staticmethod: {
                 py_assign(py_retval(), py_getslot(cls_var, 0));
-                return true;
+                return K_ATTRIBUTE_FOUND;
             }
             case tp_classmethod: {
                 py_newboundmethod(py_retval(), &ti->self, py_getslot(cls_var, 0));
-                return true;
+                return K_ATTRIBUTE_FOUND;
             }
-            case tp_super: return k_bind_super(cls_var, self);  // kipferl patch
+            case tp_super: return k_bind_super(cls_var, self) ? K_ATTRIBUTE_FOUND : K_ATTRIBUTE_ERROR;  // kipferl patch
             default: {
+                if(k_descriptor_has(cls_var, K_HAS_GET)) {  // kipferl patch
+                    return k_call_get(cls_var, self, self->type) ? K_ATTRIBUTE_FOUND
+                                                                 : K_ATTRIBUTE_ERROR;
+                }
             __STATIC_NEW:
                 py_assign(py_retval(), cls_var);
-                return true;
+                return K_ATTRIBUTE_FOUND;
             }
         }
     }
 
     // kipferl patch: a method has the attributes of its function
     py_Ref function = k_wrapped_function(self);
-    if(function && !k_name_is(name, "__class__")) return py_getattr(function, name);
-    if(k_object_attribute(self, ti, name)) return true;  // kipferl patch
+    if(function && !k_name_is(name, "__class__")) {
+        return py_getattr(function, name) ? K_ATTRIBUTE_FOUND : K_ATTRIBUTE_ERROR;
+    }
+    if(k_object_attribute(self, ti, name)) return K_ATTRIBUTE_FOUND;  // kipferl patch
+    return K_ATTRIBUTE_MISSING;
+}
+
+bool py_getattr(py_Ref self, py_Name name) {
+    py_TypeInfo* ti = pk_typeinfo(self->type);
+    if(ti->getattribute) return ti->getattribute(self, name);
+
+    // kipferl patch: `__getattr__` also runs after an AttributeError from a property
+    int result = k_find_attribute(self, ti, name);
+    if(result == K_ATTRIBUTE_FOUND) return true;
+    if(result == K_ATTRIBUTE_ERROR) {
+        if(!pk_tpfindmagic(ti, __getattr__) || !py_matchexc(tp_AttributeError)) return false;
+        py_clearexc(NULL);
+    }
 
     if(self->type == tp_module) {
         // kipferl patch: a module can define a function for the names that it lacks
@@ -30521,21 +30602,17 @@ bool py_getattr(py_Ref self, py_Name name) {
         if(function) return py_call(function, 1, py_name2ref(name));
     }
 
-    py_Ref fallback = pk_tpfindmagic(ti, __getattr__);
-    if(fallback) {
-        py_push(fallback);
-        py_push(self);
-        py_assign(py_pushtmp(), py_name2ref(name));
-        return py_vectorcall(1, 0);
+    if(pk_tpfindmagic(ti, __getattr__)) {
+        // kipferl patch
+        py_TValue argument = *py_name2ref(name);
+        return k_call_special(self, __getattr__, 1, &argument);
     }
 
     return AttributeError(self, name);
 }
 
-bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
-    py_TypeInfo* ti = pk_typeinfo(self->type);
-    if(ti->setattribute) return ti->setattribute(self, name, val);
-
+// kipferl patch: what object.__setattr__() does
+K_ALWAYS_INLINE bool k_store_attribute(py_Ref self, py_TypeInfo* ti, py_Name name, py_Ref val) {
     py_Ref cls_var = pk_tpfindname(ti, name);
     if(cls_var) {
         // handle descriptor
@@ -30548,6 +30625,7 @@ bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
             py_shrink(2);
             return true;
         }
+        if(k_descriptor_has(cls_var, K_HAS_SET)) return k_call_set(cls_var, self, val);
     }
 
     // handle instance __dict__
@@ -30557,6 +30635,7 @@ bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
         py_TValue wrapped;
         if(self->type == tp_type && k_wrap_builtin_function(val, &wrapped)) val = &wrapped;
         py_setdict(self, name, val);
+        if(self->type == tp_type) k_class_changed(py_touserdata(self), name);  // kipferl patch
         return true;
     }
 
@@ -30565,23 +30644,37 @@ bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
     return py_exception(tp_AttributeError, "'%t' object attribute '%n' is read-only", self->type, name);
 }
 
-bool py_delattr(py_Ref self, py_Name name) {
+bool py_setattr(py_Ref self, py_Name name, py_Ref val) {
     py_TypeInfo* ti = pk_typeinfo(self->type);
-    if(ti->delattribute) return ti->delattribute(self, name);
+    if(ti->setattribute) return ti->setattribute(self, name, val);
+    return k_store_attribute(self, ti, name, val);
+}
 
-    // kipferl patch
+// kipferl patch: what object.__delattr__() does
+K_ALWAYS_INLINE bool k_delete_attribute(py_Ref self, py_TypeInfo* ti, py_Name name) {
     py_Ref cls_var = pk_tpfindname(ti, name);
     if(cls_var && py_istype(cls_var, tp_property)) {
         return k_call_property(cls_var, K_DELETER, name, 1, self);
     }
+    if(cls_var && k_descriptor_has(cls_var, K_HAS_SET)) return k_call_set(cls_var, self, NULL);
 
-    if(self->is_ptr && self->_obj->slots == -1) {
-        if(py_deldict(self, name)) return true;
+    bool has_dict = self->is_ptr && self->_obj->slots == -1;  // kipferl patch
+    if(has_dict) {
+        if(py_deldict(self, name)) {
+            if(self->type == tp_type) k_class_changed(py_touserdata(self), name);  // kipferl patch
+            return true;
+        }
     }
     // kipferl patch: CPython's error
     if(self->type == tp_module) return py_exception(tp_AttributeError, "'module' object has no attribute '%n'", name);
-    if(cls_var == NULL || self->type == tp_type) return k_missing_attribute(self, name);
+    if(cls_var == NULL || has_dict) return k_missing_attribute(self, name);
     return py_exception(tp_AttributeError, "'%t' object attribute '%n' is read-only", self->type, name);
+}
+
+bool py_delattr(py_Ref self, py_Name name) {
+    py_TypeInfo* ti = pk_typeinfo(self->type);
+    if(ti->delattribute) return ti->delattribute(self, name);
+    return k_delete_attribute(self, ti, name);
 }
 
 bool py_getitem(py_Ref self, py_Ref key) {
@@ -31020,9 +31113,15 @@ PK_DEPRECATED py_Ref py_tpgetmagic(py_Type type, py_Name name) {
     return retval != NULL ? retval : py_NIL();
 }
 
-PK_INLINE py_Ref py_tpfindmagic(py_Type t, py_Name name) {
+#ifdef __OPTIMIZE__  // kipferl patch: a debug build needs the stack for nested calls
+PK_INLINE
+#endif
+py_Ref py_tpfindmagic(py_Type t, py_Name name) {
     // assert(py_ismagicname(name));
-    return py_tpfindname(t, name);
+    py_Ref found = py_tpfindname(t, name);
+    // kipferl patch: a special method can be an object
+    if(found && found->type > tp_KeyError) return k_method_object(pk_typeinfo(t), name, found);
+    return found;
 }
 
 PK_INLINE py_ItemRef py_tpfindname(py_Type type, py_Name name) {

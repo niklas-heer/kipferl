@@ -540,7 +540,7 @@ static bool bytes__new__(int argc, py_Ref argv) {
     }
     if(source->type == tp_list || source->type == tp_tuple) return k_bytes_from_iterable(source);
     // The types that share their memory with bytes have one of these methods here
-    py_Ref method = py_tpfindname(source->type, py_name("__bytes__"));
+    py_Ref method = py_tpfindmagic(source->type, py_name("__bytes__"));
     if(!method) method = py_tpfindname(source->type, py_name("tobytes"));
     if(method) {
         if(!py_call(method, 1, source)) return false;

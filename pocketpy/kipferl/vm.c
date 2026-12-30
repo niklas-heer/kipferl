@@ -98,6 +98,7 @@ static void k_reverse(py_TValue* values, int count) {
 typedef struct KClassBody {
     py_Ref cls;
     py_Name failed;
+    bool has_attribute_methods;  // see attribute.c
 } KClassBody;
 
 // The functions of a class body remember their class.
@@ -123,6 +124,7 @@ static bool k_class_entry(py_Ref key, py_Ref value, void* ctx) {
     if(!py_isstr(key)) return true;
     py_Name name = py_namev(py_tosv(key));
     py_TypeInfo* ti = py_touserdata(body->cls);
+    if(k_is_attribute_method(name)) body->has_attribute_methods = true;
     if(k_name_is(name, "__annotations__")) {
         ti->annotations = *value;
         return true;
@@ -154,16 +156,37 @@ static bool k_class_entry(py_Ref key, py_Ref value, void* ctx) {
     return true;
 }
 
+// Say in a note of the exception which attribute its `__set_name__` was for
+static void k_note_set_name(py_Type type, c11_sv attribute, py_TypeInfo* owner) {
+    py_Ref exception = &pk_current_vm->unhandled_exc;
+    py_Name name = py_name("__notes__");
+    if(py_getdict(exception, name) == NULL) {
+        py_TValue list;
+        py_newlist(&list);
+        py_setdict(exception, name, &list);
+    }
+    py_Ref notes = py_getdict(exception, name);
+    if(notes->type != tp_list) return;
+    c11_sbuf buf;
+    c11_sbuf__ctor(&buf);
+    pk_sprintf(&buf, "Error calling __set_name__ on '%t' instance %q in '%n'", type, attribute,
+               owner->name);
+    c11_sbuf__py_submit(&buf, py_list_emplace(notes));
+}
+
 static bool k_set_name_entry(py_Ref key, py_Ref value, void* ctx) {
     KClassBody* body = ctx;
     if(!py_isstr(key)) return true;
     py_Ref hook = py_tpfindname(value->type, py_name("__set_name__"));
     if(hook == NULL) return true;
+    py_TypeInfo* ti = py_touserdata(body->cls);
     py_push(hook);
     py_push(value);
     py_push(body->cls);
     py_push(key);
-    return py_vectorcall(2, 0);
+    if(py_vectorcall(2, 0)) return true;
+    k_note_set_name(value->type, py_tosv(key), ti);
+    return false;
 }
 
 #define K_STACK_ARGUMENTS 256  // longer argument lists stay in their list object
@@ -310,6 +333,8 @@ static bool k_create_class(VM* self, py_StackRef p, py_Name name, py_Type base, 
             *k_cell_value(&body->cells[body->decl->freenames.length - 1]) = p[4];
         }
     }
+    if(ctx.has_attribute_methods) k_find_attribute_methods(ti);
+    else k_inherit_attribute_methods(ti);
     if(!py_dict_apply(&p[3], k_set_name_entry, &ctx)) return false;
     if(py_tuple_len(&p[1]) > 1) {
         py_Ref combine = pk_tpfindname(base_ti, py_name("_kipferl_combine_bases"));
@@ -442,6 +467,15 @@ static inline bool k_has_attribute(py_Ref object, py_Name name) {
     return NameDict__try_get(PyObject__dict(object->_obj), name) != NULL;
 }
 
+// Find `object.name` for a call: [object] -> [callable, receiver or nil]
+static bool k_push_attribute(py_Name name) {
+    if(!k_has_attribute(py_peek(-1), name) && py_pushmethod(name)) return true;
+    if(!py_getattr(py_peek(-1), name)) return false;
+    *py_peek(-1) = *py_retval();
+    py_pushnil();
+    return true;
+}
+
 /************ calling objects that are not functions ************/
 
 // Bind a method found on the type of `self`: [?, ?] -> [callable, receiver or NULL]
@@ -451,6 +485,8 @@ static void k_bind_special(py_Ref method, py_Ref self, py_StackRef out) {
         receiver = *self;
     } else if(method->type == tp_classmethod) {
         receiver = *py_tpobject(self->type);
+    } else if(method->type == pk_current_vm->tp_method_object) {
+        receiver = *self;
     }
     bool is_wrapper = method->type == tp_classmethod || method->type == tp_staticmethod;
     out[0] = is_wrapper ? *py_getslot(method, 0) : *method;
@@ -471,6 +507,18 @@ static bool k_load_call(py_StackRef p) {
 static bool k_resolve_callable(VM* self, py_StackRef p, uint16_t* argc) {
     for(int depth = 0;; depth++) {
         if(p->type == tp_function || p->type == tp_nativefunc) return true;
+        if(p->type == self->tp_method_object) {
+            // its first argument is the object that it belongs to
+            bool has_receiver = !py_isnil(&p[1]);
+            if(!k_bind_method_object(p, has_receiver ? &p[1] : &p[2])) return false;
+            if(!has_receiver) {
+                memmove(&p[2], &p[3], (char*)self->stack.sp - (char*)&p[3]);
+                self->stack.sp--;
+                (*argc)--;
+            }
+            py_newnil(&p[1]);
+            continue;
+        }
         if(!py_isnil(&p[1])) {
             // only functions take a receiver, for everything else it is the first argument
             if(*argc == UINT16_MAX) return TypeError("too many arguments in a call");
@@ -649,7 +697,12 @@ static bool k_call_long(VM* self, py_StackRef p) {
                 if(depth >= self->max_recursion_depth) {
                     return k_recursion_error(self, " while calling a Python object");
                 }
-                if(!k_load_call(p)) return false;
+                if(p->type == self->tp_method_object) {
+                    if(!k_bind_method_object(p, py_list_getitem(list, 0))) return false;
+                    py_list_delitem(list, 0);
+                } else if(!k_load_call(p)) {
+                    return false;
+                }
                 continue;
             }
         }
@@ -842,7 +895,8 @@ static bool k_format_value(VM* self, int arg) {
 static int k_isinstance(py_Ref value, py_Ref cls) {
     if(k_issubclass(value->type, py_totype(cls))) return 1;
     py_Ref function = py_getbuiltin(py_name("isinstance"));
-    if(function == NULL || function->type == tp_nativefunc) return 0;
+    if(function == NULL) return 0;
+    if(function->type == tp_nativefunc && !k_can_claim_class(value)) return 0;
     py_TValue args[2] = {*value, *cls};
     if(!py_call(function, 2, args)) return -1;
     return py_bool(py_retval());

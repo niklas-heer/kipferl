@@ -503,7 +503,7 @@ static bool builtins_dir(int argc, py_Ref argv) {
     } else {
         bool is_module = argv->type == tp_module;
         py_Ref method = is_module ? py_getdict(argv, py_name("__dir__"))
-                                  : py_tpfindname(argv->type, py_name("__dir__"));
+                                  : py_tpfindmagic(argv->type, py_name("__dir__"));
         if(method) {
             if(!py_call(method, is_module ? 0 : 1, argv)) return false;
             *names = *py_retval();

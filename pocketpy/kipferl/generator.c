@@ -185,10 +185,12 @@ static KResume k_generator_throw(py_Ref self, py_Ref exception) {
         // the sub-iterator sees the exception first
         py_StackRef base = vm->stack.sp;
         py_push(delegate);
-        if(!py_pushmethod(method)) c11__unreachable();
-        if(!is_exit) py_push(exception);
         ud->state = KG_RUNNING;
-        bool ok = py_vectorcall(is_exit ? 0 : 1, 0);
+        bool ok = k_push_attribute(method);
+        if(ok) {
+            if(!is_exit) py_push(exception);
+            ok = py_vectorcall(is_exit ? 0 : 1, 0);
+        }
         ud->state = KG_SUSPENDED;
         if(ok && !is_exit) return KR_YIELDED;
         if(!ok) {
@@ -267,7 +269,7 @@ static void k_report_ignored(py_StackRef base, c11_string* name) {
     bool ok = sys != NULL && py_getattr(sys, py_name("stderr"));
     if(ok && !py_isnone(py_retval())) {
         py_push(py_retval());
-        ok = py_pushmethod(py_name("write"));
+        ok = k_push_attribute(py_name("write"));
         if(ok) {
             py_push(text);
             ok = py_vectorcall(1, 0);

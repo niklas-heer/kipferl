@@ -28,6 +28,7 @@ the result:
 | `range.c` | The text, comparison, hash, length, items and slices of a `range`. |
 | `text.c` | Positions, widths and searches in text, indexes and slice bounds of every sequence, and `bytes()`. |
 | `number.c` | The operators of `int`, `float` and `bool`, rounding, `sum()`, and numbers from and to text. |
+| `attribute.c` | `__getattribute__`, `__setattr__`, `__delattr__` and descriptors. |
 | `namedict.c` | The attributes of instances, types and modules, in insertion order. |
 | `sort.c` | `list.sort()`. |
 | `list.c` | Assigning and deleting slices of a list. Joining, repeating and searching lists and tuples. |

@@ -193,7 +193,17 @@ fn original(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<
 
 callback!(isinstance, |args| {
     let value = args.get(0)?;
-    check(value.type_id(), Some(&value), &args.get(1)?).map(Py::Bool)
+    let classes = args.get(1)?;
+    if check(value.type_id(), Some(&value), &classes)? {
+        return Ok(Py::Bool(true));
+    }
+    // an object can say that it is of another class
+    let claimed = value.lookup(c"__class__")?.and_then(|class| class.as_type());
+    claimed
+        .filter(|claimed| *claimed != value.type_id())
+        .map_or(Ok(Py::Bool(false)), |claimed| {
+            check(claimed, Some(&value), &classes).map(Py::Bool)
+        })
 });
 
 callback!(issubclass, |args| {

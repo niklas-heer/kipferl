@@ -1,6 +1,4 @@
 # behaviour: builtins.object.__setattr__.override-is-called
-# known-failure: a __setattr__ of the class is never called, and no error says so
-# known-signature: stdout line 1: expected 'set size 4', got '5 5'
 class Checked:
     def __setattr__(self, name, value):
         print("set", name, value)

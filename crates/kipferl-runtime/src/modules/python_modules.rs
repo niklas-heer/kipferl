@@ -83,6 +83,7 @@ python_module!(
     c"collections.abc",
     "python/collections_abc.py"
 );
+python_module!(DATACLASSES, c"dataclasses", "python/dataclasses.py");
 python_module!(DIFFLIB, c"difflib", "python/difflib.py");
 python_module!(ENUM, c"enum", "python/enum.py");
 python_module!(FUNCTOOLS, c"functools", "python/functools.py");

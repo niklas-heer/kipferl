@@ -22,7 +22,6 @@ mod configparser;
 mod contextlib;
 mod copy;
 mod csv;
-mod dataclasses;
 mod datetime;
 #[cfg(feature = "archives")]
 mod deflate;
@@ -177,7 +176,7 @@ const MODULES: &[NativeModule] = &[
     io::MODULE,
     csv::MODULE,
     csv::CORE,
-    dataclasses::MODULE,
+    python_modules::DATACLASSES,
     errno::MODULE,
     fnmatch::MODULE,
     os::MODULE,

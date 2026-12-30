@@ -34,7 +34,6 @@ builtins | 2 | delattr divmod getattr hasattr
 builtins | 3 | _kipferl_powmod _set_add _set_contains _set_discard _set_hash _set_len _set_remove
 builtins | 3 | _set_repr compile isinstance issubclass next setattr
 copy | 1 | copy deepcopy
-dataclasses | 1 | _freeze
 dis | 3 | dis
 enum | 1 | _plain_repr
 enum | 2 | _plain_getitem
@@ -186,11 +185,16 @@ iter({1: 2}) | 1 | __eq__ __ne__
 iter({1: 2}) | 3 | __new__
 len | 1 | __eq__ __ne__
 len | 3 | __new__
+(lambda: 0) | 1 | __get__
+classmethod(len) | 1 | __get__
+staticmethod(len) | 1 | __get__
 object() | 1 | __eq__ __ne__
-object() | 3 | __new__
+object() | 2 | __delattr__ __getattribute__
+object() | 3 | __new__ __setattr__
 print | 1 | __eq__ __ne__
 print | 3 | __new__
-property(len) | 1 | __eq__ __ne__ deleter getter setter
+property(len) | 1 | __delete__ __eq__ __get__ __ne__ deleter getter setter
+property(len) | 2 | __set__
 property(len) | 3 | __new__
 range(3) | 1 | __contains__ __eq__ __getitem__ __ne__ count index
 range(3) | 3 | __new__

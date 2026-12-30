@@ -1,6 +1,4 @@
 # behaviour: syntax.Attribute.calls-get-set-and-delete-of-a-descriptor
-# known-failure: descriptors are never called: the attribute is the descriptor object, and an assignment replaces it
-# known-signature: stdout line 1: expected 'set -4', got '-4 False'
 class Positive:
     def __get__(self, owner, owner_type=None):
         return "class" if owner is None else owner.stored

@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 75,
+  "patchset_version": 76,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -275,7 +275,17 @@
         "kipferl patch: the end is final, also when the list grows",
         "kipferl patch: the end is final",
         "kipferl patch: write a formatted integer of `%` with at least `precision` digits",
-        "kipferl patch: the precision of an integer is the least number of digits"
+        "kipferl patch: the precision of an integer is the least number of digits",
+        "kipferl patch: see kipferl/attribute.c",
+        "kipferl patch: an object can say that it is of another class",
+        "kipferl patch: descriptors and the special methods for attributes",
+        "kipferl patch: what object.__getattribute__() does, which does not call `__getattr__`",
+        "kipferl patch: a data descriptor comes before the attributes of the object",
+        "kipferl patch: `__getattr__` also runs after an AttributeError from a property",
+        "kipferl patch: what object.__setattr__() does",
+        "kipferl patch: what object.__delattr__() does",
+        "kipferl patch: a debug build needs the stack for nested calls",
+        "kipferl patch: a special method can be an object"
       ]
     }
   ],
@@ -599,6 +609,10 @@
     {
       "id": "0080-recursion-limit",
       "file": "pocketpy/patches/0080-recursion-limit.patch"
+    },
+    {
+      "id": "0081-attribute-hooks",
+      "file": "pocketpy/patches/0081-attribute-hooks.patch"
     }
   ]
 }

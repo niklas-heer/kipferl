@@ -1,7 +1,6 @@
 # Copyright (c) 2001 Python Software Foundation; All Rights Reserved.
 # Adapted for Kipferl from CPython 3.12 Lib/dataclasses.py; see LICENSE-PSF.txt.
-# All methods of a class are compiled at once, and frozen classes are enforced
-# by the runtime.
+# All methods of a class are compiled at once.
 import copy
 import re
 import sys
@@ -263,11 +262,16 @@ def _compare_source(name, op, fields):
         'return NotImplemented'])
 
 
-def _frozen_source():
-    return (_function('__setattr__', ['self', 'name', 'value'],
-                      ['raise _Frozen(f"cannot assign to field {name!r}")'])
-            + _function('__delattr__', ['self', 'name'],
-                        ['raise _Frozen(f"cannot delete field {name!r}")']))
+def _frozen_source(fields):
+    condition = 'if type(self) is _cls'
+    if fields:
+        condition += ' or name in {' + ', '.join([repr(f.name) for f in fields]) + '}'
+    return (_function('__setattr__', ['self', 'name', 'value'], [
+                f'{condition}: raise _Frozen(f"cannot assign to field {{name!r}}")',
+                'super(_cls, self).__setattr__(name, value)'])
+            + _function('__delattr__', ['self', 'name'], [
+                f'{condition}: raise _Frozen(f"cannot delete field {{name!r}}")',
+                'super(_cls, self).__delattr__(name)']))
 
 
 def _is_type(annotation, cls, names, module_name, target):
@@ -392,7 +396,7 @@ def _process_class(cls, options):
     compared = [f for f in field_list if f.compare]
 
     defaults = {'_FACTORY': _HAS_DEFAULT_FACTORY, '_object': object, '_running': set(),
-                '_qualname': _qualname, '_Frozen': FrozenInstanceError}
+                '_qualname': _qualname, '_Frozen': FrozenInstanceError, '_cls': cls}
     sources = []
     names = []
 
@@ -420,7 +424,7 @@ def _process_class(cls, options):
             if _own(cls, name) is not MISSING:
                 raise TypeError(f'Cannot overwrite attribute {name} in class {cls.__name__}')
         names.extend(['__setattr__', '__delattr__'])
-        sources.append(_frozen_source())
+        sources.append(_frozen_source(field_list))
 
     set_none = False
     if unsafe_hash and has_explicit_hash:
@@ -446,8 +450,6 @@ def _process_class(cls, options):
             setattr(cls, name, function)
     if set_none:
         cls.__hash__ = None
-    if frozen:
-        _freeze(cls)
 
     if options['match_args'] and _own(cls, '__match_args__') is MISSING:
         cls.__match_args__ = tuple([f.name for f in std_fields])
