@@ -93,6 +93,11 @@ edits. The entries marked "Breaking" name them.
   `%(name)s`. Write `%%` for a percent sign, or pass `interpolation=None`.
 - **Breaking: `random.seed()` gives the numbers of CPython 3.12**, so seeded
   programs give other numbers than before.
+- **Breaking: `__file__` in a built app is an absolute path** in the folder of
+  the executable, or in the folder with the unpacked assets. Without assets it
+  was a relative name, so programs that used it looked in the current folder.
+  `sys.path[0]` is the folder of the script or the executable. `sys.path` was
+  empty.
 - **Breaking: small differences in built-ins are gone.** `dict.pop(key)` raises
   `KeyError` for a missing key. `True == 1` is true. `set(None)` raises
   `TypeError`. `|`, `&`, `-` and `^` of sets accept only sets. `copy.deepcopy()`

@@ -83,9 +83,10 @@ project root, or the entry script's parent when there is no configuration.
 
 ## Choose paths by their purpose
 
-`__file__` points to the extracted module source inside the packaged app. Use
-its directory for bundled resources. The application preserves the caller's
-working directory, so a path passed by a user, such as `sales.csv`, still means
+In an app that is built with `--asset`, `__file__` lies in the folder with the
+unpacked assets. Use its directory for bundled resources. Without assets,
+`__file__` is an absolute path in the folder of the executable, and no file
+exists there. The application preserves the caller's working directory, so a path passed by a user, such as `sales.csv`, still means
 a file in the directory where they invoked the executable.
 
 Treat bundled assets as initial resources, not persistent storage. Save edited
