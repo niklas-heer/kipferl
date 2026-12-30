@@ -190,6 +190,10 @@ unsafe extern "C" {
     pub fn py_retval() -> py_GlobalRef;
 }
 unsafe extern "C" {
+    #[doc = " kipferl patch: whether the object has a `__dict__`. The functions below need one."]
+    pub fn py_hasdict(self_: py_Ref) -> bool;
+}
+unsafe extern "C" {
     #[doc = " Get an item from the object's `__dict__`.\n Return `NULL` if not found."]
     pub fn py_getdict(self_: py_Ref, name: py_Name) -> py_ItemRef;
 }
@@ -220,6 +224,10 @@ unsafe extern "C" {
 unsafe extern "C" {
     #[doc = " Call a function.\n It prepares the stack and then performs a `vectorcall(argc, 0, false)`.\n The result will be set to `py_retval()`.\n The stack remains unchanged if successful."]
     pub fn py_call(f: py_Ref, argc: ::core::ffi::c_int, argv: py_Ref) -> bool;
+}
+unsafe extern "C" {
+    #[doc = " kipferl patch: raise `RecursionError` if little of the C stack or the value stack is left.\n `py_call` checks it. A native function that calls itself must check it too."]
+    pub fn py_checkstack() -> bool;
 }
 unsafe extern "C" {
     #[doc = " Call a type to create a new instance."]

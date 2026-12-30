@@ -718,3 +718,28 @@ improvements without changing `pocketpy.h`:
 - `pkl__read_type` and `pkl__read_raw_value` reject reserved or unloaded type
   slots (`ti == NULL`), closing raw-type forging through crafted pickles
   against disabled `stdc` slots or unimported optional C modules.
+
+### Containers that contain themselves, limits of both stacks, and frozenset
+
+`0045-containers-and-stack-limits.patch` stops several crashes and wrong texts.
+
+- A list, dict, tuple or set that contains itself prints as `[...]`, `{...}`, `(...)` or `set(...)`
+  at that place. A bit in the object header marks a container while it is printed.
+- `py_call` and every Python call check how much of the C stack and of the value stack is left, and
+  raise `RecursionError`. Deeply nested containers used to overflow the C stack. Functions with many
+  local variables used to write past the end of the value stack below the recursion limit, so it now
+  holds 262144 values instead of 16384. The memory is only used when it is needed.
+- Two functions are new in the public API: `py_checkstack`, for native functions that call
+  themselves, and `py_hasdict`, which tells whether an object has a `__dict__`.
+- `repr(bytes)` escapes every byte that is not printable ASCII. It used to copy bytes that looked
+  like UTF-8. `repr(str)` writes `\x08` instead of `\b`.
+- A range prints and compares by its numbers and can be a dict key.
+- Built-in types and functions report the `__module__` `builtins`. Every value has `__class__`.
+  Assigning `__class__` raises `TypeError`, because each reference carries the type.
+  `repr` of a class names its module.
+- `frozenset` exists and shares its methods with `set`. `set(0)` and `set(None)` raise `TypeError`,
+  and the repr of a subclass of `set` names it.
+- The next threshold of the garbage collector is computed without a division by zero and without
+  converting a number to `int` that does not fit.
+
+The code is in `kipferl/stack.c`, `kipferl/range.c` and `kipferl/object.c`.

@@ -64,10 +64,7 @@ static bool function__module__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     Function* fn = k_self_function(argv);
     if(k_get_extra(fn, KFN_MODULE)) return true;
-    if(fn->module == NULL || fn->module->type != tp_module) {
-        py_newnone(py_retval());
-        return true;
-    }
+    if(fn->module == NULL || fn->module->type != tp_module) return k_nativefunc_module(argc, argv);
     py_ModuleInfo* mi = py_touserdata(fn->module);
     py_newstrv(py_retval(), c11_string__sv(mi->path));
     return true;

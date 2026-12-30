@@ -59,20 +59,6 @@ pub type PyResult<T> = Result<T, Raised>;
 #[derive(Clone, Copy)]
 pub struct Obj(ffi::py_TValue);
 
-/// The start of the engine's `PyObject`, which every heap value points to. The
-/// public API reads an attribute dictionary without checking that there is one,
-/// and has no function that tells.
-#[repr(C)]
-struct ObjectHeader {
-    value_type: ffi::py_Type,
-    size: u8,
-    marks: u8,
-    slots: c_int,
-}
-
-/// The `slots` value of an object that has an attribute dictionary.
-const HAS_DICT: c_int = -1;
-
 /// A result under construction; `store` turns it into Python objects.
 pub enum Py {
     None,
@@ -519,7 +505,7 @@ impl Obj {
     }
 
     /// Item `index` of a tuple or list, or `None` past its end.
-    fn item(&self, index: usize) -> Option<Self> {
+    pub fn item(&self, index: usize) -> Option<Self> {
         let index = c_int::try_from(index).ok()?;
         // SAFETY: the checks establish a list or tuple, and the index is below
         // its current length.
@@ -594,13 +580,8 @@ impl Obj {
     /// Whether the value has an attribute dictionary. Numbers, strings and
     /// containers have none.
     fn has_dict(&self) -> bool {
-        // SAFETY: `is_ptr` marks a value that points to a live `PyObject`,
-        // whose header `ObjectHeader` mirrors.
-        self.0.is_ptr
-            && unsafe {
-                let header = self.0.__bindgen_anon_1._obj.cast::<ObjectHeader>();
-                (*header).slots == HAS_DICT
-            }
+        // SAFETY: the value is initialized.
+        unsafe { ffi::py_hasdict(self.raw()) }
     }
 
     /// Read the object's own dictionary without calling any hooks. An object

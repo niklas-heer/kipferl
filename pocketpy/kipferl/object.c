@@ -151,6 +151,119 @@ static bool k_native_keyword(py_CFunction function, py_Ref argv, py_Ref p1, int 
     return TypeError("nativefunc does not accept keyword arguments");
 }
 
+static bool k_name_is(py_Name name, const char* text) { return strcmp(py_name2str(name), text) == 0; }
+
+// The attributes that every object has through its type. A class can define them itself, so this
+// comes after the usual lookup.
+static bool k_object_attribute(py_Ref self, py_TypeInfo* type, py_Name name) {
+    if(k_name_is(name, "__class__")) {
+        py_assign(py_retval(), &type->self);
+        return true;
+    }
+    // The instances of a built-in type have no __module__, as in CPython
+    if(!k_name_is(name, "__module__") || type->module == NULL || py_isnil(type->module)) return false;
+    if(type->module->_obj == pk_current_vm->builtins->_obj) return false;
+    py_ModuleInfo* info = py_touserdata(type->module);
+    py_newstrv(py_retval(), c11_string__sv(info->path));
+    return true;
+}
+
+// A function made in C does not know its module, so look for the module that contains it
+static bool k_differs_from(py_Name name, py_Ref value, void* function) {
+    (void)name;
+    return !py_isidentical(value, function);
+}
+
+static py_Ref k_find_native_module(BinTree* modules, py_Ref function) {
+    if(modules == NULL) return NULL;
+    if(modules->value.type == tp_module &&
+       !py_applydict(&modules->value, k_differs_from, function)) {
+        return &modules->value;
+    }
+    py_Ref found = k_find_native_module(modules->left, function);
+    return found ? found : k_find_native_module(modules->right, function);
+}
+
+static bool k_nativefunc_module(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    py_Ref module = pk_current_vm->builtins;
+    if(py_applydict(module, k_differs_from, argv)) {
+        module = k_find_native_module(&pk_current_vm->modules, argv);
+    }
+    if(module == NULL) {
+        py_newnone(py_retval());
+        return true;
+    }
+    py_ModuleInfo* info = py_touserdata(module);
+    py_newstrv(py_retval(), c11_string__sv(info->path));
+    return true;
+}
+
+// Write bytes as in b'...'. A bytearray escapes the single quote even between double quotes.
+static void k_write_bytes(c11_sbuf* buf, const unsigned char* data, int size) {
+    bool single = size > 0 && memchr(data, '\'', (size_t)size) != NULL;
+    bool twice = size > 0 && memchr(data, '"', (size_t)size) != NULL;
+    char quote = single && !twice ? '"' : '\'';
+    c11_sbuf__write_char(buf, 'b');
+    c11_sbuf__write_char(buf, quote);
+    for(int i = 0; i < size; i++) {
+        unsigned char c = data[i];
+        if(c == quote || c == '\\') {
+            c11_sbuf__write_char(buf, '\\');
+            c11_sbuf__write_char(buf, (char)c);
+        } else if(c == '\t') {
+            c11_sbuf__write_cstrn(buf, "\\t", 2);
+        } else if(c == '\n') {
+            c11_sbuf__write_cstrn(buf, "\\n", 2);
+        } else if(c == '\r') {
+            c11_sbuf__write_cstrn(buf, "\\r", 2);
+        } else if(c >= 0x20 && c < 0x7f) {
+            c11_sbuf__write_char(buf, (char)c);
+        } else {
+            c11_sbuf__write_cstrn(buf, "\\x", 2);
+            c11_sbuf__write_hex(buf, c, false);
+        }
+    }
+    c11_sbuf__write_char(buf, quote);
+}
+
+// The text of a set or a frozenset, whose members are the keys of the dict argv[1]
+static bool k_repr_set(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(2);
+    PY_CHECK_ARG_TYPE(1, tp_dict);
+    const char* name = py_tpname(argv->type);
+    PyObject* object = argv->_obj;
+    char text[128];
+    snprintf(text, sizeof(text), "%.110s(...)", name);
+    if(!k_repr_enter(object, text)) return true;
+    Dict* members = py_touserdata(&argv[1]);
+    bool plain = strcmp(name, "set") == 0 && members->length > 0;
+    c11_sbuf buf;
+    c11_sbuf__ctor(&buf);
+    if(!plain) {
+        c11_sbuf__write_cstr(&buf, name);
+        c11_sbuf__write_char(&buf, '(');
+    }
+    if(members->length > 0) c11_sbuf__write_char(&buf, '{');
+    bool is_first = true;
+    for(int i = 0; i < members->entries.length; i++) {
+        DictEntry* entry = c11__at(DictEntry, &members->entries, i);
+        if(py_isnil(&entry->key)) continue;
+        if(!is_first) c11_sbuf__write_cstr(&buf, ", ");
+        is_first = false;
+        if(!k_repr_append(&buf, &entry->key)) {
+            k_repr_leave(object);
+            c11_sbuf__dtor(&buf);
+            return false;
+        }
+    }
+    k_repr_leave(object);
+    if(!is_first) c11_sbuf__write_char(&buf, '}');
+    if(!plain) c11_sbuf__write_char(&buf, ')');
+    c11_sbuf__py_submit(&buf, py_retval());
+    return true;
+}
+
 static void k_type_register(void) {
     py_bindproperty(tp_type, "__qualname__", type__qualname__, NULL);
     py_bindproperty(tp_type, "__doc__", type__doc__, type__doc__set);

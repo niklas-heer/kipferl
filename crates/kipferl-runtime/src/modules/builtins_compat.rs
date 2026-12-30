@@ -226,12 +226,6 @@ str.center = _kipferl_str_center
 str.expandtabs = _kipferl_str_expandtabs
 
 
-set.__le__ = lambda self, other: self.issubset(other) if isinstance(other, set) else NotImplemented
-set.__lt__ = lambda self, other: (len(self) < len(other) and self.issubset(other)) if isinstance(other, set) else NotImplemented
-set.__ge__ = lambda self, other: self.issuperset(other) if isinstance(other, set) else NotImplemented
-set.__gt__ = lambda self, other: (len(self) > len(other) and self.issuperset(other)) if isinstance(other, set) else NotImplemented
-
-
 def _kipferl_set_pop(self):
     for item in self:
         self.discard(item)
@@ -291,7 +285,7 @@ def _kipferl_dict_ior(self, other):
 
 def _kipferl_set_inplace(update):
     def method(self, other):
-        if not isinstance(other, set):
+        if not isinstance(other, set) and not isinstance(other, frozenset):
             return NotImplemented
         update(self, other)
         return self

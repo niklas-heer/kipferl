@@ -98,8 +98,6 @@ typedef struct KClassBody {
     py_Name failed;
 } KClassBody;
 
-static bool k_name_is(py_Name name, const char* text) { return strcmp(py_name2str(name), text) == 0; }
-
 // The functions of a class body remember their class.
 static void k_adopt(py_Ref value, PyObject* cls) {
     switch(value->type) {
