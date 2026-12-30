@@ -956,3 +956,20 @@ could not be compared. `0059-dict-views.patch` and `pocketpy/kipferl/view.c` mak
   exception that the frame or one of its callers handles. `sys.exc_info()` uses it too.
 - `traceback.format_exception()` is new, and `traceback.print_exc()` has the argument `file`.
 - A traceback ends with the notes of `add_note()`.
+
+## 0061: methods, type() and pickling by name
+
+`0061-methods-and-types.patch` and three new files in `pocketpy/kipferl/` complete the objects that stand for functions and
+classes.
+
+- `method.c`: bound methods compare and hash by their object and function, so they can be members of a
+  set. `first.press == second.press` is false even if the objects are equal. A `staticmethod` object can
+  be called. `iter(function, stop)` is new. Built-in functions know their name.
+- `type.c`: the default `repr()` names the module, as in `<__main__.Shop object at 0x...>`. The names of
+  a class can be assigned. A class can name another `__module__`.
+- `type(name, bases, names, **keywords)` makes a class. It shares `k_create_class` in `vm.c` with the
+  class statement.
+- `pickle.c`: functions, methods and nested classes are stored as the names that lead to them. A native
+  function was stored as its address, which failed in the next process. Modules cannot be pickled.
+- `obj.__dict__` of a built-in object is an `AttributeError` instead of None. A method has the attributes
+  of its function.

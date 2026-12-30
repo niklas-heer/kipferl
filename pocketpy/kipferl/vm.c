@@ -125,7 +125,16 @@ static bool k_class_entry(py_Ref key, py_Ref value, void* ctx) {
         ti->annotations = *value;
         return true;
     }
-    if(k_name_is(name, "__module__") || k_name_is(name, "__qualname__")) return true;
+    if(k_name_is(name, "__qualname__")) {
+        if(!py_isstr(value)) return TypeError("type __qualname__ must be a str, not %t", value->type);
+        ti->qualname = py_namev(py_tosv(value));
+        return true;
+    }
+    // only a module that the class names itself is stored
+    if(k_name_is(name, "__module__") && py_isstr(value) &&
+       c11__sveq(py_tosv(value), k_module_of_type(ti))) {
+        return true;
+    }
     k_adopt(value, body->cls->_obj);
     if(value->type == tp_function &&
        (k_name_is(name, "__init_subclass__") || k_name_is(name, "__class_getitem__"))) {
@@ -272,48 +281,22 @@ static bool k_choose_base(py_Name name, py_Ref bases, py_Type* out) {
     return true;
 }
 
-// [body, bases, keywords or None] -> [class]
-static bool k_build_class(VM* self, py_Frame* frame) {
-    py_StackRef p = self->stack.sp - 3;
-    Function* body = py_touserdata(p);
-    py_Name name = py_name(body->decl->code.name->data);
-
-    py_Type base;
-    if(!k_choose_base(name, &p[1], &base)) return false;
+// Make a class from its namespace: [body, bases, keywords or None, namespace] -> [class]
+static bool k_create_class(VM* self, py_StackRef p, py_Name name, py_Type base, py_Ref module) {
     py_TypeInfo* base_ti = pk_typeinfo(base);
-    if(base_ti->is_final) return TypeError("type '%t' is not an acceptable base type", base);
-    if(!k_check_metaclass(name, &p[2])) return false;
-
-    if(!k_check_type_room(K_TYPE_RESERVE)) return false;
-
-    // run the body with a dict for its names: [body, bases, keywords, namespace, body]
-    py_newdict(self->stack.sp++);
-    py_push(&p[0]);
-    py_Frame* inner =
-        Frame__new(&body->decl->code, &p[4], body->module, &body->globals, &p[3], true);
-    inner->is_class = true;
-    py_ModuleInfo* mi = py_touserdata(frame->module);
-    py_TValue text;
-    py_newstrv(&text, c11_string__sv(mi->path));
-    if(!py_dict_setitem_by_str(&p[3], "__module__", &text)) return false;
-    py_newstr(&text, body->decl->qualname);
-    if(!py_dict_setitem_by_str(&p[3], "__qualname__", &text)) return false;
-    VM__push_frame(self, inner);
-    if(VM__run_top_frame(self) == RES_ERROR) return false;
-
-    // [body, bases, keywords, namespace, class]
+    py_Frame* frame = self->top_frame;
     py_Type type = pk_newtypewithmode(name,
                                       base,
-                                      frame->module,
+                                      module,
                                       NULL,
                                       base_ti->is_python,
                                       false,
-                                      frame->co->src->mode);
-    py_push(py_tpobject(type));
-    pk_typeinfo(type)->qualname = py_name(body->decl->qualname);
+                                      frame ? frame->co->src->mode : EXEC_MODE);
+    py_push(py_tpobject(type));  // p[4]
+    py_TypeInfo* ti = pk_typeinfo(type);
+    ti->qualname = name;
     KClassBody ctx = {.cls = &p[4]};
     if(!py_dict_apply(&p[3], k_class_entry, &ctx)) return false;
-    py_TypeInfo* ti = pk_typeinfo(type);
     if(ti->base != tp_object && ti->base_ti->on_end_subclass) ti->base_ti->on_end_subclass(ti);
     if(py_getdict(&ti->self, __eq__) && !py_getdict(&ti->self, __ne__)) {
         // like CPython, != defaults to the negation of __eq__
@@ -321,8 +304,11 @@ static bool k_build_class(VM* self, py_Frame* frame) {
         py_newnativefunc(&ne, pk_default__ne__);
         py_setdict(&ti->self, __ne__, &ne);
     }
-    if(body->decl->class_cell) {
-        *k_cell_value(&body->cells[body->decl->freenames.length - 1]) = p[4];
+    if(p->type == tp_function) {
+        Function* body = py_touserdata(p);
+        if(body->decl->class_cell) {
+            *k_cell_value(&body->cells[body->decl->freenames.length - 1]) = p[4];
+        }
     }
     if(!py_dict_apply(&p[3], k_set_name_entry, &ctx)) return false;
     if(py_tuple_len(&p[1]) > 1) {
@@ -338,6 +324,90 @@ static bool k_build_class(VM* self, py_Frame* frame) {
     if(!k_init_subclass(self, &p[4], &p[2])) return false;
     p[0] = p[4];
     self->stack.sp = p + 1;
+    return true;
+}
+
+// Choose the base of a class and check that the class can be made
+static bool k_check_class(py_Name name, py_StackRef p, py_Type* base) {
+    if(!k_choose_base(name, &p[1], base)) return false;
+    if(pk_typeinfo(*base)->is_final) {
+        return TypeError("type '%t' is not an acceptable base type", *base);
+    }
+    return k_check_metaclass(name, &p[2]) && k_check_type_room(K_TYPE_RESERVE);
+}
+
+// A class statement: [body, bases, keywords or None] -> [class]
+static bool k_build_class(VM* self, py_Frame* frame) {
+    py_StackRef p = self->stack.sp - 3;
+    Function* body = py_touserdata(p);
+    py_Name name = py_name(body->decl->code.name->data);
+    py_Type base;
+    if(!k_check_class(name, p, &base)) return false;
+
+    // run the body with a dict for its names: [body, bases, keywords, namespace, body]
+    py_newdict(self->stack.sp++);
+    py_push(&p[0]);
+    py_Frame* inner =
+        Frame__new(&body->decl->code, &p[4], body->module, &body->globals, &p[3], true);
+    inner->is_class = true;
+    py_ModuleInfo* mi = py_touserdata(frame->module);
+    py_TValue text;
+    py_newstrv(&text, c11_string__sv(mi->path));
+    if(!py_dict_setitem_by_str(&p[3], "__module__", &text)) return false;
+    py_newstr(&text, body->decl->qualname);
+    if(!py_dict_setitem_by_str(&p[3], "__qualname__", &text)) return false;
+    VM__push_frame(self, inner);
+    if(VM__run_top_frame(self) == RES_ERROR) return false;
+    return k_create_class(self, p, name, base, frame->module);
+}
+
+static bool k_copy_entry(py_Ref key, py_Ref value, void* ctx) {
+    return py_dict_setitem(ctx, key, value);
+}
+
+// type(object), or type(name, bases, names, **keywords), which makes a class.
+// [type, NULL, args..., kwargs...] -> [], the result is the return value
+static bool k_call_type_of(VM* self, py_StackRef p, int argc, int kwargc) {
+    py_Ref args = &p[2];
+    if(argc == 1 && kwargc == 0) {
+        *py_retval() = *py_tpobject(args->type);
+        self->stack.sp = p;
+        return true;
+    }
+    if(argc != 3) return TypeError("type() takes 1 or 3 arguments");
+    static const struct {
+        py_Type type;
+        const char* name;
+    } expected[] = {{tp_str, "str"}, {tp_tuple, "tuple"}, {tp_dict, "dict"}};
+    for(int i = 0; i < 3; i++) {
+        if(py_isinstance(&args[i], expected[i].type)) continue;
+        return TypeError("type.__new__() argument %d must be %s, not %t",
+                         i + 1,
+                         expected[i].name,
+                         args[i].type);
+    }
+    c11_sv text = py_tosv(&args[0]);
+    if(memchr(text.data, 0, (size_t)text.size)) {
+        return ValueError("type name must not contain null characters");
+    }
+    py_StackRef call = self->stack.sp;
+    py_pushnone();
+    py_push(&args[1]);
+    py_pushnone();
+    if(kwargc) py_newdict(&call[2]);
+    for(int i = 0; i < kwargc; i++) {
+        py_Name keyword = (py_Name)py_toint(&args[3 + i * 2]);
+        if(!py_dict_setitem(&call[2], py_name2ref(keyword), &args[4 + i * 2])) return false;
+    }
+    py_newdict(py_pushtmp());
+    if(!py_dict_apply(&args[2], k_copy_entry, &call[3])) return false;
+    py_Name name = py_namev(text);
+    py_Type base;
+    if(!k_check_class(name, call, &base)) return false;
+    py_Ref module = self->top_frame ? self->top_frame->module : self->main;
+    if(!k_create_class(self, call, name, base, module)) return false;
+    *py_retval() = call[0];
+    self->stack.sp = p;
     return true;
 }
 
@@ -417,6 +487,8 @@ static bool k_resolve_callable(VM* self, py_StackRef p, uint16_t* argc) {
             py_TValue* slots = PyObject__slots(p->_obj);
             p[0] = slots[1];
             p[1] = slots[0];
+        } else if(p->type == tp_staticmethod) {
+            p[0] = *py_getslot(p, 0);
         } else if(!k_load_call(p)) {
             return false;
         }
@@ -427,6 +499,7 @@ static bool k_resolve_callable(VM* self, py_StackRef p, uint16_t* argc) {
 // [type, NULL, args..., kwargs...] -> [], the result is the return value
 static bool k_call_type(VM* self, py_StackRef p, uint16_t argc, uint16_t kwargc) {
     py_Type type = py_totype(p);
+    if(type == tp_type) return k_call_type_of(self, p, argc, kwargc);
     py_Ref method = py_tpfindmagic(type, __new__);
     bool is_plain = method->type == tp_nativefunc && method->_cfunc == pk__object_new;
     size_t size = (char*)self->stack.sp - (char*)&p[2];
@@ -501,6 +574,7 @@ static bool k_call_long(VM* self, py_StackRef p) {
                 p[1] = slots[0];
                 continue;
             }
+            case tp_staticmethod: p[0] = *py_getslot(p, 0); continue;
             case tp_nativefunc: {
                 int count = py_list_len(list);
                 if(keywords) {

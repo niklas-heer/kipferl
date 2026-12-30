@@ -6563,6 +6563,7 @@ typedef struct VM {
     py_Type tp_EOFError;
     py_Type tp_union;  // kipferl patch: the type of `int | str`
     py_Type tp_dict_views[3];  // kipferl patch: dict_keys, dict_values and dict_items
+    py_Type tp_callable_iterator;  // kipferl patch: the result of iter(function, stop)
     
     TraceInfo trace_info;
     WatchdogInfo watchdog_info;
@@ -6644,6 +6645,7 @@ py_Type pk_bytes_iterator__register();
 py_Type pk_dict__register();
 py_Type pk_dict_items__register();
 static void k_views_register(void);  // kipferl patch
+static void k_callable_iterator_register(void);  // kipferl patch
 py_Type pk_list__register();
 py_Type pk_tuple__register();
 py_Type pk_list_iterator__register();
@@ -6960,96 +6962,7 @@ py_Type pk_namedict__register() {
 }
 
 // src/bindings\py_method.c
-/* staticmethod */
-
-static bool staticmethod__new__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_newobject(py_retval(), tp_staticmethod, 1, 0);
-    py_setslot(py_retval(), 0, py_arg(1));
-    return true;
-}
-
-py_Type pk_staticmethod__register() {
-    py_Type type = pk_newtype("staticmethod", tp_object, NULL, NULL, false, true);
-
-    py_bindmagic(type, __new__, staticmethod__new__);
-    return type;
-}
-
-/* classmethod */
-static bool classmethod__new__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    py_newobject(py_retval(), tp_classmethod, 1, 0);
-    py_setslot(py_retval(), 0, py_arg(1));
-    return true;
-}
-
-py_Type pk_classmethod__register() {
-    py_Type type = pk_newtype("classmethod", tp_object, NULL, NULL, false, true);
-
-    py_bindmagic(type, __new__, classmethod__new__);
-    return type;
-}
-
-/* boundmethod */
-// kipferl patch: types.MethodType(function, instance)
-static bool boundmethod__new__(int argc, py_Ref argv) {
-    if(argc != 3) return TypeError("method expected 2 arguments, got %d", argc - 1);
-    if(!py_callable(&argv[1])) return TypeError("first argument must be callable");
-    if(py_isnone(&argv[2])) return TypeError("instance must not be None");
-    py_newobject(py_retval(), tp_boundmethod, 2, 0);
-    py_setslot(py_retval(), 0, &argv[2]);
-    py_setslot(py_retval(), 1, &argv[1]);
-    return true;
-}
-
-static bool boundmethod__self__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    py_assign(py_retval(), py_getslot(argv, 0));
-    return true;
-}
-
-static bool boundmethod__func__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    py_assign(py_retval(), py_getslot(argv, 1));
-    return true;
-}
-
-static bool boundmethod__eq__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(2);
-    if(!py_istype(py_arg(1), tp_boundmethod)) {
-        py_newbool(py_retval(), false);
-        return true;
-    }
-    for(int i = 0; i < 2; i++) {
-        int res = py_equal(py_getslot(&argv[0], i), py_getslot(&argv[1], i));
-        if(res == -1) return false;
-        if(!res) {
-            py_newbool(py_retval(), false);
-            return true;
-        }
-    }
-    py_newbool(py_retval(), true);
-    return true;
-}
-
-static bool boundmethod__ne__(int argc, py_Ref argv) {
-    bool ok = boundmethod__eq__(argc, argv);
-    if(!ok) return false;
-    bool res = py_tobool(py_retval());
-    py_newbool(py_retval(), !res);
-    return true;
-}
-
-py_Type pk_boundmethod__register() {
-    py_Type type = pk_newtype("boundmethod", tp_object, NULL, NULL, false, true);
-    py_bindmagic(type, __new__, boundmethod__new__);
-    py_bindproperty(type, "__self__", boundmethod__self__, NULL);
-    py_bindproperty(type, "__func__", boundmethod__func__, NULL);
-    py_bindmagic(type, __eq__, boundmethod__eq__);
-    py_bindmagic(type, __ne__, boundmethod__ne__);
-    return type;
-}
+// kipferl patch: bound methods, staticmethod and classmethod are in kipferl/method.c
 // src/bindings\py_number.c
 // kipferl patch: an integer result that does not fit 64 bits raises instead of wrapping
 static bool pk_int_overflow(void) {
@@ -7328,8 +7241,9 @@ static bool singleton__hash__(int argc, py_Ref argv) {
 
 static bool object__hash__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
-    assert(argv->is_ptr);
-    py_newint(py_retval(), (intptr_t)argv->_obj);
+    // kipferl patch: a native function is not an object on the heap
+    if(argv->is_ptr) py_newint(py_retval(), (intptr_t)argv->_obj);
+    else py_newint(py_retval(), argv->_i64);
     return true;
 }
 
@@ -7341,40 +7255,23 @@ static bool object__eq__(int argc, py_Ref argv) {
     return true;
 }
 
-static bool object__repr__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    c11_sbuf buf;
-    c11_sbuf__ctor(&buf);
-    if(argv->is_ptr) {
-        pk_sprintf(&buf, "<%t object at %p>", argv->type, argv->_obj);
-    } else {
-        pk_sprintf(&buf, "<%t trivial object>", argv->type);
-    }
-    return c11_sbuf__py_submit(&buf, py_retval());
-}
+#include "../kipferl/type.c"
+
+static py_Ref k_wrapped_function(py_Ref self);
 
 static bool object__dict__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     if(argv->is_ptr && argv->_obj->slots == -1) {
         pk_mappingproxy__namedict(py_retval(), argv);
-    } else {
-        py_newnone(py_retval());
+        return true;
     }
-    return true;
+    // kipferl patch: a method has the attributes of its function, other built-in objects have none
+    py_Ref function = k_wrapped_function(argv);
+    if(function) return py_getattr(function, py_name("__dict__"));
+    return AttributeError(argv, py_name("__dict__"));
 }
 
 #include "../kipferl/union.c"
-
-static bool type__repr__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    c11_sbuf buf;
-    c11_sbuf__ctor(&buf);
-    // kipferl patch: with the module, unless the type is built in
-    c11_sbuf__write_cstr(&buf, "<class '");
-    k_write_type_name(&buf, py_touserdata(argv));
-    c11_sbuf__write_cstr(&buf, "'>");
-    return c11_sbuf__py_submit(&buf, py_retval());
-}
 
 static bool type__new__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
@@ -7394,12 +7291,6 @@ static bool type__base__(int argc, py_Ref argv) {
     return true;
 }
 
-static bool type__name__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    k_type_name(py_touserdata(argv));  // kipferl patch
-    return true;
-}
-
 static bool type__getitem__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     // kipferl patch: `Class[key]` asks the class. Generic classes ignore their arguments.
@@ -7407,22 +7298,6 @@ static bool type__getitem__(int argc, py_Ref argv) {
     if(method && py_istype(method, tp_classmethod)) method = py_getslot(method, 0);
     if(method && !py_istype(method, tp_type)) return py_call(method, 2, argv);
     py_assign(py_retval(), argv);
-    return true;
-}
-
-static bool type__module__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    py_TypeInfo* ti = py_touserdata(argv);
-    // kipferl patch: a type without a module is built in, unless its name has one
-    if(ti->module == NULL || py_isnil(ti->module)) {
-        c11_sv name = py_name2sv(ti->name);
-        int dot = c11_sv__index(name, '.');
-        if(dot >= 0) py_newstrv(py_retval(), (c11_sv){name.data, dot});
-        else py_newstr(py_retval(), "builtins");
-    } else {
-        py_ModuleInfo* mi = py_touserdata(ti->module);
-        py_newstrv(py_retval(), c11_string__sv(mi->path));
-    }
     return true;
 }
 
@@ -7473,10 +7348,8 @@ void pk_object__register() {
     py_bindmagic(tp_type, __repr__, type__repr__);
     py_bindmagic(tp_type, __new__, type__new__);
     py_bindmagic(tp_type, __getitem__, type__getitem__);
-    py_bindproperty(tp_type, "__module__", type__module__, NULL);
 
     py_bindproperty(tp_type, "__base__", type__base__, NULL);
-    py_bindproperty(tp_type, "__name__", type__name__, NULL);
     py_bindproperty(tp_object, "__dict__", object__dict__, NULL);
     py_bindproperty(tp_type, "__annotations__", type__annotations__, type__annotations__setter);
     k_type_register();
@@ -16636,6 +16509,7 @@ void VM__ctor(VM* self) {
 
     k_union_register();  // kipferl patch
     k_views_register();
+    k_callable_iterator_register();
     // kipferl patch: integers are 64-bit, so results beyond that raise OverflowError
     self->tp_OverflowError =
         pk_newtype("OverflowError", tp_Exception, self->builtins, NULL, false, false);
@@ -19288,10 +19162,7 @@ static bool builtins_hex(int argc, py_Ref argv) { return k_digits(argc, argv, "h
 
 static bool builtins_bin(int argc, py_Ref argv) { return k_digits(argc, argv, "bin", "0b", 1); }
 
-static bool builtins_iter(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    return py_iter(argv);
-}
+static bool builtins_iter(int argc, py_Ref argv);  // kipferl patch: see kipferl/method.c
 
 static bool builtins_next(int argc, py_Ref argv) {
     if(argc == 0 || argc > 2) return TypeError("next() takes 1 or 2 arguments");
@@ -19792,7 +19663,7 @@ static bool NoneType__repr__(int argc, py_Ref argv) {
 }
 
 static bool ellipsis__repr__(int argc, py_Ref argv) {
-    py_newstr(py_retval(), "...");
+    py_newstr(py_retval(), "Ellipsis");  // kipferl patch
     return true;
 }
 
@@ -19881,18 +19752,7 @@ void function__gc_mark(void* ud, c11_vector* p_stack) {
 
 #include "../kipferl/function.c"
 
-static bool nativefunc__repr__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    py_newstr(py_retval(), "<nativefunc object>");
-    return true;
-}
-
-py_Type pk_nativefunc__register() {
-    py_Type type = pk_newtype("nativefunc", tp_object, NULL, NULL, false, true);
-    py_bindmagic(type, __repr__, nativefunc__repr__);
-    py_bindproperty(type, "__module__", k_nativefunc_module, NULL);  // kipferl patch
-    return type;
-}
+#include "../kipferl/method.c"
 
 static bool super__new__(int argc, py_Ref argv) {
     py_Type class_arg = 0;
@@ -21578,17 +21438,7 @@ static void PickleObject__write_bytes(PickleObject* buf, const void* data, int s
     c11_vector__extend(&buf->codes, data, size);
 }
 
-static void c11_sbuf__write_type_path(c11_sbuf* path_buf, py_Type type) {
-    py_TypeInfo* ti = pk_typeinfo(type);
-    if(py_isnil(ti->module)) {
-        c11_sbuf__write_cstr(path_buf, py_name2str(ti->name));
-        return;
-    }
-    py_ModuleInfo* mi = py_touserdata(ti->module);
-    c11_sbuf__write_sv(path_buf, c11_string__sv(mi->path));
-    c11_sbuf__write_char(path_buf, '.');
-    c11_sbuf__write_sv(path_buf, py_name2sv(ti->name));
-}
+static void k_write_type_path(c11_sbuf* buf, py_TypeInfo* ti);  // kipferl patch
 
 static void pkl__emit_op(PickleObject* buf, PickleOp op) {
     c11_vector__push(char, &buf->codes, op);
@@ -21717,16 +21567,6 @@ static void pkl__store_memo(PickleObject* buf, PyObject* memo_key) {
     pkl__emit_int(buf, index);
 }
 
-static bool _check_function(Function* f) {
-    if(!f->module) return ValueError("cannot pickle function (!f->module)");
-    if(f->cells) return ValueError("cannot pickle function with closure");
-    if(f->decl->nested) return ValueError("cannot pickle nested function");
-    c11_string* name = f->decl->code.name;
-    if(name->size == 0) return ValueError("cannot pickle function with empty name");
-    if(name->data[0] == '<') return ValueError("cannot pickle anonymous function");
-    return true;
-}
-
 // kipferl patch: the levels that CPython counts for a value of this type
 static bool pkl__write_value(PickleObject* buf, py_TValue* obj);
 
@@ -21738,6 +21578,8 @@ static bool pkl__write_object(PickleObject* buf, py_TValue* obj) {
     py_leaverecursion(calls, 0);
     return ok;
 }
+
+#include "../kipferl/pickle.c"
 
 static bool pkl__write_value(PickleObject* buf, py_TValue* obj) {
     switch(obj->type) {
@@ -21845,63 +21687,18 @@ static bool pkl__write_value(PickleObject* buf, py_TValue* obj) {
         }
         case tp_type: {
             pkl__emit_op(buf, PKL_TYPE);
+            if(!k_check_picklable_type(py_touserdata(obj))) return false;  // kipferl patch
             py_Type type = py_totype(obj);
             buf->used_types[type] = true;
             pkl__emit_int(buf, type);
             return true;
         }
-        case tp_module: {
-            if(pkl__try_memo(buf, obj->_obj)) return true;
-            py_ModuleInfo* mi = py_touserdata(obj);
-            pkl__emit_op(buf, PKL_IMPORT_PATH);
-            pkl__emit_cstr(buf, mi->path->data);
-            pkl__store_memo(buf, obj->_obj);
-            return true;
-        }
-        case tp_function: {
-            if(pkl__try_memo(buf, obj->_obj)) return true;
-            Function* f = py_touserdata(obj);
-            if(!_check_function(f)) return false;
-            c11_string* name = f->decl->code.name;
-            if(f->clazz) {
-                // NOTE: copied from logic of `case tp_type:`
-                pkl__emit_op(buf, PKL_TYPE);
-                py_TypeInfo* ti = PyObject__userdata(f->clazz);
-                py_Type type = ti->index;
-                buf->used_types[type] = true;
-                pkl__emit_int(buf, type);
-            } else {
-                if(!pkl__write_object(buf, f->module)) return false;
-            }
-            pkl__emit_op(buf, PKL_GETATTR);
-            pkl__emit_cstr(buf, name->data);
-            pkl__store_memo(buf, obj->_obj);
-            return true;
-        }
-        case tp_boundmethod: {
-            py_Ref self = py_getslot(obj, 0);
-            if(!py_istype(self, tp_type)) {
-                return ValueError("tp_boundmethod: !py_istype(self, tp_type)");
-            }
-            py_Ref func = py_getslot(obj, 1);
-            if(!py_istype(func, tp_function)) {
-                return ValueError("tp_boundmethod: !py_istype(func, tp_function)");
-            }
-
-            Function* f = py_touserdata(func);
-            if(!_check_function(f)) return false;
-
-            c11_string* name = f->decl->code.name;
-            // NOTE: copied from logic of `case tp_type:`
-            pkl__emit_op(buf, PKL_TYPE);
-            py_Type type = py_totype(self);
-            buf->used_types[type] = true;
-            pkl__emit_int(buf, type);
-
-            pkl__emit_op(buf, PKL_GETATTR);
-            pkl__emit_cstr(buf, name->data);
-            return true;
-        }
+        // kipferl patch: see kipferl/pickle.c
+        case tp_function:
+        case tp_nativefunc: return k_write_function(buf, obj);
+        case tp_boundmethod: return k_write_bound_method(buf, obj);
+        case tp_namedict: return k_write_names(buf, obj);
+        case tp_module: return TypeError("cannot pickle 'module' object");
         case tp_array2d: {
             if(pkl__try_memo(buf, obj->_obj)) return true;
             c11_array2d* arr = py_touserdata(obj);
@@ -21953,6 +21750,7 @@ static bool pkl__write_value(PickleObject* buf, py_TValue* obj) {
                 return true;
             }
             if(ti->is_python) {
+                if(!k_check_picklable_type(ti)) return false;  // kipferl patch
                 NameDict* dict = PyObject__dict(obj->_obj);
                 for(int i = dict->used - 1; i >= 0; i--) {
                     NameDict_KV* kv = &dict->items[i];
@@ -21975,7 +21773,7 @@ static bool pkl__write_value(PickleObject* buf, py_TValue* obj) {
                 pkl__store_memo(buf, obj->_obj);
                 return true;
             }
-            return TypeError("'%t' object is not picklable", obj->type);
+            return TypeError("cannot pickle '%t' object", obj->type);  // kipferl patch
         }
     }
     c11__unreachable();
@@ -21991,19 +21789,6 @@ bool py_pickle_dumps(py_Ref val) {
     }
     pkl__emit_op(&buf, PKL_EOF);
     return PickleObject__py_submit(&buf, py_retval());
-}
-
-static py_Type pkl__header_find_type(c11_sv path) {
-    int sep_index = c11_sv__rindex(path, '.');
-    if(sep_index == -1) return py_gettype(NULL, py_namev(path));
-    c11_sv mod_name = c11_sv__slice2(path, 0, sep_index);
-    c11_sv name = c11_sv__slice(path, sep_index + 1);
-    char buf[PK_MAX_MODULE_PATH_LEN + 1];
-    // kipferl patch: the module name comes from the pickle and must fit the buffer
-    if(mod_name.size > PK_MAX_MODULE_PATH_LEN) return tp_nil;
-    memcpy(buf, mod_name.data, mod_name.size);
-    buf[mod_name.size] = '\0';
-    return py_gettype(buf, py_namev(name));
 }
 
 static bool pkl__header_read_sv(const unsigned char** p,
@@ -22451,7 +22236,7 @@ static bool PickleObject__py_submit(PickleObject* self, py_OutRef out) {
         if(self->used_types[type]) {
             c11_sbuf__write_int(&cleartext, type);
             c11_sbuf__write_char(&cleartext, '(');
-            c11_sbuf__write_type_path(&cleartext, type);
+            k_write_type_path(&cleartext, pk_typeinfo(type));  // kipferl patch
             c11_sbuf__write_char(&cleartext, ')');
         }
     }
@@ -30529,7 +30314,7 @@ bool py_callable(py_Ref val) {
         case tp_type: return true;
         case tp_boundmethod: return true;
         case tp_staticmethod: return true;
-        case tp_classmethod: return true;
+        // kipferl patch: a classmethod object cannot be called
         default: return py_tpfindmagic(val->type, __call__);
     }
 }
@@ -30712,6 +30497,9 @@ bool py_getattr(py_Ref self, py_Name name) {
         }
     }
 
+    // kipferl patch: a method has the attributes of its function
+    py_Ref function = k_wrapped_function(self);
+    if(function && !k_name_is(name, "__class__")) return py_getattr(function, name);
     if(k_object_attribute(self, ti, name)) return true;  // kipferl patch
 
     if(self->type == tp_module) {

@@ -13,26 +13,6 @@ static bool k_is_typing_union(py_Ref value) {
     return k_is_union(value) && *(bool*)py_touserdata(value);
 }
 
-// The name of a type as in its repr: with the module, unless the type is built in
-static void k_write_type_name(c11_sbuf* buf, py_TypeInfo* ti) {
-    if(ti->module && !py_isnil(ti->module) && ti->module->_obj != pk_current_vm->builtins->_obj) {
-        py_ModuleInfo* mi = py_touserdata(ti->module);
-        c11_sbuf__write_sv(buf, c11_string__sv(mi->path));
-        c11_sbuf__write_char(buf, '.');
-    }
-    pk_sprintf(buf, "%n", ti->qualname ? ti->qualname : ti->name);
-}
-
-// Return the name of a type without its module. As in CPython, the name of a built-in type can have
-// a module, for example "types.UnionType".
-static void k_type_name(py_TypeInfo* ti) {
-    c11_sv name = py_name2sv(ti->name);
-    bool has_module = ti->module && !py_isnil(ti->module);
-    int dot = has_module ? -1 : c11_sv__index(name, '.');
-    if(dot < 0) *py_retval() = *py_name2ref(ti->name);
-    else py_newstrv(py_retval(), (c11_sv){name.data + dot + 1, name.size - dot - 1});
-}
-
 // Add `value` to the list at the top of the stack, unless it is there
 static bool k_add_to_union(py_Ref value) {
     if(k_is_union(value)) {

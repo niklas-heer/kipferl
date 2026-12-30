@@ -1,13 +1,5 @@
 // Attributes of types and objects that PocketPy lacks. Included by vendor/pocketpy.c.
 
-static bool type__qualname__(int argc, py_Ref argv) {
-    PY_CHECK_ARGC(1);
-    py_TypeInfo* ti = py_touserdata(argv);
-    if(ti->qualname) *py_retval() = *py_name2ref(ti->qualname);
-    else k_type_name(ti);
-    return true;
-}
-
 static bool type__doc__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_Ref doc = py_getdict(argv, py_name("__doc__"));
@@ -128,6 +120,8 @@ static bool builtins_round(int argc, py_Ref argv);
 static bool builtins_compile(int argc, py_Ref argv);
 static bool builtins__import__(int argc, py_Ref argv);
 
+static bool k_no_keywords(py_CFunction function);
+
 // The most arguments of a native that takes keywords, with the class of a `__new__`
 #define K_NATIVE_ARGUMENTS 6
 
@@ -160,7 +154,7 @@ static int k_native_keywords(py_CFunction function, py_Ref argv, py_Ref p1, int 
             TypeError("%n.__init_subclass__() takes no keyword arguments",
                       ti->qualname ? ti->qualname : ti->name);
         } else {
-            TypeError("nativefunc does not accept keyword arguments");
+            k_no_keywords(function);
         }
         return -1;
     }
@@ -433,6 +427,6 @@ static void k_bind_set_functions(py_Ref builtins) {
 }
 
 static void k_type_register(void) {
-    py_bindproperty(tp_type, "__qualname__", type__qualname__, NULL);
+    k_type_names_register();
     py_bindproperty(tp_type, "__doc__", type__doc__, type__doc__set);
 }

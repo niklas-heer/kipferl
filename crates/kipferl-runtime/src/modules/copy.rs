@@ -58,6 +58,10 @@ callback!(copy, |arguments| {
         })?;
         return Ok(result.get().to_py());
     }
+    if object.is(ffi::py_PredefinedType_tp_namedict) {
+        // The names of an object are a dict in CPython.
+        return object.call_method(c"copy", &[]).map(Obj::to_py);
+    }
     if let Some(hook) = object.lookup(c"__copy__")? {
         return hook.call(&[]).map(Obj::to_py);
     }
@@ -223,6 +227,12 @@ fn deepcopy_new(value: Obj, memo: Obj) -> PyResult<Obj> {
         })?;
         return Ok(result.get());
     }
+    if value.is(ffi::py_PredefinedType_tp_namedict) {
+        let names = Kept::new(value.call_method(c"copy", &[])?);
+        let result = Kept::new(deepcopy_value(names.get(), memo)?);
+        remember(memo, value, result.get())?;
+        return Ok(result.get());
+    }
     let result = if let Some(hook) = value.lookup(c"__deepcopy__")? {
         hook.call(&[memo.to_py()])?
     } else if let Some(result) = copy_instance(value, &copier)? {
@@ -346,8 +356,13 @@ fn copy_instance(object: Obj, copier: &Copier) -> PyResult<Option<Obj>> {
         .into_iter()
         .filter_map(|name| builtin(name)?.as_type())
         .any(|class| object.is_instance(class));
-    let attributes = Kept::new(object.attribute(c"__dict__")?);
-    if !attributes.get().is_none() {
+    // An instance of a class made in Rust has no `__dict__`.
+    let attributes = attempt(
+        predefined_type(ffi::py_PredefinedType_tp_AttributeError),
+        || object.attribute(c"__dict__"),
+    )?;
+    if let Some(attributes) = attributes {
+        let attributes = Kept::new(attributes);
         let entries = Kept::new(attributes.get().call_method(c"items", &[])?);
         let list = type_object(predefined_type(ffi::py_PredefinedType_tp_list));
         let entries = Kept::new(list.call(&[entries.get().to_py()])?);
