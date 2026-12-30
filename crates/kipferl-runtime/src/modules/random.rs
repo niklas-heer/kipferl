@@ -5,7 +5,7 @@ use kipferl_pocketpy_sys as ffi;
 
 use super::bytearray::buffer;
 use super::py_api::{
-    Args, Py, callback, type_error as raise_type_error, value_error as raise_value_error,
+    Args, Obj, Py, callback, type_error as raise_type_error, value_error as raise_value_error,
 };
 use super::random_core::{Twister, float_hash, text_key};
 use crate::native::{
@@ -30,9 +30,8 @@ const METHODS: &[(&CStr, Callback)] = &[
     (c"seed", seed),
     (c"getstate", get_state),
     (c"setstate", set_state),
-    (c"random", random),
-    (c"getrandbits", getrandbits),
     (c"up_to", up_to),
+    (c"equip", equip),
     (c"shuffle", shuffle),
 ];
 
@@ -58,6 +57,50 @@ class Random:
         self = object.__new__(cls)
         self._kipferl_generator = _Generator()
         return self
+
+    # Whether the methods can take their numbers straight from the generator.
+    _kipferl_plain = True
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        for known in cls.__mro__:
+            if known is Random:
+                return
+            names = known.__dict__
+            for name in ("randrange", "random", "getrandbits", "_randbelow"):
+                if name in names:
+                    cls._kipferl_plain = False
+            if "_randbelow" in names:
+                return
+            if "getrandbits" in names:
+                cls._randbelow = Random._randbelow_with_getrandbits
+                return
+            if "random" in names:
+                cls._randbelow = Random._randbelow_without_getrandbits
+                return
+
+    def _randbelow(self, n):
+        return self._kipferl_generator.up_to(n - 1)
+
+    def _randbelow_with_getrandbits(self, n):
+        k = n.bit_length()
+        r = self.getrandbits(k)
+        while r >= n:
+            r = self.getrandbits(k)
+        return r
+
+    def _randbelow_without_getrandbits(self, n, maxsize=1 << 53):
+        if n >= maxsize:
+            import warnings
+            warnings.warn("Underlying random() generator does not supply \n"
+                          "enough bits to choose from a population range this large.\n"
+                          "To remove the range limitation, add a getrandbits() method.")
+            return _math.floor(self.random() * n)
+        limit = (maxsize - maxsize % n) / maxsize
+        r = self.random()
+        while r >= limit:
+            r = self.random()
+        return _math.floor(r * maxsize) % n
 
     def __init__(self, x=None):
         self.seed(x)
@@ -87,12 +130,6 @@ class Random:
     def __reduce__(self):
         return self.__class__, (), self.getstate()
 
-    def random(self):
-        return self._kipferl_generator.random()
-
-    def getrandbits(self, k):
-        return self._kipferl_generator.getrandbits(k)
-
     def randrange(self, start, stop=None, step=1):
         _check_integer(start)
         _check_integer(step)
@@ -101,7 +138,7 @@ class Random:
                 raise TypeError("Missing a non-None stop argument")
             if start <= 0:
                 raise ValueError("empty range for randrange()")
-            return self._kipferl_generator.up_to(start - 1)
+            return self._randbelow(start)
         _check_integer(stop)
         if step == 0:
             raise ValueError("zero step for randrange()")
@@ -109,23 +146,32 @@ class Random:
             steps = "" if step == 1 else f", {step}"
             raise ValueError(f"empty range in randrange({start}, {stop}{steps})")
         last = (stop - start - 1) // step if step > 0 else (start - stop - 1) // -step
-        return start + step * self._kipferl_generator.up_to(last)
+        if self._kipferl_plain:
+            return start + step * self._kipferl_generator.up_to(last)
+        return start + step * self._randbelow(last + 1)
 
     def randint(self, a, b):
         _check_integer(a)
         _check_integer(b)
         if a > b:
             raise ValueError(f"empty range in randrange({a}, {b + 1})")
-        return a + self._kipferl_generator.up_to(b - a)
+        if self._kipferl_plain:
+            return a + self._kipferl_generator.up_to(b - a)
+        return self.randrange(a, b + 1)
 
     def choice(self, seq):
         seq = _items(seq)
         if len(seq) == 0:
             raise IndexError("Cannot choose from an empty sequence")
-        return seq[self._kipferl_generator.up_to(len(seq) - 1)]
+        return seq[self._randbelow(len(seq))]
 
     def shuffle(self, x):
-        self._kipferl_generator.shuffle(x)
+        if self._kipferl_plain:
+            self._kipferl_generator.shuffle(x)
+            return
+        for i in range(len(x) - 1, 0, -1):
+            j = self._randbelow(i + 1)
+            x[i], x[j] = x[j], x[i]
 
     def sample(self, population, k, *, counts=None):
         population = _items(population)
@@ -146,7 +192,7 @@ class Random:
             return [population[bisect(totals, s)] for s in self.sample(range(total), k=k)]
         if k < 0 or k > n:
             raise ValueError("Sample larger than population or is negative")
-        up_to = self._kipferl_generator.up_to
+        below = self._randbelow
         result = []
         set_size = 21
         if k > 5:
@@ -157,15 +203,15 @@ class Random:
         if n <= set_size:
             pool = list(population)
             for i in range(k):
-                j = up_to(n - i - 1)
+                j = below(n - i)
                 result.append(pool[j])
                 pool[j] = pool[n - i - 1]
         else:
             selected = set()
             for i in range(k):
-                j = up_to(n - 1)
+                j = below(n)
                 while j in selected:
-                    j = up_to(n - 1)
+                    j = below(n)
                 selected.add(j)
                 result.append(population[j])
         return result
@@ -173,7 +219,7 @@ class Random:
     def choices(self, population, weights=None, *, cum_weights=None, k=1):
         population = _items(population)
         n = len(population)
-        random = self._kipferl_generator.random
+        random = self.random
         if weights is not None:
             if cum_weights is not None:
                 raise TypeError("Cannot specify both weights and cumulative weights")
@@ -208,34 +254,36 @@ class Random:
         return result
 
     def uniform(self, a, b):
-        return a + (b - a) * self._kipferl_generator.random()
+        return a + (b - a) * self.random()
 
     def gauss(self, mu=0.0, sigma=1.0):
         # Two values come from two random numbers; the second one waits.
         z = self.gauss_next
         self.gauss_next = None
         if z is None:
-            angle = self._kipferl_generator.random() * _math.tau
-            radius = _math.sqrt(-2.0 * _math.log(1.0 - self._kipferl_generator.random()))
+            angle = self.random() * _math.tau
+            radius = _math.sqrt(-2.0 * _math.log(1.0 - self.random()))
             z = _math.cos(angle) * radius
             self.gauss_next = _math.sin(angle) * radius
         return mu + z * sigma
 
 
-_shared = Random()
-seed = _shared.seed
-random = _shared._kipferl_generator.random
-getrandbits = _shared._kipferl_generator.getrandbits
-randrange = _shared.randrange
-randint = _shared.randint
-choice = _shared.choice
-shuffle = _shared.shuffle
-sample = _shared.sample
-choices = _shared.choices
-uniform = _shared.uniform
-gauss = _shared.gauss
-getstate = _shared.getstate
-setstate = _shared.setstate
+_Generator().equip(Random)
+
+_inst = Random()
+seed = _inst.seed
+random = _inst.random
+getrandbits = _inst.getrandbits
+randrange = _inst.randrange
+randint = _inst.randint
+choice = _inst.choice
+shuffle = _inst.shuffle
+sample = _inst.sample
+choices = _inst.choices
+uniform = _inst.uniform
+gauss = _inst.gauss
+getstate = _inst.getstate
+setstate = _inst.setstate
 "#;
 
 pub(super) const MODULE: NativeModule = NativeModule {
@@ -286,16 +334,24 @@ fn receiver(
     if !arguments.require_arity(count, count) {
         return None;
     }
-    let Some(generator) = arguments
-        .get(0)
-        .filter(|value| value.is_instance(GENERATOR_TYPE.load(Ordering::Acquire)))
-    else {
+    let is_generator = |value: &Obj| value.is_instance(GENERATOR_TYPE.load(Ordering::Acquire));
+    // SAFETY: the check above says that the stack has an argument.
+    let owner = unsafe { Obj::read(stack) };
+    // `random()` and `getrandbits()` are methods of `Random`.
+    let generator = if is_generator(&owner) {
+        Some(owner)
+    } else {
+        owner
+            .dict_attribute(c"_kipferl_generator")
+            .filter(is_generator)
+    };
+    let Some(generator) = generator else {
         type_error(c"expected a random generator");
         return None;
     };
     // SAFETY: the type check establishes Twister userdata. The stack keeps the
     // object alive, and no callback here runs Python code while it uses this.
-    let state = unsafe { &mut *generator.userdata::<Twister>() };
+    let state = unsafe { &mut *generator.value().userdata::<Twister>() };
     Some((state, arguments.get(1)))
 }
 
@@ -384,6 +440,15 @@ callback!(set_state, |arguments| {
 unsafe extern "C" fn random(argc: c_int, stack: ffi::py_StackRef) -> bool {
     receiver(argc, stack, 1).is_some_and(|(state, _)| return_number(state.random()))
 }
+
+callback!(equip, |arguments| {
+    // `Random` has these two in native code, and a subclass can replace them.
+    let class = arguments.get(1)?.as_type();
+    let class = class.ok_or_else(|| raise_type_error("expected a class"))?;
+    bind_type_method(class, c"random", random);
+    bind_type_method(class, c"getrandbits", getrandbits);
+    Ok(Py::None)
+});
 
 fn return_integer(value: u64) -> bool {
     let mut roots = RootFrame::new();
