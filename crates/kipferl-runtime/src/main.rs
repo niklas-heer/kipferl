@@ -729,6 +729,8 @@ fn check_syntax(vm: &Vm, paths: &[String]) -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 mod tests {
     use std::io::Cursor;
+    use std::path::Path;
+    use std::sync::{Mutex, PoisonError};
 
     use kipferl_format::{V2Payload, V2Trailer};
 
@@ -913,6 +915,25 @@ mod tests {
         (fp, out.stdout[32..].to_vec())
     }
 
+    /// The tests that build apps run one at a time. A process that another test
+    /// starts meanwhile would inherit the app while it is open for writing, and
+    /// Linux refuses to run such a file ("Text file busy").
+    static BUILDS: Mutex<()> = Mutex::new(());
+
+    /// Run `test` with the runtime's path, its bytes and an empty folder. Without
+    /// a built runtime there is nothing to test.
+    fn with_runtime(label: &str, test: impl FnOnce(&Path, &[u8], &Path)) {
+        let Some(runtime_path) = locate_runtime_binary() else {
+            return;
+        };
+        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
+        let turn = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
+        let work = TempDirGuard::new(label);
+        test(&runtime_path, &runtime, &work.0);
+        drop(work);
+        drop(turn);
+    }
+
     struct TempDirGuard(std::path::PathBuf);
     impl TempDirGuard {
         fn new(label: &str) -> Self {
@@ -943,68 +964,64 @@ mod tests {
         use std::os::unix::fs::{PermissionsExt, symlink};
         use std::process::Command;
 
-        let Some(runtime_path) = locate_runtime_binary() else {
-            return;
-        };
-        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
-        let work = TempDirGuard::new("matrix");
+        with_runtime("matrix", |_, runtime, work| {
+            let payload = marker_payload();
+            let app_bin = work.join("my_tool");
+            build_v2_binary(runtime, &payload, &app_bin);
 
-        let payload = marker_payload();
-        let app_bin = work.0.join("my_tool");
-        build_v2_binary(&runtime, &payload, &app_bin);
+            let ro_home = work.join("ro-home");
+            std::fs::create_dir(&ro_home).expect("create ro-home");
+            std::fs::set_permissions(&ro_home, std::fs::Permissions::from_mode(0o500))
+                .expect("make home read-only");
+            let other_cwd = work.join("other-cwd");
+            std::fs::create_dir(&other_cwd).expect("create other-cwd");
 
-        let ro_home = work.0.join("ro-home");
-        std::fs::create_dir(&ro_home).expect("create ro-home");
-        std::fs::set_permissions(&ro_home, std::fs::Permissions::from_mode(0o500))
-            .expect("make home read-only");
-        let other_cwd = work.0.join("other-cwd");
-        std::fs::create_dir(&other_cwd).expect("create other-cwd");
+            // Runtime-looking flags + read-only HOME + different cwd.
+            let out = Command::new(&app_bin)
+                .current_dir(&other_cwd)
+                .env("HOME", &ro_home)
+                .env("KIPFERL_CACHE_DIR", ro_home.join("no-cache"))
+                .args(["--version", "-c", "print(999)", "--check-syntax"])
+                .output()
+                .expect("run v2 app with runtime-like flags");
+            assert!(
+                out.status.success(),
+                "stderr: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                stdout.contains("ARGS:--version|-c|print(999)|--check-syntax\n"),
+                "{stdout}"
+            );
+            assert!(stdout.contains("MOD:KPFRL002-in-module\n"), "{stdout}");
+            assert!(stdout.contains("FILE:orig/my_tool.py\n"), "{stdout}");
 
-        // Runtime-looking flags + read-only HOME + different cwd.
-        let out = Command::new(&app_bin)
-            .current_dir(&other_cwd)
-            .env("HOME", &ro_home)
-            .env("KIPFERL_CACHE_DIR", ro_home.join("no-cache"))
-            .args(["--version", "-c", "print(999)", "--check-syntax"])
-            .output()
-            .expect("run v2 app with runtime-like flags");
-        assert!(
-            out.status.success(),
-            "stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            stdout.contains("ARGS:--version|-c|print(999)|--check-syntax\n"),
-            "{stdout}"
-        );
-        assert!(stdout.contains("MOD:KPFRL002-in-module\n"), "{stdout}");
-        assert!(stdout.contains("FILE:orig/my_tool.py\n"), "{stdout}");
+            // Symlink execution.
+            let link_path = work.join("linked_tool");
+            symlink(&app_bin, &link_path).expect("create symlink");
+            let out = Command::new(&link_path)
+                .current_dir(&other_cwd)
+                .args(["--version"])
+                .output()
+                .expect("run via symlink");
+            assert!(out.status.success());
+            assert!(String::from_utf8_lossy(&out.stdout).contains("ARGS:--version\n"));
 
-        // Symlink execution.
-        let link_path = work.0.join("linked_tool");
-        symlink(&app_bin, &link_path).expect("create symlink");
-        let out = Command::new(&link_path)
-            .current_dir(&other_cwd)
-            .args(["--version"])
-            .output()
-            .expect("run via symlink");
-        assert!(out.status.success());
-        assert!(String::from_utf8_lossy(&out.stdout).contains("ARGS:--version\n"));
-
-        // Renamed binary + PATH lookup.
-        let bin_dir = work.0.join("bin");
-        std::fs::create_dir(&bin_dir).expect("create bin dir");
-        let renamed = bin_dir.join("renamed-cli");
-        std::fs::rename(&app_bin, &renamed).expect("rename binary");
-        let out = Command::new("renamed-cli")
-            .current_dir(&other_cwd)
-            .env("PATH", &bin_dir)
-            .args(["-c", "hello"])
-            .output()
-            .expect("run renamed binary via PATH");
-        assert!(out.status.success());
-        assert!(String::from_utf8_lossy(&out.stdout).contains("ARGS:-c|hello\n"));
+            // Renamed binary + PATH lookup.
+            let bin_dir = work.join("bin");
+            std::fs::create_dir(&bin_dir).expect("create bin dir");
+            let renamed = bin_dir.join("renamed-cli");
+            std::fs::rename(&app_bin, &renamed).expect("rename binary");
+            let out = Command::new("renamed-cli")
+                .current_dir(&other_cwd)
+                .env("PATH", &bin_dir)
+                .args(["-c", "hello"])
+                .output()
+                .expect("run renamed binary via PATH");
+            assert!(out.status.success());
+            assert!(String::from_utf8_lossy(&out.stdout).contains("ARGS:-c|hello\n"));
+        });
     }
 
     #[test]
@@ -1012,93 +1029,81 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
 
-        let Some(runtime_path) = locate_runtime_binary() else {
-            return;
-        };
-        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
-        let work = TempDirGuard::new("damaged");
-        let app_bin = work.0.join("my_tool");
-        build_v2_binary(&runtime, &marker_payload(), &app_bin);
+        with_runtime("damaged", |_, runtime, work| {
+            let app_bin = work.join("my_tool");
+            build_v2_binary(runtime, &marker_payload(), &app_bin);
 
-        // Truncated payload (cut off trailer and tail of payload).
-        let full_bytes = std::fs::read(&app_bin).expect("read app binary");
-        let truncated_path = work.0.join("truncated-cli");
-        std::fs::write(&truncated_path, &full_bytes[..full_bytes.len() - 40])
-            .expect("write truncated");
-        std::fs::set_permissions(&truncated_path, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod truncated");
-        let out = Command::new(&truncated_path)
-            .output()
-            .expect("run truncated");
-        assert!(!out.status.success(), "truncated v2 binary must fail");
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("truncated"),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+            // Truncated payload (cut off trailer and tail of payload).
+            let full_bytes = std::fs::read(&app_bin).expect("read app binary");
+            let truncated_path = work.join("truncated-cli");
+            std::fs::write(&truncated_path, &full_bytes[..full_bytes.len() - 40])
+                .expect("write truncated");
+            std::fs::set_permissions(&truncated_path, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod truncated");
+            let out = Command::new(&truncated_path)
+                .output()
+                .expect("run truncated");
+            assert!(!out.status.success(), "truncated v2 binary must fail");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("truncated"),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
 
-        // Corrupted payload byte with intact trailer.
-        let mut corrupted_bytes = full_bytes;
-        let flip_pos = corrupted_bytes.len() - 40;
-        corrupted_bytes[flip_pos] ^= 0xff;
-        let corrupted_path = work.0.join("corrupted-cli");
-        std::fs::write(&corrupted_path, corrupted_bytes).expect("write corrupted");
-        std::fs::set_permissions(&corrupted_path, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod corrupted");
-        let out = Command::new(&corrupted_path)
-            .output()
-            .expect("run corrupted");
-        assert!(!out.status.success(), "corrupted v2 binary must fail");
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("checksum"),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+            // Corrupted payload byte with intact trailer.
+            let mut corrupted_bytes = full_bytes;
+            let flip_pos = corrupted_bytes.len() - 40;
+            corrupted_bytes[flip_pos] ^= 0xff;
+            let corrupted_path = work.join("corrupted-cli");
+            std::fs::write(&corrupted_path, corrupted_bytes).expect("write corrupted");
+            std::fs::set_permissions(&corrupted_path, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod corrupted");
+            let out = Command::new(&corrupted_path)
+                .output()
+                .expect("run corrupted");
+            assert!(!out.status.success(), "corrupted v2 binary must fail");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("checksum"),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        });
     }
 
     #[test]
     fn v2_tracebacks_show_original_filenames_and_lines() {
         use std::process::Command;
 
-        let Some(runtime_path) = locate_runtime_binary() else {
-            return;
-        };
-        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
-        let work = TempDirGuard::new("traceback");
-
-        let trace_payload = V2Payload {
-            entry_filename: "sub/entry.py".to_owned(),
-            entry_source: "import boom\n\nboom.fail()\n".to_owned(),
-            modules: vec![kipferl_format::V2Module {
-                name: "boom".to_owned(),
-                filename: "sub/boom.py".to_owned(),
-                is_package: false,
-                source: "def fail():\n    raise ValueError('exact line')\n".to_owned(),
-            }],
-            asset_directories: Vec::new(),
-            asset_files: Vec::new(),
-            bytecode: None,
-        };
-        let trace_bin = work.0.join("trace-cli");
-        build_v2_binary(&runtime, &trace_payload, &trace_bin);
-        let out = Command::new(&trace_bin).output().expect("run trace-cli");
-        assert!(!out.status.success());
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("File \"sub/entry.py\", line 3"), "{stderr}");
-        assert!(stderr.contains("File \"boom.py\", line 2"), "{stderr}");
+        with_runtime("traceback", |_, runtime, work| {
+            let trace_payload = V2Payload {
+                entry_filename: "sub/entry.py".to_owned(),
+                entry_source: "import boom\n\nboom.fail()\n".to_owned(),
+                modules: vec![kipferl_format::V2Module {
+                    name: "boom".to_owned(),
+                    filename: "sub/boom.py".to_owned(),
+                    is_package: false,
+                    source: "def fail():\n    raise ValueError('exact line')\n".to_owned(),
+                }],
+                asset_directories: Vec::new(),
+                asset_files: Vec::new(),
+                bytecode: None,
+            };
+            let trace_bin = work.join("trace-cli");
+            build_v2_binary(runtime, &trace_payload, &trace_bin);
+            let out = Command::new(&trace_bin).output().expect("run trace-cli");
+            assert!(!out.status.success());
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("File \"sub/entry.py\", line 3"), "{stderr}");
+            assert!(stderr.contains("File \"boom.py\", line 2"), "{stderr}");
+        });
     }
 
     #[test]
     fn v2_apps_extract_assets_and_remove_them_after_system_exit() {
         use std::process::Command;
 
-        let Some(runtime_path) = locate_runtime_binary() else {
-            return;
-        };
-        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
-        let work = TempDirGuard::new("assets");
-
-        let asset_payload = V2Payload {
+        with_runtime("assets", |_, runtime, work| {
+            let asset_payload = V2Payload {
             entry_filename: "app.py".to_owned(),
             entry_source: "import os, sys\ndir_path = os.path.dirname(__file__)\nwith open(os.path.join(dir_path, 'data.txt'), 'r') as f:\n    print(dir_path)\n    print(f.read())\nsys.exit(7)\n".to_owned(),
             modules: Vec::new(),
@@ -1109,23 +1114,24 @@ mod tests {
             }],
             bytecode: None,
         };
-        let asset_bin = work.0.join("asset-cli");
-        build_v2_binary(&runtime, &asset_payload, &asset_bin);
-        let out = Command::new(&asset_bin).output().expect("run asset-cli");
-        assert_eq!(
-            out.status.code(),
-            Some(7),
-            "stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let mut lines = stdout.lines();
-        let extracted_dir = lines.next().expect("printed temp dir");
-        assert_eq!(lines.next(), Some("asset-ok"));
-        assert!(
-            !std::path::Path::new(extracted_dir).exists(),
-            "temp asset dir {extracted_dir} must be cleaned up after SystemExit"
-        );
+            let asset_bin = work.join("asset-cli");
+            build_v2_binary(runtime, &asset_payload, &asset_bin);
+            let out = Command::new(&asset_bin).output().expect("run asset-cli");
+            assert_eq!(
+                out.status.code(),
+                Some(7),
+                "stderr: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let mut lines = stdout.lines();
+            let extracted_dir = lines.next().expect("printed temp dir");
+            assert_eq!(lines.next(), Some("asset-ok"));
+            assert!(
+                !std::path::Path::new(extracted_dir).exists(),
+                "temp asset dir {extracted_dir} must be cleaned up after SystemExit"
+            );
+        });
     }
 
     /// Fast exit keeps `SystemExit` codes and messages, prints stdout before the
@@ -1134,147 +1140,139 @@ mod tests {
     fn v2_apps_keep_exit_codes_messages_and_buffered_output() {
         use std::process::Command;
 
-        let Some(runtime_path) = locate_runtime_binary() else {
-            return;
-        };
-        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
-        let work = TempDirGuard::new("exit");
+        with_runtime("exit", |_, runtime, work| {
+            let flushed_file = work.join("atexit_flushed.txt");
+            let exit_payload = V2Payload {
+                entry_filename: "exit_check.py".to_owned(),
+                entry_source: format!(
+                    "import sys\nf = open({:?}, 'w')\nf.write('flushed-on-exit')\nmode = sys.argv[1]\nif mode == 'ok':\n    print('stdout-ok')\nelif mode == 'code':\n    sys.exit(42)\nelif mode == 'msg':\n    print('before-msg')\n    sys.exit('goodbye')\nelif mode == 'none':\n    sys.exit(None)\nelse:\n    print('before-boom')\n    raise RuntimeError('kaboom')\n",
+                    flushed_file.to_string_lossy()
+                ),
+                modules: Vec::new(),
+                asset_directories: Vec::new(),
+                asset_files: Vec::new(),
+                bytecode: None,
+            };
+            let exit_bin = work.join("exit-cli");
+            build_v2_binary(runtime, &exit_payload, &exit_bin);
 
-        let flushed_file = work.0.join("atexit_flushed.txt");
-        let exit_payload = V2Payload {
-            entry_filename: "exit_check.py".to_owned(),
-            entry_source: format!(
-                "import sys\nf = open({:?}, 'w')\nf.write('flushed-on-exit')\nmode = sys.argv[1]\nif mode == 'ok':\n    print('stdout-ok')\nelif mode == 'code':\n    sys.exit(42)\nelif mode == 'msg':\n    print('before-msg')\n    sys.exit('goodbye')\nelif mode == 'none':\n    sys.exit(None)\nelse:\n    print('before-boom')\n    raise RuntimeError('kaboom')\n",
-                flushed_file.to_string_lossy()
-            ),
-            modules: Vec::new(),
-            asset_directories: Vec::new(),
-            asset_files: Vec::new(),
-            bytecode: None,
-        };
-        let exit_bin = work.0.join("exit-cli");
-        build_v2_binary(&runtime, &exit_payload, &exit_bin);
+            let out = Command::new(&exit_bin).arg("ok").output().expect("ok");
+            assert_eq!(out.status.code(), Some(0));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "stdout-ok\n");
+            assert_eq!(
+                std::fs::read_to_string(&flushed_file).expect("atexit flushed file"),
+                "flushed-on-exit"
+            );
 
-        let out = Command::new(&exit_bin).arg("ok").output().expect("ok");
-        assert_eq!(out.status.code(), Some(0));
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "stdout-ok\n");
-        assert_eq!(
-            std::fs::read_to_string(&flushed_file).expect("atexit flushed file"),
-            "flushed-on-exit"
-        );
+            let out = Command::new(&exit_bin).arg("code").output().expect("code");
+            assert_eq!(out.status.code(), Some(42));
 
-        let out = Command::new(&exit_bin).arg("code").output().expect("code");
-        assert_eq!(out.status.code(), Some(42));
+            let out = Command::new(&exit_bin).arg("none").output().expect("none");
+            assert_eq!(out.status.code(), Some(0));
 
-        let out = Command::new(&exit_bin).arg("none").output().expect("none");
-        assert_eq!(out.status.code(), Some(0));
+            let out = Command::new(&exit_bin).arg("msg").output().expect("msg");
+            assert_eq!(out.status.code(), Some(1));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "before-msg\n");
+            assert_eq!(String::from_utf8_lossy(&out.stderr), "goodbye\n");
 
-        let out = Command::new(&exit_bin).arg("msg").output().expect("msg");
-        assert_eq!(out.status.code(), Some(1));
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "before-msg\n");
-        assert_eq!(String::from_utf8_lossy(&out.stderr), "goodbye\n");
-
-        let out = Command::new(&exit_bin).arg("boom").output().expect("boom");
-        assert_eq!(out.status.code(), Some(1));
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "before-boom\n");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("RuntimeError: kaboom"), "{stderr}");
-        assert!(
-            stderr.contains("error: Python execution failed"),
-            "{stderr}"
-        );
+            let out = Command::new(&exit_bin).arg("boom").output().expect("boom");
+            assert_eq!(out.status.code(), Some(1));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "before-boom\n");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("RuntimeError: kaboom"), "{stderr}");
+            assert!(
+                stderr.contains("error: Python execution failed"),
+                "{stderr}"
+            );
+        });
     }
 
     #[test]
     fn v2_precompiled_bytecode_keeps_tracebacks_and_rejects_mismatched_builds() {
         use std::process::Command;
 
-        let Some(runtime_path) = locate_runtime_binary() else {
-            return;
-        };
-        let runtime = std::fs::read(&runtime_path).expect("read runtime binary");
-        let work = TempDirGuard::new("precompiled");
+        with_runtime("precompiled", |runtime_path, runtime, work| {
+            let found_fp = kipferl_format::find_runtime_bytecode_fingerprint(runtime)
+                .expect("runtime binary must embed KPFRLBC1 fingerprint");
+            assert_eq!(
+                found_fp,
+                kipferl_runtime::precompiled::RUNTIME_BYTECODE_FINGERPRINT
+            );
 
-        let found_fp = kipferl_format::find_runtime_bytecode_fingerprint(&runtime)
-            .expect("runtime binary must embed KPFRLBC1 fingerprint");
-        assert_eq!(
-            found_fp,
-            kipferl_runtime::precompiled::RUNTIME_BYTECODE_FINGERPRINT
-        );
+            let entry_source = "import mod_a\n\ndef run():\n    return mod_a.boom()\n\nrun()\n";
+            let mod_source = "def boom():\n    data = b'bytes-const'\n    raise ValueError('from-' + data.decode())\n";
+            let (fp, entry_bc) = emit_bytecode(runtime_path, "src/main_bc.py", entry_source);
+            let (mod_fp, mod_bc) = emit_bytecode(runtime_path, "src/mod_a.py", mod_source);
+            assert_eq!(fp, found_fp);
+            assert_eq!(mod_fp, found_fp);
 
-        let entry_source = "import mod_a\n\ndef run():\n    return mod_a.boom()\n\nrun()\n";
-        let mod_source = "def boom():\n    data = b'bytes-const'\n    raise ValueError('from-' + data.decode())\n";
-        let (fp, entry_bc) = emit_bytecode(&runtime_path, "src/main_bc.py", entry_source);
-        let (mod_fp, mod_bc) = emit_bytecode(&runtime_path, "src/mod_a.py", mod_source);
-        assert_eq!(fp, found_fp);
-        assert_eq!(mod_fp, found_fp);
+            // Matching fingerprint: runs precompiled bytecode and preserves filenames,
+            // line numbers, AND source lines in tracebacks.
+            let payload = V2Payload {
+                entry_filename: "src/main_bc.py".to_owned(),
+                entry_source: entry_source.to_owned(),
+                modules: vec![kipferl_format::V2Module {
+                    name: "mod_a".to_owned(),
+                    filename: "src/mod_a.py".to_owned(),
+                    is_package: false,
+                    source: mod_source.to_owned(),
+                }],
+                asset_directories: Vec::new(),
+                asset_files: Vec::new(),
+                bytecode: Some(kipferl_format::V2Bytecode {
+                    runtime_fingerprint: fp,
+                    entry: entry_bc.clone(),
+                    modules: vec![mod_bc],
+                }),
+            };
+            let ok_bin = work.join("bc-trace");
+            build_v2_binary(runtime, &payload, &ok_bin);
+            let out = Command::new(&ok_bin).output().expect("run precompiled app");
+            assert!(!out.status.success());
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("File \"src/main_bc.py\", line 6"),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains("File \"src/main_bc.py\", line 4, in run"),
+                "{stderr}"
+            );
+            assert!(stderr.contains("return mod_a.boom()"), "{stderr}");
+            assert!(
+                stderr.contains("File \"mod_a.py\", line 3, in boom"),
+                "{stderr}"
+            );
+            assert!(stderr.contains("ValueError: from-bytes-const"), "{stderr}");
 
-        // Matching fingerprint: runs precompiled bytecode and preserves filenames,
-        // line numbers, AND source lines in tracebacks.
-        let payload = V2Payload {
-            entry_filename: "src/main_bc.py".to_owned(),
-            entry_source: entry_source.to_owned(),
-            modules: vec![kipferl_format::V2Module {
-                name: "mod_a".to_owned(),
-                filename: "src/mod_a.py".to_owned(),
-                is_package: false,
-                source: mod_source.to_owned(),
-            }],
-            asset_directories: Vec::new(),
-            asset_files: Vec::new(),
-            bytecode: Some(kipferl_format::V2Bytecode {
-                runtime_fingerprint: fp,
-                entry: entry_bc.clone(),
-                modules: vec![mod_bc],
-            }),
-        };
-        let ok_bin = work.0.join("bc-trace");
-        build_v2_binary(&runtime, &payload, &ok_bin);
-        let out = Command::new(&ok_bin).output().expect("run precompiled app");
-        assert!(!out.status.success());
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains("File \"src/main_bc.py\", line 6"),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("File \"src/main_bc.py\", line 4, in run"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("return mod_a.boom()"), "{stderr}");
-        assert!(
-            stderr.contains("File \"mod_a.py\", line 3, in boom"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("ValueError: from-bytes-const"), "{stderr}");
-
-        // Mismatched fingerprint: explicitly rejected before CodeObject__loads.
-        let mut wrong_fp = fp;
-        wrong_fp[0] ^= 0x55;
-        let bad_payload = V2Payload {
-            entry_filename: "src/main_bc.py".to_owned(),
-            entry_source: "print('should not run')\n".to_owned(),
-            modules: Vec::new(),
-            asset_directories: Vec::new(),
-            asset_files: Vec::new(),
-            bytecode: Some(kipferl_format::V2Bytecode {
-                runtime_fingerprint: wrong_fp,
-                entry: entry_bc,
+            // Mismatched fingerprint: explicitly rejected before CodeObject__loads.
+            let mut wrong_fp = fp;
+            wrong_fp[0] ^= 0x55;
+            let bad_payload = V2Payload {
+                entry_filename: "src/main_bc.py".to_owned(),
+                entry_source: "print('should not run')\n".to_owned(),
                 modules: Vec::new(),
-            }),
-        };
-        let bad_bin = work.0.join("bc-mismatch");
-        build_v2_binary(&runtime, &bad_payload, &bad_bin);
-        let out = Command::new(&bad_bin).output().expect("run mismatched app");
-        assert!(
-            !out.status.success(),
-            "mismatched bytecode must be rejected"
-        );
-        assert!(
-            String::from_utf8_lossy(&out.stdout).is_empty(),
-            "mismatched bytecode must not execute"
-        );
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("does not match"), "{stderr}");
+                asset_directories: Vec::new(),
+                asset_files: Vec::new(),
+                bytecode: Some(kipferl_format::V2Bytecode {
+                    runtime_fingerprint: wrong_fp,
+                    entry: entry_bc,
+                    modules: Vec::new(),
+                }),
+            };
+            let bad_bin = work.join("bc-mismatch");
+            build_v2_binary(runtime, &bad_payload, &bad_bin);
+            let out = Command::new(&bad_bin).output().expect("run mismatched app");
+            assert!(
+                !out.status.success(),
+                "mismatched bytecode must be rejected"
+            );
+            assert!(
+                String::from_utf8_lossy(&out.stdout).is_empty(),
+                "mismatched bytecode must not execute"
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("does not match"), "{stderr}");
+        });
     }
 }
