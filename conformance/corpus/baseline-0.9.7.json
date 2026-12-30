@@ -1,0 +1,2433 @@
+{
+  "command": "/usr/bin/kipferl run",
+  "oracle": "CPython 3.12.14",
+  "scripts_passed": 0,
+  "scripts_total": 50,
+  "runs_passed": 3,
+  "runs_total": 227,
+  "scripts": {
+    "arrow_pack_corpus": {
+      "pass": false,
+      "first_error": "SyntaxError: expected ')', got '@fstr-begin'",
+      "runs": [
+        {
+          "name": "pack",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "archives"
+          ],
+          "error": "SyntaxError: expected ')', got '@fstr-begin'"
+        },
+        {
+          "name": "duplicate",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr_last_line"
+          ],
+          "error": "SyntaxError: expected ')', got '@fstr-begin'"
+        },
+        {
+          "name": "usage",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected ')', got '@fstr-begin'"
+        }
+      ]
+    },
+    "awesome_pretty_csv": {
+      "pass": false,
+      "first_error": "AttributeError: 'NoneType' object has no attribute 'buffer'",
+      "runs": [
+        {
+          "name": "table",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "AttributeError: 'NoneType' object has no attribute 'buffer'"
+        },
+        {
+          "name": "empty-input",
+          "pass": false,
+          "differs": [
+            "stderr_last_line"
+          ],
+          "error": "AttributeError: 'NoneType' object has no attribute 'buffer'"
+        },
+        {
+          "name": "row-too-long",
+          "pass": false,
+          "differs": [
+            "stderr_last_line"
+          ],
+          "error": "AttributeError: 'NoneType' object has no attribute 'buffer'"
+        }
+      ]
+    },
+    "backup_rotate": {
+      "pass": false,
+      "first_error": "SyntaxError: f-string: single '}' is not allowed",
+      "runs": [
+        {
+          "name": "create-and-rotate",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files",
+            "archives"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "dry-run",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "new-folder",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "archives"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "already-exists",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "no-source",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "bad-days",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        }
+      ]
+    },
+    "bioplayground_guess_encoding": {
+      "pass": false,
+      "first_error": "SyntaxError: expected a literal, got '@id'",
+      "runs": [
+        {
+          "name": "sanger-stdin",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "solexa-file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "illumina-15",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "no-encoding",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "two-files",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "bad-number",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        }
+      ]
+    },
+    "changelog": {
+      "pass": false,
+      "first_error": "SyntaxError: invalid escape char",
+      "runs": [
+        {
+          "name": "stdin-with-links",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        },
+        {
+          "name": "git-since-tag",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        },
+        {
+          "name": "help",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        },
+        {
+          "name": "bad-date",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        }
+      ]
+    },
+    "circuitpython_msgfmt": {
+      "pass": false,
+      "first_error": "ImportError: No module named 'ast'",
+      "runs": [
+        {
+          "name": "compile",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "ImportError: No module named 'ast'"
+        },
+        {
+          "name": "output-file",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "ImportError: No module named 'ast'"
+        },
+        {
+          "name": "syntax-error",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "ImportError: No module named 'ast'"
+        },
+        {
+          "name": "version",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'ast'"
+        },
+        {
+          "name": "bad-option",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "ImportError: No module named 'ast'"
+        }
+      ]
+    },
+    "config_merge": {
+      "pass": false,
+      "first_error": "SyntaxError: expected statement end",
+      "runs": [
+        {
+          "name": "merge-all",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "overrides-flat",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "get",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "missing-key",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "broken-toml",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "bad-assignment",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        }
+      ]
+    },
+    "cpython_byext": {
+      "pass": false,
+      "first_error": "AttributeError: 'module' object has no attribute 'islink'",
+      "runs": [
+        {
+          "name": "tree",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "AttributeError: 'module' object has no attribute 'islink'"
+        },
+        {
+          "name": "missing",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "AttributeError: 'module' object has no attribute 'normcase'"
+        }
+      ]
+    },
+    "cpython_diff": {
+      "pass": false,
+      "first_error": "ImportError: No module named 'difflib'",
+      "runs": [
+        {
+          "name": "ndiff",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'difflib'"
+        },
+        {
+          "name": "context",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'difflib'"
+        },
+        {
+          "name": "html",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'difflib'"
+        },
+        {
+          "name": "bad-lines",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'difflib'"
+        }
+      ]
+    },
+    "cpython_md5sum": {
+      "pass": false,
+      "first_error": "SyntaxError: expected a literal, got '@id'",
+      "runs": [
+        {
+          "name": "files",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "basename-small-buffer",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "stdin",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "bad-option",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        }
+      ]
+    },
+    "cpython_reindent": {
+      "pass": false,
+      "first_error": "SyntaxError: expected a literal, got '@id'",
+      "runs": [
+        {
+          "name": "filter",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "in-place",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "dry-run-clean",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "bad-option",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        }
+      ]
+    },
+    "cron_explain": {
+      "pass": false,
+      "first_error": "SyntaxError: expected a literal, got '@id'",
+      "runs": [
+        {
+          "name": "office-hours",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "either-day",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "leap-day",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "alias",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "never",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "out-of-range",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "wrong-fields",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        }
+      ]
+    },
+    "csv_join": {
+      "pass": false,
+      "first_error": "TypeError: type 'str' is not an acceptable base type",
+      "runs": [
+        {
+          "name": "inner",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "TypeError: type 'str' is not an acceptable base type"
+        },
+        {
+          "name": "outer-to-file",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "TypeError: type 'str' is not an acceptable base type"
+        },
+        {
+          "name": "left",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "TypeError: type 'str' is not an acceptable base type"
+        },
+        {
+          "name": "bad-how",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "TypeError: type 'str' is not an acceptable base type"
+        },
+        {
+          "name": "missing-column",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "TypeError: type 'str' is not an acceptable base type"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "TypeError: type 'str' is not an acceptable base type"
+        }
+      ]
+    },
+    "datatools_csv_to_json": {
+      "pass": false,
+      "first_error": "TypeError: nativefunc does not accept keyword arguments",
+      "runs": [
+        {
+          "name": "file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "TypeError: nativefunc does not accept keyword arguments"
+        },
+        {
+          "name": "stdin-custom-header",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "required positional missing"
+        },
+        {
+          "name": "bad-delimiter",
+          "pass": false,
+          "differs": [
+            "stderr_last_line"
+          ],
+          "error": "TypeError: nativefunc does not accept keyword arguments"
+        }
+      ]
+    },
+    "datatools_date_seq": {
+      "pass": false,
+      "first_error": "ImportError: No module named 'pprint'",
+      "runs": [
+        {
+          "name": "days",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'pprint'"
+        },
+        {
+          "name": "weekdays-format",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'pprint'"
+        },
+        {
+          "name": "months",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'pprint'"
+        },
+        {
+          "name": "years-regex",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'pprint'"
+        },
+        {
+          "name": "hours",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'pprint'"
+        },
+        {
+          "name": "length-mismatch",
+          "pass": false,
+          "differs": [
+            "stderr_last_line"
+          ],
+          "error": "ImportError: No module named 'pprint'"
+        }
+      ]
+    },
+    "datatools_join_tsv": {
+      "pass": false,
+      "first_error": "AttributeError: 'module' object has no attribute 'getsize'",
+      "runs": [
+        {
+          "name": "inner",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "AttributeError: 'module' object has no attribute 'getsize'"
+        },
+        {
+          "name": "left",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "AttributeError: 'module' object has no attribute 'getsize'"
+        },
+        {
+          "name": "full-different-columns",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "AttributeError: 'module' object has no attribute 'getsize'"
+        },
+        {
+          "name": "one-file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "AttributeError: 'ArgumentParser' object has no attribute 'print_help'"
+        },
+        {
+          "name": "missing-column",
+          "pass": false,
+          "differs": [
+            "stderr_last_line"
+          ],
+          "error": "AttributeError: 'module' object has no attribute 'getsize'"
+        }
+      ]
+    },
+    "eliben_history_histogram": {
+      "pass": false,
+      "first_error": "SyntaxError: invalid escape char",
+      "runs": [
+        {
+          "name": "all",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        },
+        {
+          "name": "date-range",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        },
+        {
+          "name": "bad-number",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        }
+      ]
+    },
+    "env_check": {
+      "pass": false,
+      "first_error": "SyntaxError: expected ':', got ','",
+      "runs": [
+        {
+          "name": "problems",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected ':', got ','"
+        },
+        {
+          "name": "ok",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected ':', got ','"
+        },
+        {
+          "name": "strict",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected ':', got ','"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected ':', got ','"
+        }
+      ]
+    },
+    "expense_report": {
+      "pass": false,
+      "first_error": "ImportError: No module named 'decimal'",
+      "runs": [
+        {
+          "name": "two-formats",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'decimal'"
+        },
+        {
+          "name": "budget",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'decimal'"
+        },
+        {
+          "name": "bad-budget",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'decimal'"
+        },
+        {
+          "name": "only-header",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "ImportError: No module named 'decimal'"
+        }
+      ]
+    },
+    "find_duplicates": {
+      "pass": false,
+      "first_error": "ImportError: No module named 'itertools.groupby'; 'itertools' is not a package",
+      "runs": [
+        {
+          "name": "report",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "ImportError: No module named 'itertools.groupby'; 'itertools' is not a package"
+        },
+        {
+          "name": "delete-min-size",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "ImportError: No module named 'itertools.groupby'; 'itertools' is not a package"
+        },
+        {
+          "name": "link",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'itertools.groupby'; 'itertools' is not a package"
+        },
+        {
+          "name": "none",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'itertools.groupby'; 'itertools' is not a package"
+        },
+        {
+          "name": "conflicting-options",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'itertools.groupby'; 'itertools' is not a package"
+        },
+        {
+          "name": "not-a-directory",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'itertools.groupby'; 'itertools' is not a package"
+        }
+      ]
+    },
+    "geekcomputers_batch_rename": {
+      "pass": false,
+      "first_error": "AttributeError: 'Path' object has no attribute 'glob'",
+      "runs": [
+        {
+          "name": "rename",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "AttributeError: 'Path' object has no attribute 'glob'"
+        },
+        {
+          "name": "dry-run-compound",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "AttributeError: 'Path' object has no attribute 'glob'"
+        },
+        {
+          "name": "target-exists",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "AttributeError: 'Path' object has no attribute 'glob'"
+        },
+        {
+          "name": "no-directory",
+          "pass": true
+        },
+        {
+          "name": "too-few-arguments",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "required positional missing"
+        }
+      ]
+    },
+    "geekcomputers_time_delta": {
+      "pass": false,
+      "first_error": "stdout line 1: expected '25200', got \"Unexpected error: 'type' object has no attribute 'strptime'\"",
+      "runs": [
+        {
+          "name": "sample",
+          "pass": false,
+          "differs": [
+            "stdout"
+          ],
+          "error": "stdout line 1: expected '25200', got \"Unexpected error: 'type' object has no attribute 'strptime'\""
+        },
+        {
+          "name": "bad-count",
+          "pass": true
+        },
+        {
+          "name": "bad-timestamp",
+          "pass": false,
+          "differs": [
+            "stdout"
+          ],
+          "error": "stdout line 1: expected \"Error: time data '2015-05-10' does not match format '%a %d %b %Y %H:%M:%S %z'\", got \"Unexpected error: 'type' object has no attribute 'strptime'\""
+        }
+      ]
+    },
+    "git_report": {
+      "pass": false,
+      "first_error": "SyntaxError: f-string: single '}' is not allowed",
+      "runs": [
+        {
+          "name": "report",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "since",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "no-matches",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "not-a-repository",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        }
+      ]
+    },
+    "grpc_namespace_qualifiers": {
+      "pass": false,
+      "first_error": "SyntaxError: expected '@id', got 'match'",
+      "runs": [
+        {
+          "name": "fixes-files",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "files"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        },
+        {
+          "name": "selected-clean-file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        },
+        {
+          "name": "nothing-to-check",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        }
+      ]
+    },
+    "hash_files": {
+      "pass": false,
+      "first_error": "ImportError: No module named '__future__'",
+      "runs": [
+        {
+          "name": "directory",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "blake2-to-file",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "check",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "malformed-manifest",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "bad-algorithm",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        }
+      ]
+    },
+    "ics_agenda": {
+      "pass": false,
+      "first_error": "SyntaxError: expected ':', got ','",
+      "runs": [
+        {
+          "name": "week-in-berlin",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected ':', got ','"
+        },
+        {
+          "name": "two-days-utc",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected ':', got ','"
+        },
+        {
+          "name": "unknown-zone",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected ':', got ','"
+        },
+        {
+          "name": "bad-event",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected ':', got ','"
+        }
+      ]
+    },
+    "job_runner": {
+      "pass": false,
+      "first_error": "SyntaxError: expected statement end",
+      "runs": [
+        {
+          "name": "success",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "failure-and-timeout",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "dry-run",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "cycle",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "unknown-dependency",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected statement end"
+        }
+      ]
+    },
+    "json_diff": {
+      "pass": false,
+      "first_error": "SyntaxError: expected 'else', got ':'",
+      "runs": [
+        {
+          "name": "changes",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected 'else', got ':'"
+        },
+        {
+          "name": "color-from-stdin",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected 'else', got ':'"
+        },
+        {
+          "name": "equal",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected 'else', got ':'"
+        },
+        {
+          "name": "invalid-json",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected 'else', got ':'"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected 'else', got ':'"
+        }
+      ]
+    },
+    "jsonl_query": {
+      "pass": false,
+      "first_error": "SyntaxError: expected a literal, got '@id'",
+      "runs": [
+        {
+          "name": "where-select",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "group",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "sort-limit-stdin",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "bad-line",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "bad-aggregate",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected a literal, got '@id'"
+        }
+      ]
+    },
+    "kubernetes_boilerplate": {
+      "pass": false,
+      "first_error": "ImportError: No module named 'difflib'",
+      "runs": [
+        {
+          "name": "tree",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'difflib'"
+        },
+        {
+          "name": "verbose-failures",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'difflib'"
+        },
+        {
+          "name": "walk-one-file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'difflib'"
+        },
+        {
+          "name": "help-unknown",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'difflib'"
+        }
+      ]
+    },
+    "log_summary": {
+      "pass": false,
+      "first_error": "SyntaxError: expected an expression, got match",
+      "runs": [
+        {
+          "name": "report",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got match"
+        },
+        {
+          "name": "json-from-stdin",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got match"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected an expression, got match"
+        },
+        {
+          "name": "bad-top",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got match"
+        }
+      ]
+    },
+    "md_links": {
+      "pass": false,
+      "first_error": "SyntaxError: expected newline after line continuation character",
+      "runs": [
+        {
+          "name": "directory",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected newline after line continuation character"
+        },
+        {
+          "name": "one-good-file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected newline after line continuation character"
+        },
+        {
+          "name": "missing-path",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected newline after line continuation character"
+        }
+      ]
+    },
+    "micropython_verifygitlog": {
+      "pass": false,
+      "first_error": "TypeError: expected 3 arguments, got 2",
+      "runs": [
+        {
+          "name": "good-message",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "TypeError: expected 3 arguments, got 2"
+        },
+        {
+          "name": "bad-message",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "TypeError: expected 3 arguments, got 2"
+        },
+        {
+          "name": "git-history",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "AttributeError: 'Popen' object has no attribute 'stdout'"
+        },
+        {
+          "name": "help",
+          "pass": true
+        }
+      ]
+    },
+    "node_gypi_to_gn": {
+      "pass": false,
+      "first_error": "ImportError: No module named '__future__'",
+      "runs": [
+        {
+          "name": "convert",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "replace",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "not-a-dictionary",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "no-argument",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        }
+      ]
+    },
+    "norvig_lispy": {
+      "pass": false,
+      "first_error": "SyntaxError: expected a literal, got '{'",
+      "runs": [
+        {
+          "name": "program",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '{'"
+        },
+        {
+          "name": "errors",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected a literal, got '{'"
+        }
+      ]
+    },
+    "precommit_debug_statements": {
+      "pass": false,
+      "first_error": "ImportError: No module named '__future__'",
+      "runs": [
+        {
+          "name": "clean",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "finds-statements",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "no-files",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        }
+      ]
+    },
+    "precommit_pretty_format_json": {
+      "pass": false,
+      "first_error": "SyntaxError: expected ')', got '@fstr-begin'",
+      "runs": [
+        {
+          "name": "diff",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected ')', got '@fstr-begin'"
+        },
+        {
+          "name": "autofix-top-keys",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "files"
+          ],
+          "error": "SyntaxError: expected ')', got '@fstr-begin'"
+        },
+        {
+          "name": "tab-indent-keep-order",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "files"
+          ],
+          "error": "SyntaxError: expected ')', got '@fstr-begin'"
+        },
+        {
+          "name": "invalid-json",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "SyntaxError: expected ')', got '@fstr-begin'"
+        },
+        {
+          "name": "unknown-option",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected ')', got '@fstr-begin'"
+        }
+      ]
+    },
+    "precommit_requirements_fixer": {
+      "pass": false,
+      "first_error": "SyntaxError: invalid escape char",
+      "runs": [
+        {
+          "name": "sorts",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "files"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        },
+        {
+          "name": "already-sorted",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr_last_line"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        }
+      ]
+    },
+    "publicapis_format": {
+      "pass": false,
+      "first_error": "SyntaxError: invalid escape char",
+      "runs": [
+        {
+          "name": "valid",
+          "pass": false,
+          "differs": [
+            "exit_code"
+          ],
+          "error": "SyntaxError: invalid escape char"
+        },
+        {
+          "name": "problems",
+          "pass": false,
+          "differs": [
+            "stdout"
+          ],
+          "error": "stdout line 1: expected '(L005) Animals category is not alphabetical order', got '<end of output>'"
+        },
+        {
+          "name": "no-argument",
+          "pass": false,
+          "differs": [
+            "stdout"
+          ],
+          "error": "stdout line 1: expected 'No .md file passed (file should contain Markdown table syntax)', got '<end of output>'"
+        }
+      ]
+    },
+    "realpython_sha1sum": {
+      "pass": false,
+      "first_error": "unknown option",
+      "runs": [
+        {
+          "name": "files-and-stdin",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "unknown option"
+        },
+        {
+          "name": "version",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "expected one argument"
+        },
+        {
+          "name": "help",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "unknown option"
+        },
+        {
+          "name": "missing-and-directory",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "NameError: name 'FileNotFoundError' is not defined"
+        }
+      ]
+    },
+    "render_template": {
+      "pass": false,
+      "first_error": "SyntaxError: expected '@id', got 'match'",
+      "runs": [
+        {
+          "name": "to-stdout",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        },
+        {
+          "name": "to-file",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        },
+        {
+          "name": "unknown-name",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        },
+        {
+          "name": "keep-unknown",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        },
+        {
+          "name": "bad-placeholder",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        },
+        {
+          "name": "bad-value",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected '@id', got 'match'"
+        }
+      ]
+    },
+    "retry_command": {
+      "pass": false,
+      "first_error": "ImportError: No module named 'shlex'",
+      "runs": [
+        {
+          "name": "succeeds-on-third",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'shlex'"
+        },
+        {
+          "name": "gives-up",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'shlex'"
+        },
+        {
+          "name": "stop-code-debug",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'shlex'"
+        },
+        {
+          "name": "timeout",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'shlex'"
+        },
+        {
+          "name": "signal",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'shlex'"
+        },
+        {
+          "name": "command-not-found",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'shlex'"
+        },
+        {
+          "name": "no-command",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'shlex'"
+        },
+        {
+          "name": "zero-attempts",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'shlex'"
+        }
+      ]
+    },
+    "semver_bump": {
+      "pass": false,
+      "first_error": "SyntaxError: expected an expression, got =",
+      "runs": [
+        {
+          "name": "minor-in-all-files",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "SyntaxError: expected an expression, got ="
+        },
+        {
+          "name": "prerelease-dry-run",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got ="
+        },
+        {
+          "name": "sort",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got ="
+        },
+        {
+          "name": "not-newer",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected an expression, got ="
+        },
+        {
+          "name": "no-command",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got ="
+        },
+        {
+          "name": "invalid-version",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected an expression, got ="
+        }
+      ]
+    },
+    "setup_wizard": {
+      "pass": false,
+      "first_error": "ImportError: No module named 'dataclasses.field'; 'dataclasses' is not a package",
+      "runs": [
+        {
+          "name": "answers-with-mistakes",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "ImportError: No module named 'dataclasses.field'; 'dataclasses' is not a package"
+        },
+        {
+          "name": "keep-existing",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'dataclasses.field'; 'dataclasses' is not a package"
+        },
+        {
+          "name": "discard",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "ImportError: No module named 'dataclasses.field'; 'dataclasses' is not a package"
+        },
+        {
+          "name": "input-ends-early",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named 'dataclasses.field'; 'dataclasses' is not a package"
+        }
+      ]
+    },
+    "slug_rename": {
+      "pass": false,
+      "first_error": "SyntaxError: f-string: single '}' is not allowed",
+      "runs": [
+        {
+          "name": "rename",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "dry-run-underscore",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "undo",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "files"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "nothing-to-undo",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        },
+        {
+          "name": "not-a-folder",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: f-string: single '}' is not allowed"
+        }
+      ]
+    },
+    "swift_counters_to_sql": {
+      "pass": false,
+      "first_error": "TypeError: 'FileIO' object is not iterable",
+      "runs": [
+        {
+          "name": "import",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code",
+            "sqlite"
+          ],
+          "error": "TypeError: 'FileIO' object is not iterable"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr_last_line"
+          ],
+          "error": "OSError: [Errno 2] No such file or directory: 'none.csv'"
+        }
+      ]
+    },
+    "text_table": {
+      "pass": false,
+      "first_error": "SyntaxError: nested ternary expressions without `()` are ambiguous",
+      "runs": [
+        {
+          "name": "csv-plain",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: nested ternary expressions without `()` are ambiguous"
+        },
+        {
+          "name": "box-wrapped",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: nested ternary expressions without `()` are ambiguous"
+        },
+        {
+          "name": "jsonl-markdown",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: nested ternary expressions without `()` are ambiguous"
+        },
+        {
+          "name": "tsv-grid",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: nested ternary expressions without `()` are ambiguous"
+        },
+        {
+          "name": "bad-json",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: nested ternary expressions without `()` are ambiguous"
+        },
+        {
+          "name": "empty",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: nested ternary expressions without `()` are ambiguous"
+        },
+        {
+          "name": "missing-file",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: nested ternary expressions without `()` are ambiguous"
+        }
+      ]
+    },
+    "timetrack": {
+      "pass": false,
+      "first_error": "ImportError: No module named '__future__'",
+      "runs": [
+        {
+          "name": "start",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "sqlite"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "stop",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code",
+            "sqlite"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "already-running",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "sqlite"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "report",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "export",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "nothing-to-stop",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "unknown-command",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        }
+      ]
+    },
+    "todo_scan": {
+      "pass": false,
+      "first_error": "ImportError: No module named '__future__'",
+      "runs": [
+        {
+          "name": "by-path",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "by-owner-excluded",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "json-limit",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        },
+        {
+          "name": "missing-root",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "ImportError: No module named '__future__'"
+        }
+      ]
+    },
+    "tree_view": {
+      "pass": false,
+      "first_error": "SyntaxError: expected an expression, got @fstr-spec",
+      "runs": [
+        {
+          "name": "default",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got @fstr-spec"
+        },
+        {
+          "name": "sizes-hidden-ignore",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got @fstr-spec"
+        },
+        {
+          "name": "directories-level",
+          "pass": false,
+          "differs": [
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got @fstr-spec"
+        },
+        {
+          "name": "bad-level",
+          "pass": false,
+          "differs": [
+            "stderr",
+            "exit_code"
+          ],
+          "error": "SyntaxError: expected an expression, got @fstr-spec"
+        },
+        {
+          "name": "not-a-directory",
+          "pass": false,
+          "differs": [
+            "stderr"
+          ],
+          "error": "SyntaxError: expected an expression, got @fstr-spec"
+        }
+      ]
+    }
+  }
+}
