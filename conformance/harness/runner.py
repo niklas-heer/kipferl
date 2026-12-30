@@ -254,14 +254,15 @@ def _follow(case: Case, program: Program, expected: list[int], expected_stdout: 
     marked, points = trace.instrument(case.program, case.symbols)
     observed, work = run(case, program, source=marked)
     unordered = any(name in case.source for name in (b"threading", b"concurrent", b"asyncio"))
-    problem = trace.divergence(points, expected, trace.path(observed.stdout), unordered, case.hidden_lines)
+    # The signature counts lines without the known-failure lines, or listing the failure would change it.
+    problem, shown = (trace.divergence(points, expected, trace.path(observed.stdout), unordered, hidden) for hidden in (0, case.hidden_lines))
     marked_stdout = normalise(observed, case.volatile, work).stdout
     problem = problem or trace.other_kind(expected_stdout, marked_stdout)
     if not problem and not unordered and trace.without_marks(marked_stdout) != trace.without_marks(expected_stdout):
         problem = f"{trace.SAME_OUTPUT}not when the same code stands in a slightly different file"
     if problem:
         result.signature = problem[:200]
-        result.detail = f"  {problem}"
+        result.detail = f"  {shown or problem}"
 
 
 def select(filters: list[str], root: Path = CASES) -> tuple[list[Case], list[Result]]:
