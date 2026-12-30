@@ -63,6 +63,11 @@ def vars(object):
 
 
 def _terminal_columns():
+    # shutil is large. Only a program that has loaded it can have replaced its
+    # get_terminal_size(), so the others get the width without it.
+    shutil = _sys.modules.get('shutil')
+    if shutil is not None:
+        return shutil.get_terminal_size().columns
     try:
         columns = int(_os.environ['COLUMNS'])
     except (KeyError, ValueError):
