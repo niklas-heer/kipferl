@@ -29,7 +29,6 @@ const MAX_RESULT_BYTES: usize = 64 * 1024 * 1024;
 const PROGRAMMING_ERROR: i64 = -1;
 /// The message is the index of the parameter with an unsupported type.
 const PARAMETER_ERROR: i64 = -2;
-const NOT_SUPPORTED_ERROR: i64 = -4;
 const DATA_ERROR: i64 = -3;
 
 const SIGNATURES: &[NativeSignature] = &[
@@ -580,46 +579,6 @@ fn return_none() -> bool {
     return_value(none)
 }
 
-/// Whether a URI asks for a database in memory that several connections share.
-/// The bundled library has no shared cache and would give each its own data.
-fn shares_memory(uri: &str) -> bool {
-    let Some(rest) = uri.strip_prefix("file:") else {
-        return false;
-    };
-    let rest = rest.split('#').next().unwrap_or_default();
-    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let mut memory = percent_decoded(path) == b":memory:";
-    let mut shared = false;
-    for parameter in query.split('&') {
-        let (name, value) = parameter.split_once('=').unwrap_or((parameter, ""));
-        match (&*percent_decoded(name), &*percent_decoded(value)) {
-            (b"mode", mode) => memory = mode == b"memory" || path == ":memory:",
-            (b"cache", cache) => shared = cache == b"shared",
-            _ => {}
-        }
-    }
-    memory && shared
-}
-
-fn percent_decoded(text: &str) -> Vec<u8> {
-    let mut decoded = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&first, after)) = rest.split_first() {
-        let escaped = (first == b'%')
-            .then(|| after.get(..2))
-            .flatten()
-            .and_then(|digits| std::str::from_utf8(digits).ok())
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
-        decoded.push(escaped.unwrap_or(first));
-        rest = if escaped.is_some() {
-            after.get(2..).unwrap_or_default()
-        } else {
-            after
-        };
-    }
-    decoded
-}
-
 fn open_database(
     database: &str,
     timeout: f64,
@@ -659,12 +618,6 @@ unsafe extern "C" fn open(argc: c_int, stack: ffi::py_StackRef) -> bool {
     };
     if database.contains('\0') {
         return value_error(c"embedded null byte");
-    }
-    if uri && shares_memory(&database) {
-        return return_failure(&Failure::new(
-            NOT_SUPPORTED_ERROR,
-            "Kipferl does not support cache=shared for a database in memory, share one connection or use a file",
-        ));
     }
     let connection = match open_database(&database, timeout, uri) {
         Ok(connection) => connection,

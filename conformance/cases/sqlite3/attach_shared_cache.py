@@ -1,7 +1,5 @@
 # behaviour: sqlite3.connect.attaches-a-shared-database-in-memory
 # profiles: full
-# known-failure: ATTACH with cache=shared opens a separate empty database, share one connection or attach a file
-# known-signature: stdout line 1: expected "[('t',)]", got '[]'
 import sqlite3
 
 URI = "file:attached?mode=memory&cache=shared"
