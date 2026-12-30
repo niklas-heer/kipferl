@@ -3,20 +3,64 @@ use crate::native::{NativeModule, NativeModuleKind, Value, execute_inline_module
 #[cfg(not(kipferl_precompiled_stdlib))]
 const COMPATIBILITY_SOURCE: &str = r#"
 from random import _kipferl_secure_word
+from enum import Enum
+
+
+class SafeUUID(Enum):
+    safe = 0
+    unsafe = -1
+    unknown = None
+
+
+_bytes = bytes
+_int = int
+_WIDTHS = (("a 32", 8), ("a 16", 4), ("a 16", 4), ("an 8", 2), ("an 8", 2), ("a 48", 12))
 
 
 class UUID:
-    def __init__(self, hex):
-        if not isinstance(hex, str):
-            raise TypeError("UUID() argument must be a string")
-        compact = hex.replace("urn:", "").replace("uuid:", "").strip("{}").replace("-", "")
-        if len(compact) != 32:
-            raise ValueError("badly formed hexadecimal UUID string")
-        for digit in compact:
-            if digit not in "0123456789abcdefABCDEF":
-                raise ValueError(f"invalid literal for int() with base 16: {compact!r}")
-        self._hex = compact.lower()
-        self._bytes = bytes([int(compact[index:index + 2], 16) for index in range(0, 32, 2)])
+    # The parameters hide `bytes` and `int` in this method.
+    def __init__(self, hex=None, bytes=None, bytes_le=None, fields=None, int=None,
+                 version=None, *, is_safe=SafeUUID.unknown):
+        if [hex, bytes, bytes_le, fields, int].count(None) != 4:
+            raise TypeError("one of the hex, bytes, bytes_le, fields, "
+                            "or int arguments must be given")
+        if hex is not None:
+            hex = hex.replace("urn:", "").replace("uuid:", "").strip("{}").replace("-", "")
+            if len(hex) != 32:
+                raise ValueError("badly formed hexadecimal UUID string")
+            for digit in hex:
+                if digit not in "0123456789abcdefABCDEF":
+                    raise ValueError(f"invalid literal for int() with base 16: {hex!r}")
+            hex = hex.lower()
+        if bytes_le is not None:
+            if len(bytes_le) != 16:
+                raise ValueError("bytes_le is not a 16-char string")
+            bytes = (bytes_le[3::-1] + bytes_le[5:3:-1] + bytes_le[7:5:-1] + bytes_le[8:])
+        if bytes is not None:
+            if len(bytes) != 16:
+                raise ValueError("bytes is not a 16-char string")
+            assert isinstance(bytes, _bytes), repr(bytes)
+            hex = bytes.hex()
+        if fields is not None:
+            if len(fields) != 6:
+                raise ValueError("fields is not a 6-tuple")
+            hex = ""
+            for number, (value, (bits, digits)) in enumerate(zip(fields, _WIDTHS)):
+                if not 0 <= value < 1 << 4 * digits:
+                    raise ValueError(f"field {number + 1} out of range (need {bits}-bit value)")
+                hex += f"{value:0{digits}x}"
+        if int is not None:
+            # A Kipferl integer has 64 bits, so it is never too large.
+            if not 0 <= int:
+                raise ValueError("int is out of range (need a 128-bit value)")
+            hex = f"{int:032x}"
+        if version is not None:
+            if not 1 <= version <= 5:
+                raise ValueError("illegal version number")
+            variant = "89ab"[_int(hex[16], 16) & 3]
+            hex = f"{hex[:12]}{version:x}{hex[13:16]}{variant}{hex[17:]}"
+        self._hex = hex
+        self.is_safe = is_safe
 
     def __str__(self):
         value = self._hex
@@ -44,7 +88,7 @@ class UUID:
 
     @property
     def bytes(self):
-        return self._bytes
+        return _bytes.fromhex(self._hex)
 
     @property
     def int(self):
