@@ -21,6 +21,16 @@ pub(super) const MODULE: NativeModule = NativeModule {
     initializer: Some(initialize),
 };
 
+pub(super) const PATH_MODULE: NativeModule = NativeModule {
+    name: c"xml.etree.ElementPath",
+    kind: NativeModuleKind::Create,
+    functions: &[],
+    signatures: &[],
+    int_constants: &[],
+    type_aliases: &[],
+    initializer: Some(initialize_path),
+};
+
 thread_local! {
     static TYPE: Cell<ffi::py_Type> = const { Cell::new(0) };
 }
@@ -42,12 +52,13 @@ fn initialize(_: Value) {
         c"_parse(parser, data, encoding, is_final, is_patient)",
         parse,
     );
-    py_api::run_python_asset!(
-        py_api::new_module(c"xml.etree.ElementPath"),
-        c"xml.etree.ElementPath",
-        "python/element_path.py"
-    );
     py_api::run_python_asset!(module, c"xml.etree.ElementTree", "python/element_tree.py");
+}
+
+fn initialize_path(_: Value) {
+    if let Some(module) = py_api::module(c"xml.etree.ElementPath") {
+        py_api::run_python_asset!(module, c"xml.etree.ElementPath", "python/element_path.py");
+    }
 }
 
 fn parser_of(object: &Obj) -> PyResult<&RefCell<Parser>> {

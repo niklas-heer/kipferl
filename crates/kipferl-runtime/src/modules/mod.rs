@@ -246,6 +246,7 @@ const MODULES: &[NativeModule] = &[
     unicodedata::MODULE,
     uuid::MODULE,
     xml_etree::MODULE,
+    xml_etree::PATH_MODULE,
     #[cfg(feature = "formats")]
     yaml::MODULE,
     #[cfg(feature = "archives")]
