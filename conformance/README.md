@@ -45,6 +45,12 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `... --mode raw,run,built` | Start the runtime directly, through `kipferl run`, or as a built app. `all` means all three |
 | `... --kipferl PATH` | The CLI for the modes `run` and `built` |
 | `... --jobs N` | Parallel cases, 4 by default |
+| `python3 conformance/run.py status` | Measure everything and write `status.json` and `STATUS.md` |
+| `python3 conformance/run.py ratchet --base origin/main` | Refuse to lose what an earlier commit had |
+| `python3 conformance/run.py claims` | Refuse hand-written compatibility claims in public text |
+| `python3 conformance/run.py fuzz [domain ...]` | Compare random small expressions |
+| `python3 conformance/run.py control` | Test the harness: CPython plays the runtime, so every difference is a false alarm |
+| `mise run conformance-gate` | Build everything and run all checks of a pull request |
 | `python3 conformance/run.py lint [filter ...]` | Check the cases themselves, without Kipferl |
 | `... -v` | Also show passing cases and how known failures fail |
 
@@ -108,6 +114,10 @@ content and permissions. Both programs get the same input, an empty home directo
 
 There is no free pattern, because one could hide any difference. Print a fixed or sorted value instead.
 
+A case that matches runs four more times, because an order that depends on memory addresses matches by luck now and then. Then a marked
+copy runs. It shows whether Kipferl takes the same branches and whether the claimed symbol gives the same kind of value, such as an
+object and not a dict.
+
 ## Rules for cases
 
 The lint enforces these. They exist because the old suite accepted a dict or an object, so it passed while `subprocess.run` was wrong.
@@ -123,3 +133,99 @@ The lint enforces these. They exist because the old suite accepted a dict or an 
    does not test it.
 6. **Be repeatable.** Two CPython runs with different hash seeds must agree. Sort sets, and do not print times or process IDs.
 7. **Test the edges:** empty input, errors, repeated calls, and two modules together.
+8. **Keep helper modules simple.** A `.py` file that the case brings along may not branch.
+
+## Status
+
+`status.json` is the only source for compatibility claims. `STATUS.md` shows the same data to people. Write both after every change of the
+runtime or of a case, with builds of the same commit:
+
+```sh
+bash conformance/build.sh
+python3 conformance/run.py status --runtime target/gate/full --core-runtime target/gate/core
+```
+
+The command refuses to write while a case fails that is not listed. `status --check` measures again and fails if the committed files say
+something else, so the file cannot describe an older runtime.
+
+| Key | Content |
+| --- | --- |
+| `schema` | 1. New optional fields keep the number. A changed or removed field raises it |
+| `python` | The CPython version that decides |
+| `evidence` | One entry per tested runtime: `target`, `profile`, `mode`, `kipferl` (its version) and `sha256`. The only part that `--check` ignores, because a rebuild changes the digest |
+| `surface_sha256` | Digest of `surface/cpython-3.12-linux.json`, the generated list of what CPython offers |
+| `summary` | The counts of the sections below |
+| `cases` | Per case: `sha256` of its text without the known-failure lines, `behaviours`, and `known_failures` with `reason` and `fails_as` for each tag |
+| `behaviours` | Per behaviour: `case`, `results` for each profile (`pass`, `fail`, `not-applicable`) and `proof`, how the harness showed that the case tests the symbol |
+| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `passing`, `failing` and `parameters_untested` |
+| `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
+| `corpus` | Per script: `passes` and `sha256` |
+| `only_in_kipferl` | Public names that CPython does not have |
+
+A symbol has one of five states:
+
+- `verified`: it exists, takes the same arguments, passes at least one behaviour and has no known difference. This proves those behaviours only.
+- `untested`: it exists and takes the same arguments. Nobody checked what it does.
+- `different`: a case, the comparison of the arguments or the fuzzer found a difference.
+- `unknown`: the inventory could not decide, for example because it has no object to call the method on.
+- `missing`: it is not there.
+
+The inventory compares arguments by calling, because Kipferl has no `inspect`. It does not compare default values.
+
+## What a pull request must pass
+
+`run.py gate` runs these checks and goes on after a failure:
+
+1. **Status.** The committed files match a fresh run of every case, the inventory, the fuzzer with seed 0 and the corpus.
+2. **Modes.** Every case also passes through `kipferl run` and as a built app.
+3. **Ratchet.** Compared with the target branch and the last release that has a status file, nothing gets worse: no behaviour, no verified
+   symbol, no corpus script, no larger share of fuzz differences, no smaller inventory. The old text of an edited or deleted case runs
+   again, so nobody can weaken a case until it passes. The corpus and the harness may not change together with the runtime.
+4. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Numbers belong between
+   `<!-- conformance:summary -->` and `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`).
+   `run.py claims --write` fills them in.
+
+The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs
+`run.py ratchet --lock-corpus`. Text that quotes an old number for a good reason, such as a dated blog post, goes into
+`allowed-claims.toml`:
+
+```toml
+[[allowed]]
+file = "website/src/app/blog/example/page.tsx"
+text = "the exact text, at least 20 characters"
+reason = "Dated release post, and the text says that the number was wrong"
+```
+
+The nightly job fuzzes with a new seed and many more expressions, writes each new difference as a case file, runs every case in every mode
+on the full and the core runtime, and runs `control`.
+
+## Fuzzer
+
+The domains are `format`, `str`, `number`, `re`, `json` and `path`. A seed always gives the same expressions. Each difference shrinks to a
+small expression first. `--write-cases DIR` writes cases to start from, and `--new` reports only symbols that `status.json` does not list as
+different yet.
+
+## Another engine
+
+Only the modes `run` and `built` know the Kipferl CLI. Everything else accepts any program that runs `PROGRAM script.py arguments`. Pass it
+with `--runtime`. `control` proves this with CPython itself.
+
+## The older tests
+
+`tests/cpython` holds adapted tests that once reported 1,725 passes out of 1,725 while `subprocess.run(text=True)` failed. They accept
+several results and never say which behaviour they cover, so they cannot support a claim. They still catch crashes and regressions within a
+few seconds. That is why `tests/compat_runner.py` stays as a check, prints no share of passing tests and points here.
+
+## Known limits
+
+- A person has to judge whether the words of a behaviour say more than its case shows. `os.path.join.handles-every-edge-case` with one
+  simple call passes every automatic check.
+- The gate runs the harness of the pull request itself. The ratchet forces a harness change into a pull request of its own, and a reviewer
+  has to read it.
+- The claims check knows many phrases, not every possible one.
+- Only linux-x86_64 is measured. macOS and ARM have no status yet.
+- For some `runtime.*` behaviours, and for operators of built-in types, the proof that the case tests the claim is weak. The field `proof`
+  says `reviewed` or `operator` there.
+- The marked copy runs in the raw mode only.
+- Known failures without a tag accept any ordinary failure in the modes `run` and `built`.
+- The local cache of CPython's results is trusted. CI starts without one.
