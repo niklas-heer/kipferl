@@ -53,24 +53,29 @@ def _items(sequence):
 
 
 class Random:
+    def __new__(cls, *args, **kwargs):
+        # A subclass can leave out the call of __init__, and pickle does too.
+        self = object.__new__(cls)
+        self._kipferl_generator = _Generator()
+        return self
+
     def __init__(self, x=None):
-        self._generator = _Generator()
         self.seed(x)
 
     def seed(self, a=None, version=2):
         if version != 2:
             raise ValueError("Kipferl supports only version 2 of random.seed()")
-        self._generator.seed(a)
+        self._kipferl_generator.seed(a)
         self.gauss_next = None
 
     def getstate(self):
-        return 3, self._generator.getstate(), self.gauss_next
+        return 3, self._kipferl_generator.getstate(), self.gauss_next
 
     def setstate(self, state):
         version, words, gauss_next = state
         if version != 3:
             raise ValueError("state with version %s passed to Random.setstate() of version 3" % version)
-        self._generator.setstate(words)
+        self._kipferl_generator.setstate(words)
         self.gauss_next = gauss_next
 
     def __getstate__(self):
@@ -83,10 +88,10 @@ class Random:
         return self.__class__, (), self.getstate()
 
     def random(self):
-        return self._generator.random()
+        return self._kipferl_generator.random()
 
     def getrandbits(self, k):
-        return self._generator.getrandbits(k)
+        return self._kipferl_generator.getrandbits(k)
 
     def randrange(self, start, stop=None, step=1):
         _check_integer(start)
@@ -96,7 +101,7 @@ class Random:
                 raise TypeError("Missing a non-None stop argument")
             if start <= 0:
                 raise ValueError("empty range for randrange()")
-            return self._generator.up_to(start - 1)
+            return self._kipferl_generator.up_to(start - 1)
         _check_integer(stop)
         if step == 0:
             raise ValueError("zero step for randrange()")
@@ -104,23 +109,23 @@ class Random:
             steps = "" if step == 1 else f", {step}"
             raise ValueError(f"empty range in randrange({start}, {stop}{steps})")
         last = (stop - start - 1) // step if step > 0 else (start - stop - 1) // -step
-        return start + step * self._generator.up_to(last)
+        return start + step * self._kipferl_generator.up_to(last)
 
     def randint(self, a, b):
         _check_integer(a)
         _check_integer(b)
         if a > b:
             raise ValueError(f"empty range in randrange({a}, {b + 1})")
-        return a + self._generator.up_to(b - a)
+        return a + self._kipferl_generator.up_to(b - a)
 
     def choice(self, seq):
         seq = _items(seq)
         if len(seq) == 0:
             raise IndexError("Cannot choose from an empty sequence")
-        return seq[self._generator.up_to(len(seq) - 1)]
+        return seq[self._kipferl_generator.up_to(len(seq) - 1)]
 
     def shuffle(self, x):
-        self._generator.shuffle(x)
+        self._kipferl_generator.shuffle(x)
 
     def sample(self, population, k, *, counts=None):
         population = _items(population)
@@ -141,7 +146,7 @@ class Random:
             return [population[bisect(totals, s)] for s in self.sample(range(total), k=k)]
         if k < 0 or k > n:
             raise ValueError("Sample larger than population or is negative")
-        up_to = self._generator.up_to
+        up_to = self._kipferl_generator.up_to
         result = []
         set_size = 21
         if k > 5:
@@ -168,7 +173,7 @@ class Random:
     def choices(self, population, weights=None, *, cum_weights=None, k=1):
         population = _items(population)
         n = len(population)
-        random = self._generator.random
+        random = self._kipferl_generator.random
         if weights is not None:
             if cum_weights is not None:
                 raise TypeError("Cannot specify both weights and cumulative weights")
@@ -203,15 +208,15 @@ class Random:
         return result
 
     def uniform(self, a, b):
-        return a + (b - a) * self._generator.random()
+        return a + (b - a) * self._kipferl_generator.random()
 
     def gauss(self, mu=0.0, sigma=1.0):
         # Two values come from two random numbers; the second one waits.
         z = self.gauss_next
         self.gauss_next = None
         if z is None:
-            angle = self._generator.random() * _math.tau
-            radius = _math.sqrt(-2.0 * _math.log(1.0 - self._generator.random()))
+            angle = self._kipferl_generator.random() * _math.tau
+            radius = _math.sqrt(-2.0 * _math.log(1.0 - self._kipferl_generator.random()))
             z = _math.cos(angle) * radius
             self.gauss_next = _math.sin(angle) * radius
         return mu + z * sigma
@@ -219,8 +224,8 @@ class Random:
 
 _shared = Random()
 seed = _shared.seed
-random = _shared._generator.random
-getrandbits = _shared._generator.getrandbits
+random = _shared._kipferl_generator.random
+getrandbits = _shared._kipferl_generator.getrandbits
 randrange = _shared.randrange
 randint = _shared.randint
 choice = _shared.choice
@@ -261,7 +266,7 @@ fn initialize(module: Value) {
 
 unsafe extern "C" fn new_generator(_argc: c_int, _stack: ffi::py_StackRef) -> bool {
     let mut roots = RootFrame::new();
-    let state = Twister::from_key(&[0]);
+    let state = Twister::UNSEEDED;
     roots
         .object_with_userdata(GENERATOR_TYPE.load(Ordering::Acquire), 0, state)
         .map_or_else(

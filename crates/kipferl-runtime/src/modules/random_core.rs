@@ -15,6 +15,12 @@ pub(super) struct Twister {
 }
 
 impl Twister {
+    /// A generator that nobody seeded. Like the one of `CPython` it gives zeros.
+    pub(super) const UNSEEDED: Self = Self {
+        words: [0; SIZE],
+        index: 0,
+    };
+
     /// `init_by_array` of the reference implementation. The key is not empty.
     pub(super) fn from_key(key: &[u32]) -> Self {
         let mut words = [19_650_218_u32; SIZE];
