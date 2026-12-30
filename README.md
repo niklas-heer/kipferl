@@ -22,7 +22,7 @@ kipferl build hello.py -o hello
 ./hello
 ```
 
-- **One small file.** A simple app has about 2.9 MB on Linux. It holds your code,
+- **One small file.** A simple app has about 3.0 MB on Linux. It holds your code,
   your data files and the runtime.
 - **Starts fast.** Hello world starts in under 2 ms, a tool with `argparse` and
   `json` in about 3 ms. Python itself needs 9 ms and 23 ms on the same machine.
@@ -463,7 +463,7 @@ otherwise select the old binary.
 
 | Mode | Size on Linux | Needs | Use it for |
 |------|------|--------------|----------|
-| `universal` | 2.9 or 5.8 MB, plus your files | Nothing | Sharing your app |
+| `universal` | 3.0 or 6.0 MB, plus your files | Nothing | Sharing your app |
 | `executable` | A few KB | pocketpy-kipferl | Machines that have the runtime |
 | `single` | A few KB | pocketpy-kipferl | A plain Python file |
 
@@ -704,7 +704,7 @@ fast as with 0.9.7. Three things help:
 <summary>Why is the binary so small?</summary>
 
 The runtime has only what command-line tools need. Apps that need no database,
-no network and no archives get a smaller runtime with 2.9 MB instead of 5.8 MB.
+no network and no archives get a smaller runtime with 3.0 MB instead of 6.0 MB.
 The small one had only 1.4 MB in 0.9.7. It has grown because it now follows
 CPython much more closely.
 </details>

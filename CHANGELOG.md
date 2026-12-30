@@ -102,9 +102,9 @@ edits. The entries marked "Breaking" name them.
   machine, hello world starts in 1.5 ms instead of 13 ms, an app with `argparse`
   and `json` in 3.3 ms instead of 13 ms, and one with `sqlite3` in 2.1 ms instead
   of 19 ms. A check in CI fails if startup becomes much slower again.
-- Apps are larger, because more of Python works. Hello world has 2.9 MB on Linux
-  instead of 1.9 MB. An app that needs the larger runtime has about 5.8 MB, a
-  little less than before.
+- Apps are larger, because more of Python works. Hello world has 3.0 MB on Linux
+  instead of 1.9 MB. An app that needs the larger runtime has about 6.0 MB, as
+  before.
 
 ### Changed
 
