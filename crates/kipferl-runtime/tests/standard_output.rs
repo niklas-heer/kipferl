@@ -67,11 +67,17 @@ except BrokenPipeError as error:
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_full_disk_gives_status_120() -> std::io::Result<()> {
-    let full = OpenOptions::new().write(true).open("/dev/full")?;
+#[expect(
+    clippy::expect_used,
+    reason = "The test needs the device that is always full."
+)]
+fn a_full_disk_gives_status_120() {
+    let full = OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full");
     let output = run("print('lost')", full.into());
     assert_eq!(output.status.code(), Some(120), "{output:?}");
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(errors.contains("No space left on device"), "{errors}");
-    Ok(())
 }
