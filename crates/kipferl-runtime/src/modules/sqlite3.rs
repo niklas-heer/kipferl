@@ -396,6 +396,60 @@ class Cursor:
         self._rows = []
 
 
+def _fold(name):
+    # As in CPython, only names without other letters than ASCII ignore the case.
+    return name.lower() if name.isascii() else name
+
+
+class Row:
+    def __init__(self, cursor, data):
+        if not isinstance(cursor, Cursor):
+            raise TypeError(f"Row() argument 1 must be sqlite3.Cursor, not {type(cursor).__name__}")
+        if not isinstance(data, tuple):
+            raise TypeError(f"Row() argument 2 must be tuple, not {type(data).__name__}")
+        self._description = cursor.description or ()
+        self._data = data
+
+    def keys(self):
+        return [column[0] for column in self._description]
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            return self._data[key]
+        if isinstance(key, int):
+            if key < -len(self._data) or key >= len(self._data):
+                raise IndexError("tuple index out of range")
+            return self._data[key]
+        if not isinstance(key, str):
+            raise IndexError("Index must be int or string")
+        folded = _fold(key)
+        for index in range(len(self._description)):
+            if _fold(self._description[index][0]) == folded:
+                return self._data[index]
+        raise IndexError("No item with that key")
+
+    def __len__(self):
+        return len(self._data)
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __contains__(self, value):
+        return value in self._data
+
+    def __eq__(self, other):
+        if not isinstance(other, Row):
+            return NotImplemented
+        return self._description == other._description and self._data == other._data
+
+    def __ne__(self, other):
+        equal = self.__eq__(other)
+        return equal if equal is NotImplemented else not equal
+
+    def __hash__(self):
+        return hash((self._description, self._data))
+
+
 def connect(database, timeout=5.0, detect_types=0, isolation_level="", check_same_thread=True, factory=None, cached_statements=128, uri=False, autocommit=LEGACY_TRANSACTION_CONTROL):
     if factory is None:
         factory = Connection
