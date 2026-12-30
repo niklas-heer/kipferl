@@ -38,6 +38,8 @@ See [daily totals](counters/README.md) for the action relay, deployment order an
 | `content/docs/` | MDX documentation; `meta.json` defines navigation |
 | `src/app/(home)/page.tsx` | Landing page |
 | `src/app/blog/` | Dated release stories and engineering articles |
+| `src/app/(home)/changelog/` | Changelog page, built from `../CHANGELOG.md` |
+| `src/app/changelog.xml/route.ts` | Atom feed with one entry per release |
 | `src/app/docs/[[...slug]]/page.tsx` | Shared documentation rendering and source-version notice |
 | `src/lib/source.ts` | Content loading and machine-readable documentation |
 | `src/app/api/search/route.ts` | Search index |
@@ -81,6 +83,14 @@ README aligned with the repository's `VERSION`.
 Preserve the historical scope of release articles and performance measurements;
 do not imply that rebuilding source updates the CLI's embedded release assets.
 The public contributor guide lives in `content/docs/guides/development.mdx`.
+
+The changelog page, its feed and `llms-full.txt` read the repository's
+`CHANGELOG.md` at build time. Edit only that file. `src/lib/changelog.ts` checks
+the version headings, dates, group names and comparison links, and the build
+stops with the line number when an entry does not parse. Minor and major
+versions get the most room on the page. A release looks small when it only has
+security updates, or when its text says "The CLI, runtime, and loader are
+unchanged". `tests/changelog.mjs` checks the page and runs with `test:browser`.
 
 Recipe blocks in `content/docs/guides/recipes.mdx` mirror `examples/recipes/`.
 From the repository root, run:

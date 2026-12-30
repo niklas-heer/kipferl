@@ -31,6 +31,10 @@ export function baseOptions(): BaseLayoutProps {
         url: "/blog",
       },
       {
+        text: "Changelog",
+        url: "/changelog",
+      },
+      {
         text: "GitHub",
         url: "https://github.com/niklas-heer/kipferl",
         external: true,
