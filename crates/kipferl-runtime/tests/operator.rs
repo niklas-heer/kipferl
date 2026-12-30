@@ -32,7 +32,8 @@ fn preserves_numeric_identity_sequence_and_call_helpers() {
         "assert self_concat == [1, 2, 1, 2]\n",
         "assert operator.length_hint([1, 2]) == 2\n",
         "assert operator.length_hint('界') == 1\n",
-        "assert operator.length_hint(iter([]), 9) == 9\n",
+        "assert operator.length_hint(iter([]), 9) == 0\n",
+        "assert operator.length_hint((item for item in []), 9) == 9\n",
         "assert operator.call(lambda a, b: a + b, 2, 3) == 5",
     ));
 

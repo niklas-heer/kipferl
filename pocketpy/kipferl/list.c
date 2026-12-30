@@ -208,9 +208,78 @@ static bool list__reversed__(int argc, py_Ref argv) {
     return true;
 }
 
+/************ __length_hint__ of the iterators ************/
+
+static bool k_give_length(py_i64 length) {
+    py_newint(py_retval(), length > 0 ? length : 0);
+    return true;
+}
+
+static bool k_list_hint(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    list_iterator* self = py_touserdata(argv);
+    return k_give_length((py_i64)self->vec->length - self->index);
+}
+
+static bool k_list_reverse_hint(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    list_iterator* self = py_touserdata(argv);
+    return k_give_length(self->index < self->vec->length ? (py_i64)self->index + 1 : 0);
+}
+
+static bool k_tuple_hint(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    tuple_iterator* self = py_touserdata(argv);
+    return k_give_length(self->length - self->index);
+}
+
+static bool k_str_hint(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    int size, count = 0;
+    const char* data = py_tostrn(py_getslot(argv, 0), &size);
+    for(int i = *(int*)py_touserdata(argv); i < size; i += k_utf8_size(data + i, size - i)) count++;
+    return k_give_length(count);
+}
+
+static bool k_bytes_hint(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    int size;
+    py_tobytes(py_getslot(argv, 0), &size);
+    return k_give_length(size - *(int*)py_touserdata(argv));
+}
+
+static bool k_range_hint(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    RangeIterator* self = py_touserdata(argv);
+    Range rest = self->range;
+    rest.start = self->current;
+    return k_give_length(k_range_length(&rest));
+}
+
+static bool k_dict_hint(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    DictIterator rest = *(DictIterator*)py_touserdata(argv);
+    int count = 0;
+    if(rest.dict != NULL && !DictIterator__modified(&rest)) {
+        while(DictIterator__next(&rest)) count++;
+    }
+    return k_give_length(count);
+}
+
+static void k_bind_length_hints(void) {
+    py_bindmethod(tp_list_iterator, "__length_hint__", k_list_hint);
+    py_bindmethod(tp_tuple_iterator, "__length_hint__", k_tuple_hint);
+    py_bindmethod(tp_str_iterator, "__length_hint__", k_str_hint);
+    py_bindmethod(tp_bytes_iterator, "__length_hint__", k_bytes_hint);
+    py_bindmethod(tp_range_iterator, "__length_hint__", k_range_hint);
+    py_bindmethod(tp_dict_iterator, "__length_hint__", k_dict_hint);
+}
+
 static void k_list_reverseiterator_register(void) {
     py_Type type = pk_newtype("list_reverseiterator", tp_object, NULL, NULL, false, true);
     pk_current_vm->tp_list_reverseiterator = type;
     py_bindmagic(type, __iter__, pk_wrapper__self);
     py_bindmagic(type, __next__, list_reverseiterator__next__);
+    py_bindmethod(type, "__length_hint__", k_list_reverse_hint);
+    k_bind_length_hints();
 }

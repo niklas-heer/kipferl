@@ -31,7 +31,7 @@ the result:
 | `attribute.c` | `__getattribute__`, `__setattr__`, `__delattr__` and descriptors. |
 | `namedict.c` | The attributes of instances, types and modules, in insertion order. |
 | `sort.c` | `list.sort()`. |
-| `list.c` | Assigning and deleting slices of a list. Joining, repeating and searching lists and tuples. |
+| `list.c` | Assigning and deleting slices of a list. Joining, repeating and searching lists and tuples. `reversed(list)`, and `__length_hint__` of the iterators. |
 | `names.c` | The dict methods of `__dict__`, `vars()` and `globals()`. |
 | `super.c` | `super()` in methods and class methods, and `super(Class, object)`. |
 | `type.c` | The names of types, and the default `repr()`. |
