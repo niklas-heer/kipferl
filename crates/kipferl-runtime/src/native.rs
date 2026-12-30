@@ -1240,6 +1240,13 @@ pub fn value_error(message: &'static CStr) -> bool {
     }
 }
 
+#[cfg_attr(
+    not(feature = "formats"),
+    allow(
+        dead_code,
+        reason = "Used by feature-gated format modules and upcoming core module updates"
+    )
+)]
 pub fn value_error_message(message: &str) -> bool {
     let message = CString::new(message)
         .unwrap_or_else(|_| c"invalid value (error contains a NUL byte)".to_owned());
