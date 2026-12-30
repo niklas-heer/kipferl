@@ -292,6 +292,19 @@ pub fn module(name: &CStr) -> Option<Obj> {
     (!raw.is_null()).then(|| Obj(unsafe { *raw }))
 }
 
+/// Import a module, which loads it on first use.
+pub fn import(name: &CStr) -> PyResult<Obj> {
+    // SAFETY: the VM is active and `name` is NUL-terminated.
+    match unsafe { ffi::py_import(name.as_ptr()) } {
+        1 => returned(true),
+        0 => Err(raise(
+            Error::Runtime,
+            &format!("module {name:?} is missing from this build"),
+        )),
+        _ => Err(Raised),
+    }
+}
+
 /// Run a full garbage collection, which finalizes unreachable files.
 pub fn collect() {
     // SAFETY: every live value of the caller is rooted by its callback stack.
@@ -424,12 +437,16 @@ impl Obj {
             self.type_name().as_str(),
             "bytearray" | "array" | "memoryview"
         ) {
-            let converted = builtin(c"bytes")
-                .ok_or_else(|| type_error("bytes is unavailable"))?
-                .call(&[self.to_py()])?;
-            if let Some(bytes) = converted.bytes() {
-                return Ok(bytes);
+            let mut data = Vec::new();
+            let length = self.call_method(c"__len__", &[])?.index()?;
+            let item = self.attribute(c"__getitem__")?;
+            for index in 0..length {
+                let byte = item.call(&[Py::Int(index)])?.index()?;
+                data.push(
+                    u8::try_from(byte).map_err(|_| value_error("byte must be in range(0, 256)"))?,
+                );
             }
+            return Ok(data);
         }
         Err(type_error(&format!(
             "a bytes-like object is required, not '{}'",
@@ -795,8 +812,17 @@ pub fn run_source(module: Obj, file: &'static CStr, source: &str) {
         }
     });
     if !loaded {
-        // SAFETY: the failed execution left an exception to print.
-        unsafe { ffi::py_printexc() };
+        // SAFETY: the failed execution left an exception to print, and the
+        // engine returns null or a NUL-terminated description.
+        let description = unsafe {
+            let text = ffi::py_formatexc();
+            if text.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(text).to_string_lossy().into_owned()
+            }
+        };
+        eprintln!("{description}");
         panic!("embedded module source {file:?} failed");
     }
 }

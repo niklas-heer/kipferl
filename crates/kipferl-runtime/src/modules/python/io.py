@@ -131,7 +131,7 @@ class _RawBase:
         count = self.readinto(buffer)
         if count is None:
             return None
-        return bytes(buffer)[:count]
+        return bytes([buffer[index] for index in range(count)])
 
     def readall(self):
         parts = []

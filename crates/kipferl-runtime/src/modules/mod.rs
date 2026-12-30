@@ -131,6 +131,8 @@ const MODULES: &[NativeModule] = &[
     errno::MODULE,
     fnmatch::MODULE,
     os::MODULE,
+    os::CORE,
+    os::STAT,
     os_path::MODULE,
     pathlib::MODULE,
     glob::MODULE,

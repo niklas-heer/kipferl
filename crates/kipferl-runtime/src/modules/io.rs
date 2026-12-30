@@ -20,7 +20,7 @@ use crate::native::{Callback, NativeModule, NativeModuleKind, Value};
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"io",
-    kind: NativeModuleKind::Extend,
+    kind: NativeModuleKind::Create,
     functions: &[],
     signatures: &[],
     int_constants: &[],
