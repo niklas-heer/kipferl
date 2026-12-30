@@ -120,29 +120,29 @@ class ZoneInfo(tzinfo):
         zone = zones.get(key) if isinstance(key, str) else None
         if zone is None:
             zone = cls.no_cache(key)
-            zone._origin = "cache"
+            zone._kipferl_origin = "cache"
             zones[key] = zone
         return zone
 
     @classmethod
     def no_cache(cls, key):
         """Get a new instance of ZoneInfo, bypassing the cache."""
-        return cls._make(key, _find(key))
+        return cls._kipferl_make(key, _find(key))
 
     @classmethod
     def from_file(cls, fobj, /, key=None):
         """Create a ZoneInfo file from a file object."""
-        self = cls._make(key, fobj.read())
-        self._origin = "file"
+        self = cls._kipferl_make(key, fobj.read())
+        self._kipferl_origin = "file"
         return self
 
     @classmethod
-    def _make(cls, key, data):
+    def _kipferl_make(cls, key, data):
         self = object.__new__(cls)
-        self._key = key
-        self._origin = "key"
-        self._zone, self._fixed = _native.load_zone(data)
-        self._last = None
+        self._kipferl_key = key
+        self._kipferl_origin = "key"
+        self._kipferl_zone, self._kipferl_fixed = _native.load_zone(data)
+        self._kipferl_last = None
         return self
 
     @classmethod
@@ -157,35 +157,35 @@ class ZoneInfo(tzinfo):
 
     @property
     def key(self):
-        return self._key
+        return self._kipferl_key
 
-    def _find_period(self, dt):
+    def _kipferl_find_period(self, dt):
         if dt is None:
-            if not self._fixed:
+            if not self._kipferl_fixed:
                 return None
-            return _native.at_local(self._zone, 0, 0)
+            return _native.at_local(self._kipferl_zone, 0, 0)
         if not isinstance(dt, datetime):
             raise TypeError("descriptor 'toordinal' for 'datetime.date' objects "
                             "doesn't apply to a '%s' object" % type(dt).__name__)
         # A datetime asks for offset, dst and name in turn.
-        moment = (dt._stamp, dt._fold)
-        if self._last is None or self._last[0] != moment:
-            self._last = (moment, _native.at_local(self._zone, dt._stamp, dt._fold))
-        return self._last[1]
+        moment = (dt._kipferl_stamp, dt._kipferl_fold)
+        if self._kipferl_last is None or self._kipferl_last[0] != moment:
+            self._kipferl_last = (moment, _native.at_local(self._kipferl_zone, dt._kipferl_stamp, dt._kipferl_fold))
+        return self._kipferl_last[1]
 
     def utcoffset(self, dt):
         """Retrieve a timedelta representing the UTC offset in a zone at the given datetime."""
-        period = self._find_period(dt)
+        period = self._kipferl_find_period(dt)
         return None if period is None else _offset(period[0])
 
     def dst(self, dt):
         """Retrieve a timedelta representing the amount of DST applied in a zone at the given datetime."""
-        period = self._find_period(dt)
+        period = self._kipferl_find_period(dt)
         return None if period is None else _offset(period[1])
 
     def tzname(self, dt):
         """Retrieve a string containing the abbreviation for the time zone that applies in a zone at a given datetime."""
-        period = self._find_period(dt)
+        period = self._kipferl_find_period(dt)
         return None if period is None else period[2]
 
     def fromutc(self, dt):
@@ -194,24 +194,24 @@ class ZoneInfo(tzinfo):
             raise TypeError("fromutc() requires a datetime argument")
         if dt.tzinfo is not self:
             raise ValueError("dt.tzinfo is not self")
-        offset, _, _, fold = _native.at_utc(self._zone, dt._stamp)
+        offset, _, _, fold = _native.at_utc(self._kipferl_zone, dt._kipferl_stamp)
         dt += _offset(offset)
         return dt.replace(fold=1) if fold else dt
 
     def __str__(self):
-        return self._key if self._key is not None else repr(self)
+        return self._kipferl_key if self._kipferl_key is not None else repr(self)
 
     def __repr__(self):
         name = type(self).__name__
-        if self._key is None:
+        if self._kipferl_key is None:
             return "zoneinfo.%s.from_file(<unnamed>)" % name
-        return "zoneinfo.%s(key=%r)" % (name, self._key)
+        return "zoneinfo.%s(key=%r)" % (name, self._kipferl_key)
 
     def __reduce__(self):
-        if self._origin == "file":
+        if self._kipferl_origin == "file":
             import pickle
             raise pickle.PicklingError("Cannot pickle a ZoneInfo file from a file stream.")
-        return type(self)._unpickle, (self._key, self._origin == "cache")
+        return type(self)._unpickle, (self._kipferl_key, self._kipferl_origin == "cache")
 
     @classmethod
     def _unpickle(cls, key, from_cache, /):

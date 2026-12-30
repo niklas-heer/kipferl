@@ -72,12 +72,12 @@ def _state(kind, value, length, place, first, last):
 
 def _state_of_time(value):
     # The six bytes of a time in the state.
-    return (value._hour, value._minute, value._second, value._microsecond >> 16,
-            value._microsecond >> 8 & 255, value._microsecond & 255)
+    return (value._kipferl_hour, value._kipferl_minute, value._kipferl_second, value._kipferl_microsecond >> 16,
+            value._kipferl_microsecond >> 8 & 255, value._kipferl_microsecond & 255)
 
 
 def _state_arguments(value, state):
-    return (state,) if value._tzinfo is None else (state, value._tzinfo)
+    return (state,) if value._kipferl_tzinfo is None else (state, value._kipferl_tzinfo)
 
 
 def _check_state_tzinfo(tz):
@@ -104,7 +104,7 @@ def _check_offset(name, offset, constructor=False):
     if not isinstance(offset, timedelta):
         raise TypeError("tzinfo.%s() must return None or timedelta, not '%s'"
                         % (name, _type_name(offset)))
-    if not -1 <= offset._days <= 0 or offset._state == (-1, 0, 0):
+    if not -1 <= offset._kipferl_days <= 0 or offset._kipferl_state == (-1, 0, 0):
         raise ValueError("offset must be a timedelta strictly between "
                          "-timedelta(hours=24) and timedelta(hours=24)%s."
                          % (", not %r" % (offset,) if constructor else ""))
@@ -112,7 +112,7 @@ def _check_offset(name, offset, constructor=False):
 
 
 def _offset_micros(offset):
-    return (offset._days * 86400 + offset._seconds) * 1000000 + offset._microseconds
+    return (offset._kipferl_days * 86400 + offset._kipferl_seconds) * 1000000 + offset._kipferl_microseconds
 
 
 def _zone_from(offset):
@@ -126,8 +126,8 @@ def _zone_from(offset):
 
 def _delta(state):
     self = object.__new__(timedelta)
-    self._days, self._seconds, self._microseconds = state
-    self._state = state
+    self._kipferl_days, self._kipferl_seconds, self._kipferl_microseconds = state
+    self._kipferl_state = state
     return self
 
 
@@ -139,55 +139,55 @@ class timedelta:
         self = object.__new__(cls)
         state = _native.total((microseconds, milliseconds, seconds, minutes,
                                hours, days, weeks))
-        self._days, self._seconds, self._microseconds = state
-        self._state = state
+        self._kipferl_days, self._kipferl_seconds, self._kipferl_microseconds = state
+        self._kipferl_state = state
         return self
 
     def __repr__(self):
         parts = []
-        if self._days:
-            parts.append("days=%d" % self._days)
-        if self._seconds:
-            parts.append("seconds=%d" % self._seconds)
-        if self._microseconds:
-            parts.append("microseconds=%d" % self._microseconds)
+        if self._kipferl_days:
+            parts.append("days=%d" % self._kipferl_days)
+        if self._kipferl_seconds:
+            parts.append("seconds=%d" % self._kipferl_seconds)
+        if self._kipferl_microseconds:
+            parts.append("microseconds=%d" % self._kipferl_microseconds)
         return "%s(%s)" % (_type_name(self), ", ".join(parts) or "0")
 
     def __str__(self):
-        minutes, seconds = divmod(self._seconds, 60)
+        minutes, seconds = divmod(self._kipferl_seconds, 60)
         hours, minutes = divmod(minutes, 60)
         text = "%d:%02d:%02d" % (hours, minutes, seconds)
-        if self._days:
-            plural = "" if abs(self._days) == 1 else "s"
-            text = "%d day%s, %s" % (self._days, plural, text)
-        if self._microseconds:
-            text += ".%06d" % self._microseconds
+        if self._kipferl_days:
+            plural = "" if abs(self._kipferl_days) == 1 else "s"
+            text = "%d day%s, %s" % (self._kipferl_days, plural, text)
+        if self._kipferl_microseconds:
+            text += ".%06d" % self._kipferl_microseconds
         return text
 
     def total_seconds(self):
         """Total seconds in the duration."""
-        return _native.ratio(self._state, 1000000)
+        return _native.ratio(self._kipferl_state, 1000000)
 
     @property
     def days(self):
         """days"""
-        return self._days
+        return self._kipferl_days
 
     @property
     def seconds(self):
         """seconds"""
-        return self._seconds
+        return self._kipferl_seconds
 
     @property
     def microseconds(self):
         """microseconds"""
-        return self._microseconds
+        return self._kipferl_microseconds
 
     def __add__(self, other):
         if isinstance(other, timedelta):
-            return timedelta(self._days + other._days,
-                             self._seconds + other._seconds,
-                             self._microseconds + other._microseconds)
+            return timedelta(self._kipferl_days + other._kipferl_days,
+                             self._kipferl_seconds + other._kipferl_seconds,
+                             self._kipferl_microseconds + other._kipferl_microseconds)
         if isinstance(other, date):
             return NotImplemented
         return _refuse("+", self, other)
@@ -197,93 +197,93 @@ class timedelta:
 
     def __sub__(self, other):
         if isinstance(other, timedelta):
-            return timedelta(self._days - other._days,
-                             self._seconds - other._seconds,
-                             self._microseconds - other._microseconds)
+            return timedelta(self._kipferl_days - other._kipferl_days,
+                             self._kipferl_seconds - other._kipferl_seconds,
+                             self._kipferl_microseconds - other._kipferl_microseconds)
         return _refuse("-", self, other)
 
     def __rsub__(self, other):
         return _refuse("-", other, self)
 
     def __neg__(self):
-        return timedelta(-self._days, -self._seconds, -self._microseconds)
+        return timedelta(-self._kipferl_days, -self._kipferl_seconds, -self._kipferl_microseconds)
 
     def __pos__(self):
-        return _delta(self._state)
+        return _delta(self._kipferl_state)
 
     def __abs__(self):
-        return -self if self._days < 0 else _delta(self._state)
+        return -self if self._kipferl_days < 0 else _delta(self._kipferl_state)
 
     def __mul__(self, other):
         if isinstance(other, (int, float, bool)):
-            return _delta(_native.multiply(self._state, other))
+            return _delta(_native.multiply(self._kipferl_state, other))
         return _refuse("*", self, other)
 
     def __rmul__(self, other):
         if isinstance(other, (int, float, bool)):
-            return _delta(_native.multiply(self._state, other))
+            return _delta(_native.multiply(self._kipferl_state, other))
         return _refuse("*", other, self)
 
     def __floordiv__(self, other):
         if isinstance(other, timedelta):
-            return _native.floor(self._state, other._state)[0]
+            return _native.floor(self._kipferl_state, other._kipferl_state)[0]
         if isinstance(other, (int, bool)):
-            return _delta(_native.floor(self._state, other))
+            return _delta(_native.floor(self._kipferl_state, other))
         return _refuse("//", self, other)
 
     def __truediv__(self, other):
         if isinstance(other, timedelta):
-            return _native.ratio(self._state, other._state)
+            return _native.ratio(self._kipferl_state, other._kipferl_state)
         if isinstance(other, (int, float, bool)):
-            return _delta(_native.divide(self._state, other))
+            return _delta(_native.divide(self._kipferl_state, other))
         return _refuse("/", self, other)
 
     def __mod__(self, other):
         if isinstance(other, timedelta):
             if not other:
                 raise ZeroDivisionError("integer modulo by zero")
-            return _delta(_native.floor(self._state, other._state)[1])
+            return _delta(_native.floor(self._kipferl_state, other._kipferl_state)[1])
         return _refuse("%", self, other)
 
     def __divmod__(self, other):
         if isinstance(other, timedelta):
-            quotient, rest = _native.floor(self._state, other._state)
+            quotient, rest = _native.floor(self._kipferl_state, other._kipferl_state)
             return quotient, _delta(rest)
         return _refuse("divmod()", self, other)
 
     def __eq__(self, other):
         if isinstance(other, timedelta):
-            return self._state == other._state
+            return self._kipferl_state == other._kipferl_state
         return NotImplemented
 
     def __lt__(self, other):
         if isinstance(other, timedelta):
-            return self._state < other._state
+            return self._kipferl_state < other._kipferl_state
         return _refuse_order("<", self, other)
 
     def __le__(self, other):
         if isinstance(other, timedelta):
-            return not other._state < self._state
+            return not other._kipferl_state < self._kipferl_state
         return _refuse_order("<=", self, other)
 
     def __gt__(self, other):
         if isinstance(other, timedelta):
-            return other._state < self._state
+            return other._kipferl_state < self._kipferl_state
         return _refuse_order(">", self, other)
 
     def __ge__(self, other):
         if isinstance(other, timedelta):
-            return not self._state < other._state
+            return not self._kipferl_state < other._kipferl_state
         return _refuse_order(">=", self, other)
 
     def __hash__(self):
-        return hash(self._state)
+        return hash(self._kipferl_state)
 
     def __bool__(self):
-        return self._state != (0, 0, 0)
+        return self._kipferl_state != (0, 0, 0)
 
     def __reduce__(self):
-        return (type(self), self._state)
+        return (type(self), self._kipferl_state)
 
 
 timedelta.min = timedelta(-999999999)
@@ -301,7 +301,7 @@ class date:
             if state is not None:
                 year, month, day = state[0] * 256 + state[1], state[2], state[3]
         self = object.__new__(cls)
-        self._year, self._month, self._day, self._ordinal = _native.check_date(
+        self._kipferl_year, self._kipferl_month, self._kipferl_day, self._kipferl_ordinal = _native.check_date(
             year, month, day)
         return self
 
@@ -340,21 +340,21 @@ class date:
         return cls(*_native.from_iso_week(year, week, day))
 
     def __repr__(self):
-        return "%s(%d, %d, %d)" % (_type_name(self), self._year, self._month,
-                                   self._day)
+        return "%s(%d, %d, %d)" % (_type_name(self), self._kipferl_year, self._kipferl_month,
+                                   self._kipferl_day)
 
     def ctime(self):
         """Return ctime() style string."""
         return "%s %s %2d 00:00:00 %04d" % (
-            _DAYNAMES[self.weekday()], _MONTHNAMES[self._month], self._day,
-            self._year)
+            _DAYNAMES[self.weekday()], _MONTHNAMES[self._kipferl_month], self._kipferl_day,
+            self._kipferl_year)
 
     def strftime(self, format):
         """format -> strftime() style string."""
         if not isinstance(format, str):
             raise TypeError("strftime() argument 1 must be str, not %s"
                             % _type_name(format))
-        return _native.strftime(format, (self._year, self._month, self._day),
+        return _native.strftime(format, (self._kipferl_year, self._kipferl_month, self._kipferl_day),
                                 (0, 0, 0, 0), None, None)
 
     def __format__(self, format):
@@ -367,98 +367,98 @@ class date:
 
     def isoformat(self):
         """Return string in ISO 8601 format, YYYY-MM-DD."""
-        return _native.format_date(self._year, self._month, self._day)
+        return _native.format_date(self._kipferl_year, self._kipferl_month, self._kipferl_day)
 
     def __str__(self):
         return self.isoformat()
 
     @property
     def year(self):
-        return self._year
+        return self._kipferl_year
 
     @property
     def month(self):
-        return self._month
+        return self._kipferl_month
 
     @property
     def day(self):
-        return self._day
+        return self._kipferl_day
 
     def timetuple(self):
         """Return time tuple, compatible with time.localtime()."""
-        return self._struct_time((0, 0, 0), -1)
+        return self._kipferl_struct_time((0, 0, 0), -1)
 
-    def _struct_time(self, clock, dst):
+    def _kipferl_struct_time(self, clock, dst):
         return _time.struct_time((
-            self._year, self._month, self._day, clock[0], clock[1], clock[2],
-            date.weekday(self), _native.day_of_year(self._year, self._month, self._day), dst))
+            self._kipferl_year, self._kipferl_month, self._kipferl_day, clock[0], clock[1], clock[2],
+            date.weekday(self), _native.day_of_year(self._kipferl_year, self._kipferl_month, self._kipferl_day), dst))
 
     def toordinal(self):
         """Return proleptic Gregorian ordinal.  January 1 of year 1 is day 1."""
-        return self._ordinal
+        return self._kipferl_ordinal
 
     def replace(self, year=..., month=..., day=...):
         """Return date with new specified fields."""
-        return type(self)(self._year if year is ... else year,
-                          self._month if month is ... else month,
-                          self._day if day is ... else day)
+        return type(self)(self._kipferl_year if year is ... else year,
+                          self._kipferl_month if month is ... else month,
+                          self._kipferl_day if day is ... else day)
 
     def weekday(self):
         """Return the day of the week represented by the date.
         Monday == 0 ... Sunday == 6"""
-        return (self._ordinal + 6) % 7
+        return (self._kipferl_ordinal + 6) % 7
 
     def isoweekday(self):
         """Return the day of the week represented by the date.
         Monday == 1 ... Sunday == 7"""
-        return self._ordinal % 7 or 7
+        return self._kipferl_ordinal % 7 or 7
 
     def isocalendar(self):
         """Return a named tuple containing ISO year, week number, and weekday."""
-        return IsoCalendarDate(*_native.iso_week(self._year, self._ordinal))
+        return IsoCalendarDate(*_native.iso_week(self._kipferl_year, self._kipferl_ordinal))
 
     def __eq__(self, other):
         if isinstance(other, datetime):
             return NotImplemented
         if isinstance(other, date):
-            return self._ordinal == other._ordinal
+            return self._kipferl_ordinal == other._kipferl_ordinal
         return NotImplemented
 
-    def _other_ordinal(self, operator, other):
+    def _kipferl_other_ordinal(self, operator, other):
         if isinstance(other, datetime):
             raise TypeError("can't compare datetime.datetime to datetime.date")
         if isinstance(other, date):
-            return other._ordinal
+            return other._kipferl_ordinal
         return _refuse_order(operator, self, other)
 
     def __lt__(self, other):
-        ordinal = self._other_ordinal("<", other)
-        return ordinal if ordinal is NotImplemented else self._ordinal < ordinal
+        ordinal = self._kipferl_other_ordinal("<", other)
+        return ordinal if ordinal is NotImplemented else self._kipferl_ordinal < ordinal
 
     def __le__(self, other):
-        ordinal = self._other_ordinal("<=", other)
-        return ordinal if ordinal is NotImplemented else self._ordinal <= ordinal
+        ordinal = self._kipferl_other_ordinal("<=", other)
+        return ordinal if ordinal is NotImplemented else self._kipferl_ordinal <= ordinal
 
     def __gt__(self, other):
-        ordinal = self._other_ordinal(">", other)
-        return ordinal if ordinal is NotImplemented else self._ordinal > ordinal
+        ordinal = self._kipferl_other_ordinal(">", other)
+        return ordinal if ordinal is NotImplemented else self._kipferl_ordinal > ordinal
 
     def __ge__(self, other):
-        ordinal = self._other_ordinal(">=", other)
-        return ordinal if ordinal is NotImplemented else self._ordinal >= ordinal
+        ordinal = self._kipferl_other_ordinal(">=", other)
+        return ordinal if ordinal is NotImplemented else self._kipferl_ordinal >= ordinal
 
     def __hash__(self):
-        return hash(self._ordinal)
+        return hash(self._kipferl_ordinal)
 
-    def _add_days(self, days):
-        ordinal = self._ordinal + days
+    def _kipferl_add_days(self, days):
+        ordinal = self._kipferl_ordinal + days
         if not 0 < ordinal <= 3652059:
             raise OverflowError("date value out of range")
         return type(self)(*_native.civil(ordinal))
 
     def __add__(self, other):
         if isinstance(other, timedelta):
-            return self._add_days(other._days)
+            return self._kipferl_add_days(other._kipferl_days)
         return _refuse("+", self, other)
 
     def __radd__(self, other):
@@ -468,17 +468,17 @@ class date:
 
     def __sub__(self, other):
         if isinstance(other, timedelta):
-            return self._add_days(-other._days)
+            return self._kipferl_add_days(-other._kipferl_days)
         if isinstance(other, date) and not isinstance(other, datetime):
-            return timedelta(self._ordinal - other._ordinal)
+            return timedelta(self._kipferl_ordinal - other._kipferl_ordinal)
         return _refuse("-", self, other)
 
     def __rsub__(self, other):
         return _refuse("-", other, self)
 
     def __reduce__(self):
-        year = self._year
-        return type(self), (bytes((year >> 8, year & 255, self._month, self._day)),)
+        year = self._kipferl_year
+        return type(self), (bytes((year >> 8, year & 255, self._kipferl_month, self._kipferl_day)),)
 
 
 date.min = date(1, 1, 1)
@@ -554,80 +554,80 @@ class time:
         self = object.__new__(cls)
         fields = _native.check_time(hour, minute, second, microsecond, fold)
         _check_tzinfo(tzinfo)
-        (self._hour, self._minute, self._second, self._microsecond, self._fold,
-         self._micros) = fields
-        self._tzinfo = tzinfo
+        (self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_microsecond, self._kipferl_fold,
+         self._kipferl_micros) = fields
+        self._kipferl_tzinfo = tzinfo
         return self
 
     @property
     def hour(self):
-        return self._hour
+        return self._kipferl_hour
 
     @property
     def minute(self):
-        return self._minute
+        return self._kipferl_minute
 
     @property
     def second(self):
-        return self._second
+        return self._kipferl_second
 
     @property
     def microsecond(self):
-        return self._microsecond
+        return self._kipferl_microsecond
 
     @property
     def tzinfo(self):
-        return self._tzinfo
+        return self._kipferl_tzinfo
 
     @property
     def fold(self):
-        return self._fold
+        return self._kipferl_fold
 
-    def _difference(self, other, for_equality):
+    def _kipferl_difference(self, other, for_equality):
         # Microseconds between both, or None if they are never equal.
-        if self._tzinfo is other._tzinfo:
-            return self._micros - other._micros
+        if self._kipferl_tzinfo is other._kipferl_tzinfo:
+            return self._kipferl_micros - other._kipferl_micros
         mine = self.utcoffset()
         theirs = other.utcoffset()
         if mine == theirs:
-            return self._micros - other._micros
+            return self._kipferl_micros - other._kipferl_micros
         if mine is None or theirs is None:
             if for_equality:
                 return None
             raise TypeError("can't compare offset-naive and offset-aware times")
-        return (self._micros - _offset_micros(mine)
-                - other._micros + _offset_micros(theirs))
+        return (self._kipferl_micros - _offset_micros(mine)
+                - other._kipferl_micros + _offset_micros(theirs))
 
     def __eq__(self, other):
         if isinstance(other, time):
-            return self._difference(other, True) == 0
+            return self._kipferl_difference(other, True) == 0
         return NotImplemented
 
     def __lt__(self, other):
         if isinstance(other, time):
-            return self._difference(other, False) < 0
+            return self._kipferl_difference(other, False) < 0
         return _refuse_order("<", self, other)
 
     def __le__(self, other):
         if isinstance(other, time):
-            return self._difference(other, False) <= 0
+            return self._kipferl_difference(other, False) <= 0
         return _refuse_order("<=", self, other)
 
     def __gt__(self, other):
         if isinstance(other, time):
-            return self._difference(other, False) > 0
+            return self._kipferl_difference(other, False) > 0
         return _refuse_order(">", self, other)
 
     def __ge__(self, other):
         if isinstance(other, time):
-            return self._difference(other, False) >= 0
+            return self._kipferl_difference(other, False) >= 0
         return _refuse_order(">=", self, other)
 
     def __hash__(self):
-        offset = self.replace(fold=0).utcoffset() if self._fold else self.utcoffset()
+        offset = self.replace(fold=0).utcoffset() if self._kipferl_fold else self.utcoffset()
         if not offset:
-            return hash(self._micros)
-        return hash(self._micros - _offset_micros(offset))
+            return hash(self._kipferl_micros)
+        return hash(self._kipferl_micros - _offset_micros(offset))
 
     def __add__(self, other):
         return _refuse("+", self, other)
@@ -642,25 +642,25 @@ class time:
         return _refuse("-", other, self)
 
     def __repr__(self):
-        text = "%s(%d, %d" % (_type_name(self), self._hour, self._minute)
-        if self._microsecond:
-            text += ", %d, %d" % (self._second, self._microsecond)
-        elif self._second:
-            text += ", %d" % self._second
-        if self._tzinfo is not None:
-            text += ", tzinfo=" + repr(self._tzinfo)
-        if self._fold:
+        text = "%s(%d, %d" % (_type_name(self), self._kipferl_hour, self._kipferl_minute)
+        if self._kipferl_microsecond:
+            text += ", %d, %d" % (self._kipferl_second, self._kipferl_microsecond)
+        elif self._kipferl_second:
+            text += ", %d" % self._kipferl_second
+        if self._kipferl_tzinfo is not None:
+            text += ", tzinfo=" + repr(self._kipferl_tzinfo)
+        if self._kipferl_fold:
             text += ", fold=1"
         return text + ")"
 
     def isoformat(self, timespec="auto"):
         """Return string in ISO 8601 format, [HH[:MM[:SS[.mmm[uuu]]]]][+HH:MM]."""
-        text = _native.format_time(self._hour, self._minute, self._second,
-                                   self._microsecond, timespec)
+        text = _native.format_time(self._kipferl_hour, self._kipferl_minute, self._kipferl_second,
+                                   self._kipferl_microsecond, timespec)
         offset = self.utcoffset()
         if offset is None:
             return text
-        return text + _native.format_offset(offset._state, ":")
+        return text + _native.format_offset(offset._kipferl_state, ":")
 
     def __str__(self):
         return self.isoformat()
@@ -684,8 +684,8 @@ class time:
         offset = self.utcoffset() if "z" in format else None
         return _native.strftime(
             format, (1900, 1, 1),
-            (self._hour, self._minute, self._second, self._microsecond),
-            None if offset is None else offset._state,
+            (self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_microsecond),
+            None if offset is None else offset._kipferl_state,
             self.tzname() if "%Z" in format else None)
 
     def __format__(self, format):
@@ -698,35 +698,35 @@ class time:
 
     def utcoffset(self):
         """Return self.tzinfo.utcoffset(self)."""
-        if self._tzinfo is None:
+        if self._kipferl_tzinfo is None:
             return None
-        return _check_offset("utcoffset", self._tzinfo.utcoffset(None))
+        return _check_offset("utcoffset", self._kipferl_tzinfo.utcoffset(None))
 
     def tzname(self):
         """Return self.tzinfo.tzname(self)."""
-        if self._tzinfo is None:
+        if self._kipferl_tzinfo is None:
             return None
-        return _check_name(self._tzinfo.tzname(None))
+        return _check_name(self._kipferl_tzinfo.tzname(None))
 
     def dst(self):
         """Return self.tzinfo.dst(self)."""
-        if self._tzinfo is None:
+        if self._kipferl_tzinfo is None:
             return None
-        return _check_offset("dst", self._tzinfo.dst(None))
+        return _check_offset("dst", self._kipferl_tzinfo.dst(None))
 
     def replace(self, hour=..., minute=..., second=..., microsecond=...,
                 tzinfo=..., *, fold=...):
         """Return time with new specified fields."""
-        return type(self)(self._hour if hour is ... else hour,
-                          self._minute if minute is ... else minute,
-                          self._second if second is ... else second,
-                          self._microsecond if microsecond is ... else microsecond,
-                          self._tzinfo if tzinfo is ... else tzinfo,
-                          fold=self._fold if fold is ... else fold)
+        return type(self)(self._kipferl_hour if hour is ... else hour,
+                          self._kipferl_minute if minute is ... else minute,
+                          self._kipferl_second if second is ... else second,
+                          self._kipferl_microsecond if microsecond is ... else microsecond,
+                          self._kipferl_tzinfo if tzinfo is ... else tzinfo,
+                          fold=self._kipferl_fold if fold is ... else fold)
 
     def __reduce_ex__(self, protocol):
         state = _state_of_time(self)
-        if self._fold and protocol > 3:
+        if self._kipferl_fold and protocol > 3:
             state = (state[0] | 128,) + state[1:]
         return type(self), _state_arguments(self, bytes(state))
 
@@ -754,39 +754,39 @@ class datetime(date):
                 microsecond = state[7] << 16 | state[8] << 8 | state[9]
                 fold = state[2] >> 7
         self = object.__new__(cls)
-        self._year, self._month, self._day, ordinal = _native.check_date(
+        self._kipferl_year, self._kipferl_month, self._kipferl_day, ordinal = _native.check_date(
             year, month, day)
-        (self._hour, self._minute, self._second, self._microsecond, self._fold,
+        (self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_microsecond, self._kipferl_fold,
          micros) = _native.check_time(hour, minute, second, microsecond, fold)
         _check_tzinfo(tzinfo)
-        self._ordinal = ordinal
-        self._stamp = (ordinal - 1) * _DAY + micros
-        self._tzinfo = tzinfo
+        self._kipferl_ordinal = ordinal
+        self._kipferl_stamp = (ordinal - 1) * _DAY + micros
+        self._kipferl_tzinfo = tzinfo
         return self
 
     @property
     def hour(self):
-        return self._hour
+        return self._kipferl_hour
 
     @property
     def minute(self):
-        return self._minute
+        return self._kipferl_minute
 
     @property
     def second(self):
-        return self._second
+        return self._kipferl_second
 
     @property
     def microsecond(self):
-        return self._microsecond
+        return self._kipferl_microsecond
 
     @property
     def tzinfo(self):
-        return self._tzinfo
+        return self._kipferl_tzinfo
 
     @property
     def fold(self):
-        return self._fold
+        return self._kipferl_fold
 
     @classmethod
     def fromtimestamp(cls, timestamp, tz=None):
@@ -845,9 +845,9 @@ class datetime(date):
         if not isinstance(time, _time_class):
             raise TypeError("combine() argument 2 must be datetime.time, not %s"
                             % _type_name(time))
-        return cls(date._year, date._month, date._day, time._hour,
-                   time._minute, time._second, time._microsecond,
-                   time._tzinfo if tzinfo is ... else tzinfo, fold=time._fold)
+        return cls(date._kipferl_year, date._kipferl_month, date._kipferl_day, time._kipferl_hour,
+                   time._kipferl_minute, time._kipferl_second, time._kipferl_microsecond,
+                   time._kipferl_tzinfo if tzinfo is ... else tzinfo, fold=time._kipferl_fold)
 
     @classmethod
     def fromisoformat(cls, date_string):
@@ -878,64 +878,64 @@ class datetime(date):
     def timetuple(self):
         """Return time tuple, compatible with time.localtime()."""
         dst = self.dst()
-        return self._struct_time((self._hour, self._minute, self._second),
+        return self._kipferl_struct_time((self._kipferl_hour, self._kipferl_minute, self._kipferl_second),
                                  -1 if dst is None else int(bool(dst)))
 
     def utctimetuple(self):
         """Return UTC time tuple, compatible with time.localtime()."""
         offset = self.utcoffset()
         value = self - offset if offset else self
-        return value._struct_time((value._hour, value._minute, value._second), 0)
+        return value._kipferl_struct_time((value._kipferl_hour, value._kipferl_minute, value._kipferl_second), 0)
 
-    def _local_period(self):
-        if self._stamp < _DAY:
+    def _kipferl_local_period(self):
+        if self._kipferl_stamp < _DAY:
             raise ValueError("year 0 is out of range")
-        return _native.at_local(None, self._stamp, self._fold)
+        return _native.at_local(None, self._kipferl_stamp, self._kipferl_fold)
 
     def timestamp(self):
         """Return POSIX timestamp as float."""
-        if self._tzinfo is None:
-            seconds = (self._stamp - _EPOCH_STAMP) // 1000000 - self._local_period()[0]
-            return seconds + self._microsecond / 1e6
+        if self._kipferl_tzinfo is None:
+            seconds = (self._kipferl_stamp - _EPOCH_STAMP) // 1000000 - self._kipferl_local_period()[0]
+            return seconds + self._kipferl_microsecond / 1e6
         offset = self.utcoffset()
-        micros = self._stamp - _EPOCH_STAMP
+        micros = self._kipferl_stamp - _EPOCH_STAMP
         if offset is not None:
             micros -= _offset_micros(offset)
         return _native.ratio((0, 0, micros), 1000000)
 
     def date(self):
         """Return date object with same year, month and day."""
-        return date(self._year, self._month, self._day)
+        return date(self._kipferl_year, self._kipferl_month, self._kipferl_day)
 
     def time(self):
         """Return time object with same time but with tzinfo=None."""
-        return time(self._hour, self._minute, self._second, self._microsecond,
-                    fold=self._fold)
+        return time(self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_microsecond,
+                    fold=self._kipferl_fold)
 
     def timetz(self):
         """Return time object with same time and tzinfo."""
-        return time(self._hour, self._minute, self._second, self._microsecond,
-                    self._tzinfo, fold=self._fold)
+        return time(self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_microsecond,
+                    self._kipferl_tzinfo, fold=self._kipferl_fold)
 
     def replace(self, year=..., month=..., day=..., hour=..., minute=...,
                 second=..., microsecond=..., tzinfo=..., *, fold=...):
         """Return datetime with new specified fields."""
-        return type(self)(self._year if year is ... else year,
-                          self._month if month is ... else month,
-                          self._day if day is ... else day,
-                          self._hour if hour is ... else hour,
-                          self._minute if minute is ... else minute,
-                          self._second if second is ... else second,
-                          self._microsecond if microsecond is ... else microsecond,
-                          self._tzinfo if tzinfo is ... else tzinfo,
-                          fold=self._fold if fold is ... else fold)
+        return type(self)(self._kipferl_year if year is ... else year,
+                          self._kipferl_month if month is ... else month,
+                          self._kipferl_day if day is ... else day,
+                          self._kipferl_hour if hour is ... else hour,
+                          self._kipferl_minute if minute is ... else minute,
+                          self._kipferl_second if second is ... else second,
+                          self._kipferl_microsecond if microsecond is ... else microsecond,
+                          self._kipferl_tzinfo if tzinfo is ... else tzinfo,
+                          fold=self._kipferl_fold if fold is ... else fold)
 
-    def _local_timezone(self):
+    def _kipferl_local_timezone(self):
         # The period at this moment, which a naive value names in local time.
-        if self._tzinfo is None:
-            offset, _, name = self._local_period()
+        if self._kipferl_tzinfo is None:
+            offset, _, name = self._kipferl_local_period()
         else:
-            utc = self._stamp - _offset_micros(self.utcoffset())
+            utc = self._kipferl_stamp - _offset_micros(self.utcoffset())
             offset, _, name, _ = _native.at_utc(None, utc)
         return timezone(timedelta(seconds=offset), name)
 
@@ -945,18 +945,18 @@ class datetime(date):
             raise TypeError("tzinfo argument must be None or of a tzinfo subclass, "
                             "not type '%s'" % _type_name(tz))
         source = self
-        zone = self._tzinfo
+        zone = self._kipferl_tzinfo
         if zone is None:
-            zone = self._local_timezone()
+            zone = self._kipferl_local_timezone()
         elif zone is tz:
             return self
         offset = zone.utcoffset(self)
         if offset is None:
             source = self.replace(tzinfo=None)
-            zone = source._local_timezone()
+            zone = source._kipferl_local_timezone()
             offset = zone.utcoffset(self)
         if tz is None:
-            tz = source.replace(tzinfo=zone)._local_timezone()
+            tz = source.replace(tzinfo=zone)._kipferl_local_timezone()
         if zone is tz:
             return self
         return tz.fromutc((source - offset).replace(tzinfo=tz))
@@ -964,34 +964,34 @@ class datetime(date):
     def ctime(self):
         """Return ctime() style string."""
         return "%s %s %2d %02d:%02d:%02d %04d" % (
-            _DAYNAMES[self.weekday()], _MONTHNAMES[self._month], self._day,
-            self._hour, self._minute, self._second, self._year)
+            _DAYNAMES[self.weekday()], _MONTHNAMES[self._kipferl_month], self._kipferl_day,
+            self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_year)
 
     def isoformat(self, sep="T", timespec="auto"):
         """[sep] -> string in ISO 8601 format, YYYY-MM-DDT[HH[:MM[:SS[.mmm[uuu]]]]][+HH:MM]."""
         if not isinstance(sep, str) or len(sep) != 1:
             raise TypeError("isoformat() argument 1 must be a unicode character, not %s"
                             % _type_name(sep))
-        text = (_native.format_date(self._year, self._month, self._day) + sep
-                + _native.format_time(self._hour, self._minute, self._second,
-                                      self._microsecond, timespec))
+        text = (_native.format_date(self._kipferl_year, self._kipferl_month, self._kipferl_day) + sep
+                + _native.format_time(self._kipferl_hour, self._kipferl_minute, self._kipferl_second,
+                                      self._kipferl_microsecond, timespec))
         offset = self.utcoffset()
         if offset is None:
             return text
-        return text + _native.format_offset(offset._state, ":")
+        return text + _native.format_offset(offset._kipferl_state, ":")
 
     def __repr__(self):
         text = "%s(%d, %d, %d, %d, %d" % (
-            _type_name(self), self._year, self._month, self._day, self._hour,
-            self._minute)
-        if self._microsecond:
-            text += ", %d, %d" % (self._second, self._microsecond)
-        elif self._second:
-            text += ", %d" % self._second
-        if self._fold:
+            _type_name(self), self._kipferl_year, self._kipferl_month, self._kipferl_day, self._kipferl_hour,
+            self._kipferl_minute)
+        if self._kipferl_microsecond:
+            text += ", %d, %d" % (self._kipferl_second, self._kipferl_microsecond)
+        elif self._kipferl_second:
+            text += ", %d" % self._kipferl_second
+        if self._kipferl_fold:
             text += ", fold=1"
-        if self._tzinfo is not None:
-            text += ", tzinfo=" + repr(self._tzinfo)
+        if self._kipferl_tzinfo is not None:
+            text += ", tzinfo=" + repr(self._kipferl_tzinfo)
         return text + ")"
 
     def __str__(self):
@@ -1004,82 +1004,82 @@ class datetime(date):
                             % _type_name(format))
         offset = self.utcoffset() if "z" in format else None
         return _native.strftime(
-            format, (self._year, self._month, self._day),
-            (self._hour, self._minute, self._second, self._microsecond),
-            None if offset is None else offset._state,
+            format, (self._kipferl_year, self._kipferl_month, self._kipferl_day),
+            (self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_microsecond),
+            None if offset is None else offset._kipferl_state,
             self.tzname() if "%Z" in format else None)
 
     def utcoffset(self):
         """Return self.tzinfo.utcoffset(self)."""
-        if self._tzinfo is None:
+        if self._kipferl_tzinfo is None:
             return None
-        return _check_offset("utcoffset", self._tzinfo.utcoffset(self))
+        return _check_offset("utcoffset", self._kipferl_tzinfo.utcoffset(self))
 
     def tzname(self):
         """Return self.tzinfo.tzname(self)."""
-        if self._tzinfo is None:
+        if self._kipferl_tzinfo is None:
             return None
-        return _check_name(self._tzinfo.tzname(self))
+        return _check_name(self._kipferl_tzinfo.tzname(self))
 
     def dst(self):
         """Return self.tzinfo.dst(self)."""
-        if self._tzinfo is None:
+        if self._kipferl_tzinfo is None:
             return None
-        return _check_offset("dst", self._tzinfo.dst(self))
+        return _check_offset("dst", self._kipferl_tzinfo.dst(self))
 
-    def _depends_on_fold(self):
-        return self.utcoffset() != self.replace(fold=1 - self._fold).utcoffset()
+    def _kipferl_depends_on_fold(self):
+        return self.utcoffset() != self.replace(fold=1 - self._kipferl_fold).utcoffset()
 
-    def _difference(self, other, for_equality):
+    def _kipferl_difference(self, other, for_equality):
         # Microseconds between both, or None if they are never equal.
-        if self._tzinfo is other._tzinfo:
-            return self._stamp - other._stamp
+        if self._kipferl_tzinfo is other._kipferl_tzinfo:
+            return self._kipferl_stamp - other._kipferl_stamp
         mine = self.utcoffset()
         theirs = other.utcoffset()
-        if for_equality and (self._depends_on_fold() or other._depends_on_fold()):
+        if for_equality and (self._kipferl_depends_on_fold() or other._kipferl_depends_on_fold()):
             return None
         if mine == theirs:
-            return self._stamp - other._stamp
+            return self._kipferl_stamp - other._kipferl_stamp
         if mine is None or theirs is None:
             if for_equality:
                 return None
             raise TypeError("can't compare offset-naive and offset-aware datetimes")
-        return (self._stamp - _offset_micros(mine)
-                - other._stamp + _offset_micros(theirs))
+        return (self._kipferl_stamp - _offset_micros(mine)
+                - other._kipferl_stamp + _offset_micros(theirs))
 
     def __eq__(self, other):
         if isinstance(other, datetime):
-            return self._difference(other, True) == 0
+            return self._kipferl_difference(other, True) == 0
         if isinstance(other, date):
             return False
         return NotImplemented
 
-    def _order(self, operator, other):
+    def _kipferl_order(self, operator, other):
         if isinstance(other, datetime):
-            return self._difference(other, False)
+            return self._kipferl_difference(other, False)
         if isinstance(other, date):
             raise TypeError("can't compare datetime.datetime to datetime.date")
         return _refuse_order(operator, self, other)
 
     def __lt__(self, other):
-        order = self._order("<", other)
+        order = self._kipferl_order("<", other)
         return order if order is NotImplemented else order < 0
 
     def __le__(self, other):
-        order = self._order("<=", other)
+        order = self._kipferl_order("<=", other)
         return order if order is NotImplemented else order <= 0
 
     def __gt__(self, other):
-        order = self._order(">", other)
+        order = self._kipferl_order(">", other)
         return order if order is NotImplemented else order > 0
 
     def __ge__(self, other):
-        order = self._order(">=", other)
+        order = self._kipferl_order(">=", other)
         return order if order is NotImplemented else order >= 0
 
     def __add__(self, other):
         if isinstance(other, timedelta):
-            return type(self)(*_native.shift(self._stamp, other._state), self._tzinfo)
+            return type(self)(*_native.shift(self._kipferl_stamp, other._kipferl_state), self._kipferl_tzinfo)
         return _refuse("+", self, other)
 
     def __radd__(self, other):
@@ -1089,8 +1089,8 @@ class datetime(date):
 
     def __sub__(self, other):
         if isinstance(other, datetime):
-            micros = self._stamp - other._stamp
-            if self._tzinfo is not other._tzinfo:
+            micros = self._kipferl_stamp - other._kipferl_stamp
+            if self._kipferl_tzinfo is not other._kipferl_tzinfo:
                 mine = self.utcoffset()
                 theirs = other.utcoffset()
                 if (mine is None) != (theirs is None):
@@ -1099,20 +1099,20 @@ class datetime(date):
                     micros += _offset_micros(theirs) - _offset_micros(mine)
             return timedelta(0, 0, micros)
         if isinstance(other, timedelta):
-            return self + timedelta(-other._days, -other._seconds, -other._microseconds)
+            return self + timedelta(-other._kipferl_days, -other._kipferl_seconds, -other._kipferl_microseconds)
         return _refuse("-", self, other)
 
     def __hash__(self):
-        offset = self.replace(fold=0).utcoffset() if self._fold else self.utcoffset()
+        offset = self.replace(fold=0).utcoffset() if self._kipferl_fold else self.utcoffset()
         if offset is None:
-            return hash(self._stamp)
-        return hash(self._stamp - _offset_micros(offset))
+            return hash(self._kipferl_stamp)
+        return hash(self._kipferl_stamp - _offset_micros(offset))
 
     def __reduce_ex__(self, protocol):
-        year, month = self._year, self._month
-        if self._fold and protocol > 3:
+        year, month = self._kipferl_year, self._kipferl_month
+        if self._kipferl_fold and protocol > 3:
             month |= 128
-        state = (year >> 8, year & 255, month, self._day) + _state_of_time(self)
+        state = (year >> 8, year & 255, month, self._kipferl_day) + _state_of_time(self)
         return type(self), _state_arguments(self, bytes(state))
 
     def __reduce__(self):
@@ -1145,51 +1145,51 @@ class timezone(tzinfo):
                             % _type_name(name))
         _check_offset("utcoffset", offset, True)
         self = object.__new__(cls)
-        self._offset = offset
-        self._name = name
+        self._kipferl_offset = offset
+        self._kipferl_name = name
         return self
 
     def __eq__(self, other):
         if isinstance(other, timezone):
-            return self._offset == other._offset
+            return self._kipferl_offset == other._kipferl_offset
         return NotImplemented
 
     def __hash__(self):
-        return hash(self._offset)
+        return hash(self._kipferl_offset)
 
     def __repr__(self):
         if self is timezone.utc:
             return "datetime.timezone.utc"
-        if self._name is None:
-            return "%s(%r)" % (_type_name(self), self._offset)
-        return "%s(%r, %r)" % (_type_name(self), self._offset, self._name)
+        if self._kipferl_name is None:
+            return "%s(%r)" % (_type_name(self), self._kipferl_offset)
+        return "%s(%r, %r)" % (_type_name(self), self._kipferl_offset, self._kipferl_name)
 
     def __str__(self):
         return self.tzname(None)
 
-    def _check(self, method, dt):
+    def _kipferl_check(self, method, dt):
         if dt is not None and not isinstance(dt, datetime):
             raise TypeError("%s(dt) argument must be a datetime instance or None, not %s"
                             % (method, _type_name(dt)))
 
     def utcoffset(self, dt):
         """Return fixed offset."""
-        self._check("utcoffset", dt)
-        return self._offset
+        self._kipferl_check("utcoffset", dt)
+        return self._kipferl_offset
 
     def tzname(self, dt):
         """If name is specified when timezone is created, returns the name.
         Otherwise returns offset as 'UTC(+|-)HH:MM'."""
-        self._check("tzname", dt)
-        if self._name is not None:
-            return self._name
-        if not self._offset:
+        self._kipferl_check("tzname", dt)
+        if self._kipferl_name is not None:
+            return self._kipferl_name
+        if not self._kipferl_offset:
             return "UTC"
-        return "UTC" + _native.format_offset(self._offset._state, ":")
+        return "UTC" + _native.format_offset(self._kipferl_offset._kipferl_state, ":")
 
     def dst(self, dt):
         """Return None."""
-        self._check("dst", dt)
+        self._kipferl_check("dst", dt)
         return None
 
     def fromutc(self, dt):
@@ -1198,12 +1198,12 @@ class timezone(tzinfo):
             raise TypeError("fromutc: argument must be a datetime")
         if dt.tzinfo is not self:
             raise ValueError("fromutc: dt.tzinfo is not self")
-        return dt + self._offset
+        return dt + self._kipferl_offset
 
     def __getinitargs__(self):
-        if self._name is None:
-            return (self._offset,)
-        return self._offset, self._name
+        if self._kipferl_name is None:
+            return (self._kipferl_offset,)
+        return self._kipferl_offset, self._kipferl_name
 
     def __reduce__(self):
         return type(self), self.__getinitargs__(), None
