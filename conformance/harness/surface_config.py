@@ -284,7 +284,6 @@ KNOWN_CALLS = {
     "io.BytesIO.getbuffer": "Kipferl has no memoryview and gives bytes",
     "itertools.count": "count(True) starts with 1 in Kipferl, CPython gives the start value back as it is",
     "json.JSONEncoder.iterencode": "CPython sometimes gives a tuple, Kipferl always an iterator",
-    "operator.length_hint": "see the cases operator/length_hint_*",
     "pickle.dumps": "Kipferl writes a format of its own",
     "shutil.get_archive_formats": "bztar and xztar are missing",
     "shutil.get_unpack_formats": "bztar and xztar are missing",
