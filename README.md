@@ -52,7 +52,7 @@ We measure this and don't guess. The same code runs in CPython and in Kipferl,
 and only an equal result counts:
 
 <!-- conformance:summary -->
-Compared with CPython 3.12.14 on linux-x86_64, Kipferl passes 1185 named behaviours and is known to differ in 85. 37 of 50 ordinary scripts run unchanged. See [what is proven and what is not](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md).
+Compared with CPython 3.12.14 on linux-x86_64, Kipferl passes 1305 named behaviours and is known to differ in 101. 37 of 50 ordinary scripts run unchanged. See [what is proven and what is not](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md).
 <!-- /conformance -->
 
 These things don't work yet:

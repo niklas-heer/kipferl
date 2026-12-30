@@ -36,108 +36,125 @@ find one, please [report it](https://github.com/niklas-heer/kipferl/issues).
 {/* conformance:differences */}
 **Gives another result.** These raise no error: a program goes on with another value than under CPython. Read this list before you port a script.
 
+Special methods:
+
 - `__del__`: `__del__` never runs, so what a class cleans up there stays. Use `with` or `try` and `finally`.
-- `__slots__`: `__slots__` is ignored: every name can be assigned, and the object has a `__dict__`.
 - `__hash__`: a hash of -1 stays -1. CPython needs -1 for errors and gives -2.
-- `abc.abstractproperty.deleter`, `abc.abstractproperty.fdel`, `abc.abstractproperty.fget` and 3 more: `abc.abstractproperty` gives a plain property. It still makes the class abstract.
-- `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more: a constant has another value or type that hardly any script reads.
-- `abc.abstractclassmethod`, `abc.abstractproperty`, `abc.abstractstaticmethod` and 10 more: a function stands in for the class, so `type(x)` is something else and `isinstance(x, zip)` raises TypeError.
-- `signal.Handlers`: `signal.Handlers` is a class of its own and no IntEnum.
-- `io.BufferedIOBase`, `io.IOBase`, `io.RawIOBase` and 1 more: the base classes of io have the names of their private counterparts.
-- `types.MappingProxyType`: `types.MappingProxyType` is a class of its own with another name.
-- `contextlib.nullcontext`, `enum.IntFlag`, `enum.property` and 4 more: the class works, but an abstract or a private base of CPython is missing.
+- `__slots__`: `__slots__` is ignored: every name can be assigned, and the object has a `__dict__`.
+
+The language and its built-in types:
+
+- A built-in module gets the real built-in modules while it loads, whatever is in `sys.modules`.
+- A built-in module removed from `sys.modules` comes back as the same object, not as a new one.
+- A classmethod or staticmethod object has every attribute of the object inside.
+- A module of the standard library wins over a file of the same name next to the script.
+- A program can add attributes to a built-in class, where CPython raises TypeError.
+- A yield in the annotation of a local variable makes no generator.
+- About 1,300 combining signs count as letters.
+- About 80 Chinese numerals do not count as numeric.
+- `dir()` in a comprehension does not list the loop variable.
+- `globals()` gives a view of the names that works like a dict but is a class of its own.
+- `list()` does not ask for the length first, so a `__len__` or `__length_hint__` that does more than count does not run.
+- The type of an iterator has another name: zip, map, filter and enumerate give a generator, and reversed often gives a `list_iterator`.
+- `vars()` and `__dict__` give a view of the names that works like a dict but is a class of its own.
+
+Modules:
+
+- `abc.abstractclassmethod`, `abc.abstractproperty`, `abc.abstractstaticmethod` and 10 more: a function stands in for the class, so `type(x)` is something else, and `isinstance(x, zip)` raises TypeError.
 - `calendar.IllegalMonthError`, `io.UnsupportedOperation`: a class has only one base, so the second base of CPython is missing.
+- `contextlib.nullcontext`, `enum.IntFlag`, `enum.property` and 4 more: the class works, but an abstract or a private base of CPython is missing.
+- `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more: a constant has another value or type that hardly any script reads.
+- `datetime`: `str()` and `timestamp()` ask a tzinfo in another order: `utcoffset()` again where CPython calls `dst()`.
+- `enum`: a member can be replaced or deleted through the class, because the class of an enum has no `__setattr__` and `__delattr__` of its own.
+- `io.BufferedIOBase`, `io.IOBase`, `io.RawIOBase` and 1 more: the base classes of io have the names of their private counterparts.
+- `json`: `json.dumps` with indent stops at 9997 levels, whatever the recursion limit is.
+- `logging`: funcName is `<module>` for a call in a class body, CPython gives the name of the class.
+- `math`, `statistics`: the last digits of sin, exp and similar functions can differ in Linux release builds (only in the Linux release files).
+- `operator`: an iterator over a bytearray, a deque, an array, an OrderedDict or a class with `__getitem__` gives no length hint or another one.
+- `pickle`: `list[int]`, `typing.List[int]` and `Callable[...]` give the class without the parameters.
+- `pickle`: re.I and `signal.SIGINT` are plain integers.
+- `pickle`: `typing.Union` and `typing.Optional` give a union like int | str.
 - `re.A`, `re.ASCII`, `re.DEBUG` and 13 more: the flags of re are int and not members of `re.RegexFlag`.
+- `re`: a condition inside its own group never sees a group end that CPython left behind when it went back.
+- `re`: `Pattern.groupindex` is a dict that the program can change, not a read-only mapping.
+- `shutil`: bztar and xztar are missing.
+- `signal.Handlers`: `signal.Handlers` is a class of its own and no IntEnum.
 - `signal.SIGABRT`, `signal.SIGALRM`, `signal.SIGBUS` and 27 more: the numbers of signals are int and not members of `signal.Signals`.
-- `format`, `int`: the fuzzer found an expression with another result. The reason of each name has the shortest one.
-- `sys.implementation`: the records of sys have a class of their own with another name, and it does not extend tuple.
-- language: a program can add attributes to a built-in class, where CPython raises TypeError.
-- language: `globals()` gives a view of the names that works like a dict but is a class of its own.
-- language: `vars()` and `__dict__` give a view of the names that works like a dict but is a class of its own.
-- language: iterators have no `__length_hint__`, so `list()` does not ask for the length.
-- language: about 80 Chinese numerals do not count as numeric.
-- language: about 1,300 combining signs count as letters.
-- calendar: IllegalMonthError is only a ValueError, because classes cannot have two bases.
-- datetime: `str()` and `timestamp()` ask a tzinfo in another order: `utcoffset()` again where CPython calls `dst()`.
-- enum: a member can be replaced or deleted through the class, because the class of an enum has no `__setattr__` and `__delattr__` of its own.
-- json: `json.dumps` with indent stops at 9997 levels, whatever the recursion limit is.
-- logging: funcName is `<module>` for a call in a class body, CPython gives the name of the class.
-- math: the last digits of sin, exp and similar functions can differ in Linux release builds (only in the Linux release files).
-- re: a condition inside its own group never sees a group end that CPython left behind when it went back.
-- re: `Pattern.groupindex` is a dict that the program can change, not a read-only mapping.
-- re: flags are plain numbers instead of `re.RegexFlag`.
-- shutil: bztar and xztar are missing.
-- tomllib: the text of the error differs, it shows the line of the document.
-- traceback: a built app shows the file name alone, because the path on the computer that built it says nothing on another one (only built).
-- xml: malformed XML raises a ValueError without a position; there is no ParseError.
-- language: `dir()` in a comprehension does not list the loop variable.
-- language: `globals()` is a namedict and not a dict.
-- language: `hash(-1)` is -1, CPython gives -2.
-- language: zip, map, filter, enumerate, reversed and iter give a generator: `type()` and `repr()` show another name.
-- language: a yield in the annotation of a local variable makes no generator.
+- `sys.implementation`: `sys.implementation` has a class of its own and is no `types.SimpleNamespace`.
+- `tomllib`: `tomllib.load()` also takes a path, CPython only an open file.
+- `traceback`: a built app shows the file name alone, because the path on the computer that built it says nothing on another one (only built).
+- `types.MappingProxyType`: `types.MappingProxyType` is not the type of the names of a class.
+- `types`: a module without `__name__` still shows its old name.
+- `types`: `types.ModuleType` has no text in `__doc__`.
 
-**Not supported, raises an error.** A program stops here, so nobody gets a wrong result.
+**Not supported, raises an error.** A program stops here with an error, and everything it printed before is right.
 
-- `__trunc__`: `int()` asks `__int__` and `__index__`, and not `__trunc__`, which CPython deprecated.
+What an ordinary script can meet:
+
+- A class cannot extend int, str, list and most other built-in types.
+- A class has only one base class.
+- `int`: an int has at most 64 bits. A larger one raises OverflowError, also in struct and uuid.
+- `io.BufferedRandom`, `io.BufferedReader`, `io.BufferedWriter`: these classes work only over a file that `io.FileIO` opened, not over `io.BytesIO` or a stream class of your own.
+
+Special methods:
+
+- `__aenter__`, `__aexit__`, `__aiter__`, `__anext__`, `__await__`: Kipferl has no async functions.
+- `__buffer__`, `__release_buffer__`: Kipferl has no memoryview.
+- `__call__`, `__instancecheck__`, `__prepare__`, `__subclasscheck__`: Kipferl has no metaclasses, so `isinstance()` and `issubclass()` take only a class.
+- `__conform__`: sqlite3 does not adapt other objects.
+- `__mro_entries__`: a base has to be a class.
 - `__pow__`: `pow()` with three arguments takes only integers.
 - `__sizeof__`: Kipferl has no `sys.getsizeof()`.
-- `__call__`, `__instancecheck__`, `__prepare__`, `__subclasscheck__`: Kipferl has no metaclasses, so `isinstance()` and `issubclass()` take only a class.
-- `__mro_entries__`: a base has to be a class.
-- `__buffer__`, `__release_buffer__`: Kipferl has no memoryview.
-- `__aenter__`, `__aexit__`, `__aiter__`, `__anext__`, `__await__`: Kipferl has no async functions.
-- `__conform__`: sqlite3 does not adapt other objects.
-- `BinaryFile.write`, `gzip.GzipFile.peek`, `io.BufferedRandom` and 11 more: with too few arguments these calls raise an error, but not the one about the number of arguments.
-- `pathlib.PureWindowsPath.as_posix`, `pathlib.PureWindowsPath.as_uri`, `pathlib.PureWindowsPath.is_absolute` and 9 more: Kipferl has no paths of Windows. `pathlib.PureWindowsPath` raises NotImplementedError, so nobody can call its methods.
-- `compile`, `copy.deepcopy`, `dis.dis` and 17 more: Kipferl refuses a form of the call and raises TypeError. [Forms of a call](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md#forms-of-a-call) lists them.
-- language: a class has only one base class.
-- language: == of a set is Python code, which stops at the recursion limit.
-- language: a class cannot extend list.
-- calendar: there are no locales, so LocaleTextCalendar and LocaleHTMLCalendar are missing.
-- collections: repr and == of these classes are Python code, which stops at the recursion limit.
-- enum: a class cannot extend str or int.
-- enum: native functions want a real str.
-- http: Kipferl cannot choose the local address of a connection, so it refuses `source_address` with an error.
-- http: Kipferl has no ssl module and always checks certificates itself, so it refuses the context of the caller with an error.
-- language: int is limited to 64 bits.
-- language: a folder without `__init__.py` is not a package.
-- language: built-in modules win over a file of the same name next to the script.
-- language: `\N{NAME}` escapes are not supported.
-- sqlite3: `connect()` rejects `autocommit=True` and False with NotSupportedError.
-- sqlite3: `connect()` rejects `detect_types` with NotSupportedError.
-- sqlite3: errors of sqlite3 have no `sqlite_errorcode` and no `sqlite_errorname`.
-- struct: integers are limited to 64 bits.
-- threading: the threading module does not exist.
-- threading: the concurrent package does not exist.
-- tomllib: a float beyond the range is an error, CPython reads it as infinity.
-- urllib: the `urllib.request` module does not exist.
-- xml: the names keep the prefix of the document, CPython puts the address of the namespace into them.
-- zipfile: `zipfile.Path` is missing, use a ZipFile instead.
-- language: class `C(value)` with a value that is no class: `__mro_entries__` is ignored, the exception differs.
-- language: `sys.breakpointhook` is missing, so nothing can replace the debugger.
-- language: values are checked before the step of a slice of a bytearray.
-- language: `bytes()` and `join()` do not read an object with only `__getitem__`.
-- language: `classmethod(function)` gives a function instead of a classmethod object.
-- language: a function has no `__code__`, and a compiled program has no `co_filename`.
-- language: `compile()` refuses flags, so it cannot give a syntax tree.
-- language: a complex number does not divide or raise real numbers, does not mix with bool, and `complex()` ignores `__complex__` and `imag=`.
-- language: `__annotations__` is missing if no plain name has an annotation.
-- language: an unknown encoding or error handler is reported even when nothing uses it.
-- language: `issubclass(value, ())` raises TypeError instead of giving False.
-- language: `pop()` of an empty dict hashes the key, CPython does not.
-- language: `except*` and ExceptionGroup are not supported.
-- language: `'{0[0]}'.format(5)` raises AttributeError instead of TypeError.
-- language: `__instancecheck__` and `__subclasscheck__` are ignored.
-- language: a result that is far too large raises ValueError instead of MemoryError.
-- language: memoryview is missing.
-- language: an object without `__setitem__` or `__delitem__` raises TypeError, CPython AttributeError.
-- language: `type(None)()` raises TypeError.
-- language: bytes and list with +, * or == do not ask `__radd__`, `__rmul__` or `__eq__` of the other object.
-- language: a slice cannot be hashed, so it cannot be a key of a dict.
-- language: a slice has no `indices()` method.
-- language: two slices cannot be ordered with \<.
-- language: `int()` ignores `__trunc__`.
-- language: functions and classes have no `__type_params__`.
-- language: `keys()`, `values()` and `items()` have no attribute mapping.
+- `__trunc__`: `int()` asks `__int__` and `__index__`, and not `__trunc__`, which CPython deprecated.
+
+The language and its built-in types:
+
+- `'{0[0]}'.format(5)` raises AttributeError instead of TypeError.
+- == of a set is Python code, which stops at the recursion limit.
+- `\N{NAME}` escapes are not supported.
+- `__annotations__` is missing if only attributes have an annotation, such as `point.x: int = 1`.
+- A built app needs every imported module when it is built, so kipferl build refuses one that only the program puts into `sys.modules` (only built).
+- A folder without `__init__.py` is not a package.
+- A function has no `__code__`, and a compiled program has no `co_filename`.
+- A result that is far too large raises ValueError instead of MemoryError.
+- A slice cannot be hashed, so it cannot be a key of a dict.
+- An object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError.
+- An unknown error handler raises LookupError when no character is wrong, and an unknown encoding when empty bytes are decoded.
+- `bytes()`, `bytearray()`, `b''.join()` and `int.from_bytes()` refuse an object with only `__getitem__`.
+- `compile()` refuses flags and `_feature_version`, so it cannot give a syntax tree.
+- `data[::0] = 7` of a bytearray raises TypeError for the value, CPython ValueError for the step.
+- `except*` and ExceptionGroup are not supported.
+- Functions and classes have no `__type_params__`.
+- `issubclass(5, ())` raises TypeError instead of giving False.
+- `keys()`, `values()` and `items()` have no attribute mapping.
+- `pop()` of an empty dict hashes the key, CPython does not.
+- `sys.breakpointhook` is missing, so nothing can replace the debugger.
+- Two slices cannot be ordered with \<.
+- `type(None)()` raises TypeError.
+
+Modules:
+
+- `calendar`: there are no locales, so LocaleTextCalendar and LocaleHTMLCalendar are missing.
+- `collections`: repr and == of these classes are Python code, which stops at the recursion limit.
+- `compile`, `copy.deepcopy`, `dis.dis` and 22 more: Kipferl refuses a form of the call and raises TypeError. [Forms of a call](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md#forms-of-a-call) lists them.
+- `enum`: native functions want a real str.
+- `glob.glob`, `glob.iglob`, `shutil.rmtree`: glob and `shutil.rmtree` take no `dir_fd`, so a path cannot start at an open folder.
+- `http.client.HTTPResponse`, `http.client.HTTPSConnection`: `http.client` reads a response only from its own connection and takes no SSL context.
+- `http`: Kipferl cannot choose the local address of a connection, so it refuses `source_address` with an error.
+- `importlib`: `importlib.reload()` does not load a built-in module again and raises ImportError.
+- `importlib`: `importlib.reload()` refuses an object whose class extends `types.ModuleType`.
+- `pathlib.PureWindowsPath`, `pathlib.PureWindowsPath.as_posix`, `pathlib.PureWindowsPath.as_uri` and 10 more: Kipferl has no paths of Windows. `pathlib.PureWindowsPath` raises NotImplementedError, so nobody can call its methods.
+- `random.Random.seed`, `random.seed`: `random.seed()` has no `version=1`, which gives the numbers of Python 3.1 and older.
+- `random.Random.shuffle`, `random.shuffle`: `random.shuffle()` takes only a list.
+- `sqlite3`: `connect()` rejects `autocommit=True` and False with NotSupportedError.
+- `sqlite3`: `connect()` rejects `detect_types` with NotSupportedError.
+- `sqlite3`: errors of sqlite3 have no `sqlite_errorcode` and no `sqlite_errorname`.
+- `subprocess.Popen`, `subprocess.call`, `subprocess.check_call` and 2 more: subprocess cannot start a program as another user or group.
+- `threading`: the concurrent package does not exist.
+- `threading`: the threading module does not exist.
+- `tomllib`: a float beyond the range is an error, CPython reads it as infinity.
+- `urllib`: the `urllib.request` module does not exist.
+- `zipfile`: `zipfile.Path` is missing, use a ZipFile instead.
 {/* /conformance */}
 
 [The status page](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md)

@@ -59,19 +59,6 @@ example = ["import abc\ntype(abc.ABC(1)).__name__", "TypeError: ABC() takes no a
 "typing.Sequence" = ["also accepts calls with 1 or 2 arguments"]
 "typing.Sized" = ["also accepts calls with 1 or 2 arguments"]
 
-[abstract-property]
-about = "abc.abstractproperty gives a plain property. It still makes the class abstract"
-effect = "result"
-example = ["import abc\ntype(abc.abstractproperty(lambda self: 1)).__name__", "'abstractproperty'", "'property'"]
-
-[abstract-property.names]
-"abc.abstractproperty.deleter" = ["the class does not show it, and there is no instance to look at"]
-"abc.abstractproperty.fdel" = ["the class does not show it, and there is no instance to look at"]
-"abc.abstractproperty.fget" = ["the class does not show it, and there is no instance to look at"]
-"abc.abstractproperty.fset" = ["the class does not show it, and there is no instance to look at"]
-"abc.abstractproperty.getter" = ["the class does not show it, and there is no instance to look at"]
-"abc.abstractproperty.setter" = ["the class does not show it, and there is no instance to look at"]
-
 [annotation-classes]
 about = "CPython defines these classes only for annotations and nobody can make an object of them"
 effect = "unknown"
@@ -159,10 +146,6 @@ example = ["import io\nio.FileIO()", "TypeError: FileIO() missing required argum
 "io.BufferedWriter.readinto1" = ["takes too few arguments: a call with 0 arguments raises UnsupportedOperation: read"]
 "io.FileIO" = ["takes too few arguments: a call with 0 arguments raises TypeError: a binary file needs a file or raw stream"]
 "io.FileIO.write" = ["takes too few arguments: a call with 0 arguments raises UnsupportedOperation: File not open for writing"]
-"types.FunctionType" = ["takes too few arguments: a call with 0 or 1 arguments raises TypeError: object.__new__(function) is not safe, use function.__new__() instead"]
-"types.LambdaType" = ["takes too few arguments: a call with 0 or 1 arguments raises TypeError: object.__new__(function) is not safe, use function.__new__() instead"]
-"types.ModuleType" = ["takes too few arguments: a call with 0 arguments raises TypeError: object.__new__(module) is not safe, use module.__new__() instead"]
-"typing.NamedTuple" = ["takes too few arguments: a call with 0 arguments raises AttributeError: 'NoneType' object has no attribute '__base__'"]
 
 [async-generators]
 about = "an abstract class for asynchronous generators, which Kipferl does not have"
@@ -174,10 +157,15 @@ effect = "unknown"
 "collections.abc.AsyncGenerator.athrow" = ["the class does not show it, and there is no instance to look at"]
 
 [buffered-over-files]
-about = "io.BufferedReader, io.BufferedWriter and io.BufferedRandom work only over a file that io.FileIO opened, not over io.BytesIO or a stream class of your own"
+about = "these classes work only over a file that io.FileIO opened, not over io.BytesIO or a stream class of your own"
 effect = "error"
 example = ["import io\nio.BufferedReader(io.BytesIO(b'abc')).read()", "b'abc'", "NotImplementedError: Kipferl supports buffered classes only over io.FileIO, not over 'BytesIO'"]
 common = true
+
+[buffered-over-files.names]
+"io.BufferedRandom" = ["says itself that something is missing: NotImplementedError: Kipferl supports buffered classes only over io.FileIO"]
+"io.BufferedReader" = ["says itself that something is missing: NotImplementedError: Kipferl supports buffered classes only over io.FileIO"]
+"io.BufferedWriter" = ["says itself that something is missing: NotImplementedError: Kipferl supports buffered classes only over io.FileIO"]
 
 [constants]
 about = "a constant has another value or type that hardly any script reads"
@@ -341,7 +329,6 @@ example = ["import io\nio.BytesIO(b'a').getvalue(1)", "TypeError: BytesIO.getval
 "io.BytesIO.read" = ["also accepts calls with 2 or 3 arguments"]
 "io.BytesIO.read1" = ["also accepts calls with 2 or 3 arguments"]
 "io.BytesIO.readable" = ["also accepts calls with 1 or 2 arguments"]
-"io.BytesIO.readinto" = ["also accepts calls with 2 or 3 arguments"]
 "io.BytesIO.readline" = ["also accepts calls with 2 or 3 arguments"]
 "io.BytesIO.readlines" = ["also accepts calls with 2 or 3 arguments"]
 "io.BytesIO.seek" = ["also accepts calls with 3 or 4 arguments"]
@@ -422,9 +409,14 @@ example = ["import io\nio.BytesIO(b'a').getvalue(1)", "TypeError: BytesIO.getval
 "tempfile.SpooledTemporaryFile.readlines" = ["also accepts calls with 2 arguments"]
 
 [folders-by-number]
-about = "glob and shutil.rmtree take no dir_fd=, so a path cannot start at an open folder"
+about = "glob and shutil.rmtree take no dir_fd, so a path cannot start at an open folder"
 effect = "error"
 example = ["import glob, os\nlen(glob.glob('no-such-name', dir_fd=os.open('.', os.O_RDONLY)))", "0", "NotImplementedError: Kipferl's glob does not support dir_fd"]
+
+[folders-by-number.names]
+"glob.glob" = ["rejects the keywords dir_fd"]
+"glob.iglob" = ["rejects the keywords dir_fd"]
+"shutil.rmtree" = ["rejects the keywords dir_fd"]
 
 [format-error-text]
 about = "for a format with a space, the error of a text speaks of a sign"
@@ -468,19 +460,9 @@ effect = "error"
 example = ["import http.client\nhttp.client.HTTPResponse(type('S', (), {'makefile': lambda self, mode: None})()).status", "'UNKNOWN'", "NotImplementedError: Kipferl does not read a response from a socket: HTTPConnection.getresponse() gives one"]
 cases = ["http/own_context"]
 
-[internal-type-arguments]
-about = "with a wrong number of arguments these types of the interpreter raise an error that does not say so"
-effect = "message"
-example = ["import types\ntypes.EllipsisType(1)", "TypeError: EllipsisType takes no arguments", "TypeError: object.__new__(ellipsis) is not safe, use ellipsis.__new__() instead"]
-
-[internal-type-arguments.names]
-"types.CodeType" = ["also accepts calls with 0 or 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 arguments"]
-"types.EllipsisType" = ["also accepts calls with 1 or 2 or 3 or 4 or 5 arguments"]
-"types.FunctionType" = ["also accepts calls with 6 arguments"]
-"types.LambdaType" = ["also accepts calls with 6 arguments"]
-"types.ModuleType" = ["also accepts calls with 3 arguments"]
-"types.NoneType" = ["also accepts calls with 1 or 2 or 3 or 4 or 5 arguments"]
-"types.NotImplementedType" = ["also accepts calls with 1 or 2 or 3 or 4 or 5 arguments"]
+[http-over-own-streams.names]
+"http.client.HTTPResponse" = ["says itself that something is missing: NotImplementedError: Kipferl does not read a response from a socket: HTTPConnection.getresponse() gives one"]
+"http.client.HTTPSConnection" = ["rejects the keywords context"]
 
 [io-class-names]
 about = "the base classes of io have the names of their private counterparts"
@@ -499,11 +481,17 @@ effect = "accepts-more"
 example = ["import io\nio.FileIO('case.py', 'r', True, None, None).mode", "TypeError: FileIO() takes at most 4 arguments (5 given)", "'rb'"]
 
 [lenient-constructors.names]
+"io.BufferedIOBase" = ["accepts keywords that do not exist", "also accepts calls with 1 argument"]
 "io.BufferedRandom" = ["also accepts calls with 3 arguments"]
 "io.BufferedReader" = ["also accepts calls with 3 arguments"]
 "io.BufferedWriter" = ["also accepts calls with 3 arguments"]
 "io.FileIO" = ["also accepts calls with 5 arguments"]
-"typing.NamedTuple" = ["also accepts calls with 3 arguments"]
+"io.IOBase" = ["accepts keywords that do not exist", "also accepts calls with 1 argument"]
+"io.RawIOBase" = ["accepts keywords that do not exist", "also accepts calls with 1 argument"]
+"io.TextIOBase" = ["accepts keywords that do not exist", "also accepts calls with 1 argument"]
+"typing.BinaryIO" = ["also accepts calls with 1 argument"]
+"typing.IO" = ["also accepts calls with 1 argument"]
+"typing.TextIO" = ["also accepts calls with 1 argument"]
 
 [lenient-functions]
 about = "these functions accept too many arguments"
@@ -554,6 +542,7 @@ effect = "error"
 example = ["import pathlib\npathlib.PureWindowsPath('a').name", "'a'", "NotImplementedError: Kipferl does not support Windows paths"]
 
 [no-windows-paths.names]
+"pathlib.PureWindowsPath" = ["says itself that something is missing: NotImplementedError: Kipferl does not support Windows paths"]
 "pathlib.PureWindowsPath.as_posix" = ["no object to call it on: NotImplementedError: Kipferl does not support Windows paths"]
 "pathlib.PureWindowsPath.as_uri" = ["no object to call it on: NotImplementedError: Kipferl does not support Windows paths"]
 "pathlib.PureWindowsPath.is_absolute" = ["no object to call it on: NotImplementedError: Kipferl does not support Windows paths"]
@@ -571,6 +560,10 @@ example = ["import pathlib\npathlib.PureWindowsPath('a').name", "'a'", "NotImple
 about = "random.seed() has no version=1, which gives the numbers of Python 3.1 and older"
 effect = "error"
 example = ["import random\nrandom.seed('a', version=1)", "None", "ValueError: Kipferl supports only version 2 of random.seed()"]
+
+[old-random-seeds.names]
+"random.Random.seed" = ["rejects calls with 2 arguments", "rejects the keywords version"]
+"random.seed" = ["rejects calls with 2 arguments", "rejects the keywords version"]
 
 [one-base-only]
 about = "a class has only one base, so the second base of CPython is missing"
@@ -682,7 +675,12 @@ example = ["import copy\ncopy.deepcopy(1, None, [])", "1", "TypeError: deepcopy(
 "json.JSONDecoder.decode" = ["rejects calls with 2 arguments", "rejects the keywords _w"]
 "os.mkfifo" = ["rejects the keywords dir_fd"]
 "os.mknod" = ["rejects the keywords dir_fd"]
-"typing.ForwardRef" = ["rejects calls with 2 or 3 arguments", "rejects the keywords is_argument, is_class, module"]
+"signal.Signals" = ["rejects calls with 2 arguments"]
+"types.EllipsisType" = ["rejects calls with 0 arguments"]
+"types.FunctionType" = ["rejects calls with 2 or 3 or 4 or 5 arguments"]
+"types.LambdaType" = ["rejects calls with 2 or 3 or 4 or 5 arguments"]
+"types.NoneType" = ["rejects calls with 0 arguments"]
+"types.NotImplementedType" = ["rejects calls with 0 arguments"]
 "typing.ParamSpec" = ["rejects the keywords contravariant, covariant, infer_variance"]
 "unittest.TestLoader.loadTestsFromTestCase" = ["rejects the keywords testCaseClass"]
 "unittest.TestResult" = ["rejects calls with 1 or 2 or 3 arguments", "rejects the keywords descriptions, stream, verbosity"]
@@ -693,10 +691,21 @@ about = "random.shuffle() takes only a list"
 effect = "error"
 example = ["import collections, random\nrandom.shuffle(collections.deque([1, 2]))", "None", "TypeError: Kipferl can shuffle only a list"]
 
+[shuffle-only-lists.names]
+"random.Random.shuffle" = ["says itself that something is missing: TypeError: Kipferl can shuffle only a list"]
+"random.shuffle" = ["says itself that something is missing: TypeError: Kipferl can shuffle only a list"]
+
 [subprocess-users]
 about = "subprocess cannot start a program as another user or group"
 effect = "error"
 example = ["import os, subprocess\nsubprocess.run(['true'], user=os.getuid()).returncode", "0", "NotImplementedError: Kipferl's subprocess does not support user="]
+
+[subprocess-users.names]
+"subprocess.Popen" = ["rejects the keywords extra_groups, group, user"]
+"subprocess.call" = ["rejects the keywords extra_groups, group, user"]
+"subprocess.check_call" = ["rejects the keywords extra_groups, group, user"]
+"subprocess.check_output" = ["rejects the keywords extra_groups, group, user"]
+"subprocess.run" = ["rejects the keywords extra_groups, group, user"]
 
 [sys-records]
 about = "sys.implementation has a class of its own and is no types.SimpleNamespace"
