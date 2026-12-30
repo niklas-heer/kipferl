@@ -1,6 +1,4 @@
 # behaviour: configparser.ConfigParser.default-section-fills-the-others
-# known-failure: DEFAULT is an ordinary section and does not fill the others
-# known-signature: KeyError: 'host'
 import configparser
 
 parser = configparser.ConfigParser()

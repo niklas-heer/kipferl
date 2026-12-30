@@ -1,9 +1,13 @@
 # behaviour: configparser.ConfigParser.read_string.rejects-a-repeated-option
-# volatile: traceback
-# known-failure: a repeated option is accepted and the last value wins
-# known-signature: exit:1 became exit:0
+# behaviour: configparser.ConfigParser.accepts-repeats-when-not-strict
 import configparser
 
 parser = configparser.ConfigParser()
-parser.read_string("[web]\nport = 80\nport = 443\n")
-print(parser.get("web", "port"))
+try:
+    parser.read_string("[web]\nport = 80\nPort = 443\n")
+except configparser.DuplicateOptionError as error:
+    print(type(error).__name__, error)
+    print(error.section, error.option, error.source, error.lineno, error.args)
+relaxed = configparser.ConfigParser(strict=False)
+relaxed.read_string("[web]\nport = 80\nport = 443\n[web]\nhost = a\n")
+print(dict(relaxed["web"]))

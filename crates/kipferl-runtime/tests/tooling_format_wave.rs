@@ -165,7 +165,7 @@ fn rejects_invalid_arguments_formats_and_assertions() {
         "must_fail(SystemExit, lambda: parser.parse_args([]))\n",
         "must_fail(SystemExit, lambda: parser.parse_args(['--mode', 'c']))\n",
         "must_fail(SystemExit, lambda: parser.parse_args(['--mode', 'a', 'extra']))\n",
-        "must_fail(ValueError, lambda: configparser.ConfigParser().read_string('missing header = true'))\n",
+        "must_fail(configparser.MissingSectionHeaderError, lambda: configparser.ConfigParser().read_string('missing header = true'))\n",
         "must_fail(Exception, lambda: tomllib.loads('value=nope'))\n",
         "must_fail(Exception, lambda: fromstring('<root><child></root>'))\n",
         "case = unittest.TestCase()\n",

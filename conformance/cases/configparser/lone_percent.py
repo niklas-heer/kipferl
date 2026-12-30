@@ -1,6 +1,4 @@
 # behaviour: configparser.ConfigParser.get.rejects-a-lone-percent-sign
-# known-failure: % has no meaning, so a lone one is accepted
-# known-signature: stdout line 1: expected 'InterpolationSyntaxError (\'limit\', \'disk\', "\'%\' must be followed by \'%\' or \'(\', found: \'%\'")', got '50%'
 import configparser
 
 parser = configparser.ConfigParser()
