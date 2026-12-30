@@ -603,12 +603,6 @@ result = [item.name for item in A]
 KNOWN = [
     ("different", "`__del__` never runs, so what a class cleans up there stays. Use `with` or `try` and `finally`", ["__del__"], ["language/finalizer"]),
     ("different", "__slots__ is ignored: every name can be assigned, and the object has a __dict__", ["__slots__"], ["language/slots"]),
-    ("different", "reading, setting and deleting an attribute never asks the class", [
-        "__setattr__", "__getattribute__: an attribute that is there", "__getattribute__: getattr(o, 'zz', 1)", "__getattribute__: hasattr(o, 'zz')"],
-        ["builtins/setattr_override", "builtins/delattr_override", "builtins/getattribute_override"]),
-    ("refused", "reading, setting and deleting an attribute never asks the class", ["__delattr__", "__getattribute__: o.zz"]),
-    ("different", "descriptors are never called: the attribute is the descriptor object", ["__get__", "__set__"], ["language/descriptors", "language/descriptor_without_set"]),
-    ("refused", "descriptors are never called: the attribute is the descriptor object", ["__delete__"]),
     ("different", "a hash of -1 stays -1. CPython needs -1 for errors and gives -2", ["__hash__: hash(o) (it returns -1)"], ["builtins/hash_of_minus_one"]),
     ("refused", "operator.index() takes only an int", ["__index__: operator.index(o)"]),
     ("refused", "int() asks __int__ and __index__, and not __trunc__, which CPython deprecated", ["__trunc__: int(o)"]),

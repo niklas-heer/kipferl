@@ -145,10 +145,6 @@ CAUSES = (
                _python("first argument must be a string or a number, not"))),
     Cause("empty-codec", RARE, "an unknown encoding or error handler is reported even when nothing uses it", (),
           _says("unknown (encoding|error handler)")),
-    Cause("attribute-hooks", SOMETIMES,
-          "__getattribute__, __setattr__ and __delattr__ of a class are never called",
-          ("builtins/getattribute_override", "builtins/setattr_override", "builtins/delattr_override"),
-          _all(_value("^<__(getattribute|setattr|delattr)__"), _form(r"attr|__class__"))),
     Cause("attribute-error-type", RARE,
           "setting an attribute on a value of a built-in type raises TypeError instead of AttributeError, "
           "or works for complex and for classes", (), _any(_form(r"x\.attr"), _call("^setattr"))),
