@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use kipferl_pocketpy_sys as ffi;
 
 use super::filesystem_core::c_integer;
-use super::os_error::raise_errno;
+use super::os_error::{raise_errno, strerror};
 use super::py_api::{
-    Args, Kept, Obj, Py, PyResult, bind, callback, module, new_module, raise_named,
-    run_python_asset, set_trace, type_error, value_error,
+    Args, Kept, Obj, Py, PyResult, Raised, bind, callback, module, new_module, raise_named,
+    raise_object, run_python_asset, set_trace, type_error, value_error,
 };
 use super::stream::last_error;
 use crate::native::{NativeModule, NativeModuleKind, Value};
@@ -325,6 +325,17 @@ fn timer_result(timer: &libc::itimerval) -> Py {
     ])
 }
 
+/// Raise `signal.ItimerError`.
+fn timer_error(errno: c_int) -> Raised {
+    let class = module(c"signal").and_then(|signal| signal.dict_attribute(c"ItimerError"));
+    let fields = [Py::Int(i64::from(errno)), Py::from(strerror(errno))];
+    match class.map(|class| class.call(&fields)) {
+        Some(Ok(exception)) => raise_object(exception),
+        Some(Err(raised)) => raised,
+        None => raise_errno(errno, None, None),
+    }
+}
+
 callback!(set_timer, |arguments| {
     let which = c_integer(arguments.get(0)?)?;
     let bounded = |index| -> PyResult<f64> {
@@ -332,7 +343,7 @@ callback!(set_timer, |arguments| {
         if (0.0..31_536_000.0).contains(&value) {
             Ok(value)
         } else {
-            Err(raise_errno(libc::EINVAL, None, None))
+            Err(timer_error(libc::EINVAL))
         }
     };
     let timer = libc::itimerval {
@@ -342,7 +353,7 @@ callback!(set_timer, |arguments| {
     let mut previous = timer;
     // SAFETY: both pointers refer to valid timers.
     if unsafe { libc::setitimer(which, &raw const timer, &raw mut previous) } != 0 {
-        return Err(raise_errno(last_error(), None, None));
+        return Err(timer_error(last_error()));
     }
     Ok(timer_result(&previous))
 });
@@ -355,7 +366,7 @@ callback!(get_timer, |arguments| {
     };
     // SAFETY: the pointer refers to a valid timer.
     if unsafe { libc::getitimer(which, &raw mut timer) } != 0 {
-        return Err(raise_errno(last_error(), None, None));
+        return Err(timer_error(last_error()));
     }
     Ok(timer_result(&timer))
 });

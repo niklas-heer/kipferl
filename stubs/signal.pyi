@@ -10,7 +10,7 @@ from typing import Any, Optional, Union
 
 _Handler = Union[Callable[[int, Optional[FrameType]], Any], int, None]
 
-ItimerError = OSError
+class ItimerError(OSError): ...
 
 SIG_DFL: int
 SIG_IGN: int

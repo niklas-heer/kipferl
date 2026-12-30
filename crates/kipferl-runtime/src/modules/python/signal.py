@@ -5,7 +5,15 @@ import _signal
 ITIMER_REAL = 0
 ITIMER_VIRTUAL = 1
 ITIMER_PROF = 2
-ItimerError = OSError
+
+
+class itimer_error(OSError):
+    pass
+
+
+# CPython has the class under this name only.
+ItimerError = itimer_error
+del itimer_error
 if "SIGIO" in globals() and SIGIO != 23:
     SIGPOLL = SIGIO
 
