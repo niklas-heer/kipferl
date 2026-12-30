@@ -82,8 +82,7 @@ if HAS_UUID:
     test("UUID bytes is bytes", isinstance(u.bytes, bytes))
     test("UUID bytes length", len(u.bytes) == 16)
 
-    test("UUID has int", hasattr(u, "int"))
-    test("UUID int is int", isinstance(u.int, int))
+    # conformance/cases/uuid/int.py covers UUID.int, which needs 128-bit integers.
 
     # ============================================================================
     # String representation
