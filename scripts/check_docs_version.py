@@ -24,7 +24,8 @@ ENTRY_POINTS = ("README.md", "website/content/docs/getting-started/installation.
 CURRENT_DOCS = ("README.md", "compatibility/packages/README.md", "website/content/docs/**/*.mdx")
 STABLE = r"(\d+\.\d+\.\d+)(?![-.\w])"
 CONSTANT_PATTERN = re.compile(r'export const stableVersion = "([^"]+)";')
-RELEASE_LINK = re.compile(r"/releases/(?:tag|download)/v" + STABLE)
+# Only links to Kipferl itself: an example may show the release of an app.
+RELEASE_LINK = re.compile(r"niklas-heer/kipferl/releases/(?:tag|download)/v" + STABLE)
 VERSION_CLAIMS = (
     re.compile(r"reports\s+`v" + STABLE + "`"),
     re.compile(r"^Kipferl v" + STABLE + r"\s*$", re.MULTILINE),
