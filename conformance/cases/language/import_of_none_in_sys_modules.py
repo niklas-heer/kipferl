@@ -1,7 +1,7 @@
 # behaviour: sys.modules.stops-an-import-with-none
 # behaviour: sys.modules.can-hold-any-object
 # file: real.py "print('real runs')\n"
-# known-failure[built]: kipferl build looks for every imported module, so it refuses one that the program itself puts into sys.modules
+# known-failure[built]: a built app needs every imported module when it is built, so kipferl build refuses one that only the program puts into sys.modules
 # known-signature[built]: kipferl build failed: Error: Build failed: case.py:27: unsupported import 'number'. Add a local number/__init__.py or number.py, use 'kipferl add <distribution>' for a compatible PyPI package, or use
 # known-about[built]: sys.modules
 import sys

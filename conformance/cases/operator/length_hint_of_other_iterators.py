@@ -1,5 +1,5 @@
 # behaviour: operator.length_hint.of-iterators-that-are-generators
-# known-failure: these iterators are generators or list iterators, so they have no length or another one
+# known-failure: an iterator over a bytearray, a deque, an array, an OrderedDict or a class with __getitem__ gives no length hint or another one
 # known-signature: stdout line 1: expected '2 [97, 98]', got '0 [97, 98]'
 import array
 import collections

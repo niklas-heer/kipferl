@@ -13,7 +13,7 @@ from .differences import Cause, by_case, from_status, open_reasons
 from .matrix_causes import COMMON
 
 # Code inside a sentence. Without backticks, Markdown reads __del__ as bold text and MDX reads {} as a program.
-CODE = re.compile(r"(?<![\w`])(?:(?:'[^' ]+'|\{\}|\w[\w.]*(?:\[\w*\])?)(?:\.\w+)*\((?:[^()]|\([^()]*\))*\)(?:\(\)|\.\w+)*|[\w.]*__\w+__(?:\.py)?|[\w.]*\w_\w+|\\N\{\w*\}|\{\}[\w.]*|<[^<>]+>|[\w.]*\w\.[a-zA-Z]\w+|\w+\[\w*\]|\w+=\w*|\*args|except\*|:=)")
+CODE = re.compile(r"(?<![\w`])(?:(?:'[^' ]+'|\{\}|\w[\w.]*(?:\[\w*\])?)(?:\.\w+)*\((?:[^()]|\([^()]*\))*\)(?:\(\)|\.\w+)*|[\w.]*__\w+__(?:\.py)?|[\w.]*\w_\w+|\\N\{\w*\}|\{\}[\w.]*|<[^<>]+>|[\w.]*\w\.[a-zA-Z]\w+(?:\[\w*\])?|\w+\[(?:\w*|\.\.\.)\]|\w+=\w*|\*args|except\*|:=)")
 
 
 class Row(NamedTuple):

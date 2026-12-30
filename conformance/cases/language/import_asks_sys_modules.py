@@ -2,7 +2,7 @@
 # file: real.py "print('real runs')\nWHERE = 'real'\n"
 # file: pack/__init__.py "WHERE = 'pack'\n"
 # file: pack/inner.py "WHERE = 'inner'\n"
-# known-failure[built]: kipferl build looks for every imported module, so it refuses one that the program itself puts into sys.modules
+# known-failure[built]: a built app needs every imported module when it is built, so kipferl build refuses one that only the program puts into sys.modules
 # known-signature[built]: kipferl build failed: Error: Build failed: case.py:14: unsupported import 'missing'. Add a local missing/__init__.py or missing.py, use 'kipferl add <distribution>' for a compatible PyPI package, or u
 import sys
 

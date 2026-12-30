@@ -35,6 +35,7 @@ class Effects(HarnessTest):
             "a __del__ is ignored": "a `__del__` is ignored",
             "{}.get() gives None": "`{}.get()` gives None",
             "type(None)() raises": "`type(None)()` raises",
+            "list[int], typing.List[int] and Callable[...]": "`list[int]`, `typing.List[int]` and `Callable[...]`",
             "a folder without __init__.py": "a folder without `__init__.py`",
             "it has `code` and __doc__": "it has `code` and __doc__",
             "the end. The next (only built)": "the end. The next (only built)",
