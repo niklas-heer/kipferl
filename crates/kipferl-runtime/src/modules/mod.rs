@@ -6,6 +6,7 @@ mod array;
 mod atexit;
 mod base64;
 mod binascii;
+mod builtin_methods;
 mod builtins_compat;
 mod bytearray;
 mod bytes_methods;
@@ -228,6 +229,7 @@ pub fn register_all() {
     string_methods::register();
     bytes_methods::register();
     bytearray::register();
+    builtin_methods::register();
     register_modules(MODULES);
 }
 
