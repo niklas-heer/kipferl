@@ -514,6 +514,9 @@ fn refuse(object: Obj, protocol: i64) -> py_api::Raised {
     if file.is_some_and(|file| object.is_instance(file)) {
         return type_error(&format!("cannot pickle '{name}' instances"));
     }
+    if protocol >= 2 && object.is(ffi::py_PredefinedType_tp_code) {
+        return type_error("cannot pickle code objects");
+    }
     let module = type_object(object.type_id())
         .lookup(c"__module__")
         .ok()

@@ -240,6 +240,7 @@ fn is_shared(value: Obj) -> bool {
             ffi::py_PredefinedType_tp_nativefunc,
             ffi::py_PredefinedType_tp_property,
             ffi::py_PredefinedType_tp_range,
+            ffi::py_PredefinedType_tp_code,
         ]
         .into_iter()
         .any(|shared| value.is(shared))

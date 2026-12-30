@@ -385,7 +385,6 @@ REFUSED = {
     "os.mkfifo": ("dir_fd=", "paths relative to an open folder are rare for a pipe"),
     "os.mknod": ("dir_fd=", "paths relative to an open folder are rare for a device file"),
     "signal.Signals": ("2", "the second argument would make a new enum out of Signals, and CPython refuses that too"),
-    "typing.ForwardRef": ("2 3 is_argument= is_class= module=", "typing makes these objects itself, and a script hardly ever does"),
     "typing.ParamSpec": ("contravariant= covariant= infer_variance=", "only a type checker reads them"),
     "unittest.TestLoader.loadTestsFromTestCase": ("testCaseClass=", "the class works by position"),
     "unittest.TestResult": ("1 2 3 descriptions= stream= verbosity=", "CPython ignores them too. They are there for subclasses"),

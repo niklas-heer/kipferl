@@ -138,10 +138,18 @@ _union = type(int | str)._from_typing
 
 
 class ForwardRef:
-    __forward_module__ = None
+    __slots__ = ("__forward_arg__", "__forward_code__", "__forward_module__")
 
-    def __init__(self, arg):
+    def __init__(self, arg, is_argument=True, module=None, *, is_class=False):
+        if not isinstance(arg, str):
+            raise TypeError("Forward reference must be a string -- got %r" % (arg,))
+        try:
+            code = compile("(" + arg[1:] + ")[0]" if arg[:1] == "*" else arg, "<string>", "eval")
+        except SyntaxError:
+            raise SyntaxError("Forward reference must be an expression -- got %r" % (arg,))
         self.__forward_arg__ = arg
+        self.__forward_code__ = code
+        self.__forward_module__ = module
 
     def __eq__(self, other):
         if not isinstance(other, ForwardRef):
@@ -264,7 +272,7 @@ def _hints_of(obj, namespace):
         elif isinstance(value, str):
             value = eval(value, namespace)
         elif isinstance(value, ForwardRef):
-            value = eval(value.__forward_arg__, namespace)
+            value = eval(value.__forward_code__, namespace)
         hints[name] = value
     return hints
 
@@ -390,8 +398,7 @@ def _typed_dict_member(value, module):
     if value is None:
         return type(None)
     if isinstance(value, str):
-        value = ForwardRef(value)
-        value.__forward_module__ = module
+        value = ForwardRef(value, module=module)
         return value
     if type(value) is tuple:
         raise TypeError("TypedDict('Name', {f0: t0, f1: t1, ...}); each t must be a type"

@@ -231,17 +231,17 @@ class _EnvironBytes:
     """The same environment with names and values as bytes."""
 
     def __getitem__(self, key):
-        _check_bytes(key)
+        _bytes(key)
         try:
             return fsencode(environ[fsdecode(key)])
         except KeyError:
             raise KeyError(key) from None
 
     def __setitem__(self, key, value):
-        environ[fsdecode(_check_bytes(key))] = fsdecode(_check_bytes(value))
+        environ[fsdecode(_bytes(key))] = fsdecode(_bytes(value))
 
     def __delitem__(self, key):
-        del environ[fsdecode(_check_bytes(key))]
+        del environ[fsdecode(_bytes(key))]
 
     def __contains__(self, key):
         return fsdecode(key) in environ
@@ -265,8 +265,22 @@ class _EnvironBytes:
         return [self[key] for key in self]
 
 
-environ = _Environ(dict(_posix.environment()))
+def _createenviron():
+    def encode(value):
+        return fsencode(_check_text(value))
+
+    # Pickle refuses a local function. It refuses both objects for that reason, as in CPython:
+    # a copy would change the environment of another process.
+    result = _Environ(dict(_posix.environment()))
+    result.encodekey = result.encodevalue = encode
+    return result
+
+
+environ = _createenviron()
 environb = _EnvironBytes()
+environb.encodekey = _check_bytes
+_bytes = _check_bytes
+del _check_bytes
 
 
 def getenv(key, default=None):

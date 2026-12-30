@@ -28,6 +28,20 @@ class JSONDecodeError(ValueError):
         return self.__class__, (self.msg, self.doc, self.pos)
 
 
+class Scanner:
+    """Reads one value. It keeps the options that the decoder had when it was made."""
+
+    def __init__(self, context):
+        self._options = (context.strict, context.object_hook, context.object_pairs_hook,
+                         context.parse_float, context.parse_int, context.parse_constant)
+
+    def __call__(self, string, idx):
+        return _json.scan(string, idx, *self._options)
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("cannot pickle '%s' object" % ("Scanner" if protocol < 2 else "_json.Scanner"))
+
+
 class JSONDecoder:
     def __init__(self, *, object_hook=None, parse_float=None,
                  parse_int=None, parse_constant=None, strict=True,
@@ -38,10 +52,7 @@ class JSONDecoder:
         self.parse_constant = parse_constant
         self.strict = strict
         self.object_pairs_hook = object_pairs_hook
-
-    def scan_once(self, string, idx):
-        return _json.scan(string, idx, self.strict, self.object_hook, self.object_pairs_hook,
-                          self.parse_float, self.parse_int, self.parse_constant)
+        self.scan_once = Scanner(self)
 
     def decode(self, s):
         obj, end = self.raw_decode(s, idx=_json.skip_blank(s, 0))

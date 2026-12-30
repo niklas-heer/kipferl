@@ -28,7 +28,13 @@ __all__ = [
 
 property = bltns.property
 _function = type(lambda: None)
-_missing = object()
+class _auto_null:
+    def __repr__(self):
+        return "_auto_null"
+
+
+# The class has no name any more, so pickle refuses auto(), as in CPython.
+_auto_null = _auto_null()
 _classes = {}
 
 
@@ -49,11 +55,11 @@ class member:
 class auto:
     """Instances are replaced with an appropriate value in Enum class suites."""
 
-    def __init__(self, value=_missing):
+    def __init__(self, value=_auto_null):
         self.value = value
 
     def __repr__(self):
-        return "auto(%s)" % ("_auto_null" if self.value is _missing else repr(self.value))
+        return "auto(%r)" % (self.value,)
 
     # A class body may combine flags that get their values only when it is complete.
     def __or__(self, other):
@@ -86,7 +92,7 @@ class auto:
 
 class _Combined(auto):
     def __init__(self, function, *operands):
-        self.value = _missing
+        self.value = _auto_null
         self._function = function
         self._operands = operands
 
@@ -95,7 +101,7 @@ class _Combined(auto):
 
 
 def _resolved(item):
-    if isinstance(item, _Combined) and item.value is _missing:
+    if isinstance(item, _Combined) and item.value is _auto_null:
         return item._resolve()
     return item.value if isinstance(item, auto) else item
 
@@ -203,7 +209,7 @@ def _split_body(cls):
             ready = []
             for part in parts:
                 if isinstance(part, auto):
-                    if part.value is _missing:
+                    if part.value is _auto_null:
                         if isinstance(part, _Combined):
                             part.value = part._resolve()
                         else:
@@ -238,7 +244,7 @@ def _find(cls, value):
     return None
 
 
-def _new_plain_member(cls, value=_missing):
+def _new_plain_member(cls, value=_auto_null):
     self = object.__new__(cls)
     if cls._member_type_ is not object:
         self._kipferl_native = value
@@ -362,15 +368,15 @@ class Enum:
             delattr(cls, '_order_')
             _check_order(cls, order)
 
-    def __new__(cls, value, names=_missing, *values, module=None, qualname=None,
+    def __new__(cls, value, names=_auto_null, *values, module=None, qualname=None,
                 type=None, start=1, boundary=None):
         if not cls._member_map_:
-            if names is _missing and type is None:
+            if names is _auto_null and type is None:
                 raise TypeError(f"{cls} has no members; specify `names=()` if you meant "
                                 "to create a new, empty, enum")
-            return _create(cls, value, () if names is _missing else names, module, type,
+            return _create(cls, value, () if names is _auto_null else names, module, type,
                            start, boundary)
-        if names is not _missing:
+        if names is not _auto_null:
             value = (value, names) + values
         if bltns.type(value) is cls:
             return value

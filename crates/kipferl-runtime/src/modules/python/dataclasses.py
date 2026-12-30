@@ -4,6 +4,7 @@
 import copy
 import re
 import sys
+from types import MappingProxyType
 
 __all__ = ['dataclass', 'field', 'Field', 'FrozenInstanceError', 'InitVar', 'KW_ONLY', 'MISSING',
            'fields', 'asdict', 'astuple', 'make_dataclass', 'replace', 'is_dataclass']
@@ -115,7 +116,13 @@ class InitVar:
         return InitVar(type)
 
 
+_EMPTY_METADATA = MappingProxyType({})
+
+
 class Field:
+    __slots__ = ('name', 'type', 'default', 'default_factory', 'repr', 'hash', 'init', 'compare',
+                 'metadata', 'kw_only', '_field_type')
+
     def __init__(self, default, default_factory, init, repr, hash, compare,
                  metadata, kw_only):
         self.name = None
@@ -126,17 +133,15 @@ class Field:
         self.repr = repr
         self.hash = hash
         self.compare = compare
-        self.metadata = {} if metadata is None else metadata
+        self.metadata = _EMPTY_METADATA if metadata is None else MappingProxyType(metadata)
         self.kw_only = kw_only
         self._field_type = None
 
     def __repr__(self):
         parts = []
         for name in ('name', 'type', 'default', 'default_factory', 'init', 'repr', 'hash',
-                     'compare'):
+                     'compare', 'metadata', 'kw_only'):
             parts.append(f'{name}={getattr(self, name)!r}')
-        parts.append(f'metadata=mappingproxy({self.metadata!r})')
-        parts.append(f'kw_only={self.kw_only!r}')
         parts.append(f'_field_type={self._field_type}')
         return 'Field(' + ','.join(parts) + ')'
 

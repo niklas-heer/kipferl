@@ -9,6 +9,9 @@ class SkipTest(Exception):
 
 class TestResult:
     def __init__(self):
+        import sys
+        self._original_stdout = sys.stdout
+        self._original_stderr = sys.stderr
         self.testsRun = 0
         self.failures = []
         self.errors = []
