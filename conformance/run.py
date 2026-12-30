@@ -17,8 +17,9 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import claims, corpus, edit, forms, fuzz, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
+from harness import claims, corpus, edit, forms, fuzz, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
+from harness.surface_config import EXCEPTIONS  # noqa: E402
 
 # A case may hold a mistake on purpose, such as a wrong escape. The harness parses it several times, and Python would warn here each time.
 warnings.simplefilter("ignore", SyntaxWarning)
@@ -337,6 +338,27 @@ def _refused_forms(options) -> int:
     return 1 if problems else 0
 
 
+def command_identity(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py identity", description="Compare the names, the bases and the identity of public classes and functions. Fail for an exception class without a reason.")
+    parser.add_argument("names", nargs="*", help="modules, classes or functions, such as binascii or io.UnsupportedOperation, with all details (default: only exceptions)")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    runtime = make_runtime(options, "raw")
+    print(f"Kipferl {runtime.version} {runtime.profile} {runtime.digest[:12]} {runtime.source}")
+    surface = json.loads(inventory.surface_path(runner.target_os()).read_text())
+    chosen = lambda name: not options.names or any(name.removeprefix("builtins.") == item or name.startswith(item + ".") for item in options.names)
+    if not any(map(chosen, identity.names(surface))):
+        parser.error(f"CPython has no public class or function named {' or '.join(options.names)}")
+    found = [item for item in identity.measure(python_program(find_python()), Program([runtime.binary, "case.py"]), surface) if chosen(item.name)]
+    for item in found if options.names else []:
+        print(f"{item.name}: {identity.said(item)}")
+    problems = identity.unexplained(found, EXCEPTIONS, chosen)
+    print(f"{len({item.name for item in found})} names differ. {len(problems)} problems with exception classes{':' if problems else ''}", *problems, sep="\n")
+    if problems:
+        print("Fix them, or give a reason in EXCEPTIONS in conformance/harness/surface_config.py")
+    return 1 if problems else 0
+
+
 def command_gate(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py gate", description="Run every check that a pull request must pass, and go on after a failure.")
     parser.add_argument("--core-runtime", required=True, help="the core runtime of the same commit")
@@ -351,6 +373,7 @@ def command_gate(arguments: list[str]) -> int:
         "Every case in every mode, and the committed status says the same": ["status", "--check", *programs, *shared],
         "Nothing was lost": ["ratchet", *(part for base in options.base for part in ("--base", base)), *programs, *shared],
         "Every refused form of a call has a reason": ["forms", "--refused", "--runtime", options.runtime, "--jobs", str(options.jobs)],
+        "Every exception class is the right one, or has a reason": ["identity", "--runtime", options.runtime],
         "Claims come from the data": ["claims"],
     }
     rows = []
@@ -399,7 +422,7 @@ def command_control(arguments: list[str]) -> int:
     return int(bool(alarms))
 
 
-COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms}
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity}
 
 
 def use_pinned_python() -> None:

@@ -250,6 +250,11 @@ REFUSED = {
     "typing.ParamSpec": ("contravariant= covariant= infer_variance=", "only a type checker reads them"),
     "unittest.TestResult": ("1 2 3 descriptions= stream= verbosity=", "CPython ignores them too. They are there for subclasses"),
 }
+# Exception classes with another base or identity than in CPython, each with a reason. STATUS.md shows it, and the gate fails for any other.
+EXCEPTIONS: dict[str, str] = {
+    "calendar.IllegalMonthError": "a class has only one base, so `except IndexError` does not catch it, and `except ValueError` does",
+    "io.UnsupportedOperation": "a class has only one base, so `except ValueError` does not catch it, and `except OSError` does",
+}
 PROTOCOLS = """
 __iter__ __next__ __reversed__ __len__ __contains__ __getitem__ __setitem__ __delitem__ __missing__ __enter__ __exit__ __call__ __eq__ __ne__ __lt__
 __le__ __gt__ __ge__ __hash__ __bool__ __int__ __float__ __index__ __complex__ __round__ __abs__ __neg__ __pos__ __invert__ __add__ __radd__ __iadd__

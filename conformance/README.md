@@ -55,6 +55,7 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 | `python3 conformance/run.py fuzz [domain ...]` | Compare random small expressions |
 | `python3 conformance/run.py matrix [construct ...]` | Compare operators, built-in functions and methods for every combination of values |
 | `python3 conformance/run.py forms [name ...]` | List the forms of a call that no case checks, for a module, a class or a function |
+| `python3 conformance/run.py identity [name ...] --runtime PATH` | Compare the names, bases and identity of public classes and functions. It fails for an exception class without a reason |
 | `python3 conformance/run.py forms --refused [name ...] --runtime PATH` | List the forms that a build refuses and CPython accepts, in about 5 seconds |
 | `python3 conformance/run.py control` | Test the harness: CPython plays the runtime, so every difference is a false alarm |
 | `mise run conformance-gate` | Build everything and run all checks of a pull request |
@@ -201,6 +202,7 @@ What each mode proves:
 | `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
 | `corpus` | Per script: `passes` and `sha256` |
 | `only_in_kipferl` | Public names that CPython does not have |
+| `identity` | Per class or function: how its names, bases or object differ. See [Identity and bases of classes](#identity-and-bases-of-classes) |
 | `matrix` | Every combination of the [matrix](#matrix) that differs, by construct and by cause. See below |
 
 The section `matrix` has these parts:
@@ -259,6 +261,14 @@ For the result, somebody has to call the form with real values:
 A form says nothing about combinations: `f(a, key=k)` and `f(a, b, key=k)` both count as `key=`. A function that takes any number of arguments
 is called with up to three.
 
+### Identity and bases of classes
+
+If `binascii.Error` is the same object as `ValueError`, then `except binascii.Error` catches too much, and no result shows it. So one program
+asks both runtimes for each public class and function: its names, the names in its `__mro__`, and which public names are one object.
+
+An exception class with another base or identity than in CPython fails the gate, unless `EXCEPTIONS` in `harness/surface_config.py` gives a
+reason. The line has to go when the class is right. STATUS.md lists the other differences, and `status.json` has them in `identity`.
+
 ## What a pull request must pass
 
 `run.py gate` runs these checks and goes on after a failure:
@@ -272,7 +282,8 @@ is called with up to three.
    generator of the matrix changed, the old generator runs again on the new runtime. So nobody can weaken a case until it passes. The corpus and the harness may
    not change together with the runtime.
 3. **Refused forms.** Kipferl refuses no [form of a call](#forms-of-a-call) without a reason in `REFUSED`.
-4. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
+4. **Exception classes.** Each one has the bases and the identity of CPython, or a reason in `EXCEPTIONS`.
+5. **Claims.** Public text contains no hand-written numbers and no "fully compatible". Public text is the website, the CLI, the source code,
    the examples, the package descriptions and every Markdown file outside `conformance/` and `pocketpy/`. The release workflow checks its
    generated notes with `run.py claims --file`. Numbers belong between `<!-- conformance:summary -->` and
    `<!-- /conformance -->` (in MDX: `{/* conformance:summary */}` and `{/* /conformance */}`). `run.py claims --write` fills them in.

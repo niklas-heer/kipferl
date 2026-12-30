@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from . import corpus as corpus_module
-from . import forms, fuzz, inventory, matrix_status, runner
+from . import forms, fuzz, identity, inventory, matrix_status, runner
 from .case import MODES, ROOT, symbol_of
 from .execute import Program, pinned_version, python_program
 
@@ -104,6 +104,7 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
     symbols = {name: _symbol(name, judged.get(name), surface.get(name, {}), sorted(by_symbol.get(name, [])), behaviours, case_entries, evidence) for name in judged.keys() | by_symbol.keys()}
 
     scripts = corpus_module.score([main], jobs=jobs)
+    identities = identity.section(identity.measure(python_program(baseline.python), Program([main, "case.py"]), surface))
     return {
         "schema": SCHEMA,
         "python": pinned_version(),
@@ -120,6 +121,7 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
             },
             "symbols": {state: sum(entry["status"] == state for entry in symbols.values()) for state in STATES},
             "forms": forms.total(symbols, surface),
+            "identity": identity.total(identities),
             "corpus": {"passing": sum(map(corpus_module.passes, scripts.values())), "scripts": len(scripts)},
         },
         "cases": case_entries,
@@ -128,6 +130,7 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
         "fuzz": tried,
         "corpus": {name: {"passes": corpus_module.passes(entry), "sha256": entry["sha256"]} for name, entry in scripts.items()},
         "only_in_kipferl": extra,
+        "identity": identities,
         "matrix": matrix_status.measure(baseline.python, main, raw["core"].binary if "core" in raw and "full" in raw else None, jobs),
     }
 
@@ -180,7 +183,7 @@ def dump(status: dict) -> str:
     """Stable JSON with one line per entry."""
     parts = []
     for key, value in status.items():
-        if key in ("cases", "behaviours", "symbols", "fuzz", "corpus", "only_in_kipferl"):
+        if key in ("cases", "behaviours", "symbols", "fuzz", "corpus", "only_in_kipferl", "identity"):
             lines = [f"    {json.dumps(name)}: {json.dumps(entry, sort_keys=True, ensure_ascii=False)}" for name, entry in sorted(value.items())]
             text = "{\n" + ",\n".join(lines) + "\n  }" if lines else "{}"
         elif key == "matrix":
@@ -256,6 +259,8 @@ def render(status: dict, surface: dict) -> str:
     if "matrix" in status:
         lines += ["", *matrix_status.render(status["matrix"])[:-1]]
     lines += ["", *forms.render(symbols, surface)]
+    if "identity" in status:
+        lines += ["", *identity.render(status["identity"])]
     skipped = {name: [" ".join(place) for place, result in sorted(places(entry).items()) if result == "not-applicable"] for name, entry in sorted(behaviours.items())}
     if any(skipped.values()):
         lines += ["", "## Behaviours that some modes do not test", ""]
