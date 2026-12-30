@@ -257,16 +257,18 @@ unsafe extern "C" fn request(argc: c_int, stack: ffi::py_StackRef) -> bool {
     };
     let status = response.status();
     let reason = status.canonical_reason().unwrap_or("").to_owned();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_ascii_lowercase(),
-                String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            )
-        })
-        .collect();
+    // Python joins the values of a header that comes more than once.
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for (name, value) in response.headers() {
+        let name = name.as_str().to_ascii_lowercase();
+        let value = String::from_utf8_lossy(value.as_bytes());
+        if let Some((_, joined)) = headers.iter_mut().find(|(known, _)| *known == name) {
+            joined.push_str(", ");
+            joined.push_str(&value);
+        } else {
+            headers.push((name, value.into_owned()));
+        }
+    }
     let Ok(body) = response
         .body_mut()
         .with_config()
