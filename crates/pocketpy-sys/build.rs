@@ -8,7 +8,10 @@ fn main() {
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed={}", header.display());
     // pocketpy.c includes Kipferl's own compiler from this directory.
-    println!("cargo:rerun-if-changed={}", vendor.join("../kipferl").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        vendor.join("../kipferl").display()
+    );
 
     cc::Build::new()
         .file(source)

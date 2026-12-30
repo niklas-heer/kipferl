@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 29,
+  "patchset_version": 30,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -145,7 +145,8 @@
         "kipferl patch: closures and class bodies",
         "kipferl patch: with the attributes that CPython sets",
         "kipferl patch: with the variables of enclosing functions",
-        "kipferl patch: super().__init__() ends at object, which has nothing to do"
+        "kipferl patch: super().__init__() ends at object, which has nothing to do",
+        "kipferl patch: attributes keep their insertion order, see kipferl/namedict.c"
       ]
     }
   ],
@@ -285,6 +286,10 @@
     {
       "id": "0034-kipferl-compiler",
       "file": "pocketpy/patches/0034-kipferl-compiler.patch"
+    },
+    {
+      "id": "0035-attribute-order",
+      "file": "pocketpy/patches/0035-attribute-order.patch"
     }
   ]
 }

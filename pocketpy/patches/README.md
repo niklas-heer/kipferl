@@ -598,3 +598,11 @@ Functions may have up to 4096 local variables (`PK_MAX_CO_VARNAMES`).
 
 A build with `-DK_GC_STRESS=1` collects garbage after every allocation and
 overwrites freed objects, so AddressSanitizer runs find values without a root.
+
+## Attribute order
+
+`0035-attribute-order.patch` moves the attribute dictionary of instances, types and modules to
+`pocketpy/kipferl/namedict.c`. It keeps attributes in insertion order, so
+`vars(obj)`, `obj.__dict__` and everything printed from them no longer changes
+from run to run. Up to eight attributes need no hash index, which also makes
+small objects smaller.
