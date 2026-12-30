@@ -51,6 +51,19 @@ When a listed case passes, the runner asks you to promote it: `python3 conforman
 The exit status is 0 only if every case passes or fails exactly as listed. CPython's results are cached in `target/conformance`.
 Kipferl's results are never cached.
 
+## Script corpus
+
+[corpus/](corpus/README.md) holds 50 whole command-line scripts. Their score is separate from the cases, and it counts scripts, not runs.
+A script counts only if every one of its runs matches CPython.
+
+```sh
+python3 conformance/run.py corpus --runtime path/to/pocketpy-kipferl    # all 50, about 10 seconds
+python3 conformance/run.py corpus tree_view log_summary                 # some scripts, with the newest build in target/
+python3 conformance/run.py corpus --mode run --kipferl path/to/kipferl  # through the CLI
+```
+
+The command ends with the first errors that stop the most scripts.
+
 ## Header
 
 The header is the block of comment lines at the top of the file. Lines that are not `key: value` are ordinary comments.

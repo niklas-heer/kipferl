@@ -2,6 +2,7 @@
 """Compare Kipferl with CPython. See README.md in this directory."""
 
 import argparse
+import json
 import os
 import platform
 import sys
@@ -14,7 +15,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import edit, runner  # noqa: E402
+from harness import corpus, edit, runner  # noqa: E402
 from harness.execute import find_python, pinned_version, prepare_process  # noqa: E402
 
 SYMBOLS = {"pass": "ok", "known": "known", "fail": "FAIL", "changed": "CHANGED", "unexpected-pass": "PROMOTE", "invalid": "INVALID"}
@@ -93,7 +94,37 @@ def command_lint(arguments: list[str]) -> int:
     return 1 if problems else 0
 
 
-COMMANDS = {"lint": command_lint}
+def command_corpus(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py corpus", description="Run the script corpus and count the scripts that behave exactly as under CPython.")
+    parser.add_argument("scripts", nargs="*", help="only these scripts")
+    parser.add_argument("--mode", choices=("raw", "run"), default="raw", help="start the runtime directly or through kipferl run")
+    parser.add_argument("--output", type=Path, help="also write the result as JSON")
+    parser.add_argument("--timeout", type=float, default=20)
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    unknown = sorted(set(options.scripts) - set(corpus.names()))
+    if unknown:
+        parser.error(f"no such script: {', '.join(unknown)}")
+    started = time.monotonic()
+    runtime = make_runtime(options, options.mode)
+    print(f"{options.mode}: Kipferl {runtime.version} {runtime.profile} {runtime.digest[:12]} {runtime.source}")
+    command = [runtime.binary] if options.mode == "raw" else [runtime.binary, "run"]
+    scripts = corpus.score(command, options.scripts, options.jobs, options.timeout, not options.no_cache)
+    for name, entry in scripts.items():
+        print(f"{'ok' if corpus.passes(entry) else 'FAIL':5}{entry['passed']:>2}/{entry['total']:<2} {name}{'  ' + entry['first_error'][:150] if entry['first_error'] else ''}")
+    if not options.scripts:
+        print("\nFirst errors that stop the most scripts:")
+        for error, count in corpus.blockers(scripts):
+            print(f"{count:4}  {error[:150]}")
+        print()
+    print(f"{corpus.summary(scripts)} in {time.monotonic() - started:.1f}s")
+    if options.output:
+        report = {"mode": options.mode, "runtime": runtime.version, "profile": runtime.profile, "sha256": runtime.digest, "scripts": scripts}
+        options.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    return 0
+
+
+COMMANDS = {"lint": command_lint, "corpus": command_corpus}
 
 
 def use_pinned_python() -> None:

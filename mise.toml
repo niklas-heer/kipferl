@@ -263,8 +263,14 @@ run = "cargo bench --locked -p kipferl-loader --bench loader"
 description = "Compare a debug runtime with CPython case by case; pass filters such as subprocess/"
 depends = ["build-runtime-debug"]
 usage = 'arg "[filters]" var=#true help="Part of an area, case name or behaviour"'
-run = 'python conformance/run.py ${usage_filters:-}'
+run = 'python conformance/run.py ${usage_filters?}'
 
 [tasks.build-runtime-debug]
 description = "Build only the debug runtime"
 run = "cargo build --locked -p kipferl-runtime"
+
+[tasks.corpus]
+description = "Count the corpus scripts that run in Kipferl exactly as in CPython"
+depends = ["build-runtime-debug"]
+usage = 'arg "[scripts]" var=#true help="Only these scripts"'
+run = 'python conformance/run.py corpus ${usage_scripts?}'

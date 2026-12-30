@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import lint, trace
-from .case import CASES, ROOT, Case, CaseError, discover, load
+from .case import CASES, ROOT, Case, CaseError, Known, discover, load
 from .compare import Difference, compare, normalise, render, signature
 from .execute import Cache, Observation, Program, digest, environment, find_python, python_program, run, to_json
 from .prove import prove
@@ -175,6 +175,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
         result.detail = "\n".join(f"  {line}" for line in proof["problems"])
         return result
     expected = proof["observation"]
+    actual_status = "build failed"
     try:
         program = runtime.program(case)
     except (BuildError, subprocess.TimeoutExpired) as error:
@@ -184,6 +185,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
     else:
         observed, work = run(case, program)
         actual = normalise(observed, case.volatile, work)
+        actual_status = actual.status
         result.differences = compare(expected, actual)
         if result.differences:
             result.signature = signature(result.differences, observed, work)
@@ -197,13 +199,17 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline) -> Result:
             result.detail = "  listed as a known failure but it passes now. Run again with --promote."
     elif not known:
         result.outcome = "fail"
-    elif known.signature == result.signature or (known is case.known.get(()) and result.signature.startswith(BUILD_FAILED)):
-        # `kipferl build` may refuse earlier what the runtime would fail on later.
+    elif known.signature == result.signature or _same_gap(case, known, result, actual_status):
         result.outcome = "known"
     else:
         result.outcome = "changed"
         result.detail = f"  the known failure changed.\n    -{known.signature}\n    +{result.signature}\n{result.detail}"
     return result
+
+
+def _same_gap(case: Case, known: Known, result: Result, status: str) -> bool:
+    """The signature is recorded for the raw runtime. The CLI words some failures differently or refuses to build at all."""
+    return result.mode != "raw" and known is case.known.get(()) and status != "timeout" and not status.startswith("signal:")
 
 
 def _follow(case: Case, program: Program, expected: list[int], result: Result) -> None:
