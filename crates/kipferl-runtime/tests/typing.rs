@@ -22,10 +22,11 @@ fn preserves_typevar_alias_sentinel_and_identity_behavior() {
         "assert typing.Any is not typing.Optional\n",
         "marker = []\n",
         "assert typing.cast(list, marker) is marker\n",
-        "assert typing.overload(marker) is marker\n",
+        "assert typing.overload(marker) is not marker\n",
         "assert typing.final(marker) is marker\n",
         "assert typing.no_type_check(marker) is marker\n",
-        "assert typing.runtime_checkable(marker) is marker\n",
+        "class Closable(typing.Protocol):\n    def close(self): ...\n",
+        "assert typing.runtime_checkable(Closable) is Closable\n",
         "assert typing.override(marker) is marker\n",
         "assert typing.TypeGuard is not typing.TypeIs\n",
         "assert typing.get_args(T) == ()\n",
@@ -47,11 +48,11 @@ fn preserves_typing_argument_and_alias_errors() {
         ),
         (
             "import typing; typing.cast(int)",
-            "TypeError: too few arguments",
+            "TypeError: cast() missing 1 required positional argument: 'val'",
         ),
         (
             "import typing; typing.cast(int, 1, 2)",
-            "TypeError: too many arguments",
+            "TypeError: cast() takes 2 positional arguments but 3 were given",
         ),
         (
             "import typing; typing.List()",

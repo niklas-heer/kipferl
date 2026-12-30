@@ -24,6 +24,8 @@ pub(super) const MODULE: NativeModule = NativeModule {
 thread_local! {
     /// Classes that can have virtual subclasses.
     static ABSTRACT: RefCell<HashSet<ffi::py_Type>> = RefCell::new(HashSet::new());
+    /// Protocols that `typing.runtime_checkable` marked.
+    static PROTOCOLS: RefCell<HashSet<ffi::py_Type>> = RefCell::new(HashSet::new());
 }
 
 fn initialize(_: Value) {
@@ -40,15 +42,26 @@ fn initialize(_: Value) {
         }
     }
     bind(module, c"_is_abstract_base(cls)", is_abstract_base);
+    bind(module, c"_is_runtime_protocol(cls)", is_runtime_protocol);
     py_api::run_python_asset!(module, c"abc", "python/abc.py");
     bind(builtins, c"isinstance(obj, class_or_tuple, /)", isinstance);
     bind(builtins, c"issubclass(cls, class_or_tuple, /)", issubclass);
 }
 
-callback!(is_abstract_base, |args| {
+fn class_argument(args: &Args) -> PyResult<ffi::py_Type> {
     let value_type = args.get(0)?.as_type();
-    let value_type = value_type.ok_or_else(|| type_error("a class is required"))?;
+    value_type.ok_or_else(|| type_error("a class is required"))
+}
+
+callback!(is_abstract_base, |args| {
+    let value_type = class_argument(args)?;
     ABSTRACT.with_borrow_mut(|types| types.insert(value_type));
+    Ok(Py::None)
+});
+
+callback!(is_runtime_protocol, |args| {
+    let value_type = class_argument(args)?;
+    PROTOCOLS.with_borrow_mut(|types| types.insert(value_type));
     Ok(Py::None)
 });
 
@@ -60,10 +73,10 @@ fn stands_in_for(class: ffi::py_Type) -> PyResult<Option<ffi::py_Type>> {
 }
 
 /// The verdict of [`check`] for a tuple of classes.
-fn check_any(derived: ffi::py_Type, bases: &[Obj]) -> PyResult<Option<bool>> {
+fn check_any(derived: ffi::py_Type, value: Option<&Obj>, bases: &[Obj]) -> PyResult<Option<bool>> {
     let mut known = true;
     for base in bases {
-        match check(derived, base)? {
+        match check(derived, value, base)? {
             Some(true) => return Ok(Some(true)),
             Some(false) => {}
             None => known = false,
@@ -73,14 +86,15 @@ fn check_any(derived: ffi::py_Type, bases: &[Obj]) -> PyResult<Option<bool>> {
 }
 
 /// Whether `derived` counts as `base`, or nothing if only the original
-/// function knows, as for unions and wrong arguments.
-fn check(derived: ffi::py_Type, base: &Obj) -> PyResult<Option<bool>> {
+/// function knows, as for unions and wrong arguments. `isinstance()` gives the
+/// value too, because the attributes of an object count for a protocol.
+fn check(derived: ffi::py_Type, value: Option<&Obj>, base: &Obj) -> PyResult<Option<bool>> {
     if let Some(bases) = base.sequence() {
         // SAFETY: the VM is active; a failed call leaves `RecursionError` pending.
         if !unsafe { ffi::py_enterrecursion(1, 0, c" in __instancecheck__".as_ptr()) } {
             return Err(Raised);
         }
-        let verdict = check_any(derived, &bases);
+        let verdict = check_any(derived, value, &bases);
         // SAFETY: this ends the call that was counted above.
         unsafe { ffi::py_leaverecursion(1, 0) };
         return verdict;
@@ -93,6 +107,13 @@ fn check(derived: ffi::py_Type, base: &Obj) -> PyResult<Option<bool>> {
     }
     if stands_in_for(derived)?.is_some_and(|held| is_subclass(held, base_type)) {
         return Ok(Some(true));
+    }
+    if PROTOCOLS.with_borrow(|types| types.contains(&base_type)) {
+        let mut arguments = vec![base.to_py(), py_api::type_object(derived).to_py()];
+        arguments.extend(value.map(|value| value.to_py()));
+        let module = py_api::import(c"typing")?;
+        let verdict = module.call_method(c"_protocol_check", &arguments)?;
+        return verdict.truthy().map(Some);
     }
     if !ABSTRACT.with_borrow(|types| types.contains(&base_type)) {
         return Ok(None);
@@ -110,7 +131,8 @@ fn original(name: &std::ffi::CStr, args: &Args) -> PyResult<Py> {
 }
 
 callback!(isinstance, |args| {
-    let verdict = check(args.get(0)?.type_id(), &args.get(1)?)?;
+    let value = args.get(0)?;
+    let verdict = check(value.type_id(), Some(&value), &args.get(1)?)?;
     verdict.map_or_else(
         || original(c"_isinstance", args),
         |found| Ok(Py::Bool(found)),
@@ -119,7 +141,7 @@ callback!(isinstance, |args| {
 
 callback!(issubclass, |args| {
     let verdict = match args.get(0)?.as_type() {
-        Some(derived) => check(derived, &args.get(1)?)?,
+        Some(derived) => check(derived, None, &args.get(1)?)?,
         None => None,
     };
     verdict.map_or_else(
