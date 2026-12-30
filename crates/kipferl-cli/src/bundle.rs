@@ -558,7 +558,7 @@ impl Collector {
             .join(", ");
         let original = filename(&self.entry)?;
         let argv = if self.development {
-            "        __kipferl_sys.argv[0] = __file__\n"
+            "        _kipferl_sys.argv[0] = __file__\n"
         } else {
             ""
         };
@@ -567,12 +567,12 @@ impl Collector {
             run_command::python_string(&path_text(&self.root.join(&self.entry))?)
         } else {
             format!(
-                "__kipferl_root + '/' + {}",
+                "_kipferl_root + '/' + {}",
                 run_command::python_string(&path_text(&self.entry)?)
             )
         };
         Ok(format!(
-            "#!/usr/bin/env pocketpy-kipferl\n# Built with Kipferl: bundled local modules and application assets.\nimport os as __kipferl_os, tempfile as __kipferl_tempfile, shutil as __kipferl_shutil, base64 as __kipferl_base64, sys as __kipferl_sys\n__kipferl_cwd = __kipferl_os.getcwd()\n__kipferl_root = __kipferl_tempfile.mkdtemp()\nclass __KipferlResources:\n    def __enter__(self):\n        pass\n    def __exit__(self, *args):\n        __kipferl_os.chdir(__kipferl_cwd)\n        __kipferl_shutil.rmtree(__kipferl_root)\n        return False\ntry:\n    with __KipferlResources():\n        for __kipferl_directory in [{directories}]:\n            __kipferl_os.makedirs(__kipferl_root + '/' + __kipferl_directory, exist_ok=True)\n        for __kipferl_name, __kipferl_data in {data}:\n            __kipferl_destination = __kipferl_root + '/' + __kipferl_name\n            __kipferl_parent = __kipferl_os.path.dirname(__kipferl_destination)\n            __kipferl_os.makedirs(__kipferl_parent, exist_ok=True)\n            with open(__kipferl_destination, 'wb') as __kipferl_file:\n                __kipferl_file.write(__kipferl_base64.b64decode(__kipferl_data))\n        __kipferl_os.chdir(__kipferl_root)\n        import {HELPER}\n        __kipferl_os.chdir(__kipferl_cwd)\n        __file__ = {file_expr}\n{argv}\n        __kipferl_source = {}\n        __kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\n        del __kipferl_source\n        exec(__kipferl_code)\n{exit}",
+            "#!/usr/bin/env pocketpy-kipferl\n# Built with Kipferl: bundled local modules and application assets.\nimport os as _kipferl_os, tempfile as _kipferl_tempfile, shutil as _kipferl_shutil, base64 as _kipferl_base64, sys as _kipferl_sys\n_kipferl_cwd = _kipferl_os.getcwd()\n_kipferl_root = _kipferl_tempfile.mkdtemp()\nclass _KipferlResources:\n    def __enter__(self):\n        pass\n    def __exit__(self, *args):\n        _kipferl_os.chdir(_kipferl_cwd)\n        _kipferl_shutil.rmtree(_kipferl_root)\n        return False\ntry:\n    with _KipferlResources():\n        for _kipferl_directory in [{directories}]:\n            _kipferl_os.makedirs(_kipferl_root + '/' + _kipferl_directory, exist_ok=True)\n        for _kipferl_name, _kipferl_data in {data}:\n            _kipferl_destination = _kipferl_root + '/' + _kipferl_name\n            _kipferl_parent = _kipferl_os.path.dirname(_kipferl_destination)\n            _kipferl_os.makedirs(_kipferl_parent, exist_ok=True)\n            with open(_kipferl_destination, 'wb') as _kipferl_file:\n                _kipferl_file.write(_kipferl_base64.b64decode(_kipferl_data))\n        _kipferl_os.chdir(_kipferl_root)\n        import {HELPER}\n        _kipferl_os.chdir(_kipferl_cwd)\n        __file__ = {file_expr}\n{argv}\n        __kipferl_source = {}\n        __kipferl_code = __import__('sys')._kipferl_compile_module(__kipferl_source, {})\n        del __kipferl_source\n        exec(__kipferl_code)\n{exit}",
             run_command::python_string(entry_source),
             run_command::python_string(&original)
         ))

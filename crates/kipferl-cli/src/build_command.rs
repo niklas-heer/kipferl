@@ -426,43 +426,19 @@ fn build_universal(
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 
     let total_size = if target.is_macos() {
-        let identifier = output_path
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .unwrap_or("kipferl-app");
-        let signed =
-            macho::inject_and_sign(runtime.as_ref(), &encoded_payload, identifier, |chunk| {
-                Sha256::digest(chunk).into()
-            })
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        write_executable(output_path, &[&signed], &bundle.inputs)?;
-        signed.len()
-    } else {
-        let size = |length| {
-            u64::try_from(length).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "component size exceeds the executable format limit",
-                )
-            })
-        };
-        let trailer = V2Trailer {
-            payload_offset: size(runtime.len())?,
-            payload_size: size(encoded_payload.len())?,
-        }
-        .encode();
-        write_executable(
+        write_v2_macos_executable(
             output_path,
-            &[runtime.as_ref(), &encoded_payload, &trailer],
+            runtime.as_ref(),
+            &encoded_payload,
             &bundle.inputs,
-        )?;
-        [runtime.len(), encoded_payload.len(), trailer.len()]
-            .into_iter()
-            .try_fold(0_usize, |total, part| {
-                total
-                    .checked_add(part)
-                    .ok_or_else(|| io::Error::other("executable size exceeds platform limits"))
-            })?
+        )?
+    } else {
+        write_v2_elf_executable(
+            output_path,
+            runtime.as_ref(),
+            &encoded_payload,
+            &bundle.inputs,
+        )?
     };
 
     let total_kb = total_size / 1024;
@@ -479,6 +455,63 @@ fn build_universal(
         "{DIM}  Size:    {RESET}{total_kb} KB {DIM}(standalone, no dependencies){RESET}"
     )?;
     write_run_hint(stdout, output_display, true)
+}
+
+fn write_v2_macos_executable(
+    output_path: &Path,
+    runtime: &[u8],
+    encoded_payload: &[u8],
+    inputs: &[PathBuf],
+) -> io::Result<usize> {
+    let identifier = output_path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("kipferl-app");
+    let signed = macho::inject_and_sign(runtime, encoded_payload, identifier, |chunk| {
+        Sha256::digest(chunk).into()
+    })
+    .map_err(|error| match error {
+        macho::MachoError::InsufficientHeaderPadding { available, needed } => io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "macOS runtime binary lacks a __KIPFERL,__payload section and has only \
+                 {available} bytes of Mach-O header padding (needs {needed}); rebuild \
+                 the macOS runtime with Kipferl 0.10 (-Wl,-headerpad,0x100) before packaging"
+            ),
+        ),
+        other => io::Error::new(io::ErrorKind::InvalidData, other),
+    })?;
+    write_executable(output_path, &[&signed], inputs)?;
+    Ok(signed.len())
+}
+
+fn write_v2_elf_executable(
+    output_path: &Path,
+    runtime: &[u8],
+    encoded_payload: &[u8],
+    inputs: &[PathBuf],
+) -> io::Result<usize> {
+    let size = |length| {
+        u64::try_from(length).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "component size exceeds the executable format limit",
+            )
+        })
+    };
+    let trailer = V2Trailer {
+        payload_offset: size(runtime.len())?,
+        payload_size: size(encoded_payload.len())?,
+    }
+    .encode();
+    write_executable(output_path, &[runtime, encoded_payload, &trailer], inputs)?;
+    [runtime.len(), encoded_payload.len(), trailer.len()]
+        .into_iter()
+        .try_fold(0_usize, |total, part| {
+            total
+                .checked_add(part)
+                .ok_or_else(|| io::Error::other("executable size exceeds platform limits"))
+        })
 }
 
 fn write_run_hint(stdout: &mut dyn Write, output: &str, leading_blank: bool) -> io::Result<()> {
@@ -1073,5 +1106,95 @@ mod tests {
             error,
             macho::MachoError::InsufficientHeaderPadding { .. }
         ));
+    }
+
+    #[test]
+    fn build_fails_cleanly_without_writing_broken_file_on_unpadded_macos_runtime() {
+        let dir =
+            std::env::temp_dir().join(format!("kipferl-unpadded-macos-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        fs::write(dir.join("app.py"), "print('hi')\n").expect("write app.py");
+        let output = dir.join("app-macos");
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let status = super::execute(
+            &[
+                "app.py".to_owned(),
+                "-o".to_owned(),
+                output.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                "macos-aarch64".to_owned(),
+            ],
+            &dir,
+            &mut stdout,
+            &mut stderr,
+        )
+        .expect("execute build");
+        assert_eq!(status, 1, "unpadded legacy macOS asset must fail build");
+        assert!(
+            !output.exists(),
+            "build must not leave a broken output file on Mach-O padding failure"
+        );
+        let err_text = String::from_utf8_lossy(&stderr);
+        assert!(
+            err_text.contains("-Wl,-headerpad,0x100"),
+            "expected actionable headerpad error, got: {err_text}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundled_assets_bootstrap_avoids_class_name_mangling() {
+        let dir =
+            std::env::temp_dir().join(format!("kipferl-assets-bundle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("data")).expect("create data dir");
+        fs::write(
+            dir.join("kipferl.json"),
+            "{\"name\": \"demo\", \"entry\": \"app.py\", \"assets\": [\"data/greeting.txt\"]}\n",
+        )
+        .expect("write kipferl.json");
+        fs::write(dir.join("data/greeting.txt"), "hello asset\n").expect("write asset");
+        fs::write(
+            dir.join("app.py"),
+            "import os\nwith open(os.path.join(os.path.dirname(__file__), 'data', 'greeting.txt')) as f:\n    print(f.read().strip())\n",
+        )
+        .expect("write app.py");
+
+        let single_out = dir.join("app.single.py");
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let status = super::execute(
+            &[
+                "app.py".to_owned(),
+                "--mode".to_owned(),
+                "single".to_owned(),
+                "-o".to_owned(),
+                single_out.to_string_lossy().into_owned(),
+            ],
+            &dir,
+            &mut stdout,
+            &mut stderr,
+        )
+        .expect("build single with assets");
+        assert_eq!(status, 0, "stderr: {}", String::from_utf8_lossy(&stderr));
+        let generated = fs::read_to_string(&single_out).expect("read generated bundle");
+        assert!(
+            generated.contains("class _KipferlResources:"),
+            "{generated}"
+        );
+        assert!(
+            !generated.contains("class __KipferlResources"),
+            "double-underscore class name triggers CPython name mangling"
+        );
+        assert!(
+            !generated.contains("__kipferl_os")
+                && !generated.contains("__kipferl_cwd")
+                && !generated.contains("__kipferl_root")
+                && !generated.contains("__kipferl_shutil"),
+            "class methods must not reference double-underscore globals"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
