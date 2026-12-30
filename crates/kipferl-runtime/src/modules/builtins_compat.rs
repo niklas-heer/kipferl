@@ -78,8 +78,24 @@ def max(*args, key=None, **options):
     return _kipferl_extreme("max", lambda a, b: a > b, args, key, default)
 
 
+def _kipferl_enumerate(iterator, number):
+    for value in iterator:
+        yield number, value
+        number += 1
+
+
+def enumerate(iterable, start=0):
+    # The end of a range is always an int, or this is the TypeError of CPython
+    start = range(start).stop
+    return _kipferl_enumerate(iter(iterable), start)
+
+
+# A value that cannot be iterated is an error of the call, so the loop is separate
 def zip(*iterables, strict=False):
-    iterators = [iter(it) for it in iterables]
+    return _kipferl_zip([iter(it) for it in iterables], strict)
+
+
+def _kipferl_zip(iterators, strict):
     if not iterators:
         return
     while True:
