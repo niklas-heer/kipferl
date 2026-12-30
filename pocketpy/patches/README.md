@@ -1149,3 +1149,7 @@ or `array2d` does not exist before that.
 
 Different from CPython: `reversed(dict)` reads the keys once, at the start. An iterator of a set that changed says
 "dictionary changed size during iteration".
+
+## 0078: no cmath in the engine
+
+`0078-no-cmath.patch` removes the Python source of `cmath`. `crates/kipferl-runtime/src/modules/cmath.rs` replaces it.
