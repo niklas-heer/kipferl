@@ -99,8 +99,6 @@ CAUSES = (
           lambda d: d.kind == "accepts" and "SyntaxError" in d.python),
     Cause("yield-in-annotation", RARE, "a yield in the annotation of a local variable makes no generator", (),
           _form("^place: annotation")),
-    Cause("slice-indices", RARE, "a slice has no indices() method", (),
-          _says("'slice' object has no attribute 'indices'")),
     Cause("none-type-call", RARE, "type(None)() raises TypeError", (), _call(r"^type\(None\)\(\)")),
     Cause("slice-as-key", RARE, "a slice cannot be hashed, so it cannot be a key of a dict", (),
           _any(_says("unhashable type: 'slice'"), _all(_form("^place: (subscript of dict|two subscripts)"), _value("^Slice$")))),

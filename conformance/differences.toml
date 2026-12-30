@@ -72,14 +72,6 @@ example = ["import abc\ntype(abc.abstractproperty(lambda self: 1)).__name__", "'
 "abc.abstractproperty.getter" = ["the class does not show it, and there is no instance to look at"]
 "abc.abstractproperty.setter" = ["the class does not show it, and there is no instance to look at"]
 
-[abstract-property-arguments]
-about = "abc.abstractproperty takes at most two functions, no doc=, and no function that is built in"
-effect = "error"
-example = ["import abc\nabc.abstractproperty(len).fget is len", "True", "AttributeError: 'builtin_function_or_method' object has no attribute '__isabstractmethod__'"]
-
-[abstract-property-arguments.names]
-"abc.abstractproperty" = ["rejects calls with 3 or 4 arguments", "rejects the keywords doc, fdel"]
-
 [annotation-classes]
 about = "CPython defines these classes only for annotations and nobody can make an object of them"
 effect = "unknown"

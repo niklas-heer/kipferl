@@ -26,6 +26,14 @@ from keyword import iskeyword as _iskeyword
 from operator import itemgetter as _itemgetter
 from reprlib import recursive_repr as _recursive_repr
 
+_END = object()
+
+
+def _place(bound, length):
+    if not hasattr(type(bound), "__index__"):
+        raise TypeError("slice indices must be integers or have an __index__ method")
+    return slice(bound).indices(length)[1]
+
 
 class deque:
     """A list-like sequence optimized for data accesses near its endpoints."""
@@ -145,11 +153,11 @@ class deque:
         """Return number of occurrences of value."""
         return self._list().count(value)
 
-    def index(self, value, start=0, stop=None):
+    def index(self, value, start=0, stop=_END):
         """Return first index of value. Raises ValueError if the value is not present."""
         items = self._list()
-        start, stop, _ = slice(start, stop).indices(len(items)) if (
-            start or stop is not None) else (0, len(items), 1)
+        start = _place(start, len(items))
+        stop = len(items) if stop is _END else _place(stop, len(items))
         for position in range(start, stop):
             if items[position] is value or items[position] == value:
                 return position

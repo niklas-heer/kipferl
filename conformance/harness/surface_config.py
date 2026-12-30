@@ -371,7 +371,6 @@ COUNTS = {
 # Forms of a call that Kipferl refuses on purpose, each with a reason. STATUS.md shows it. The gate fails for any other refused form, and for
 # a line that is no longer needed. See `run.py forms --refused`.
 REFUSED = {
-    "abc.abstractproperty": ("3 4 doc= fdel=", "deprecated since Python 3.3. Use @property with @abc.abstractmethod, which takes everything"),
     "builtins.compile": ("_feature_version=", "a private argument for the tests of CPython"),
     "builtins.exec": ("closure=", "only for code objects of functions, which Kipferl does not have"),
     "copy.deepcopy": ("3 _nil=", "a private argument that CPython passes to itself"),

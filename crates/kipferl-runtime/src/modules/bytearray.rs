@@ -124,6 +124,8 @@ pub(super) fn register() {
         method(value_type, name, *callback);
     }
     text_methods::register(value_type);
+    let slice = crate::native::predefined_type(ffi::py_PredefinedType_tp_slice);
+    method(slice, c"indices", slice_indices);
     builtins.set_attribute(c"bytearray", type_object(value_type));
 }
 
@@ -561,6 +563,16 @@ impl SliceBounds {
             .filter_map(|at| usize::try_from(at).ok())
     }
 }
+
+callback!(slice_indices, |arguments| {
+    arity(arguments, "indices", 1, 1)?;
+    let length = usize::try_from(arguments.get(1)?.index()?)
+        .map_err(|_| failure("length should not be negative"))?;
+    let bounds = SliceBounds::read(arguments.get(0)?)?;
+    let (start, stop) = bounds.ends(length);
+    let places = [start, stop, bounds.step];
+    Ok(Py::Tuple(places.into_iter().map(Py::Int).collect()))
+});
 
 callback!(bytearray_repr, |arguments| {
     let value = arguments.get(0)?;

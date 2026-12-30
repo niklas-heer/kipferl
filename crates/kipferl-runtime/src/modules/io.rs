@@ -15,6 +15,7 @@ use super::py_api::{
     Args, Py, PyResult, bind, callback, drop_state, method, module, new_object, new_type, property,
     raise_named, run_python_asset, type_error, type_object, value_error,
 };
+use super::text_methods::arity;
 use super::text_stream::Newline;
 use crate::native::{Callback, NativeModule, NativeModuleKind, Value};
 
@@ -115,6 +116,7 @@ fn bind_bytes(value_type: ffi::py_Type) {
             (c"readline", bytes_read_line),
             (c"readlines", bytes_read_lines),
             (c"readinto", bytes_read_into),
+            (c"readinto1", bytes_read_into_once),
             (c"write", bytes_write),
             (c"writelines", write_lines),
             (c"seek", bytes_seek),
@@ -273,8 +275,19 @@ callback!(bytes_read_lines, |arguments| {
     }
 });
 
-callback!(bytes_read_into, |arguments| {
+fn fill_buffer(arguments: &Args, name: &str) -> PyResult<Py> {
+    arity(arguments, name, 1, 1)?;
     let target = arguments.get(1)?;
+    if target.lookup(c"__setitem__")?.is_none() {
+        return Err(type_error(&format!(
+            "{name}() argument must be read-write bytes-like object, not {}",
+            if target.is_none() {
+                "None".to_owned()
+            } else {
+                target.type_name()
+            }
+        )));
+    }
     let length = target.call_method(c"__len__", &[])?.index()?;
     let data = bytes(arguments)?.take(usize::try_from(length).unwrap_or(0));
     for (index, byte) in data.iter().enumerate() {
@@ -284,7 +297,16 @@ callback!(bytes_read_into, |arguments| {
         )?;
     }
     Ok(position(data.len()))
-});
+}
+
+callback!(bytes_read_into, |arguments| fill_buffer(
+    arguments, "readinto"
+));
+
+callback!(bytes_read_into_once, |arguments| fill_buffer(
+    arguments,
+    "readinto1"
+));
 
 callback!(bytes_write, |arguments| {
     let data = arguments.get(1)?.bytes_like()?;

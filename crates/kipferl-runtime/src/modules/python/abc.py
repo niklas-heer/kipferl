@@ -17,8 +17,9 @@ def abstractmethod(funcobj):
 
 def _is_abstract(value):
     if isinstance(value, property):
-        return any(getattr(function, "__isabstractmethod__", False)
-                   for function in (value.fget, value.fset))
+        return value in _unmarked or any(
+            getattr(function, "__isabstractmethod__", False)
+            for function in (value.fget, value.fset, value.fdel))
     if isinstance(value, (classmethod, staticmethod)):
         value = getattr(value, "__func__", None)
     return bool(getattr(value, "__isabstractmethod__", False))
@@ -34,9 +35,20 @@ def abstractstaticmethod(callable):
     return staticmethod(abstractmethod(callable))
 
 
-def abstractproperty(fget=None, fset=None):
+def abstractproperty(fget=None, fset=None, fdel=None, doc=None):
     """A decorator indicating abstract properties."""
-    return property(abstractmethod(fget), fset)
+    value = property(fget, fset, fdel, doc)
+    for function in (fget, fset, fdel):
+        try:
+            abstractmethod(function)
+            return value
+        except AttributeError:      # None or a built-in function
+            pass
+    _unmarked.append(value)
+    return value
+
+
+_unmarked = []      # abstract properties without a function that can say so
 
 
 _registry = {}      # abstract class -> classes registered with it
