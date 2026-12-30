@@ -106,6 +106,45 @@ class Verdict(unittest.TestCase):
         self.assertEqual((result["rounds"], result["status"]), (80, "unclear"))
 
 
+class SystemStart(unittest.TestCase):
+    """macOS takes a large part of each start for itself."""
+
+    def test_the_time_of_an_empty_program_is_taken_off_both_medians(self) -> None:
+        self.assertAlmostEqual(gate.median_ratio([(10, 5)] * 3), 0.5)
+        self.assertAlmostEqual(gate.median_ratio([(10, 5, 4)] * 3), 1 / 6)
+        self.assertEqual(gate.median_ratio([(10, 3, 4)] * 3), 0)
+
+    def test_an_empty_program_as_slow_as_the_baseline_is_no_measurement(self) -> None:
+        with self.assertRaises(gate.SetupError):
+            gate.compare(lambda rounds: [(4, 3, 4)] * rounds, 8, 8, LIMIT, 0.36, random.Random(1))
+
+    def test_a_program_without_the_goal_must_still_keep_its_recorded_speed(self) -> None:
+        for ratio, verdict in ((0.5, "met"), (0.9, "failed")):
+            with self.subTest(ratio=ratio):
+                result = gate.compare(
+                    noisy_rounds(ratio, 0.05), 40, 320, None, 0.36, random.Random(1), 0.7
+                )
+                self.assertEqual((result["status"], gate.worst(result)), ("none", verdict))
+                self.assertIn("no goal for this program", gate.describe("cli", result, LIMIT))
+        unknown = gate.compare(noisy_rounds(0.5, 0.05), 40, 320, None, 0.36, random.Random(1))
+        self.assertEqual(gate.worst(unknown), "unclear")
+
+    def test_only_macos_has_these_rules_and_keeps_the_goal_for_two_programs(self) -> None:
+        for arch in ("x86_64", "aarch64"):
+            self.assertEqual(gate.target_rules(gate.RECORDED, f"macos-{arch}"), (True, {"hi", "full"}))
+            self.assertEqual(
+                gate.target_rules(gate.RECORDED, f"linux-{arch}"), (False, set(gate.EXPECTED_OUTPUT))
+            )
+
+    def test_a_wrong_name_in_the_goal_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "speed.json"
+            for goal in (["hallo"], []):
+                path.write_text(json.dumps({"targets": {"t": {"goal": goal}}}))
+                with self.assertRaises(gate.SetupError):
+                    gate.target_rules(path, "t")
+
+
 class Recorded(unittest.TestCase):
     def test_the_file_names_known_targets_and_workloads(self) -> None:
         stored = json.loads(gate.RECORDED.read_text())
@@ -182,7 +221,7 @@ class Measure(unittest.TestCase):
             for path in (program, other):
                 path.write_text("#!/bin/sh\nsleep 0.018\n")
                 path.chmod(0o755)
-            pairs = gate.measure(program, other, 15, random.Random(1), timeout=5)
+            pairs = gate.measure([program, other], 15, random.Random(1), timeout=5)
         fastest = min(min(pair) for pair in pairs)
         self.assertGreater(fastest, 18)
         self.assertLess(fastest, 28)
@@ -230,6 +269,24 @@ class WholeProgram(unittest.TestCase):
         self.assertIn("true", native)
         self.assertGreater(native["true"]["median_ms"], 0)
         self.assertEqual(native["true"]["rounds"], 8)
+
+    def test_the_rules_of_a_target_reach_the_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            speed = Path(directory) / "speed.json"
+            speed.write_text(json.dumps({"allowed_factor": 1.4, "targets": {
+                "-".join(gate.target_triple()): {
+                    "without_system_start": True, "goal": ["hi", "full"],
+                    "ratios": dict.fromkeys(gate.EXPECTED_OUTPUT, 0.9),
+                }
+            }}))
+            completed, statuses, summary, report = self.run_gate(
+                "0.06", None, "--recorded", str(speed)
+            )
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertEqual(statuses, {"hi": "failed", "cli": "none", "full": "failed"})
+        self.assertIn("of an empty program", summary)
+        self.assertTrue(report["without_system_start"])
+        self.assertEqual({len(times) for times in report["workloads"]["hi"]["samples_ms"]}, {3})
 
     def test_a_program_that_hangs_ends_the_gate(self) -> None:
         completed, statuses, _, _ = self.run_gate("2", None, "--timeout", "0.5")

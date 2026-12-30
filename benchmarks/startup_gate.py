@@ -15,6 +15,14 @@ Each program has two limits for candidate_median / baseline_median:
   reached, and how much slower a run may be. So a version that is much slower
   than the last one fails, even if it still beats 0.9.7 three times.
 
+macOS needs several milliseconds to start any program, and Kipferl cannot change
+that. So `startup_speed.json` can say two things about a target:
+
+- `without_system_start`: an empty C program runs in turn with the other two, and
+  its median is taken off both medians before they are compared.
+- `goal`: the programs that the goal applies to. The others only have to keep
+  their recorded speed.
+
 Shared runners are noisy, so one ratio is not enough. The gate computes an
 interval for the ratio and doubles the rounds, up to `--max-rounds`, while a
 limit lies inside. Looking several times gives chance several tries. Each look
@@ -189,18 +197,21 @@ def time_limit(program: Path, seconds: float) -> Iterator[None]:
 
 
 def measure(
-    baseline: Path, candidate: Path, rounds: int, rng: random.Random, timeout: float
-) -> list[tuple[float, float]]:
-    """Run both programs once per round, in random order; return ms pairs."""
+    programs: list[Path], rounds: int, rng: random.Random, timeout: float
+) -> list[tuple[float, ...]]:
+    """Run each program once per round, in random order; return ms per round.
+
+    The programs are the baseline, the candidate and optionally an empty one.
+    """
     pairs = []
     for _ in range(rounds):
         elapsed = {}
-        for binary in rng.sample([baseline, candidate], 2):
+        for binary in rng.sample(programs, len(programs)):
             with time_limit(binary, timeout):
                 start = time.perf_counter_ns()
                 subprocess.run([str(binary)], stdout=subprocess.DEVNULL, check=True)
                 elapsed[binary] = (time.perf_counter_ns() - start) / 1_000_000.0
-        pairs.append((elapsed[baseline], elapsed[candidate]))
+        pairs.append(tuple(elapsed[binary] for binary in programs))
     return pairs
 
 
@@ -227,8 +238,28 @@ def measure_single(
     }
 
 
+def build_empty_program(directory: Path) -> Path | None:
+    """Compile a C program that does nothing, or return None without a compiler."""
+    cc = shutil.which("cc")
+    if not cc:
+        return None
+    source, output = directory / "native_empty.c", directory / "native_empty"
+    source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    try:
+        compiled = subprocess.run(
+            [cc, "-O2", str(source), "-o", str(output)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return output if compiled.returncode == 0 and output.is_file() else None
+
+
 def measure_native_baseline(
-    tmp_path: Path, rounds: int, warmups: int, timeout: float
+    empty: Path | None, rounds: int, warmups: int, timeout: float
 ) -> dict[str, Any]:
     """Measure empty native processes to separate OS launch cost from Kipferl."""
     baseline: dict[str, Any] = {}
@@ -252,33 +283,24 @@ def measure_native_baseline(
             entry["path"] = str(true_bin)
             baseline["true"] = entry
 
-    cc = shutil.which("cc")
-    if cc:
-        source = tmp_path / "native_empty.c"
-        output = tmp_path / "native_empty"
+    if empty is not None:
         try:
-            source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
-            compiled = subprocess.run(
-                [cc, "-O2", str(source), "-o", str(output)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-                check=False,
+            baseline["compiled_empty"] = measure_single(
+                empty, sample_rounds, sample_warmups, timeout
             )
-            if compiled.returncode == 0 and output.is_file():
-                baseline["compiled_empty"] = measure_single(
-                    output, sample_rounds, sample_warmups, timeout
-                )
         except (OSError, subprocess.SubprocessError):
             pass
 
     return baseline
 
 
-def median_ratio(pairs: list[tuple[float, float]]) -> float:
-    return statistics.median(p[1] for p in pairs) / statistics.median(
-        p[0] for p in pairs
-    )
+def median_ratio(pairs: list[tuple[float, ...]]) -> float:
+    """Candidate divided by baseline, without the time of an empty program if there is one."""
+    baseline, candidate, *empty = (statistics.median(times) for times in zip(*pairs))
+    system = empty[0] if empty else 0.0
+    if baseline <= system:
+        return float("inf")
+    return max(candidate - system, 0.0) / (baseline - system)
 
 
 def looks(rounds: int, max_rounds: int) -> int:
@@ -290,7 +312,7 @@ def looks(rounds: int, max_rounds: int) -> int:
 
 
 def ratio_interval(
-    pairs: list[tuple[float, float]], rng: random.Random, looks: int = 1
+    pairs: list[tuple[float, ...]], rng: random.Random, looks: int = 1
 ) -> tuple[float, float]:
     """Bootstrap interval; resamples whole rounds, which share their noise.
 
@@ -319,10 +341,10 @@ def judge(
 
 
 def compare(
-    run_rounds: Callable[[int], list[tuple[float, float]]],
+    run_rounds: Callable[[int], list[tuple[float, ...]]],
     rounds: int,
     max_rounds: int,
-    max_ratio: float,
+    max_ratio: float | None,
     fail_ratio: float,
     rng: random.Random,
     recorded_limit: float | None = None,
@@ -330,9 +352,10 @@ def compare(
 ) -> dict[str, Any]:
     """Measure, and double the rounds while the interval contains a limit.
 
-    The next rounds only start if they fit into `max_seconds`.
+    The next rounds only start if they fit into `max_seconds`. Without `max_ratio`,
+    the goal does not apply to this program.
     """
-    limits = [max_ratio, *([] if recorded_limit is None else [recorded_limit])]
+    limits = [limit for limit in (max_ratio, recorded_limit) if limit is not None]
     planned = looks(rounds, max_rounds)
     started = time.monotonic()
     pairs = run_rounds(rounds)
@@ -346,12 +369,15 @@ def compare(
         if not undecided or more == 0 or too_long:
             break
         pairs += run_rounds(more)
+    if ratio == float("inf"):
+        raise SetupError("the empty program took as long as the baseline")
+    goal = "none" if max_ratio is None else judge(ratio, interval, max_ratio, fail_ratio)
     recorded = "none"
     if recorded_limit is not None:
         # The recorded speed varies between machines, so only the interval counts.
         recorded = judge(ratio, interval, recorded_limit, float("inf"))
     return {
-        "status": judge(ratio, interval, max_ratio, fail_ratio),
+        "status": goal,
         "recorded_status": recorded,
         "recorded_limit": recorded_limit,
         "ratio": ratio,
@@ -373,8 +399,14 @@ def describe(name: str, result: dict[str, Any], max_ratio: float) -> str:
         recorded += f" (limit {result['recorded_limit']:.3f})"
     numbers = (
         f"{name}: ratio {result['ratio']:.3f}, 95% interval {low:.3f} to {high:.3f}, "
-        f"{result['rounds']} rounds, limit {max_ratio:.3f}"
+        f"{result['rounds']} rounds"
     )
+    if len(result["samples_ms"][0]) == 3:
+        system = statistics.median(times[2] for times in result["samples_ms"])
+        numbers += f", without the {system:.1f} ms of an empty program"
+    if result["status"] == "none":
+        return f"{numbers}: no goal for this program; {recorded}"
+    numbers += f", limit {max_ratio:.3f}"
     verdict = {
         "met": "target met",
         "failed": "TOO SLOW",
@@ -385,7 +417,9 @@ def describe(name: str, result: dict[str, Any], max_ratio: float) -> str:
 
 def worst(result: dict[str, Any]) -> str:
     """Both limits in one word. A target without a recorded speed is unclear."""
-    statuses = {result["status"], result["recorded_status"]}
+    statuses = {result["recorded_status"]}
+    if result["status"] != "none":
+        statuses.add(result["status"])
     if "failed" in statuses:
         return "failed"
     return "met" if statuses == {"met"} else "unclear"
@@ -399,6 +433,15 @@ def recorded_limits(path: Path, target: str) -> dict[str, float]:
     if unknown:
         raise SetupError(f"{path}: unknown workload {', '.join(sorted(unknown))}")
     return {name: ratio * stored["allowed_factor"] for name, ratio in ratios.items()}
+
+
+def target_rules(path: Path, target: str) -> tuple[bool, set[str]]:
+    """Whether to take off the time of an empty program, and which programs have the goal."""
+    entry = json.loads(path.read_text(encoding="utf-8"))["targets"].get(target, {})
+    goal = set(entry.get("goal", EXPECTED_OUTPUT))
+    if not goal or goal - set(EXPECTED_OUTPUT):
+        raise SetupError(f"{path}: the goal of {target} must name known workloads")
+    return entry.get("without_system_start", False), goal
 
 
 def write_job_summary(lines: list[str]) -> None:
@@ -500,8 +543,9 @@ def run() -> int:
             verify_output(cand_bin, EXPECTED_OUTPUT[name], f"candidate {name}", args.timeout)
 
         load_avg = os.getloadavg()[0]
+        empty = build_empty_program(tmp_path)
         native_baseline = measure_native_baseline(
-            tmp_path, args.rounds, args.warmups, args.timeout
+            empty, args.rounds, args.warmups, args.timeout
         )
         print(f"Host: {platform.platform()}  load={load_avg:.2f}")
         print(
@@ -529,15 +573,21 @@ def run() -> int:
 
         target = "-".join(target_triple())
         limits = recorded_limits(args.recorded, target)
+        without_system_start, goal = target_rules(args.recorded, target)
+        if without_system_start and empty is None:
+            raise SetupError("no C compiler for the empty program that this target needs")
         workload_results: dict[str, dict[str, Any]] = {}
         for name, base_bin, cand_bin in workloads:
             rng = random.Random(args.seed)
-            measure(base_bin, cand_bin, args.warmups, rng, args.timeout)
+            programs_in_turn = [base_bin, cand_bin]
+            if without_system_start:
+                programs_in_turn.append(empty)
+            measure(programs_in_turn, args.warmups, rng, args.timeout)
             result = compare(
-                lambda rounds: measure(base_bin, cand_bin, rounds, rng, args.timeout),
+                lambda rounds: measure(programs_in_turn, rounds, rng, args.timeout),
                 args.rounds,
                 args.max_rounds,
-                args.max_ratio,
+                args.max_ratio if name in goal else None,
                 args.fail_ratio,
                 rng,
                 limits.get(name),
@@ -569,6 +619,7 @@ def run() -> int:
             "warmups": args.warmups,
             "max_ratio": args.max_ratio,
             "fail_ratio": args.fail_ratio,
+            "without_system_start": without_system_start,
             "native_baseline": native_baseline,
             "workloads": workload_results,
         }

@@ -64,6 +64,13 @@ two limits:
   reached. A run may be slower by `allowed_factor`, because runners differ. A
   target without an entry gets a warning.
 
+macOS needs a few milliseconds to start any program, even an empty one, and
+Kipferl cannot change that. So the check on a Mac also runs an empty C program in
+every round and subtracts its median from both times. The goal applies to hello
+world and `sqlite3` there. The `argparse` program misses it, so it only has to
+keep its recorded speed. `without_system_start` and `goal` in
+`startup_speed.json` hold these rules.
+
 After a change that makes startup faster on purpose, copy the new ratios from
 the JSON report of the CI run into `startup_speed.json`. If a change makes it
 slower on purpose, change the numbers in the same pull request and say why.
