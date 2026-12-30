@@ -66,6 +66,11 @@ edits. The entries marked "Breaking" name them.
   `replace()` and `asdict()`. `enum` has `IntEnum`, `StrEnum`, `Flag` and
   `IntFlag`.
 - `itertools` and `statistics` have every function of CPython 3.12.
+- Library functions take arguments that they refused before. Examples are
+  `uuid.UUID(bytes=...)`, `heapq.nlargest(..., key=...)`, `key` in `bisect`,
+  `random.sample(..., counts=...)`, `hashlib.md5(..., usedforsecurity=False)`
+  and `tomllib.loads(..., parse_float=...)`.
+  `base64.b64decode(..., validate=True)` refuses every foreign character.
 - kipferl.dev has a [changelog](https://www.kipferl.dev/changelog) with an Atom
   feed.
 
@@ -91,7 +96,7 @@ edits. The entries marked "Breaking" name them.
   not lists. Use `list(...)` where you need a list. `reversed()` returns an
   iterator too.
 - **Breaking: `xml.etree.ElementTree.tostring()` returns bytes.** Pass
-  `encoding="unicode"` for text.
+  `encoding="unicode"` for text. `ElementTree.write()` writes bytes too.
 - **Breaking: `tomllib` and `toml` return dates and times as objects** instead
   of text. `tomllib.load()` needs a file opened with `"rb"`.
 - **Breaking: `configparser` ignores the case of option names** and fills in
@@ -140,6 +145,8 @@ edits. The entries marked "Breaking" name them.
   later changes.
 - `super()` in a class method passes on the right class. `Child.create()` could
   make an object of the parent.
+- `heapq.nlargest()` and `heapq.nsmallest()` accept more than 256 items.
+- `self.converter(...)` works in a `logging` formatter of your own.
 - `gzip`, `tarfile` and `zipfile` report damaged data instead of returning a
   part of it.
 - `toml` and `tomllib` keep the order of keys, and `toml` and `yaml` keep `inf`
