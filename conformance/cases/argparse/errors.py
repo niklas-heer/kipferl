@@ -1,6 +1,6 @@
 # behaviour: argparse.ArgumentParser.error.text-and-exit-status
-# known-failure: Path has no write_text()
-# known-signature: TypeError: 'range' type does not support '__contains__'
+# known-failure: vars() lists attributes in an order of its own, so Namespace prints them in another order
+# known-signature: stdout line 16: expected "['x', '--path', 'p', '-c4', '2'] Namespace(name='x', extra=2, count=4, color=None, colour_depth=None, path=PosixPath('p'), flag=False)", got "['x', '--path', 'p', '-c4', '...
 import argparse
 from pathlib import Path
 

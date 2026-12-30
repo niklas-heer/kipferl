@@ -1,6 +1,4 @@
 # behaviour: syntax.MatchMapping.captures-values
-# known-failure: mapping patterns do not capture values
-# known-signature: NameError: name 'x' is not defined
 def describe(event):
     match event:
         case {"type": "move", "to": [x, y], **rest}:

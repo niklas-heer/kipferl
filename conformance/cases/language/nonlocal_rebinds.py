@@ -1,6 +1,4 @@
 # behaviour: syntax.Nonlocal.rebinds-enclosing-name
-# known-failure: nonlocal is not supported
-# known-signature: SyntaxError: expected statement end
 def counter(start):
     count = start
 

@@ -1,6 +1,6 @@
 # behaviour: syntax.AsyncFunctionDef.runs-until-it-returns
 # known-failure: async def is not supported
-# known-signature: SyntaxError: expected statement end
+# known-signature: SyntaxError: 'async def' is not supported by Kipferl yet
 import asyncio
 
 

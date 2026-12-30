@@ -1,6 +1,8 @@
 # behaviour: re.Pattern.flags.combines-inline-and-argument-flags
 # behaviour: re.Pattern.groupindex.maps-names-to-numbers
 # behaviour: re.Pattern.fullmatch.needs-the-whole-string
+# known-failure: Pattern.groupindex is a dict that the program can change, not a read-only mapping
+# known-signature: the output matches, but the claimed symbol gives object in CPython and dict in Kipferl
 import re
 
 pattern = re.compile(r"(?i)(?P<word>[a-z]+)(\d*)", re.MULTILINE)

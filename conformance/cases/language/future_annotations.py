@@ -1,6 +1,4 @@
 # behaviour: __future__.annotations.defers-evaluation
-# known-failure: the __future__ module does not exist
-# known-signature: ModuleNotFoundError: No module named '__future__'
 from __future__ import annotations
 
 
