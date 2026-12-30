@@ -4,10 +4,13 @@ use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use kipferl_pocketpy_sys as ffi;
 use serde_json::{Map, Number, Value as JsonValue};
 
+use self::scan::{Prepared, prepare};
 use crate::native::{
     Arguments, NativeModule, NativeModuleKind, NativeSignature, Value, execute_module,
     return_string, type_error, value_error_message,
 };
+
+mod scan;
 
 const SIGNATURES: &[NativeSignature] = &[
     NativeSignature {
@@ -84,18 +87,29 @@ unsafe extern "C" fn loads(argc: c_int, stack: ffi::py_StackRef) -> bool {
     let Some(text) = arguments.get(0).and_then(Value::string) else {
         return type_error(c"KDL input must be a string");
     };
-    let document: KdlDocument = match text.parse() {
-        Ok(document) => document,
-        Err(error) => return value_error_message(&format!("invalid KDL: {error}")),
-    };
-    let value = match document_to_json(&document) {
-        Ok(value) => value,
-        Err(error) => return value_error_message(&error),
-    };
-    match serde_json::to_string(&value) {
+    match on_large_stack(&text) {
         Ok(value) => return_string(&value),
-        Err(error) => value_error_message(&format!("could not decode KDL: {error}")),
+        Err(error) => value_error_message(&format!("invalid KDL: {error}")),
     }
+}
+
+/// Parse on a thread whose stack fits the document.
+fn on_large_stack(text: &str) -> Result<String, String> {
+    let Prepared { text, stack } = prepare(text)?;
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || to_json(&text))
+        .map_err(|error| format!("cannot start the parser: {error}"))?
+        .join()
+        .unwrap_or_else(|_| Err("the parser failed".to_owned()))
+}
+
+fn to_json(text: &str) -> Result<String, String> {
+    let document: KdlDocument = text
+        .parse()
+        .map_err(|error: kdl::KdlError| error.to_string())?;
+    let value = document_to_json(&document)?;
+    serde_json::to_string(&value).map_err(|error| error.to_string())
 }
 
 unsafe extern "C" fn dumps(argc: c_int, stack: ffi::py_StackRef) -> bool {
