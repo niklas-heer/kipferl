@@ -120,7 +120,7 @@ fn propagates_reduce_partial_comparator_and_cache_key_errors() {
     for (source, expected) in [
         (
             "import functools; functools.reduce(lambda x, y: x + y, [])",
-            "TypeError: reduce() of empty sequence with no initial value",
+            "TypeError: reduce() of empty iterable with no initial value",
         ),
         (
             "import functools; functools.partial(lambda x: x)()",
