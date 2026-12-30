@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from . import forms, inventory, matrix, matrix_causes, matrix_compare, matrix_values, syntax
+from .compare import RESULT
 from .execute import Program, python_program
 
 SURFACE = inventory.SURFACE / "cpython-3.12-linux.json"
@@ -63,22 +64,31 @@ def written(form: str, labels: tuple[str, ...] | list[str]) -> str:
 
 def _source(form: str, labels: tuple[str, ...]) -> str:
     """The code of a combination, for STATUS.md."""
+    if "; " in form and form.partition(": ")[0] not in ("place", "block", "pattern", "program", "CALL"):
+        # The last part shows the result and the changed values together, so the code has to do the same.
+        steps = form.split("; ")
+        return "\n".join([f"{letter} = {label}" for letter, label in zip("xyzw", labels)] + steps)
     if form == "program" or form.partition(": ")[0] in ("place", "block", "pattern"):
         return syntax.source(form, ("module", *labels[1:]) if form.startswith("place: ") else labels)
     return written(form, labels)
 
 
 def _example(key: str, items: list[matrix_compare.Found], everything: dict[str, matrix_compare.Found]) -> dict:
-    """The example that people chose. Without one, or when it matches by now: a whole wrong answer before another exception, short before long."""
+    """The example that people chose. Without one, or when it matches by now: a whole wrong answer before another exception, short before long.
+
+    A cause that gives another result anywhere shows such an example, because an error is the smaller problem.
+    """
+    silent = [item for item in items if matrix_causes.effect_of(item.difference) == RESULT]
 
     def rank(item: matrix_compare.Found) -> tuple:
         difference = item.difference
         text = _source(difference.template, difference.labels)
         return (any("Full()" in label or label.startswith("<__") for label in difference.labels), EXAMPLE_ORDER.index(difference.kind), len(text), text)
 
-    chosen = everything.get(matrix_values.EXAMPLES.get(key, "")) or min(items, key=rank)
-    difference = chosen.difference
-    return {"code": _source(difference.template, difference.labels), "cpython": difference.python[:160], "kipferl": difference.kipferl[:160]}
+    chosen = [everything[code] for code in matrix_values.EXAMPLES.get(key, ()) if code in everything]
+    chosen = [item for item in chosen if not silent or matrix_causes.effect_of(item.difference) == RESULT] or [min(silent or items, key=rank)]
+    difference = chosen[0].difference
+    return {"effect": matrix_causes.effect_of(difference), "code": _source(difference.template, difference.labels), "cpython": difference.python[:160], "kipferl": difference.kipferl[:160]}
 
 
 def section(tables: list[matrix.Table], python: dict, kipferl: dict, core: dict | None = None) -> dict:
@@ -116,7 +126,8 @@ def section(tables: list[matrix.Table], python: dict, kipferl: dict, core: dict 
     causes = {}
     for key, items in groups.items():
         cause = matrix_causes.cause(key)
-        about = {"about": cause.about, "likely": cause.likely, "cases": list(cause.cases)} if cause else {"about": "not explained yet", "likely": matrix_causes.COMMON, "cases": []}
+        about = {"about": cause.about, "likely": cause.likely, "cases": list(cause.cases), "hook": cause.hook} if cause else {"about": "not explained yet", "likely": matrix_causes.COMMON, "cases": [], "hook": ""}
+        # One silent difference is enough: the sentence about it must not stand under "raises an error".
         causes[key] = {**about, "combinations": len(items), "example": _example(key, items, calls)}
     return {
         "generator_sha256": generator_digest(),

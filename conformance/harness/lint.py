@@ -9,7 +9,7 @@ import json
 import re
 from dataclasses import replace
 
-from .case import ROOT, Case
+from .case import ROOT, Case, sentence
 
 # Reading any of these tells the case which runtime it is on.
 RUNTIME_FACTS = {
@@ -84,6 +84,7 @@ def _check(case: Case) -> list[str]:
     def claimed(*names: str) -> bool:
         return any(symbol == name or symbol.startswith(name + ".") for symbol in symbols for name in names)
 
+    problems += [f"known-failure needs a sentence that says what is missing, not {known.reason!r}" for known in case.known.values() if not sentence(known.reason)]
     if len(case.behaviours) > 8:
         problems.append("a case claims at most 8 behaviours; split it")
     if len(set(case.behaviours)) != len(case.behaviours):

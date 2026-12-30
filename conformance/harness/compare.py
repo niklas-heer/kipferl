@@ -21,6 +21,15 @@ FRAMES = re.compile(r"^(Traceback \(most recent call last\):\n)(?: .*\n)+", re.M
 ADDRESS = re.compile(r"(?<= at )0x[0-9a-f]{6,16}(?![0-9a-zA-Z])")
 
 
+# What a difference does to a program: it goes on with another result, an error stops it, only a message reads differently, a call works that
+# CPython refuses, or nobody could compare it. The first two stand on the website, the most dangerous one first.
+RESULT, ERROR, UNKNOWN, MESSAGE, ACCEPTS = EFFECTS = "result", "error", "unknown", "message", "accepts-more"
+
+
+def worst(effects) -> str:
+    return min(effects, key=EFFECTS.index)
+
+
 @dataclass
 class Difference:
     field: str
@@ -86,6 +95,53 @@ def _readable(description: str) -> str:
     return f"{head}: {base64.b64decode(data).decode('utf-8', 'backslashreplace')!r}" if marker else description
 
 
+def _first(item: Difference) -> str:
+    """The first line of an output that differs."""
+    expected, got = _text(item.expected).splitlines(), _text(item.actual).splitlines()
+    index = next((i for i, (a, b) in enumerate(zip(expected, got)) if a != b), min(len(expected), len(got)))
+    pick = lambda lines: repr(lines[index]) if index < len(lines) else "nothing"
+    return f"{item.field} line {index + 1}: expected {pick(expected)}, got {pick(got)}"
+
+
+def _one_line(text: str, work: str) -> str:
+    text = text.replace(work, "<cwd>")  # a random path or address would change the line on every run
+    text = ADDRESS.sub("<address>", text)
+    text = "".join(char if char.isprintable() else char.encode("unicode_escape").decode() for char in _text(text) if char != "\n")
+    return text[:197] + "..." if len(text) > 200 else text
+
+
+def _content(description: str) -> bytes | None:
+    return base64.b64decode(description.partition(" base64 ")[2]) if " base64 " in description else None
+
+
+def wrong_before(differences: list[Difference], work: str) -> str:
+    """The first wrong thing that a program wrote before an error ended it, or nothing if all of it is the start of what CPython writes.
+
+    An error tells the user that something is missing. A wrong line above it does not, so such a program gives another result.
+    """
+    for item in differences:
+        if item.field == "stdout" and not item.expected.startswith(item.actual):
+            return _one_line(_first(item), work)
+        if item.field == "stderr":
+            warned = split_traceback(item.actual)[0]
+            if not item.expected.startswith(warned):
+                return _one_line(_first(Difference("stderr", item.expected, warned)), work)
+        # Of a large file only the size and a hash are known, so a wrong one is never the start of the right one.
+        if item.field.startswith("file ") and item.actual and ((written := _content(item.actual)) is None or not (_content(item.expected) or b"").startswith(written)):
+            return _one_line(f"{item.field}: expected {_readable(item.expected)}, got {_readable(item.actual)}", work)
+    return ""
+
+
+def effect(expected: Observation, actual: Observation, differences: list[Difference], work: str) -> tuple[str, str]:
+    """What the difference does to the program, and the wrong output before the error if there is any."""
+    kind = lambda observation: split_traceback(observation.stderr)[1].partition("\n")[0].partition(":")[0]
+    stopped = actual.status not in (expected.status, "exit:0") or kind(actual) and kind(actual) != kind(expected)
+    if stopped:
+        wrong = wrong_before(differences, work)
+        return (RESULT, wrong) if wrong else (ERROR, "")
+    return (MESSAGE if all(item.field == "stderr" for item in differences) else RESULT), ""
+
+
 def signature(differences: list[Difference], actual: Observation, work: str) -> str:
     """One stable line that says how the case fails today. It only recognises a known failure, and never decides whether a case passes."""
     status = next((item for item in differences if item.field == "status"), None)
@@ -105,14 +161,8 @@ def signature(differences: list[Difference], actual: Observation, work: str) -> 
         if item.field.startswith("file "):
             text = f"{item.field}: expected {_readable(item.expected)}, got {_readable(item.actual)}"
         else:
-            expected, got = _text(item.expected).splitlines(), _text(item.actual).splitlines()
-            index = next((i for i, (a, b) in enumerate(zip(expected, got)) if a != b), min(len(expected), len(got)))
-            pick = lambda lines: repr(lines[index]) if index < len(lines) else "nothing"
-            text = f"{item.field} line {index + 1}: expected {pick(expected)}, got {pick(got)}"
-    text = text.replace(work, "<cwd>")  # a random path or address would change the line on every run
-    text = ADDRESS.sub("<address>", text)
-    text = "".join(char if char.isprintable() else char.encode("unicode_escape").decode() for char in _text(text) if char != "\n")
-    return text[:197] + "..." if len(text) > 200 else text
+            text = _first(item)
+    return _one_line(text, work)
 
 
 def render(differences: list[Difference], limit: int = 24) -> str:

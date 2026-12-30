@@ -256,7 +256,7 @@ def tables(surface: dict) -> list[Table]:
         owner, _, attribute = name.removeprefix("builtins.").partition(".")
         if name.startswith("builtins.") and entry["kind"] == "attribute" and owner in data.RECEIVERS and not attribute.startswith("_"):
             found.append(Table(f"x.{attribute}", (tuple(data.RECEIVERS[owner]),), "methods"))
-    found.append(Table("CALL", (tuple(dict.fromkeys([*data.CALLS, *_exceptions(surface), *data.FORMS, *data.EXAMPLES.values()])),), "functions"))
+    found.append(Table("CALL", (tuple(dict.fromkeys([*data.CALLS, *_exceptions(surface), *data.FORMS, *data.FIXED, *(code for codes in data.EXAMPLES.values() for code in codes)])),), "functions"))
     found += [Table(name, axes, "syntax") for name, axes in syntax.axes()]
     merged: dict[tuple, Table] = {}
     for table in found:  # str.count and bytes.count share a template, and the receivers tell them apart

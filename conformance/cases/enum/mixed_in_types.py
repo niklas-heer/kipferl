@@ -1,5 +1,5 @@
 # behaviour: enum.Enum.mixes-with-str-and-int
-# known-failure: a class cannot extend str or int
+# known-failure: a class cannot extend int, str, list and most other built-in types
 # known-signature: TypeError: type 'str' is not an acceptable base type
 from enum import Enum
 

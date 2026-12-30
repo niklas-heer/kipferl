@@ -5,10 +5,12 @@ import argparse
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,12 +19,13 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import calls, claims, corpus, differences, edit, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status, undefined  # noqa: E402
+from harness import calls, claims, corpus, differences, edit, examples, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status, undefined  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 from harness.surface_config import EXCEPTIONS  # noqa: E402
 
 # A case may hold a mistake on purpose, such as a wrong escape. The harness parses it several times, and Python would warn here each time.
 warnings.simplefilter("ignore", SyntaxWarning)
+SLOW_TESTS = ("test_cheats", "test_ratchet", "test_forms", "test_matrix")
 SYMBOLS = {"pass": "ok", "known": "known", "fail": "FAIL", "changed": "CHANGED", "unexpected-pass": "PROMOTE", "invalid": "INVALID"}
 
 
@@ -221,7 +224,12 @@ def command_claims(arguments: list[str]) -> int:
     options = parser.parse_args(arguments)
     current = status.load()
     if options.file:
-        problems = [problem for path in options.file for problem in claims.check_text(path.as_posix(), path.read_text(), current, [entry for entry in claims.allowed() if entry['file'] == path.as_posix()])]
+        # A generated text may repeat a sentence that somebody has checked for another file.
+        known = {text: reason for sentences in claims.reviewed().values() for text, reason in sentences.items()}
+        problems = []
+        for path in options.file:
+            name, text = path.as_posix(), path.read_text()
+            problems += claims.check_text(name, text, current, [entry for entry in claims.allowed() if entry["file"] == name]) + claims.check_sentences(name, text, current, known, whole=False)
         print(*problems, sep="\n")
         print(f"{len(problems)} claims to fix" if problems else f"no hand-written claim in {', '.join(map(str, options.file))}")
         return 1 if problems else 0
@@ -291,6 +299,17 @@ def command_matrix(arguments: list[str]) -> int:
     shown = [item for item in found if options.cause in (None, item.cause)]
     print(f"\n{sum(len(row) for row in answers[0].values())} combinations, {len(shown)} differ. {time.monotonic() - started:.1f} s with {binary}")
     return 1 if shown else 0
+
+
+def command_examples(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py examples", description="Run the example of every cause in differences.toml and of every cause of the matrix in both programs. Fail if one no longer differs, or shows something else than the file says.")
+    add_runtime_options(parser)
+    options = parser.parse_args(arguments)
+    runtime = make_runtime(options, "raw")
+    print(f"Kipferl {runtime.version} {runtime.profile} {runtime.digest[:12]} {runtime.source}")
+    problems = examples.problems(python_program(find_python()), Program([runtime.binary, "case.py"]), differences.load())
+    print(*problems, f"{len(problems)} examples to correct" if problems else "every example still differs as the files say", sep="\n")
+    return 1 if problems else 0
 
 
 def command_forms(arguments: list[str]) -> int:
@@ -451,6 +470,29 @@ def command_differences(arguments: list[str]) -> int:
     return 1 if problems else 0
 
 
+def command_tests(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="run.py tests", description="Test the harness itself, each file of tests/ in its own process. Needs no build.")
+    parser.add_argument("--jobs", "-j", type=int, default=4)
+    options = parser.parse_args(arguments)
+    here = Path(__file__).resolve().parent
+    names = sorted((path.stem for path in (here / "tests").glob("test_*.py")), key=lambda name: name not in SLOW_TESTS)  # the slow ones first
+
+    def run(name: str) -> tuple[str, int, str]:
+        done = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", f"tests.{name}"], cwd=here, capture_output=True, text=True, check=False)
+        return name, done.returncode, done.stderr
+
+    failed, count = [], 0
+    with ThreadPoolExecutor(options.jobs) as pool:
+        for name, code, output in pool.map(run, names):
+            ran = re.search(r"^Ran (\d+) tests?", output, re.M)
+            count += int(ran[1]) if ran else 0
+            if code or not ran or ran[1] == "0":
+                failed.append(name)
+                print(f"== {name}\n{output}")
+    print(f"{count} tests in {len(names)} files, {len(failed)} files failed{': ' + ', '.join(failed) if failed else ''}")
+    return int(bool(failed) or not names)
+
+
 def command_gate(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="run.py gate", description="Run every check that a pull request must pass, and go on after a failure.")
     parser.add_argument("--core-runtime", required=True, help="the core runtime of the same commit")
@@ -462,6 +504,7 @@ def command_gate(arguments: list[str]) -> int:
     shared = ["--jobs", str(options.jobs), *(["--no-cache"] if options.no_cache else [])]
     programs = ["--runtime", options.runtime, "--core-runtime", options.core_runtime, "--kipferl", options.kipferl]
     steps = {
+        "The harness catches every known way to cheat": ["tests", "--jobs", str(options.jobs)],
         "Every case in every mode, and the committed status says the same": ["status", "--check", *programs, *shared],
         "Nothing was lost": ["ratchet", *(part for base in options.base for part in ("--base", base)), *programs, *shared],
         "Every refused form of a call has a reason": ["forms", "--refused", "--runtime", options.runtime, "--jobs", str(options.jobs)],
@@ -469,6 +512,7 @@ def command_gate(arguments: list[str]) -> int:
         "Every special method is called, or has a reason": ["hooks", "--runtime", options.runtime],
         "The Python source of the modules uses no name that is missing": ["undefined", "--runtime", options.runtime],
         "Every name that is different or unknown has a cause": ["differences"],
+        "Every example of a difference still differs": ["examples", "--runtime", options.runtime],
         "Claims come from the data": ["claims"],
     }
     rows = []
@@ -517,7 +561,7 @@ def command_control(arguments: list[str]) -> int:
     return int(bool(alarms))
 
 
-COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences, "hooks": command_hooks, "calls": command_calls, "undefined": command_undefined}
+COMMANDS = {"control": command_control, "gate": command_gate, "lint": command_lint, "corpus": command_corpus, "status": command_status, "ratchet": command_ratchet, "claims": command_claims, "fuzz": command_fuzz, "matrix": command_matrix, "forms": command_forms, "identity": command_identity, "differences": command_differences, "hooks": command_hooks, "calls": command_calls, "undefined": command_undefined, "examples": command_examples, "tests": command_tests}
 
 
 def use_pinned_python() -> None:

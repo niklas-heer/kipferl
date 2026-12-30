@@ -1,5 +1,5 @@
 # behaviour: builtins.list.can-be-extended
-# known-failure: a class cannot extend list
+# known-failure: a class cannot extend int, str, list and most other built-in types
 # known-signature: TypeError: type 'list' is not an acceptable base type
 # known-about: syntax.ClassDef
 class Stack(list):

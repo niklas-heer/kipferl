@@ -348,7 +348,8 @@ def judge_symbol(name: str, entry: dict, result: dict) -> Judgement:
         elif "value" in entry and result.get("value") != entry["value"]:
             reasons.append(f"has the value {str(result.get('value'))[:60]}, not {entry['value'][:60]}")
     expected, actual = entry.get("accepts"), calls(entry, result)
-    if expected and actual and not reasons:
+    # Also after another reason: a class with another base can refuse a form too. A number in place of a function refuses every call, and says so above.
+    if expected and actual and not all("object is not callable" in message for what, message in result.items() if what.startswith("count ")):
         rejected = sorted(set(expected["keywords"]) - set(actual["keywords"]))
         if rejected:
             reasons.append("rejects the keywords " + ", ".join(rejected))

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import lint, trace
 from .case import CASES, ROOT, Case, CaseError, Known, discover, load
-from .compare import Difference, compare, normalise, render, signature
+from .compare import ERROR, RESULT, Difference, compare, effect, normalise, render, signature
 from .execute import Cache, Observation, Program, digest, environment, find_python, python_program, run, to_json
 from .prove import prove, walk
 
@@ -31,6 +31,8 @@ class Result:
     outcome: str  # pass, known, fail, changed, unexpected-pass, invalid
     detail: str = ""
     signature: str = ""
+    effect: str = RESULT  # of a failure, see compare.py
+    wrong_before: str = ""  # what was wrong already before an error ended the program
     reason: str = ""
     differences: list[Difference] = field(default_factory=list)
     case: Case | None = None
@@ -224,7 +226,7 @@ def judge(case: Case, runtime: Runtime, baseline: Baseline, lint_case: bool = Tr
         program = runtime.program(case)
     except (BuildError, subprocess.TimeoutExpired) as error:
         text = " ".join(str(error).split())
-        result.signature = f"{BUILD_FAILED}{text}"[:200]
+        result.signature, result.effect = f"{BUILD_FAILED}{text}"[:200], ERROR
         result.detail = f"  {result.signature}"
     else:
         times = 20 if known and known.signature == UNSTABLE else REPEATS[runtime.mode]
@@ -272,10 +274,11 @@ def _observe(case: Case, program: Program, expected: Observation, times: int, re
         found = signature(differences, observed, work) if differences else ""
         if differences and not result.differences:
             result.differences, result.detail = differences, render(differences)
+            result.effect, result.wrong_before = effect(expected, actual, differences, work)
         if first is None:
             first, status = found, actual.status
         elif found != first:
-            result.signature = UNSTABLE
+            result.signature, result.effect, result.wrong_before = UNSTABLE, RESULT, ""
             result.detail = f"  {UNSTABLE}. One of the results:\n{result.detail}"
             return
         if status == "timeout":

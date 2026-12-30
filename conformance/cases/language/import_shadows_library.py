@@ -1,9 +1,9 @@
 # behaviour: runtime.imports.script-folder-before-the-library
 # modes: raw
-# file: random.py "WHERE = 'beside the script'\n"
-# known-failure: built-in modules win over a file of the same name next to the script
-# known-signature: AttributeError: module 'random' has no attribute 'WHERE'
+# file: random.py "def choice(values): return 'my own choice'\n"
+# known-failure: a module of the standard library wins over a file of the same name next to the script
+# known-signature: stdout line 1: expected 'my own choice', got 'an option'
 # known-about: syntax.Import
 import random
 
-print(random.WHERE)
+print(random.choice(["an option"]))

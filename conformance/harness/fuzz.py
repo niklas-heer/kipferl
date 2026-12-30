@@ -259,6 +259,20 @@ def _kind(pair: tuple[str, str]) -> str:
     return f"{shape(pair[0])}/{shape(pair[1])}"
 
 
+def _silent(pair: tuple[str, str]) -> bool:
+    """Both give a value, so no error warns the program. Or only CPython raises one."""
+    return pair[1][:1] not in "!?"
+
+
+GIVES_ANOTHER, RAISES, RAISES_ANOTHER = "gives another result", "raises an error", "raises an error with another type or text"
+
+
+def what(example: dict[str, str]) -> str:
+    if _silent((example["cpython"], example["kipferl"])):
+        return GIVES_ANOTHER
+    return RAISES_ANOTHER if example["cpython"].startswith("!") and example["kipferl"].startswith("!") else RAISES
+
+
 def _size(item: Item) -> tuple[int, str]:
     return len(item.source), item.source
 
@@ -308,7 +322,7 @@ def fuzz(cpython: Program, kipferl: Program, seed: int, count: int, domains: tup
                     entry["failures"].append((item, pair))
         failing = [entry for entry in results.values() if entry["failures"]]
         for entry in failing:
-            entry["failures"].sort(key=lambda failure: _size(failure[0]))
+            entry["failures"].sort(key=lambda failure: (not _silent(failure[1]), _size(failure[0])))  # the dangerous one is the example
         smallest = list(pool.map(lambda entry: shrink(cpython, kipferl, *entry["failures"][0]) if minimise else entry["failures"][0], failing))
     for entry, (item, pair) in zip(failing, smallest):
         entry["example"] = {"source": item.source, "cpython": pair[0][:160], "kipferl": pair[1][:160]}

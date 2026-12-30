@@ -14,14 +14,18 @@ import tomllib
 from pathlib import Path
 
 from . import corpus, forms, inventory, matrix_status, runner
-from .case import ROOT, CaseError, parse
+from .case import ROOT, CaseError, parse, sentence
 from .status import places
 
 RETIRED = ROOT / "conformance" / "retired.toml"
 LOCK = ROOT / "conformance" / "corpus.lock.json"
 RUNTIME_PATHS = ("crates/", "pocketpy/", "Cargo.lock", "Cargo.toml")
 CASES_PATH = "conformance/cases/"
-JUDGE_PATHS = ("conformance/harness/", "conformance/run.py")
+# What decides whether the gate is green. differences.toml says how bad a difference is, and the workflows and build.sh say what runs.
+JUDGE_PATHS = (
+    "conformance/harness/", "conformance/run.py", "conformance/differences.toml", "conformance/reviewed-claims.toml", "conformance/build.sh",
+    ".github/workflows/conformance.yml", ".github/workflows/release.yml",
+)
 
 
 def git(*arguments: str, check: bool = True) -> bytes:
@@ -53,7 +57,7 @@ def retired() -> dict[str, str]:
         return {}
     entries = tomllib.loads(RETIRED.read_text()).get("retired", [])
     for entry in entries:
-        if set(entry) != {"name", "reason", "since"} or len(entry["reason"].split()) < 4:
+        if set(entry) != {"name", "reason", "since"} or not sentence(entry["reason"]):
             raise SystemExit(f"{RETIRED.name}: each entry needs name, since and a reason in words: {entry}")
     return {entry["name"]: entry["reason"] for entry in entries}
 

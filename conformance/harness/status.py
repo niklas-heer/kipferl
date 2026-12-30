@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from . import corpus as corpus_module
-from . import differences, effects, forms, fuzz, hooks, identity, inventory, matrix_status, runner
+from . import compare, differences, effects, forms, fuzz, hooks, identity, inventory, matrix_status, runner
 from .case import MODES, ROOT, symbol_of
 from .execute import Program, pinned_version, python_program
 
@@ -33,6 +33,19 @@ def places(behaviour: dict) -> dict[tuple[str, str], str]:
     return {("raw", profile): result for profile, result in behaviour["results"].items()} | {(mode, "full"): result for mode, result in behaviour.get("modes", {}).items()}
 
 
+def label(tags: tuple[str, ...]) -> str:
+    return "+".join(tags) or "all"
+
+
+def _add_effect(entries: dict, case, tags: set[str], result) -> None:
+    """The worst effect in any mode. A person cannot write it down, so nobody can hide a wrong result behind the exception that follows it."""
+    known = case.known_for(tags)
+    entry = entries[next(label(key) for key, item in case.known.items() if item is known)]
+    entry["effect"] = compare.worst([entry.get("effect", result.effect), result.effect])
+    if result.wrong_before:
+        entry.setdefault("wrong_before", result.wrong_before)
+
+
 def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Baseline, jobs: int) -> tuple[dict, dict, dict]:
     """Run every case in every given mode. Return the sections `behaviours` and `cases`, and what CPython showed about each symbol."""
     behaviours: dict[str, dict] = {}
@@ -41,7 +54,7 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
     for case in cases:
         entry = {"sha256": case.fingerprint(), "behaviours": sorted(case.behaviours)}
         if case.known:
-            entry["known_failures"] = {"+".join(tags) or "all": {"reason": known.reason, "fails_as": known.signature, "about": case.blamed(known)} for tags, known in sorted(case.known.items())}
+            entry["known_failures"] = {label(tags): {"reason": known.reason, "fails_as": known.signature, "about": case.blamed(known)} for tags, known in sorted(case.known.items())}
         case_entries[case.name] = entry
         for behaviour in case.behaviours:
             if behaviour in behaviours:
@@ -62,6 +75,8 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
             else:
                 # The status is about the published files. A failure that only they have counts, also when this run used another build.
                 outcome = "pass" if result.outcome == "pass" and not case.known_for(runtime.release_tags) else "fail"
+                if result.outcome == "known":
+                    _add_effect(case_entries[case.name]["known_failures"], case, runtime.tags, result)
                 for symbol, proof in result.evidence.items():
                     evidence.setdefault(symbol, {"parameters": set(), "forms": set(), "unchecked": set(), "proof": proof["proof"]})
                     if outcome == "pass":
@@ -102,7 +117,7 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
     for name, entry in tried.items():
         before = judged.get(name, inventory.Judgement(""))
         if entry["different"] and before.state in ("same", "different"):
-            judged[name] = before._replace(state="different", reasons=[*before.reasons, f"fuzzing: {entry['example']['source'][:80]} gives another result"])
+            judged[name] = before._replace(state="different", reasons=[*before.reasons, f"fuzzing: {entry['example']['source'][:80]} {fuzz.what(entry['example'])}"])
     symbols = {name: _symbol(name, judged.get(name), surface.get(name, {}), sorted(by_symbol.get(name, [])), behaviours, case_entries, evidence) for name in judged.keys() | by_symbol.keys()}
 
     # Through the CLI if there is one, because people type `kipferl run`.

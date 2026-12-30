@@ -1,11 +1,17 @@
-# Why names are different, by cause. harness/differences.py explains it. `about`, `effect` and `wrong_result` are written by people. The
-# names and texts come from: python3 conformance/run.py differences --cause NAME-OF-THE-CAUSE [name ...]
-# `effect` is one of: result (another result without an error, `wrong_result` has an example), error (it raises), accepts-more (only calls that
-# CPython refuses), unknown (nobody could compare the names).
+# Why names are different, by cause. harness/differences.py explains it. The names and their texts come from:
+# python3 conformance/run.py differences --cause NAME-OF-THE-CAUSE [name ...]
+# People write the rest:
+# `about`    one sentence that says no more than the example shows
+# `effect`   result (another result without an error), error (it raises), accepts-more (only calls that CPython refuses), message (only the text
+#            of an error differs), unknown (nobody could compare the names)
+# `example`  a line of Python, its result in CPython and its result in Kipferl. `run.py examples` runs it in both and checks the effect.
+#            Lines with an import may stand before it. Only the effect `unknown` needs none
+# `cases`    known failures that show the same, so that the list of differences has it only once
 
 [abstract-class-arguments]
 about = "abstract classes count no arguments. They cannot be made anyway, apart from ABC itself"
 effect = "accepts-more"
+example = ["import abc\ntype(abc.ABC(1)).__name__", "TypeError: ABC() takes no arguments", "'ABC'"]
 
 [abstract-class-arguments.names]
 "abc.ABC" = ["accepts keywords that do not exist", "also accepts calls with 1 argument"]
@@ -55,7 +61,7 @@ effect = "accepts-more"
 [abstract-property]
 about = "abc.abstractproperty gives a plain property. It still makes the class abstract"
 effect = "result"
-wrong_result = "`type(abc.abstractproperty(len)).__name__` is 'property' instead of 'abstractproperty'"
+example = ["import abc\ntype(abc.abstractproperty(lambda self: 1)).__name__", "'abstractproperty'", "'property'"]
 
 [abstract-property.names]
 "abc.abstractproperty.deleter" = ["the class does not show it, and there is no instance to look at"]
@@ -64,6 +70,14 @@ wrong_result = "`type(abc.abstractproperty(len)).__name__` is 'property' instead
 "abc.abstractproperty.fset" = ["the class does not show it, and there is no instance to look at"]
 "abc.abstractproperty.getter" = ["the class does not show it, and there is no instance to look at"]
 "abc.abstractproperty.setter" = ["the class does not show it, and there is no instance to look at"]
+
+[abstract-property-arguments]
+about = "abc.abstractproperty takes at most two functions, no doc=, and no function that is built in"
+effect = "error"
+example = ["import abc\nabc.abstractproperty(len).fget is len", "True", "AttributeError: 'builtin_function_or_method' object has no attribute '__isabstractmethod__'"]
+
+[abstract-property-arguments.names]
+"abc.abstractproperty" = ["rejects calls with 3 or 4 arguments", "rejects the keywords doc, fdel"]
 
 [annotation-classes]
 about = "CPython defines these classes only for annotations and nobody can make an object of them"
@@ -138,7 +152,8 @@ effect = "unknown"
 
 [another-error-first]
 about = "with too few arguments these calls raise an error, but not the one about the number of arguments"
-effect = "error"
+effect = "message"
+example = ["import io\nio.FileIO()", "TypeError: FileIO() missing required argument 'file' (pos 1)", "TypeError: a binary file needs a file or raw stream"]
 
 [another-error-first.names]
 "builtins.BinaryFile.write" = ["takes too few arguments: a call with 0 arguments raises UnsupportedOperation: write"]
@@ -168,7 +183,7 @@ effect = "unknown"
 [constants]
 about = "a constant has another value or type that hardly any script reads"
 effect = "result"
-wrong_result = "`tempfile.TMP_MAX` is 10000 instead of 238328"
+example = ["import tempfile\ntempfile.TMP_MAX", "238328", "10000"]
 
 [constants.names]
 "csv.__doc__" = ["has the value 'CSV parsing and writing.\\n\\nSee https://docs.python.org/3.1, not 'CSV parsing and writing.\\n\\nThis module provides classes th"]
@@ -180,6 +195,7 @@ wrong_result = "`tempfile.TMP_MAX` is 10000 instead of 238328"
 [dir-fd-by-position]
 about = "functions of os also take keyword-only arguments such as dir_fd by position"
 effect = "accepts-more"
+example = ["import os\nos.access('.', os.F_OK, None)", "TypeError: access() takes exactly 2 positional arguments (3 given)", "True"]
 
 [dir-fd-by-position.names]
 "os.access" = ["also accepts calls with 3 arguments"]
@@ -220,6 +236,7 @@ effect = "unknown"
 [extra-file-arguments]
 about = "methods of files take up to two more arguments and ignore them"
 effect = "accepts-more"
+example = ["import io\nio.BytesIO(b'a').getvalue(1)", "TypeError: BytesIO.getvalue() takes no arguments (1 given)", "b'a'"]
 
 [extra-file-arguments.names]
 "builtins.BinaryFile.close" = ["also accepts calls with 1 or 2 arguments"]
@@ -405,10 +422,18 @@ effect = "accepts-more"
 "tempfile.SpooledTemporaryFile.readline" = ["also accepts calls with 2 arguments"]
 "tempfile.SpooledTemporaryFile.readlines" = ["also accepts calls with 2 arguments"]
 
+[format-error-text]
+about = "for a format with a space, the error of a text speaks of a sign"
+effect = "message"
+example = ["format('a', ' ')", "ValueError: Space not allowed in string format specifier", "ValueError: Sign not allowed in string format specifier"]
+
+[format-error-text.names]
+"builtins.format" = ["fuzzing: format('', ' ') raises an error with another type or text"]
+
 [function-for-class]
-about = "a function stands in for the class, so type(x) is something else and isinstance(x, zip) raises TypeError"
+about = "a function stands in for the class, so type(x) is something else, and isinstance(x, zip) raises TypeError"
 effect = "result"
-wrong_result = "`type(1j) is complex` gives False, and so does `type(map(len, [])) is map`"
+example = ["type(map(len, [])) is map", "True", "False"]
 
 [function-for-class.names]
 "abc.abstractclassmethod" = ["is a function, not a class"]
@@ -428,14 +453,15 @@ wrong_result = "`type(1j) is complex` gives False, and so does `type(map(len, []
 [handlers-are-no-numbers]
 about = "signal.Handlers is a class of its own and no IntEnum"
 effect = "result"
-wrong_result = "isinstance(signal.SIG_DFL, int) gives False"
+example = ["import signal\nisinstance(signal.SIG_DFL, int)", "True", "False"]
 
 [handlers-are-no-numbers.names]
 "signal.Handlers" = ["does not derive from enum.Enum", "does not derive from enum.IntEnum", "does not derive from enum.ReprEnum", "does not derive from int"]
 
 [internal-type-arguments]
-about = "types of the interpreter count no arguments. A script hardly ever calls them"
-effect = "accepts-more"
+about = "with a wrong number of arguments these types of the interpreter raise an error that does not say so"
+effect = "message"
+example = ["import types\ntypes.EllipsisType(1)", "TypeError: EllipsisType takes no arguments", "TypeError: object.__new__(ellipsis) is not safe, use ellipsis.__new__() instead"]
 
 [internal-type-arguments.names]
 "types.CodeType" = ["also accepts calls with 0 or 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 arguments"]
@@ -449,7 +475,7 @@ effect = "accepts-more"
 [io-class-names]
 about = "the base classes of io have the names of their private counterparts"
 effect = "result"
-wrong_result = "repr(io.IOBase) gives <class '_io._IOBase'>"
+example = ["import io\nrepr(io.IOBase)", "\"<class 'io.IOBase'>\"", "\"<class '_io._IOBase'>\""]
 
 [io-class-names.names]
 "io.BufferedIOBase" = ["is an alias of _BufferedIOBase"]
@@ -458,8 +484,9 @@ wrong_result = "repr(io.IOBase) gives <class '_io._IOBase'>"
 "io.TextIOBase" = ["is an alias of _TextIOBase"]
 
 [lenient-constructors]
-about = "these constructors accept too few or too many arguments, or fail with another error"
+about = "these constructors ignore an argument too many, or fail with another error"
 effect = "accepts-more"
+example = ["import io\nio.FileIO('case.py', 'r', True, None, None).mode", "TypeError: FileIO() takes at most 4 arguments (5 given)", "'rb'"]
 
 [lenient-constructors.names]
 "io.BufferedRandom" = ["also accepts calls with 3 arguments"]
@@ -469,8 +496,9 @@ effect = "accepts-more"
 "typing.NamedTuple" = ["also accepts calls with 3 arguments"]
 
 [lenient-functions]
-about = "these functions accept too few or too many arguments, such as {}.get() and sorted(values, None)"
+about = "these functions accept too many arguments"
 effect = "accepts-more"
+example = ["sorted([2, 1], None)", "TypeError: sorted expected 1 argument, got 2", "list[1, 2]"]
 
 [lenient-functions.names]
 "builtins.getattr" = ["also accepts calls with 4 or 5 arguments"]
@@ -478,10 +506,19 @@ effect = "accepts-more"
 "builtins.sorted" = ["also accepts calls with 2 arguments"]
 "collections.UserList.sort" = ["also accepts calls with 1 or 2 arguments"]
 
+[long-int-text]
+about = "an int has at most 64 bits. A larger one raises OverflowError, also in struct and uuid"
+effect = "error"
+example = ["int('9007199254740992', 16)", "10378291982571407762", "OverflowError: integer overflow: the result does not fit in a 64-bit int"]
+cases = ["language/big_integers", "struct/unsigned_beyond_64_bits", "uuid/int"]
+
+[long-int-text.names]
+"builtins.int" = ["fuzzing: int('9007199254740992', 16) raises an error"]
+
 [mapping-proxy]
-about = "types.MappingProxyType is a class of its own with another name"
+about = "types.MappingProxyType is not the type of the names of a class"
 effect = "result"
-wrong_result = "isinstance(int.__dict__, types.MappingProxyType) gives False"
+example = ["import types\nisinstance(int.__dict__, types.MappingProxyType)", "True", "False"]
 
 [mapping-proxy.names]
 "types.MappingProxyType" = ["is an alias of MappingProxyType"]
@@ -489,7 +526,7 @@ wrong_result = "isinstance(int.__dict__, types.MappingProxyType) gives False"
 [missing-abstract-base]
 about = "the class works, but an abstract or a private base of CPython is missing"
 effect = "result"
-wrong_result = "isinstance({}.keys(), collections.abc.MappingView) gives False"
+example = ["import enum\nissubclass(enum.IntFlag, enum.ReprEnum)", "True", "False"]
 
 [missing-abstract-base.names]
 "contextlib.nullcontext" = ["does not derive from contextlib.AbstractAsyncContextManager"]
@@ -503,6 +540,7 @@ wrong_result = "isinstance({}.keys(), collections.abc.MappingView) gives False"
 [no-windows-paths]
 about = "Kipferl has no paths of Windows. pathlib.PureWindowsPath raises NotImplementedError, so nobody can call its methods"
 effect = "error"
+example = ["import pathlib\npathlib.PureWindowsPath('a').name", "'a'", "NotImplementedError: Kipferl does not support Windows paths"]
 
 [no-windows-paths.names]
 "pathlib.PureWindowsPath.as_posix" = ["no object to call it on: NotImplementedError: Kipferl does not support Windows paths"]
@@ -521,7 +559,8 @@ effect = "error"
 [one-base-only]
 about = "a class has only one base, so the second base of CPython is missing"
 effect = "result"
-wrong_result = "`except IndexError` does not catch `calendar.IllegalMonthError`"
+example = ["import calendar\nissubclass(calendar.IllegalMonthError, IndexError)", "True", "False"]
+cases = ["calendar/month_error_bases"]
 
 [one-base-only.names]
 "calendar.IllegalMonthError" = ["does not derive from IndexError", "does not derive from LookupError"]
@@ -548,7 +587,8 @@ effect = "unknown"
 [plain-regex-flags]
 about = "the flags of re are int and not members of re.RegexFlag"
 effect = "result"
-wrong_result = "`str(re.I)` gives `2` instead of `re.IGNORECASE`"
+example = ["import re\nstr(re.I)", "'re.IGNORECASE'", "'2'"]
+cases = ["re/syntax"]
 
 [plain-regex-flags.names]
 "re.A" = ["has type int, not RegexFlag"]
@@ -571,7 +611,7 @@ wrong_result = "`str(re.I)` gives `2` instead of `re.IGNORECASE`"
 [plain-signal-numbers]
 about = "the numbers of signals are int and not members of signal.Signals"
 effect = "result"
-wrong_result = "`repr(signal.SIGINT)` gives `2` instead of `<Signals.SIGINT: 2>`"
+example = ["import signal\nrepr(signal.SIGINT)", "'<Signals.SIGINT: 2>'", "'2'"]
 
 [plain-signal-numbers.names]
 "signal.SIGABRT" = ["has type int, not Signals"]
@@ -605,18 +645,10 @@ wrong_result = "`repr(signal.SIGINT)` gives `2` instead of `<Signals.SIGINT: 2>`
 "signal.SIGXCPU" = ["has type int, not Signals"]
 "signal.SIGXFSZ" = ["has type int, not Signals"]
 
-[random-expressions]
-about = "the fuzzer found an expression with another result. The reason of each name has the shortest one"
-effect = "result"
-wrong_result = "`'%.2x' % (0,)` gives `0` instead of `00`"
-
-[random-expressions.names]
-"builtins.format" = ["fuzzing: format('', ' ') gives another result"]
-"builtins.int" = ["fuzzing: int('9007199254740992', 16) gives another result"]
-
 [refused-forms]
 about = "Kipferl refuses a form of the call and raises TypeError. [Forms of a call](#forms-of-a-call) lists them"
 effect = "error"
+example = ["import copy\ncopy.deepcopy(1, None, [])", "1", "TypeError: deepcopy() takes from 1 to 2 positional arguments but 3 were given"]
 
 [refused-forms.names]
 "builtins.compile" = ["rejects the keywords _feature_version"]
@@ -641,9 +673,9 @@ effect = "error"
 "unittest.TestSuite.run" = ["rejects calls with 2 arguments", "rejects the keywords debug"]
 
 [sys-records]
-about = "the records of sys have a class of their own with another name, and it does not extend tuple"
+about = "sys.implementation has a class of its own and is no types.SimpleNamespace"
 effect = "result"
-wrong_result = "isinstance(sys.version_info, tuple) gives False"
+example = ["import sys\ntype(sys.implementation).__name__", "'SimpleNamespace'", "'_Implementation'"]
 
 [sys-records.names]
 "sys.implementation" = ["has type _Implementation, not SimpleNamespace"]
