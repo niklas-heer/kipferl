@@ -302,12 +302,16 @@ fn a_full_disk_is_an_error_for_every_module_that_writes() {
         "input.prompt('x')",
         "input.password('x')",
     ] {
+        let module = call.split('.').next().unwrap_or_default();
+        if module == "input" && !cfg!(feature = "interactive") {
+            continue;
+        }
         let full = File::options()
             .write(true)
             .open("/dev/full")
             .expect("open /dev/full");
         let source = format!(
-            "import tui, term, input, sys\n\
+            "import {module}, sys\n\
 try: {call}\n\
 except OSError as error: print(error.errno, file=sys.stderr, flush=True)"
         );
