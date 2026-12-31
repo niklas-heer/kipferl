@@ -339,7 +339,7 @@ class Claims(unittest.TestCase):
 
     def test_every_public_file_is_checked(self):
         names = {path.relative_to(claims.ROOT).as_posix() for path in claims.files()}
-        self.assertLessEqual({"README.md", "PLAN.md", "CHANGELOG.md", "benchmarks/results.md", "Cargo.toml", "crates/kipferl-cli/Cargo.toml", "crates/kipferl-runtime/src/lib.rs", "mise.toml"}, names)
+        self.assertLessEqual({"README.md", "docs/roadmap.md", "CHANGELOG.md", "benchmarks/results.md", "Cargo.toml", "crates/kipferl-cli/Cargo.toml", "crates/kipferl-runtime/src/lib.rs", "mise.toml"}, names)
         self.assertFalse([name for name in names if name.startswith(("conformance/", "pocketpy/"))])
 
     def test_a_row_of_ratings_is_no_score(self):

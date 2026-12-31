@@ -2,15 +2,15 @@
 
 This is the historical migration record, including the original plan and dated
 acceptance evidence. Commands and measurements inside completed phases describe
-those revisions. Current development uses [mise](docs/development.md); the
-post-release [Rust review](docs/rust-review.md) records the latest hardening and
-[PLAN.md](PLAN.md) tracks remaining work. The legacy `just` commands below are
+those revisions. Current development uses [mise](../development.md); the
+post-release [Rust review](../rust-review.md) records the latest hardening and
+the [roadmap](../roadmap.md) says what comes next. The legacy `just` commands below are
 historical references, not current setup instructions.
 
 > **Correction, December 2026:** the compatibility scores in this document came
 > from tests adapted to Kipferl. Some of them accepted results that differ from
 > CPython, so they do not show how compatible Kipferl is. See
-> [conformance/STATUS.md](conformance/STATUS.md) for current results.
+> [conformance/STATUS.md](../../conformance/STATUS.md) for current results.
 
 ## Decision and outcome
 
@@ -535,7 +535,7 @@ artifacts meet the compatibility, startup, and size gates.
      requires no user toolchain, and produces a measured 1.451 MB minimal app
      on Apple Silicon;
   9. remaining networking, format, concurrency, and database work;
-  10. higher-level TUI features from `vision.md`.
+  10. higher-level TUI features, see the [roadmap](../roadmap.md).
 
 ## Suggested PR Sequence
 

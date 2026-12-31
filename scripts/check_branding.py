@@ -52,12 +52,8 @@ ALLOWED_LINES = {
         'temporary `ucharm-*` assets, and installs a deprecated `ucharm` command alias',
         'μcharm/ucharm to Kipferl.',
     },
-    # Completed 0.6 publication checklist, retained as historical evidence.
-    'RELEASE_CHECKLIST.md': {
-        'deprecated `ucharm` alias.',
-    },
     # Historical project name explains the Rust migration.
-    'RUST_MIGRATION.md': {
+    'docs/history/rust-migration.md': {
         'The project formerly known as μcharm migrated its native implementation from',
     },
     # Project history and actionable upgrade/removal instructions.
