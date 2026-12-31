@@ -27,7 +27,7 @@ have counts as a difference here.
 - Random expressions with the same result: 2,933 of 3,000.
 
 A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves
-the listed behaviours only. `untested` means that it exists and that no case checks what it does. The [matrix](#the-core-of-the-language) compares 267 of these names with CPython.
+the listed behaviours only. `untested` means that it exists and that no case checks what it does. The [matrix](#the-core-of-the-language) compares 283 of these names with CPython.
 
 ## Gives another result
 
@@ -84,7 +84,7 @@ These raise no error: a program goes on with another value than under CPython. R
 | `tomllib.load()` also takes a path, CPython only an open file | `` stdout line 1: expected "AttributeError 'str' object has no attribute 'read'", got "{'x': 1}" `` | [load_of_a_path](cases/tomllib/load_of_a_path.py) |
 | a built app shows the file name alone, because the path on the computer that built it says nothing on another one (only built) | `` stdout line 5: expected 'True True', got 'True False' `` | [traceback_objects](cases/traceback/traceback_objects.py) |
 | `types.ModuleType` has no text in `__doc__` | `` stdout line 1: expected 'Create a module object.', got 'None' `` | [module_type_text](cases/types/module_type_text.py) |
-| a module without `__name__` still shows its old name | `` stdout line 2: expected "<module '?'>", got "<module 'a'>" `` | [module_without_a_name](cases/types/module_without_a_name.py) |
+| a module without `__name__`, or with one that is not a string, still shows its old name | `` stdout line 2: expected "<module '?'>", got "<module 'a'>" `` | [module_without_a_name](cases/types/module_without_a_name.py) |
 
 ### The core of the language
 

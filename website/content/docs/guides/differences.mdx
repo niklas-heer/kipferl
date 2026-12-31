@@ -84,7 +84,7 @@ Modules:
 - `tomllib`: `tomllib.load()` also takes a path, CPython only an open file.
 - `traceback`: a built app shows the file name alone, because the path on the computer that built it says nothing on another one (only built).
 - `types.MappingProxyType`: `types.MappingProxyType` is not the type of the names of a class.
-- `types`: a module without `__name__` still shows its old name.
+- `types`: a module without `__name__`, or with one that is not a string, still shows its old name.
 - `types`: `types.ModuleType` has no text in `__doc__`.
 
 **Not supported, raises an error.** A program stops here with an error, and everything it printed before is right.
