@@ -77,7 +77,7 @@ CAUSES = (
     Cause("crash", COMMON, "the program dies or hangs", (), lambda d: d.kind == "dies"),
     # Gone with the next runtime, so its example stands in FIXED. Remove it then.
     Cause("format-index-error", RARE, "'{0[0]}'.format(5) raises AttributeError instead of TypeError", (),
-          _all(_form(r"\{0\[0\]\}"), _says("__getitem__"))),
+          _all(lambda d: "{0[0]}" in d.template + "".join(d.labels), _says("__getitem__"))),
     Cause("big-int", COMMON, "an int has at most 64 bits, a larger result raises OverflowError",
           ("language/big_integers",), _says(r"beyond 64 bits|fit in a 64-bit int")),
     Cause("subclass-of-built-in", COMMON, "a class cannot extend int, float, complex, str, bytes, list, tuple or type",

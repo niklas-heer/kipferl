@@ -166,6 +166,23 @@ class Files(unittest.TestCase):
         for path in ("conformance/differences.toml", "conformance/reviewed-claims.toml", "conformance/build.sh", ".github/workflows/conformance.yml", ".github/workflows/release.yml", "conformance/harness/compare.py"):
             self.assertTrue(path.startswith(ratchet.JUDGE_PATHS), path)
 
+    def test_reviewed_sentences_may_only_leave_with_the_runtime(self):
+        entry = '[[reviewed]]\nfile = "a.md"\n{}reason = "{}"\nsentences = ["{}"]\n'
+        both = (entry.format('until = "1.2.0"\n', "a reason", "One.") + entry.format("", "a reason", "Two.")).encode()
+        for name, after, good in (
+            ("nothing", both, True),
+            ("a sentence leaves", entry.format("", "a reason", "Two.").encode(), True),
+            ("`until` leaves", both.replace(b'until = "1.2.0"\n', b""), True),
+            ("everything leaves", None, True),
+            ("a new sentence", both + entry.format("", "a reason", "Three.").encode(), False),
+            ("another file", both.replace(b"a.md", b"b.md"), False),
+            ("another reason", both.replace(b"a reason", b"no reason"), False),
+            ("a later version", both.replace(b"1.2.0", b"1.3.0"), False),
+            ("a new `until`", both.replace(b'reason = "a reason"\nsentences = ["Two."]', b'until = "1.2.0"\nreason = "a reason"\nsentences = ["Two."]'), False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(ratchet.only_removes(both, after), good)
+
     def test_every_way_to_run_the_gate_runs_these_tests(self):
         root = claims.ROOT
         self.assertIn('["tests", ', (root / "conformance/run.py").read_text())

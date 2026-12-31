@@ -814,6 +814,15 @@ sentences = [
 
 [[reviewed]]
 file = "website/src/app/(home)/page.tsx"
+until = "0.11.0"
+reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
+sentences = [
+    "Install the reviewed tzdata 2025.2 wheel and check the installed files.",
+]
+
+[[reviewed]]
+file = "website/src/app/(home)/page.tsx"
+until = "0.11.0"
 reason = "The numbers come from status.json and startup_cpython.json while the site is built, and the limits next to them were run with the published program"
 sentences = [
     "Kipferl runs Python 3.12 code on its own small runtime, not on CPython, the standard Python.",
@@ -827,6 +836,7 @@ sentences = [
 
 [[reviewed]]
 file = "website/src/app/(home)/start-times.tsx"
+until = "0.11.0"
 reason = "It is about time and not about results. The numbers come from startup_cpython.json, which a script measures"
 sentences = [
     "0 takes 0 in Kipferl and 0 in CPython, so about 0 times as long.",
