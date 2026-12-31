@@ -8,6 +8,7 @@ file = ".github/release-notes/v0.11.0.md"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
     "It lists the differences from Python that your program can meet and only counts the rare ones. --all lists those too and says when each one matters.",
+    "It shows the differences from Python that your source proves and names the questions that only your data can answer. --all lists every open difference with its places and its condition.",
 ]
 
 [[reviewed]]
@@ -30,7 +31,10 @@ file = "CHANGELOG.md"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
     "It lists the differences from Python that your program can meet and only counts the rare ones. --all lists those too and says when each one matters.",
+    "It shows the differences from Python that your source proves and names the questions that only your data can answer. --all lists every open difference with its places and its condition.",
     "kipferl check --strict no longer fails because of rare differences.",
+    "kipferl check --strict no longer fails because of a difference that your source leaves open.",
+    "kipferl check names each place of a difference, also in other files.",
     "kipferl check explains each difference in a plain sentence.",
 ]
 
@@ -117,8 +121,8 @@ sentences = [
     "Known differences from Python:",
     "{} not valid Python 3.12",
     "This build has no conformance data, so only syntax and Kipferl's own modules were checked.{RESET}",
-    "known difference from Python matters",
-    "known differences from Python matter",
+    "known difference from Python depends",
+    "known differences from Python depend",
 ]
 
 [[reviewed]]
@@ -203,7 +207,8 @@ sentences = [
     "A program without these can still use something that works a little differently in Kipferl.",
     "Differences from Python",
     "Some functions work, with a known difference from CPython, the standard Python.",
-    "The check lists a difference under \"Known differences from Python\" if every use of the function can meet it, or if your file contains the option that leads to it.",
+    "The check lists the difference under \"Known differences from Python\", or as unsupported if the call fails.",
+    "int differs",
     "1 known difference",
     "Differences from CPython has all known differences.",
     "The check knows the results of our tests, which run the same code in CPython and in Kipferl.",
