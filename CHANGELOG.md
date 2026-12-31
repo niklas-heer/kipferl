@@ -2,6 +2,57 @@
 
 All notable user-facing changes are documented here.
 
+## [Unreleased]
+
+This release repairs what new users meet first: the terminal output, the
+documentation and the website. Examples in the documentation now run in our tests.
+
+### Highlights
+
+- **`tui.box(..., border="rounded")` works.** The README showed it, but it raised
+  a `TypeError`. A test now compares Kipferl's own modules with their
+  documentation.
+- **Boxes, tables and prompts are correct** with emoji, accents, wide characters
+  and narrow terminals, and `tui.table` shows numbers.
+- **kipferl.dev is new.** The homepage shows your first build, what works and how
+  fast apps start. The documentation has everything that made the README long.
+
+### Changed
+
+- **Breaking: an unknown border or colour name raises `ValueError`.** It was
+  ignored. `ansi` also refuses colour numbers outside 0 to 255.
+- `tui`, `input`, `ansi`, `term` and `args` take their arguments by the names in
+  the documentation. The old keyword `border_style` of `tui.box`, which never set
+  the border, is gone.
+- `input.select` and `input.multiselect` replace the list with one line that shows
+  the answer. A default can be a text or an index, and a wrong default raises an
+  error.
+- `kipferl deps catalog` shows the results of this machine first, and each result
+  once. `--json` still has all records.
+
+### Fixed
+
+- `tui.table` shows numbers and other values. Those cells were empty.
+- `tui.rule()` without a title draws a line. It printed an empty line.
+- Boxes, tables, rules and progress lines stay straight with emoji, accents, wide
+  characters, tabs and several lines, and fit into a narrow terminal.
+- `tui.progress` stays between 0% and 100%.
+- `tui`, `term` and `input` keep their order with `print()` when the output goes to
+  a pipe or a file.
+- `input.prompt` and `input.password` accept letters such as "ü" and up to 64 KiB
+  of text. Arrow keys no longer cancel them.
+- `term.read_key()` returns one key at a time and knows more arrow, Home and End
+  keys.
+- `str.format()` reports broken fields like CPython. `"{0:{1}".format(1, 2)` says
+  "unmatched '{' in format spec".
+- Errors for a wrong call name the function that you wrote, also with
+  `functools.wraps`. They named the wrapper.
+- Generators have `__name__` and `__qualname__`, and `repr()` shows the full name.
+- `kipferl build` names a missing asset and the setting to correct. Other file
+  errors name the file too.
+- Kipferl commands end quietly when the reader closes the pipe, as in
+  `kipferl deps catalog | head`.
+
 ## [0.10.0] - 2026-12-31
 
 Kipferl now follows CPython 3.12 much more closely, and tests check this with
