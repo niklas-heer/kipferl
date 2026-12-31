@@ -22,7 +22,7 @@ def select(
     Args:
         prompt: The question
         choices: What the user can pick
-        default: Index or text of the choice to start at
+        default: Index (from 0) or text of the choice to start at
     """
     ...
 
@@ -37,7 +37,7 @@ def multiselect(
     Args:
         prompt: The question
         choices: What the user can pick
-        defaults: Indexes or texts of the choices that are on at the start
+        defaults: Indexes (from 0) or texts of the choices that are on at the start
     """
     ...
 

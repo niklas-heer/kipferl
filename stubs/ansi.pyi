@@ -27,6 +27,7 @@ def bg(color: Union[str, int]) -> str:
 def rgb(r: int, g: int, b: int, bg: bool = False) -> str:
     """
     Set the text color, or the background with bg=True, from 0 to 255 each.
+    Only the lowest 8 bits of a number count.
     """
     ...
 

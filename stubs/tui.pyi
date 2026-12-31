@@ -58,15 +58,18 @@ def rule(
     char: Optional[str] = "─",
     color: Optional[str] = None,
     width: Optional[int] = None,
+    align: int = 2,
 ) -> None:
     """
-    Print a horizontal line, with a title in its middle if there is one.
+    Print a horizontal line, with a title in it if there is one.
 
     Args:
-        title: Text in the middle of the line
+        title: Text in the line
         char: What the line is made of
         color: Color of the line
         width: Columns of the line, 80 by default
+        align: ALIGN_LEFT, ALIGN_CENTER or ALIGN_RIGHT. The title is in the
+            middle by default
     """
     ...
 
@@ -155,7 +158,8 @@ def table(
     border_color: Optional[str] = None,
 ) -> None:
     """
-    Print rows as a table.
+    Print rows as a table. In a narrow terminal, long cells wrap. In a very
+    narrow one they are cut and end with "…".
 
     Args:
         rows: Lists or tuples of cells. A cell can be any value, None is empty

@@ -31,7 +31,7 @@ const SIGNATURES: &[NativeSignature] = &[
         callback: box_output,
     },
     NativeSignature {
-        signature: c"rule(title=None, char='─', color=None, width=None)",
+        signature: c"rule(title=None, char='─', color=None, width=None, align=2)",
         callback: rule,
     },
     NativeSignature {
@@ -146,6 +146,11 @@ fn optional_text(arguments: &Args, index: usize, name: &str) -> PyResult<Option<
         .transpose()
 }
 
+/// Text that is only shown, so it can be any value.
+fn optional_label(arguments: &Args, index: usize) -> PyResult<Option<String>> {
+    arguments.some(index).map(shown).transpose()
+}
+
 /// The text of any value, as `print()` shows it.
 fn shown(value: Obj) -> PyResult<String> {
     if let Some(text) = characters(value) {
@@ -180,7 +185,8 @@ fn color(arguments: &Args, index: usize, name: &str) -> PyResult<Option<Color>> 
 
 /// A border by its name or by its `BORDER_*` number.
 fn border(arguments: &Args, index: usize, default: BorderStyle) -> PyResult<BorderStyle> {
-    let Some(value) = arguments.some(index) else {
+    let named = arguments.some(index);
+    let Some(value) = named.filter(|name| characters(*name).as_deref() != Some("")) else {
         return Ok(default);
     };
     let style = if let Some(number) = value.value().integer() {
@@ -208,6 +214,28 @@ fn border(arguments: &Args, index: usize, default: BorderStyle) -> PyResult<Bord
     })
 }
 
+#[derive(Clone, Copy)]
+enum Align {
+    Left,
+    Right,
+    Center,
+}
+
+/// Where a title stands, by its `ALIGN_*` number.
+fn align(arguments: &Args, index: usize) -> PyResult<Align> {
+    let Some(value) = arguments.some(index) else {
+        return Ok(Align::Center);
+    };
+    match integer(value, "align")? {
+        0 => Ok(Align::Left),
+        1 => Ok(Align::Right),
+        2 => Ok(Align::Center),
+        number => Err(value_error(&format!(
+            "unknown align {number}, use tui.ALIGN_LEFT, tui.ALIGN_CENTER or tui.ALIGN_RIGHT"
+        ))),
+    }
+}
+
 callback!(visible_len, |arguments| {
     let text = shown(arguments.get(0)?)?;
     if text.len() >= 4096 {
@@ -231,7 +259,7 @@ callback!(style, |arguments| {
 
 callback!(box_output, |arguments| {
     let content = text(arguments, 0, "content")?;
-    let title = optional_text(arguments, 1, "title")?.filter(|title| !title.is_empty());
+    let title = optional_label(arguments, 1)?.filter(|title| !title.is_empty());
     let chars = tui_core::border_chars(border(arguments, 2, BorderStyle::Rounded)?);
     let edge = Style::color(color(arguments, 3, "border_color")?);
     let padding = size(arguments, 4, "padding", 1)?;
@@ -293,11 +321,16 @@ callback!(box_output, |arguments| {
 });
 
 callback!(rule, |arguments| {
-    let title = optional_text(arguments, 0, "title")?.filter(|title| !title.is_empty());
+    let title = optional_label(arguments, 0)?.filter(|title| !title.is_empty());
     let character = optional_text(arguments, 1, "char")?.unwrap_or_else(|| "─".to_owned());
     let line = Style::color(color(arguments, 2, "color")?);
     let available = columns();
-    let columns = size(arguments, 3, "width", DEFAULT_RULE)?;
+    let columns = match arguments.some(3).map(|value| value.value().integer()) {
+        // As with a width of 0, only the title is left.
+        Some(Some(..0)) => 0,
+        _ => size(arguments, 3, "width", DEFAULT_RULE)?,
+    };
+    let align = align(arguments, 4)?;
     let columns = available.map_or(columns, |available| available.min(columns));
 
     let output = title.map_or_else(
@@ -305,14 +338,19 @@ callback!(rule, |arguments| {
         |title| {
             let room = available.map(|available| available.saturating_sub(2));
             let title = one_line(&title, room);
-            let around = columns.saturating_sub(width(&title).saturating_add(2));
-            let left = around.checked_div(2).unwrap_or(0);
-            let right = around.saturating_sub(left);
-            format!(
-                "{} {title} {}",
-                line.apply(&fill(&character, left)),
-                line.apply(&fill(&character, right))
-            )
+            let part = |columns| line.apply(&fill(&character, columns));
+            let title_width = width(&title);
+            let beside = columns.saturating_sub(title_width.saturating_add(1));
+            match align {
+                Align::Left => format!("{title} {}", part(beside)),
+                Align::Right => format!("{} {title}", part(beside)),
+                Align::Center => {
+                    let around = beside.saturating_sub(1);
+                    let left = around.checked_div(2).unwrap_or(0);
+                    let right = around.saturating_sub(left);
+                    format!("{} {title} {}", part(left), part(right))
+                }
+            }
         },
     );
     write(&format!("{output}\n"))?;
@@ -367,7 +405,7 @@ fn status_columns() -> Option<usize> {
 callback!(progress, |arguments| {
     let current = integer(arguments.get(0)?, "current")?;
     let total = integer(arguments.get(1)?, "total")?;
-    let label = optional_text(arguments, 2, "label")?;
+    let label = optional_label(arguments, 2)?;
     let mut bar = size(arguments, 3, "width", DEFAULT_BAR)?;
     let style = Style::color(color(arguments, 4, "color")?);
     let elapsed = arguments
@@ -414,7 +452,7 @@ callback!(spinner_frame, |arguments| Ok(Py::from(
 
 callback!(spinner, |arguments| {
     let frame = tui_core::spinner_frame(integer(arguments.get(0)?, "frame")?);
-    let message = optional_text(arguments, 1, "message")?;
+    let message = optional_label(arguments, 1)?;
     let style = Style::color(color(arguments, 2, "color")?);
     let mut line = style.apply(frame);
     if let Some(message) = message {
@@ -425,9 +463,13 @@ callback!(spinner, |arguments| {
     write_status_line(&line)
 });
 
-/// The cells of a table. A cell can be any value; `None` leaves it empty.
-fn cells(rows: Obj) -> PyResult<Vec<Vec<String>>> {
-    rows.map_items(|row| {
+/// The cells of a table. A cell can be any value; `None` leaves it empty. A
+/// row that is `None` is left out.
+fn cells(table: Obj) -> PyResult<Vec<Vec<String>>> {
+    let rows = table.map_items(|row| {
+        if row.is_none() {
+            return Ok(None);
+        }
         row.map_items(|cell| {
             if cell.is_none() {
                 Ok(String::new())
@@ -441,13 +483,23 @@ fn cells(rows: Obj) -> PyResult<Vec<Vec<String>>> {
                 row.type_name()
             ))
         })?
-    })
-    .ok_or_else(|| {
+        .map(Some)
+    });
+    let rows = rows.ok_or_else(|| {
         type_error(&format!(
             "rows must be a list or tuple, not {}",
-            rows.type_name()
+            table.type_name()
         ))
-    })?
+    })??;
+    Ok(rows.into_iter().flatten().collect())
+}
+
+/// The lines of a cell in a column that got `limit` columns.
+fn cell_lines(cell: &str, limit: Option<usize>) -> Vec<String> {
+    match limit {
+        Some(limit) if limit < tui_core::WRAPPED => vec![one_line(cell, Some(limit))],
+        limit => lines(cell, limit),
+    }
 }
 
 /// The width of each column when its cells may take `limits`.
@@ -458,7 +510,7 @@ fn column_widths(rows: &[Vec<String>], limits: &[Option<usize>]) -> Vec<usize> {
         .map(|(column, limit)| {
             rows.iter()
                 .filter_map(|row| row.get(column))
-                .flat_map(|cell| lines(cell, *limit))
+                .flat_map(|cell| cell_lines(cell, *limit))
                 .map(|line| width(&line))
                 .max()
                 .unwrap_or(0)
@@ -530,7 +582,7 @@ callback!(table, |arguments| {
             .enumerate()
             .map(|(column, limit)| {
                 row.get(column)
-                    .map_or_else(Vec::new, |cell| lines(cell, *limit))
+                    .map_or_else(Vec::new, |cell| cell_lines(cell, *limit))
             })
             .collect();
         for line in 0..row.iter().map(Vec::len).max().unwrap_or(0).max(1) {

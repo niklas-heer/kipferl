@@ -86,8 +86,16 @@ Output:
 ```
 
 A cell can be any value. `None` leaves it empty. Rows can have different
-lengths, and cells can have several lines. If the table is wider than the
-terminal, long cells wrap.
+lengths, and cells can have several lines. A row that is `None` is left out.
+
+If the table is wider than the terminal, its widest columns become narrower:
+
+1. Long cells wrap, in columns of at least 4 characters.
+2. If that is not enough, columns get as narrow as 2 characters. Cells in
+   columns of less than 4 characters are cut and end with `…`.
+3. If the table still does not fit, it keeps its full width.
+
+Output to a file or pipe always has the full width.
 
 `border="none"` prints columns without lines:
 
@@ -123,14 +131,28 @@ Output:
 ──────────────── Section Title ────────────────
 ```
 
+Use `align` to put the title at one end:
+
+```python
+tui.rule("Files", align=tui.ALIGN_LEFT, width=20)
+tui.rule("Done", align=tui.ALIGN_RIGHT, width=20)
+```
+
+Output:
+```
+Files ──────────────
+─────────────── Done
+```
+
 ### Parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `title` | str | None | Optional centered title |
+| `title` | str | None | Optional title |
 | `char` | str | "─" | What the rule is made of |
 | `color` | str | None | Color for the rule |
 | `width` | int | None | Columns of the rule. The default is 80, or the width of the terminal if that is less |
+| `align` | int | `tui.ALIGN_CENTER` | Where the title stands: `tui.ALIGN_LEFT`, `tui.ALIGN_CENTER` or `tui.ALIGN_RIGHT` |
 
 ## Progress Bars
 

@@ -3,21 +3,18 @@
 
 use std::mem::MaybeUninit;
 
-use kipferl_pocketpy_sys as ffi;
-
-use super::py_api::{self, Kept, Obj, Py, PyResult, attempt};
+use super::file_types::raw_call;
+use super::py_api::{self, Kept, Obj, Py, PyResult, attempt, builtin};
 use super::stream::console;
-use crate::native::predefined_type;
 
-/// Do something with a stream. An output that nobody reads any more is not the
-/// fault of a table or a prompt: the program goes on, and its end reports what
-/// was lost.
-fn ignore_lost_output<T>(operation: impl FnOnce() -> PyResult<T>) -> PyResult<()> {
-    attempt(
-        predefined_type(ffi::py_PredefinedType_tp_OSError),
-        operation,
-    )?;
-    Ok(())
+/// Do something with a stream. When nobody reads a pipe any more, the program
+/// goes on, and its end reports what was lost. The program gets every other
+/// error, for example that the disk is full.
+fn ignore_closed_pipe<T>(operation: impl FnOnce() -> PyResult<T>) -> PyResult<()> {
+    match builtin(c"BrokenPipeError").and_then(|class| class.as_type()) {
+        Some(class) => attempt(class, operation).map(drop),
+        None => operation().map(drop),
+    }
 }
 
 fn stream(name: &std::ffi::CStr) -> Option<Obj> {
@@ -40,7 +37,7 @@ pub(super) fn write(text: &str) -> PyResult<()> {
         return Ok(());
     };
     let output = Kept::new(output);
-    ignore_lost_output(|| {
+    ignore_closed_pipe(|| {
         output.get().call_method(c"write", &[Py::from(text)])?;
         if let Some(flush) = output.get().lookup(c"flush")? {
             flush.call(&[])?;
@@ -52,22 +49,31 @@ pub(super) fn write(text: &str) -> PyResult<()> {
 /// Write to the terminal itself, behind everything that the program printed.
 pub(super) fn write_directly(bytes: &[u8]) -> PyResult<()> {
     flush()?;
-    show(bytes);
-    Ok(())
+    show(bytes)
 }
 
 /// The same for a function that has called `flush` before.
-pub(super) fn show(bytes: &[u8]) {
-    if !bytes.is_empty() {
-        let _ = console::write(bytes).and_then(|_| console::flush());
+pub(super) fn show(bytes: &[u8]) -> PyResult<()> {
+    if bytes.is_empty() {
+        return Ok(());
     }
+    ignore_closed_pipe(|| {
+        raw_call(|| console::write(bytes))?;
+        raw_call(console::flush)
+    })
+}
+
+/// The same for a clean-up, which can run while an exception is on its way.
+#[cfg(feature = "interactive")]
+pub(super) fn show_at_the_end(bytes: &[u8]) {
+    let _ = console::write(bytes).and_then(|_| console::flush());
 }
 
 /// Write out what the program printed.
 pub(super) fn flush() -> PyResult<()> {
     stream(c"__stdout__").map_or(Ok(()), |output| {
         let output = Kept::new(output);
-        ignore_lost_output(|| output.get().call_method(c"flush", &[]))
+        ignore_closed_pipe(|| output.get().call_method(c"flush", &[]))
     })
 }
 

@@ -1,12 +1,14 @@
 //! `term`: control of the terminal itself. The signatures here are the ones in
 //! `stubs/term.pyi`. A test compares them.
 
+use std::ffi::c_int;
 use std::io::{self, BufRead, IsTerminal, Read as _};
 use std::mem::MaybeUninit;
+use std::ptr;
 use std::sync::{Mutex, MutexGuard};
 
 use super::py_api::{Args, Error, Obj, Py, PyResult, callback, raise, type_error};
-use super::term_core::{self, DecodedKey};
+use super::term_core::{self, DecodedKey, SEQUENCE_MILLISECONDS};
 use super::terminal_output::{flush, terminal_size, write_directly};
 use crate::native::{NativeModule, NativeSignature};
 
@@ -179,18 +181,53 @@ callback!(raw_mode, |arguments| {
     Ok(Py::None)
 });
 
+/// Whether something to read comes within the time that the parts of one key
+/// need. `select` also knows terminals on macOS, which `poll` does not.
+pub(super) fn arrives(descriptor: c_int) -> bool {
+    if !usize::try_from(descriptor).is_ok_and(|descriptor| descriptor < libc::FD_SETSIZE) {
+        return false;
+    }
+    let mut descriptors = MaybeUninit::<libc::fd_set>::uninit();
+    let mut wait = libc::timeval {
+        tv_sec: 0,
+        tv_usec: libc::suseconds_t::from(SEQUENCE_MILLISECONDS).saturating_mul(1000),
+    };
+    // SAFETY: `FD_ZERO` initializes the set, the descriptor is in its range,
+    // and all pointers stay valid during the call.
+    unsafe {
+        libc::FD_ZERO(descriptors.as_mut_ptr());
+        libc::FD_SET(descriptor, descriptors.as_mut_ptr());
+        libc::select(
+            descriptor.saturating_add(1),
+            descriptors.as_mut_ptr(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut wait,
+        ) > 0
+    }
+}
+
 /// Take one key from what arrived. Other keys wait for the next calls.
-fn take_key(input: &mut impl BufRead) -> io::Result<Py> {
-    let (key, length) = term_core::decode_key(input.fill_buf()?);
+/// `arrives` tells whether more of an unfinished sequence comes soon.
+fn take_key(input: &mut impl BufRead, arrives: impl Fn() -> bool) -> io::Result<Py> {
+    let mut bytes = input.fill_buf()?.to_vec();
+    let mut taken = 0;
+    while term_core::is_unfinished(&bytes) && arrives() {
+        input.consume(bytes.len().saturating_sub(taken));
+        taken = bytes.len();
+        let more = input.fill_buf()?;
+        if more.is_empty() {
+            break;
+        }
+        bytes.extend_from_slice(more);
+    }
+    let (key, length) = term_core::decode_key(&bytes);
+    input.consume(length.saturating_sub(taken));
     let mut text = match key {
         DecodedKey::None => return Ok(Py::None),
-        DecodedKey::Named(name) => {
-            input.consume(length);
-            return Ok(Py::from(name));
-        }
+        DecodedKey::Named(name) => return Ok(Py::from(name)),
         DecodedKey::Text(text) => text.to_vec(),
     };
-    input.consume(length);
     let missing = term_core::missing_bytes(&text);
     input.take(missing).read_to_end(&mut text)?;
     Ok(Py::from(String::from_utf8_lossy(&text).into_owned()))
@@ -198,7 +235,7 @@ fn take_key(input: &mut impl BufRead) -> io::Result<Py> {
 
 callback!(read_key, |_| {
     flush()?;
-    Ok(take_key(&mut io::stdin().lock()).unwrap_or(Py::None))
+    Ok(take_key(&mut io::stdin().lock(), || arrives(libc::STDIN_FILENO)).unwrap_or(Py::None))
 });
 
 fn number(value: Obj, name: &str) -> PyResult<i64> {
@@ -222,7 +259,9 @@ callback!(cursor_pos, |arguments| {
 });
 
 fn move_cursor(arguments: &Args, direction: char) -> PyResult<Py> {
-    let count = number(arguments.get(0)?, "n")?;
+    let count = arguments
+        .some(0)
+        .map_or(Ok(1), |count| number(count, "n"))?;
     send(term_core::cursor_move(count, direction).as_bytes())
 }
 

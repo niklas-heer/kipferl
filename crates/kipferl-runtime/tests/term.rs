@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::Write;
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::mem::MaybeUninit;
 use std::os::fd::FromRawFd;
 use std::process::{Command, Output, Stdio};
@@ -130,6 +130,45 @@ fn preserves_terminal_argument_and_formatting_errors() {
 
     let output = run("import term; assert term.raw_mode(False) is None", b"");
     assert!(output.status.success(), "{}", diagnostic(&output));
+}
+
+// A slow connection delivers an arrow key in parts.
+#[test]
+fn the_parts_of_a_key_belong_together() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pocketpy-kipferl"))
+        .args([
+            "-c",
+            "import term\nwhile key := term.read_key(): print(repr(key), flush=True)",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start runtime");
+    let mut keys = child.stdin.take().expect("piped stdin");
+    let mut names = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
+    for (parts, expected) in [
+        (&[&b"\x1b"[..], b"[A"][..], "'up'"),
+        (&[b"\x1b[", b"5", b"~"], "'pageup'"),
+        // Nothing follows, and the key does not wait for the next one.
+        (&[b"\x1b"], "'escape'"),
+        (&[b"x"], "'x'"),
+        (&[b"\x1bO", b"B"], "'down'"),
+    ] {
+        for part in parts {
+            thread::sleep(Duration::from_millis(15));
+            keys.write_all(part).expect("send a part of a key");
+        }
+        let name = names.next().expect("a key").expect("read a key");
+        assert_eq!(name, expected, "{parts:?}");
+    }
+    drop(keys);
+    assert!(child.wait().expect("wait for runtime").success());
+}
+
+#[test]
+fn a_cursor_moves_by_one_without_a_number() {
+    let output = run("import term; term.cursor_up(None); term.cursor_up()", b"");
+    assert_eq!(text(&output.stdout), "\x1b[1A\x1b[1A");
 }
 
 #[test]

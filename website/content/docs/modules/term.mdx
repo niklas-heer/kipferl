@@ -96,6 +96,9 @@ Special keys return named strings:
 | Delete | `"delete"` |
 | Ctrl+C | `"ctrl-c"` |
 
+After an Escape byte, `read_key()` waits up to 0.1 seconds for the rest of an
+arrow key or another special key.
+
 Other characters return as strings of one character. At the end of redirected
 input, `read_key()` returns `None`.
 
