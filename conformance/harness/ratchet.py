@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import corpus, forms, inventory, matrix_status, runner
@@ -121,16 +122,38 @@ def only_removes(before: bytes | None, after: bytes | None) -> bool:
     return all(key in old and until in {None, old[key]} for key, until in new.items())
 
 
-def weaker_warnings(before: bytes | None, after: bytes | None) -> list[str]:
-    """Tags of the known failures that got another condition. `kipferl check` warns less about a difference with one, so nobody may add it together
+def _warnings(sources: Iterable[bytes | None]) -> dict[tuple[str, str], dict[tuple[str, ...], set[tuple[str, ...]]]]:
+    """The condition and words that hold for each behaviour and signature, in every runtime where the case runs.
+
+    The tags and the place of a header say nothing here, because the same warning can be written in many ways."""
+    found: dict[tuple[str, str], dict[tuple[str, ...], set[tuple[str, ...]]]] = {}
+    for source in filter(None, sources):
+        try:
+            case = parse(source, Path("case.py"), "case")
+        except CaseError:
+            continue  # a case that nobody can read fails elsewhere
+        systems = [system for system in (("linux",), ("linux", runner.MUSL), ("macos",)) if system[0] in case.targets]
+        for runtime in ((mode, profile, *system) for mode in case.modes for profile in case.profiles for system in systems):
+            if known := case.known_for(set(runtime)):
+                for behaviour in case.behaviours:
+                    places = found.setdefault((behaviour, known.signature), {})
+                    places.setdefault(runtime, set()).add((known.when, *sorted(known.words)))
+    return found
+
+
+def weaker_warnings(before: Iterable[bytes | None], after: Iterable[bytes | None]) -> list[str]:
+    """Behaviours whose known failure got another condition. `kipferl check` warns less about a difference with one, so nobody may add it together
     with a change of the runtime. A failure that is new or fails in another way brings its own, and a condition may go: then the check warns more."""
-    if before is None or after is None:
-        return []
-    try:
-        old, new = (parse(source, Path("case.py"), "case").known for source in (before, after))
-    except CaseError:
-        return []  # a case that nobody can read fails elsewhere
-    return [",".join(tags) or "all" for tags, known in new.items() if tags in old and known.signature == old[tags].signature and known.when and (known.when, known.words) != (old[tags].when, old[tags].words)]
+    old, new = _warnings(before), _warnings(after)
+    weaker = set()
+    for key, runtimes in new.items():
+        everywhere = set().union(*old.get(key, {}).values())
+        for runtime, conditions in runtimes.items():
+            # A runtime that the case did not have before is measured against the others.
+            known = old.get(key, {}).get(runtime, everywhere)
+            if known and any(condition[0] and condition not in known for condition in conditions):
+                weaker.add(key[0])
+    return sorted(weaker)
 
 
 def check_judge(base: str) -> list[str]:
@@ -147,15 +170,16 @@ def check_judge(base: str) -> list[str]:
             judge.remove(REVIEWED)
         if not any(path.startswith(RUNTIME_PATHS) for path in paths):
             return False
-        return bool(judge) or any(weaker_warnings(show(old, path), show(new, path)) for path in paths if path.startswith(CASES_PATH))
+        cases = [path for path in paths if path.startswith(CASES_PATH)]
+        return bool(judge) or bool(weaker_warnings((show(old, path) for path in cases), (show(new, path) for path in cases)))
 
     problems = []
     for commit in git("log", "--no-merges", "--format=%H", f"{base}..HEAD", "--", *JUDGE_PATHS, CASES_PATH).decode().split():
-        if both(git("show", "--format=", "--name-only", commit).decode().split(), f"{commit}^", commit):
+        if both(git("show", "--format=", "--name-only", "--no-renames", commit).decode().split(), f"{commit}^", commit):
             problems.append(f"{commit[:10]} changes the conformance harness, or the condition of a known failure, together with the runtime. Split it")
     if base != last_release():
         start = git("merge-base", base, "HEAD").decode().strip()
-        if both(git("diff", "--name-only", start, "HEAD").decode().split(), start, "HEAD"):
+        if both(git("diff", "--name-only", "--no-renames", start, "HEAD").decode().split(), start, "HEAD"):
             problems.append("this branch changes the conformance harness, or the condition of a known failure, and the runtime. Send that change on its own")
     return problems
 

@@ -364,7 +364,8 @@ The command reads `status.json`, so run `status` first. It also updates STATUS.m
    known failure, it has to fail as before or get a new reason. A combination of the matrix that matched has to match for ever. If the
    generator of the matrix changed, the old generator runs again on the new runtime. So nobody can weaken a case until it passes. The corpus and the harness may
    not change together with the runtime. The same goes for `known-when` and `known-words` of a known failure that is there already, because
-   `kipferl check` warns less about a difference with a condition. A new known failure may bring its condition along.
+   `kipferl check` warns less about a difference with a condition. What counts is the condition that holds in each mode, profile and system,
+   so other tags or another file change nothing. A new known failure may bring its condition along.
 3. **Refused forms.** Kipferl refuses no [form of a call](#forms-of-a-call) without a reason in `REFUSED`.
 4. **Exception classes.** Each one has the bases and the identity of CPython, or a reason in `EXCEPTIONS`.
 5. **Special methods.** Each one is [called](#special-methods), or has a reason in `KNOWN`.
