@@ -186,10 +186,16 @@ pub(super) fn elapsed(seconds: f64) -> String {
     format!("{:.1}s", (seconds * 10.0).round() / 10.0)
 }
 
+/// The narrowest column whose cells go on in the next line. The cells of a
+/// column with less space are cut.
+pub(super) const WRAPPED: usize = 4;
+/// The narrowest column at all: one letter and "…".
+const NARROWEST: usize = 2;
+
 /// Make columns narrower until all of them take at most `room`. The widest
-/// ones give up space first. Columns that cannot fit stay as they are.
+/// ones give up space first. Columns that cannot fit stay as they are: a table
+/// without readable cells helps nobody.
 pub(super) fn shrink(widths: &mut [usize], room: usize) {
-    const NARROWEST: usize = 4;
     let sum = |limit: usize, widths: &[usize]| -> usize {
         widths
             .iter()
@@ -261,6 +267,8 @@ mod tests {
         assert_eq!(shrunk(&[5, 40, 30], 46), [5, 21, 20]);
         assert_eq!(shrunk(&[5, 40, 6], 20), [5, 9, 6]);
         // Too many columns: a table that is too wide is easier to read.
-        assert_eq!(shrunk(&[9, 9, 9], 10), [9, 9, 9]);
+        assert_eq!(shrunk(&[9, 9, 9], 10), [4, 3, 3]);
+        assert_eq!(shrunk(&[9, 1, 9], 5), [2, 1, 2]);
+        assert_eq!(shrunk(&[9, 9, 9], 5), [9, 9, 9]);
     }
 }

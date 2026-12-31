@@ -59,6 +59,9 @@ print(ansi.rgb(255, 128, 0) + "Orange" + ansi.reset())
 print(ansi.rgb(50, 50, 50, bg=True) + "Dark bg" + ansi.reset())
 ```
 
+Each number goes from 0 to 255. Of a number outside this range, `rgb()` uses
+only the lowest 8 bits, so 256 is the same as 0.
+
 ## Available Colors
 
 ### Named Colors

@@ -10,6 +10,7 @@ print(repr(ansi.fg(196)))\n\
 print(repr(ansi.bg('#f50')))\n\
 print(repr(ansi.rgb(1, 2, 3)))\n\
 print(repr(ansi.rgb(1, 2, 3, True)))\n\
+print(ansi.rgb(300, 256, -1) == ansi.rgb(44, 0, 255))\n\
 print(repr(ansi.bg(color=236) + ansi.rgb(r=1, g=2, b=3, bg=True)))\n\
 print(repr(ansi.strikethrough()))");
 
@@ -23,6 +24,7 @@ print(repr(ansi.strikethrough()))");
 '\\x1b[48;2;255;85;0m'\n\
 '\\x1b[38;2;1;2;3m'\n\
 '\\x1b[48;2;1;2;3m'\n\
+True\n\
 '\\x1b[48;5;236m\\x1b[48;2;1;2;3m'\n\
 '\\x1b[9m'\n"
     );
@@ -43,10 +45,6 @@ fn preserves_ansi_argument_errors() {
         (
             "import ansi; ansi.bg(256)",
             "ValueError: a color number must be from 0 to 255",
-        ),
-        (
-            "import ansi; ansi.rgb(1, 256, 3)",
-            "ValueError: g must be from 0 to 255",
         ),
         (
             "import ansi; ansi.fg([])",

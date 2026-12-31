@@ -64,9 +64,15 @@ fn escape_length(text: &str) -> usize {
 
 /// The length of the visible character that `text` starts with.
 fn cluster_length(text: &str) -> usize {
+    let is_regional = |character| matches!(character, '\u{1f1e6}'..='\u{1f1ff}');
     let mut previous = None;
     for (index, character) in text.char_indices() {
+        // Two regional letters are one flag, and the third starts the next one.
+        let is_second_letter = previous.is_some_and(is_regional)
+            && is_regional(character)
+            && index == character.len_utf8();
         let joined = previous.is_none()
+            || is_second_letter
             || previous == Some(ZERO_WIDTH_JOINER)
             || matches!(character, '\u{1f3fb}'..='\u{1f3ff}')
             || (!character.is_control() && character.width() == Some(0));

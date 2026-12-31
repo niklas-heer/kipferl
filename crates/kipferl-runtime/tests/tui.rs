@@ -206,6 +206,125 @@ tui.progress_done()";
     );
 }
 
+// Without these rules, the names came out 40 columns wide.
+#[test]
+fn a_table_in_a_narrow_terminal_cuts_its_cells_before_it_overflows() {
+    let table = "import tui; tui.table([['Alexander', 'Christina', 'Sebastian'], ['Al', 1, None]])";
+    assert_eq!(
+        in_terminal(table, 22),
+        "┌──────┬──────┬──────┐\n\
+│ Alex │ Chri │ Seba │\n\
+│ ande │ stin │ stia │\n\
+│ r    │ a    │ n    │\n\
+│ Al   │ 1    │      │\n\
+└──────┴──────┴──────┘\n"
+    );
+    assert_eq!(
+        in_terminal(table, 20),
+        "┌──────┬─────┬─────┐\n\
+│ Alex │ Ch… │ Se… │\n\
+│ ande │     │     │\n\
+│ r    │     │     │\n\
+│ Al   │ 1   │     │\n\
+└──────┴─────┴─────┘\n"
+    );
+    // Not even one letter for each cell fits, so nothing is cut.
+    assert!(in_terminal(table, 15).contains("│ Alexander │ Christina │ Sebastian │"));
+}
+
+#[test]
+fn a_narrow_box_keeps_flags_and_joined_emoji_whole() {
+    let source = "import tui; tui.box('🇩🇪🇫🇷👍🏽👩\u{200d}💻❤\u{fe0f}', padding=0)";
+    assert_eq!(
+        in_terminal(source, 5),
+        "╭──╮\n│🇩🇪│\n│🇫🇷│\n│👍🏽│\n│👩\u{200d}💻│\n│❤\u{fe0f}│\n╰──╯\n"
+    );
+}
+
+#[test]
+fn a_rule_puts_its_title_where_align_says() {
+    let output = plain(
+        "import tui\n\
+for align in (tui.ALIGN_LEFT, tui.ALIGN_CENTER, tui.ALIGN_RIGHT): tui.rule('ok', align=align, width=12)\n\
+tui.rule('ok', width=-1)\n\
+tui.rule(2026, width=12)\n\
+tui.table([['a'], None, ['b']], border='')",
+    );
+    assert_eq!(
+        stdout(&output),
+        "ok ─────────\n──── ok ────\n───────── ok\n ok \n─── 2026 ───\n\
+┌───┐\n│ a │\n│ b │\n└───┘\n"
+    );
+}
+
+#[test]
+fn a_failed_write_reaches_the_program_unless_the_pipe_is_closed() {
+    let output = plain(
+        r"import tui, sys
+class Writer:
+    def __init__(self, write, flush): self.errors = (write, flush)
+    def write(self, text):
+        if self.errors[0]: raise self.errors[0]
+    def flush(self):
+        if self.errors[1]: raise self.errors[1]
+full = OSError('no space left')
+closed = BrokenPipeError(32, 'closed')
+results = []
+real = sys.stdout
+for errors in ((full, None), (None, full), (closed, None), (None, closed), (None, None)):
+    for call in (lambda: tui.box('detail'), lambda: tui.progress(1, 2), lambda: tui.info('x')):
+        sys.stdout = Writer(*errors)
+        try:
+            call()
+            results.append('ok')
+        except OSError as error:
+            results.append(str(error))
+        sys.stdout = real
+print(results[::3], results[1::3] == results[::3] == results[2::3])",
+    );
+    assert_eq!(
+        stdout(&output),
+        "['no space left', 'no space left', 'ok', 'ok', 'ok'] True\n"
+    );
+}
+
+/// `/dev/full` takes no data, as a full disk.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_an_error_for_every_module_that_writes() {
+    for call in [
+        "tui.info('x')",
+        "term.write('x')",
+        "term.clear()",
+        "input.confirm('x')",
+        "input.select('x', ['a'])",
+        "input.multiselect('x', ['a'])",
+        "input.prompt('x')",
+        "input.password('x')",
+    ] {
+        let full = File::options()
+            .write(true)
+            .open("/dev/full")
+            .expect("open /dev/full");
+        let source = format!(
+            "import tui, term, input, sys\n\
+try: {call}\n\
+except OSError as error: print(error.errno, file=sys.stderr, flush=True)"
+        );
+        let output = Command::new(env!("CARGO_BIN_EXE_pocketpy-kipferl"))
+            .args(["-c", &source])
+            .env("KIPFERL_TEST_KEYS", "enter")
+            .stdout(Stdio::from(full))
+            .output()
+            .expect("start runtime");
+        assert!(
+            text(&output.stderr).starts_with("28\n"),
+            "{call}: {}",
+            text(&output.stderr)
+        );
+    }
+}
+
 #[test]
 fn preserves_empty_results_and_argument_errors() {
     let empty = run("import tui; print(tui.table([])); print(tui.table([[]]))");
@@ -232,8 +351,12 @@ fn preserves_empty_results_and_argument_errors() {
             "TypeError: border must be a string, not list",
         ),
         (
-            "box('x', title=1)",
-            "TypeError: title must be a string or None, not int",
+            "rule('x', align=3)",
+            "ValueError: unknown align 3, use tui.ALIGN_LEFT, tui.ALIGN_CENTER or tui.ALIGN_RIGHT",
+        ),
+        (
+            "rule('x', align='red')",
+            "TypeError: align must be int, not str",
         ),
         (
             "progress('1', 2)",

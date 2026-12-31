@@ -95,12 +95,15 @@ fn color(arguments: &Args, background: bool) -> PyResult<Py> {
         .into())
 }
 
+/// A part of a colour. Only the lowest 8 bits count, so a calculation that
+/// goes a little too far does not end the program.
 fn channel(value: Obj, name: &str) -> PyResult<u8> {
     let value = value
         .value()
         .integer()
         .ok_or_else(|| type_error(&format!("{name} must be int")))?;
-    u8::try_from(value).map_err(|_| value_error(&format!("{name} must be from 0 to 255")))
+    let [low, ..] = value.to_le_bytes();
+    Ok(low)
 }
 
 callback!(rgb, |arguments| {
