@@ -55,12 +55,13 @@ fn builtin_input_raises_eof_error_instead_of_looping_on_closed_input() {
 }
 
 #[test]
-fn builtin_input_treats_crlf_as_one_line_end_and_keeps_the_last_line() {
+fn builtin_input_ends_a_line_at_a_line_feed_only_and_keeps_the_last_line() {
     let code = "lines = []\ntry:\n    while True:\n        lines.append(input())\nexcept EOFError as error:\n    print(lines, error)\n    print(isinstance(error, Exception))";
     for (stdin, expected) in [
-        (&b"a\r\nb\r\n\r\nc\r\n"[..], "['a', 'b', '', 'c']"),
+        // CPython translates the line ends of standard input on Windows only.
+        (&b"a\r\nb\r\n\r\nc\r\n"[..], r"['a\r', 'b\r', '\r', 'c\r']"),
         (b"a\n\nunterminated", "['a', '', 'unterminated']"),
-        (b"a\rb\r\rc\r", "['a', 'b', '', 'c']"),
+        (b"a\rb\r\rc\r", r"['a\rb\r\rc\r']"),
         (b"", "[]"),
     ] {
         let output = read_lines(code, stdin);
