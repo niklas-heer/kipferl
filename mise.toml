@@ -196,10 +196,10 @@ dir = "website"
 run = "bun run build"
 
 [tasks.website-check]
-description = "Test, type-check, and build the website"
+description = "Lint, test, type-check, and build the website"
 depends = ["website-install"]
 dir = "website"
-run = ["bun run test", "bun run types:check", "bun run build"]
+run = ["bun run lint", "bun run test", "bun run types:check", "bun run build"]
 
 [tasks.build-app]
 description = "Build a standalone executable"
