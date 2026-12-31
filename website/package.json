@@ -10,7 +10,7 @@
     "postinstall": "fumadocs-mdx",
     "lint": "biome check",
     "format": "biome format --write",
-    "test": "bun test src/components/package-audit/ src/lib/ ./worker.test.mjs",
+    "test": "bun test src/components/package-audit/ src/examples/ src/lib/ ./worker.test.mjs",
     "test:browser": "node tests/walkthrough.mjs && node tests/changelog.mjs"
   },
   "dependencies": {
