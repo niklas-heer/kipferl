@@ -81,6 +81,12 @@ async function open(browser, options, mode) {
   const response = await page.goto(`${origin}/#try`);
   assert.equal(response.status(), 200);
   await page.evaluate(() => document.fonts.ready);
+  // The text is there before the buttons work. On the public site, the script
+  // that makes them work can arrive some seconds later.
+  await page.waitForFunction(() => {
+    const button = document.querySelector("#try button");
+    return Object.keys(button ?? {}).some((key) => key.startsWith("__react"));
+  });
   return page;
 }
 

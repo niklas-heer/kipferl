@@ -18,6 +18,9 @@ targets: `macos-aarch64`, `macos-x86_64`, `linux-x86_64` and `linux-aarch64`.
 - [ ] Add upgrade notes to `website/content/docs/guides/upgrading.mdx`.
 - [ ] Measure `conformance/status.json` again with the static files. The version
       is part of the results. See [conformance/README.md](../conformance/README.md).
+      `kipferl check` prints sentences from this file. If one of them changes, CI
+      fails until the new results are committed, and it doesn't upload its CLI.
+      Then build the CLI with `mise run build-like-release -p kipferl-cli`.
 - [ ] Copy the files of the four `rust-assets-*` artifacts of CI into
       `crates/kipferl-cli/assets/`. Otherwise the compatibility gate fails and the
       Nix package keeps the old runtime.
@@ -78,6 +81,14 @@ The workflow stops before it publishes if one of these fails:
   is deleted
 - the documented recipes, the older module tests, and the compatibility gate for
   `linux-x86_64`
+
+If one job fails for a reason outside the project, such as a short network
+problem, nothing is published yet. Read its log first. Then repeat only that job
+and the ones after it, with the same tag:
+
+```sh
+gh run rerun <RUN> --failed
+```
 
 ## 4. After publication
 
