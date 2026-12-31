@@ -427,8 +427,9 @@ A sentence that offers a module which `status.json` lists as missing fails even 
 
 The harness and the runtime never change in the same pull request, and `reviewed-claims.toml` belongs to the harness. So a new message of the CLI
 cannot arrive together with its line. Send the line first, in an entry with `until = "0.11.0"`, the version that will have the text. Before that
-version, the lines of such an entry may be needless. From then on they count like all others, so clean them up before the release: keep the lines
-that the text needs without `until`, and remove the rest.
+version, the lines of such an entry may be needless. From then on they count like all others, so clean them up in the pull request that raises the
+version: keep the lines that the text needs without `until`, and remove the rest. That may arrive with the runtime, because it only takes sentences
+away. A new sentence, another reason or a later `until` may not.
 
 The release workflow checks its generated notes with `run.py claims --file`.
 

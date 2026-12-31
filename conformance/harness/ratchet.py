@@ -22,8 +22,9 @@ LOCK = ROOT / "conformance" / "corpus.lock.json"
 RUNTIME_PATHS = ("crates/", "pocketpy/", "Cargo.lock", "Cargo.toml")
 CASES_PATH = "conformance/cases/"
 # What decides whether the gate is green. differences.toml says how bad a difference is, and the workflows and build.sh say what runs.
+REVIEWED = "conformance/reviewed-claims.toml"
 JUDGE_PATHS = (
-    "conformance/harness/", "conformance/run.py", "conformance/differences.toml", "conformance/reviewed-claims.toml", "conformance/build.sh",
+    "conformance/harness/", "conformance/run.py", "conformance/differences.toml", REVIEWED, "conformance/build.sh",
     ".github/workflows/conformance.yml", ".github/workflows/release.yml",
 )
 
@@ -108,17 +109,40 @@ def check_corpus(base: str, waivers: dict[str, str]) -> list[str]:
     return problems
 
 
+def _reviewed(content: bytes | None) -> dict[tuple[str, str, str], str | None]:
+    """File, reason and text of each reviewed sentence, with the version until which it may be needless."""
+    entries = tomllib.loads((content or b"").decode()).get("reviewed", [])
+    return {(entry["file"], entry["reason"], text): entry.get("until") for entry in entries for text in entry["sentences"]}
+
+
+def only_removes(before: bytes | None, after: bytes | None) -> bool:
+    """Whether this change of reviewed-claims.toml only takes sentences or `until` away. That makes the judge stricter, so it can hide nothing."""
+    old, new = _reviewed(before), _reviewed(after)
+    return all(key in old and until in {None, old[key]} for key, until in new.items())
+
+
 def check_judge(base: str) -> list[str]:
-    """The program that judges the runtime may not change together with the runtime. A reviewer must see such a change alone."""
+    """The program that judges the runtime may not change together with the runtime. A reviewer must see such a change alone.
+
+    Old sentences may leave with the runtime. A new version is a change of the runtime, and it makes the sentences about the last one needless.
+    """
     if not base:
         return []
-    both = lambda paths: any(path.startswith(JUDGE_PATHS) for path in paths) and any(path.startswith(RUNTIME_PATHS) for path in paths)
+
+    def both(paths: list[str], old: str, new: str) -> bool:
+        judge = {path for path in paths if path.startswith(JUDGE_PATHS)}
+        if REVIEWED in judge and only_removes(show(old, REVIEWED), show(new, REVIEWED)):
+            judge.remove(REVIEWED)
+        return bool(judge) and any(path.startswith(RUNTIME_PATHS) for path in paths)
+
     problems = []
     for commit in git("log", "--no-merges", "--format=%H", f"{base}..HEAD", "--", *JUDGE_PATHS).decode().split():
-        if both(git("show", "--format=", "--name-only", commit).decode().split()):
+        if both(git("show", "--format=", "--name-only", commit).decode().split(), f"{commit}^", commit):
             problems.append(f"{commit[:10]} changes the conformance harness together with the runtime. Split it")
-    if base != last_release() and both(git("diff", "--name-only", f"{base}...HEAD").decode().split()):
-        problems.append("this branch changes the conformance harness and the runtime. Send the harness change on its own")
+    if base != last_release():
+        start = git("merge-base", base, "HEAD").decode().strip()
+        if both(git("diff", "--name-only", start, "HEAD").decode().split(), start, "HEAD"):
+            problems.append("this branch changes the conformance harness and the runtime. Send the harness change on its own")
     return problems
 
 
