@@ -2,13 +2,17 @@
 
 All notable user-facing changes are documented here.
 
-## [Unreleased]
+## [0.11.0] - 2026-12-31
 
-This release repairs what new users meet first: the terminal output, the
-documentation and the website. Examples in the documentation now run in our tests.
+This release repairs what new users meet first: `kipferl check`, the terminal
+output, the documentation and the website. Examples in the documentation now run
+in our tests.
 
 ### Highlights
 
+- **`kipferl check` gets to the point.** It lists the differences from Python that
+  your program can meet and only counts the rare ones. `--all` lists those too and
+  says when each one matters.
 - **`tui.box(..., border="rounded")` works.** The README showed it, but it raised
   a `TypeError`. A test now compares Kipferl's own modules with their
   documentation.
@@ -27,6 +31,10 @@ documentation and the website. Examples in the documentation now run in our test
 - `input.select` and `input.multiselect` replace the list with one line that shows
   the answer. A default can be a text or an index, and a wrong default raises an
   error.
+- `kipferl check` explains each difference in a plain sentence. It no longer names
+  basics such as `if` and `return` as untested. The JSON output has the new fields
+  `condition` and `rare`.
+- `kipferl check --strict` no longer fails because of rare differences.
 - `kipferl deps catalog` shows the results of this machine first, and each result
   once. `--json` still has all records.
 
@@ -47,6 +55,14 @@ documentation and the website. Examples in the documentation now run in our test
   "unmatched '{' in format spec".
 - Errors for a wrong call name the function that you wrote, also with
   `functools.wraps`. They named the wrapper.
+- `sys.stdin` and `input()` keep the `\r` of lines that end with `\r\n`. Use
+  `line.rstrip()` for a file that comes from Windows.
+- `sys.exit()` without a value raises `SystemExit` without arguments, `os.environ`
+  refuses names that are not text, and `__abstractmethods__` is a `frozenset`.
+- `kipferl check` shows the line of a syntax error, and it warns about `int()` of a
+  whole hash, which is too large for Kipferl's integers.
+- `kipferl check` names a missing module even if the program handles that itself.
+- `kipferl release` breaks its lines between words in a narrow terminal.
 - Generators have `__name__` and `__qualname__`, and `repr()` shows the full name.
 - `kipferl build` names a missing asset and the setting to correct. Other file
   errors name the file too.
@@ -973,4 +989,5 @@ now written in Rust.
 
 [0.9.7]: https://github.com/niklas-heer/kipferl/compare/v0.9.6...v0.9.7
 
+[0.11.0]: https://github.com/niklas-heer/kipferl/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/niklas-heer/kipferl/compare/v0.9.7...v0.10.0

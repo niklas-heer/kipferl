@@ -4,6 +4,14 @@
 # `until` marks lines whose text comes or goes with that version. They may be needless before it.
 
 [[reviewed]]
+file = ".github/release-notes/v0.11.0.md"
+until = "0.11.0"
+reason = "It says where to find the known differences or how the check for them works"
+sentences = [
+    "It lists the differences from Python that your program can meet and only counts the rare ones. --all lists those too and says when each one matters.",
+]
+
+[[reviewed]]
 file = ".github/release-notes/v0.10.0.md"
 reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
 sentences = [

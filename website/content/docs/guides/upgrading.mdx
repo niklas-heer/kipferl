@@ -19,6 +19,16 @@ version comes first. The [changelog](/changelog) has all changes.
 Apps from `--mode executable` or `--mode single` use the `pocketpy-kipferl` in
 `PATH`. Install the new runtime on every computer that runs them, and test them there.
 
+## Upgrade to 0.11.0
+
+Only scripts that draw with `tui` or `ansi` may need an edit:
+
+- **An unknown border or colour name raises `ValueError`.** Earlier versions ignored
+  it. `ansi` also refuses colour numbers outside 0 to 255. Correct the name or the
+  number.
+- **`tui.box` has no `border_style` any more.** It never set the border. Use
+  `border="rounded"` for the border and `border_color="cyan"` for its colour.
+
 ## Upgrade to 0.10.0
 
 Version 0.10.0 follows Python 3.12 much more closely, so scripts that worked
