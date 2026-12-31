@@ -288,6 +288,46 @@ print(results[::3], results[1::3] == results[::3] == results[2::3])",
     );
 }
 
+// The end of the program reported the lost output, with status 120.
+#[test]
+fn a_closed_pipe_stays_quiet_but_not_for_print() {
+    let lost = "BrokenPipeError: [Errno 32] Broken pipe\n";
+    for (source, expected) in [
+        ("import tui; tui.info('x')", ""),
+        ("import tui; tui.info('x' * 100000); tui.progress(1, 2)", ""),
+        ("import tui, sys; tui.info('x'); sys.stdout.flush()", ""),
+        ("import term; term.write('x'); term.clear()", ""),
+        ("import input; input.prompt('x')", ""),
+        ("import input; input.select('x', ['a', 'b'])", ""),
+        ("import input; input.multiselect('x', ['a', 'b'])", ""),
+        ("import input; input.confirm('x')", ""),
+        ("print('a')", lost),
+        ("import tui; print('a'); tui.info('x')", lost),
+        ("import tui; tui.info('x'); print('a')", lost),
+        (
+            "import term; print('a'); term.write('x'); term.write('x')",
+            lost,
+        ),
+    ] {
+        if source.starts_with("import input") && !cfg!(feature = "interactive") {
+            continue;
+        }
+        let (reader, writer) = std::io::pipe().expect("open a pipe");
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_pocketpy-kipferl"))
+            .args(["-c", source])
+            .env("KIPFERL_TEST_KEYS", "enter")
+            .stdout(writer)
+            .output()
+            .expect("start runtime");
+        let error = text(&output.stderr);
+        let status = if expected.is_empty() { 0 } else { 120 };
+        assert_eq!(output.status.code(), Some(status), "{source}: {error}");
+        assert_eq!(error.is_empty(), expected.is_empty(), "{source}: {error}");
+        assert!(error.ends_with(expected), "{source}: {error}");
+    }
+}
+
 /// `/dev/full` takes no data, as a full disk.
 #[cfg(target_os = "linux")]
 #[test]

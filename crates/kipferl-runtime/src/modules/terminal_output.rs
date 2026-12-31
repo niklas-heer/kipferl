@@ -8,13 +8,22 @@ use super::py_api::{self, Kept, Obj, Py, PyResult, attempt, builtin};
 use super::stream::console;
 
 /// Do something with a stream. When nobody reads a pipe any more, the program
-/// goes on, and its end reports what was lost. The program gets every other
-/// error, for example that the disk is full.
+/// goes on. It gets every other error, for example that the disk is full.
 fn ignore_closed_pipe<T>(operation: impl FnOnce() -> PyResult<T>) -> PyResult<()> {
     match builtin(c"BrokenPipeError").and_then(|class| class.as_type()) {
         Some(class) => attempt(class, operation).map(drop),
         None => operation().map(drop),
     }
+}
+
+/// The same for the output of these modules, which nobody misses when the pipe
+/// is closed. What `print()` left in the buffer has to be written before: the
+/// end of the program still reports that this was lost.
+fn write_own<T>(operation: impl FnOnce() -> PyResult<T>) -> PyResult<()> {
+    let before = console::remembered();
+    let result = ignore_closed_pipe(operation);
+    console::forget_closed_pipe(before);
+    result
 }
 
 fn stream(name: &std::ffi::CStr) -> Option<Obj> {
@@ -37,7 +46,8 @@ pub(super) fn write(text: &str) -> PyResult<()> {
         return Ok(());
     };
     let output = Kept::new(output);
-    ignore_closed_pipe(|| {
+    flush()?;
+    write_own(|| {
         output.get().call_method(c"write", &[Py::from(text)])?;
         if let Some(flush) = output.get().lookup(c"flush")? {
             flush.call(&[])?;
@@ -57,7 +67,7 @@ pub(super) fn show(bytes: &[u8]) -> PyResult<()> {
     if bytes.is_empty() {
         return Ok(());
     }
-    ignore_closed_pipe(|| {
+    write_own(|| {
         raw_call(|| console::write(bytes))?;
         raw_call(console::flush)
     })
@@ -66,7 +76,9 @@ pub(super) fn show(bytes: &[u8]) -> PyResult<()> {
 /// The same for a clean-up, which can run while an exception is on its way.
 #[cfg(feature = "interactive")]
 pub(super) fn show_at_the_end(bytes: &[u8]) {
+    let before = console::remembered();
     let _ = console::write(bytes).and_then(|_| console::flush());
+    console::forget_closed_pipe(before);
 }
 
 /// Write out what the program printed.
