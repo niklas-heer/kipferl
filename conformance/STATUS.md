@@ -6,10 +6,10 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux-x86_64 | raw | core | 0.10.0 | `222e0e178f2ce82d` | 1374 | 61 | 183 |
-| linux-x86_64 | raw | full | 0.10.0 | `737e8d04539207eb` | 1540 | 77 | 1 |
-| linux-x86_64 | run | full | 0.10.0 | `2e8340234f250d74` | 1540 | 75 | 3 |
-| linux-x86_64 | built | full | 0.10.0 | `2e8340234f250d74` | 1511 | 101 | 6 |
+| linux-x86_64 | raw | core | 0.11.0 | `fd4fae55128f7815` | 1375 | 61 | 183 |
+| linux-x86_64 | raw | full | 0.11.0 | `77b3aed92413d800` | 1541 | 77 | 1 |
+| linux-x86_64 | run | full | 0.11.0 | `e0ed87299fec019d` | 1541 | 75 | 3 |
+| linux-x86_64 | built | full | 0.11.0 | `e0ed87299fec019d` | 1512 | 101 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
@@ -20,7 +20,7 @@ have counts as a difference here.
 
 ## Summary
 
-- Behaviours that match CPython: 1515. Known to differ: 103.
+- Behaviours that match CPython: 1516. Known to differ: 103.
 - Differences: 43 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
 - Whole scripts that run unchanged with `kipferl run`: 37 of 50.
 - Public names of the listed modules and syntax nodes: 845 verified, 5,275 untested, 412 different, 184 unknown, 3,557 missing.
@@ -656,7 +656,7 @@ and the object.
 ## Behaviours that match CPython
 
 - `__future__.annotations` (missing): [defers-evaluation](cases/language/future_annotations.py), [keeps-annotations-as-text](cases/language/future_statements.py).
-- `abc.ABC` (different): [register-counts-in-nested-tuples](cases/abc/nested_tuples.py), [register-makes-virtual-subclasses](cases/abc/register.py).
+- `abc.ABC` (different): [refuses-classes-with-missing-methods](cases/abc/abstract_methods.py), [register-counts-in-nested-tuples](cases/abc/nested_tuples.py), [register-makes-virtual-subclasses](cases/abc/register.py).
 - `abc.abstractmethod` (verified): [keeps-a-class-from-being-made](cases/abc/abstract_methods.py).
 - `abc.abstractproperty` (different): [without-a-getter](cases/abc/abstract_properties.py).
 - `argparse.Action` (verified): [subclass-with-call](cases/argparse/custom_action.py). Parameters without a test: choices, const, default, dest, help, metavar, nargs, option_strings, required, type.
