@@ -1,7 +1,7 @@
 {
-  "kipferl": "0.10.0",
+  "kipferl": "0.11.0",
   "system": "Linux x86_64",
-  "app_bytes": 2831554,
+  "app_bytes": 2868418,
   "scripts": {
     "filetypes.py": "625f32a7f190dc67b0131a2c71d03cc2c5de50e1a723d247b20cf2afdb4040b0",
     "pinger.py": "4e33e9b0baab772ee70f6b7d47a0c0582f600a995dde94d2aad4553f595f7776",
@@ -11,7 +11,7 @@
     "check": [
       {
         "command": "kipferl check pinger.py",
-        "output": "\u001b[1mpinger.py:1:8\u001b[0m \u001b[31munsupported\u001b[0m Kipferl does not support the module asyncio yet.\n    Run the steps one after another, or start programs with subprocess.Popen.\n\u001b[1mpinger.py:5:1\u001b[0m \u001b[31munsupported\u001b[0m Kipferl does not support async def yet.\n    Use def and call the function directly.\n    \u001b[2mAlso on line 11\u001b[0m\n\n\u001b[31m✗\u001b[0m 1 file: 3 unsupported\n  \u001b[2m6 names are used here without a test against CPython yet (see --json)\u001b[0m"
+        "output": "\u001b[1mpinger.py:1:8\u001b[0m \u001b[31munsupported\u001b[0m Kipferl does not support the module asyncio yet.\n    Run the steps one after another, or start programs with subprocess.Popen.\n\u001b[1mpinger.py:5:1\u001b[0m \u001b[31munsupported\u001b[0m Kipferl does not support async def yet.\n    Use def and call the function directly.\n    \u001b[2mAlso on line 11\u001b[0m\n\n\u001b[31m✗\u001b[0m 1 file: 3 unsupported"
       }
     ],
     "terminal": [
@@ -33,11 +33,11 @@
     "build": [
       {
         "command": "kipferl check filetypes.py",
-        "output": "\u001b[32m✓\u001b[0m 1 file: nothing unsupported found\n  \u001b[2m9 names are used here without a test against CPython yet (see --json)\u001b[0m"
+        "output": "\u001b[32m✓\u001b[0m 1 file: nothing unsupported found"
       },
       {
         "command": "kipferl build filetypes.py -o filetypes",
-        "output": "\u001b[36m\u001b[1mKipferl build\u001b[0m\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[2m  Input:  \u001b[0mfiletypes.py\n\u001b[2m  Output: \u001b[0mfiletypes\n\u001b[2m  Mode:   \u001b[0m\u001b[36muniversal\u001b[0m\n\u001b[2m  Target: \u001b[0m\u001b[36mlinux-x86_64\u001b[0m\u001b[2m (Linux (x86_64))\u001b[0m\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\n\u001b[32m✓\u001b[0m Bundled 0 Python modules and 0 assets\n\u001b[32m✓\u001b[0m Runtime profile \u001b[1mcore\u001b[0m\u001b[2m (tree-shaken)\u001b[0m\n\u001b[32m✓\u001b[0m Using \u001b[1mpocketpy-kipferl\u001b[0m\u001b[2m for linux-x86_64 (2763 KB)\u001b[0m\n\u001b[32m✓\u001b[0m Wrote self-executing v2 binary \u001b[2m(2765 KB)\u001b[0m\n\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[32m\u001b[1m✓ Built successfully!\u001b[0m\n\u001b[2m  Output:  \u001b[0mfiletypes\n\u001b[2m  Target:  \u001b[0mLinux (x86_64)\n\u001b[2m  Size:    \u001b[0m2765 KB \u001b[2m(standalone, no dependencies)\u001b[0m\n\n\u001b[2m  Run with: \u001b[0m./filetypes"
+        "output": "\u001b[36m\u001b[1mKipferl build\u001b[0m\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[2m  Input:  \u001b[0mfiletypes.py\n\u001b[2m  Output: \u001b[0mfiletypes\n\u001b[2m  Mode:   \u001b[0m\u001b[36muniversal\u001b[0m\n\u001b[2m  Target: \u001b[0m\u001b[36mlinux-x86_64\u001b[0m\u001b[2m (Linux (x86_64))\u001b[0m\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\n\u001b[32m✓\u001b[0m Bundled 0 Python modules and 0 assets\n\u001b[32m✓\u001b[0m Runtime profile \u001b[1mcore\u001b[0m\u001b[2m (tree-shaken)\u001b[0m\n\u001b[32m✓\u001b[0m Using \u001b[1mpocketpy-kipferl\u001b[0m\u001b[2m for linux-x86_64 (2799 KB)\u001b[0m\n\u001b[32m✓\u001b[0m Wrote self-executing v2 binary \u001b[2m(2801 KB)\u001b[0m\n\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[32m\u001b[1m✓ Built successfully!\u001b[0m\n\u001b[2m  Output:  \u001b[0mfiletypes\n\u001b[2m  Target:  \u001b[0mLinux (x86_64)\n\u001b[2m  Size:    \u001b[0m2801 KB \u001b[2m(standalone, no dependencies)\u001b[0m\n\n\u001b[2m  Run with: \u001b[0m./filetypes"
       },
       {
         "command": "./filetypes .",

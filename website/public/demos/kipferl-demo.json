@@ -1,6 +1,6 @@
 {
-  "version": "0.10.0",
-  "seconds": 39,
+  "version": "0.11.0",
+  "seconds": 38,
   "chapters": [
     {
       "title": "Write a script",
@@ -15,17 +15,17 @@
     {
       "title": "Build one file",
       "detail": "The app and its runtime in one executable",
-      "time": 11.68
+      "time": 11.64
     },
     {
       "title": "Run it without Python",
       "detail": "An empty folder on a system without Python",
-      "time": 18.08
+      "time": 17.96
     },
     {
       "title": "Release it",
       "detail": "Archive, checksums, installer and Homebrew formula",
-      "time": 26.28
+      "time": 26.2
     }
   ]
 }
