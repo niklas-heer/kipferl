@@ -32,8 +32,8 @@ first documentation pages now run in our tests.
   Use `border="rounded"` and `border_color="cyan"`.
 - **Breaking: `tui.table` refuses a row that is not a list, a tuple or `None`.** It
   left the row out.
-- **Breaking: `term.cursor_up()` and the other moves refuse a number that is not an
-  `int`.** They moved by 1.
+- **Breaking: `term.cursor_up()` and the other moves refuse a text or a `float`.**
+  They moved by 1.
 - **Breaking: `sys.stdin` and `input()` keep the `\r` of lines that end with
   `\r\n`.** Use `line.rstrip()` for text that comes from Windows.
 - **Breaking: small differences in built-ins are gone.** `SystemExit` from
