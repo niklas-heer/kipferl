@@ -39,7 +39,7 @@ class Known:
     signature: str = ""
     about: list[str] = field(default_factory=list)  # the names that the reason is about; empty means the one name that the case claims
     when: str = ""  # what has to happen before a program meets it, for `kipferl check`; empty means that any use can meet it
-    words: list[str] = field(default_factory=list)  # keywords or attributes without which a program cannot meet it
+    words: list[str] = field(default_factory=list)  # keywords or attributes that hint at it
 
 
 @dataclass

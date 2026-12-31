@@ -101,7 +101,7 @@ The header is the block of comment lines at the top of the file. Lines that are 
 | `known-failure`, `known-signature` | | Written by `--record-known`. `known-failure[core]` limits it to a tag: a mode, a profile, `linux`, `macos` or `musl` (the static Linux release files). The reason has to be a sentence |
 | `known-about` | `builtins.oct, syntax.ClassDef` | The names that the reason is about. The default is the one name that the case claims |
 | `known-when` | `a __hash__ of your own returns -1` | What has to happen before a program meets the difference. `kipferl check` prints it after "This matters only when" and leaves the difference out of its short output. Without this line, `kipferl check` shows the difference for every use of the name, so write it for a rare one |
-| `known-words` | `autocommit` | Keywords or attributes without which a program cannot meet the difference. A program with one of them gets it in the short output too. Needs `known-when` |
+| `known-words` | `autocommit` | Keywords or attributes that hint at the difference. A program with one of them gets it in the short output too. Needs `known-when` |
 
 How to name the symbol:
 

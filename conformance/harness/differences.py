@@ -31,7 +31,7 @@ HEAD = """# Why names are different, by cause. harness/differences.py explains i
 #            Lines with an import may stand before it. Only the effect `unknown` needs none
 # `common`   true if an ordinary script can meet it. The list of differences then has it first
 # `when`     what has to happen before a program meets it. `kipferl check` prints "This matters only when ..." and hides it from the short output
-# `words`    keywords or attributes without which a program cannot meet it. With one of them in the program, the short output shows it too
+# `words`    keywords or attributes that hint at it. With one of them in the program, the short output of `kipferl check` shows it too
 # `cases`    known failures that show the same, so that the list of differences has it only once
 """
 NO_CAUSE = "no inventory entry; the behaviours are the only evidence"
@@ -53,6 +53,8 @@ def load(path: Path = FILE) -> dict[str, Cause]:
     for key, entry in tomllib.loads(path.read_text()).items():
         if not set(entry) <= {"about", "effect", "example", "cases", "common", "when", "words", "names"} or len(entry.get("about", "").split()) < 5 or entry.get("effect") not in EFFECTS:
             raise SystemExit(f"{path.name}: {key} needs `about` in words and an `effect` of {', '.join(EFFECTS)}, and may have `example`, `cases`, `common`, `when`, `words` and `names`")
+        if not isinstance(entry.get("words", []), list) or not all(isinstance(word, str) for word in entry.get("words", [])):
+            raise SystemExit(f"{path.name}: {key} needs a list of texts as `words`")
         if problem := condition_problem(entry.get("when", ""), entry.get("words", [])):
             raise SystemExit(f"{path.name}: {key}: {problem}")
         example = entry.get("example", [])

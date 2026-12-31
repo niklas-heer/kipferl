@@ -8,7 +8,7 @@
 #            Lines with an import may stand before it. Only the effect `unknown` needs none
 # `common`   true if an ordinary script can meet it. The list of differences then has it first
 # `when`     what has to happen before a program meets it. `kipferl check` prints "This matters only when ..." and hides it from the short output
-# `words`    keywords or attributes without which a program cannot meet it. With one of them in the program, the short output shows it too
+# `words`    keywords or attributes that hint at it. With one of them in the program, the short output of `kipferl check` shows it too
 # `cases`    known failures that show the same, so that the list of differences has it only once
 
 [abstract-class-arguments]
@@ -466,7 +466,6 @@ effect = "error"
 example = ["import http.client\nhttp.client.HTTPResponse(type('S', (), {'makefile': lambda self, mode: None})()).status", "'UNKNOWN'", "NotImplementedError: Kipferl does not read a response from a socket: HTTPConnection.getresponse() gives one"]
 cases = ["http/own_context"]
 when = "the program reads a response from its own stream or passes an SSL context"
-words = ["context"]
 
 [http-over-own-streams.names]
 "http.client.HTTPResponse" = ["says itself that something is missing: NotImplementedError: Kipferl does not read a response from a socket: HTTPConnection.getresponse() gives one"]
@@ -572,7 +571,7 @@ example = ["import pathlib\npathlib.PureWindowsPath('a').name", "'a'", "NotImple
 about = "random.seed() has no version=1, which gives the numbers of Python 3.1 and older"
 effect = "error"
 example = ["import random\nrandom.seed('a', version=1)", "None", "ValueError: Kipferl supports only version 2 of random.seed()"]
-when = "a call passes the option version=1"
+when = "a call asks for version 1, as in random.seed(x, version=1) or random.seed(x, 1)"
 words = ["version"]
 
 [old-random-seeds.names]
@@ -584,7 +583,7 @@ about = "a class has only one base, so the second base of CPython is missing"
 effect = "result"
 example = ["import calendar\nissubclass(calendar.IllegalMonthError, IndexError)", "True", "False"]
 cases = ["calendar/month_error_bases"]
-when = "an except clause names the missing base class instead"
+when = "an except clause, isinstance() or issubclass() names the missing base class"
 
 [one-base-only.names]
 "calendar.IllegalMonthError" = ["does not derive from IndexError", "does not derive from LookupError"]

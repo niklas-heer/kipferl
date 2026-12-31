@@ -199,7 +199,7 @@ def names(surface: dict, tables: list[matrix.Table], python: dict, found: list[m
                     if name in surface:
                         entry = counted.setdefault(name, {"same": 0, "differ": 0})
                         entry["differ" if differ else "same"] += 1
-    return {name: entry for name, entry in sorted(counted.items()) if entry["same"]}
+    return {name: entry for name, entry in sorted(counted.items())}
 
 
 def _names_in(table: matrix.Table, code: str, owner: str | None) -> set[str]:

@@ -111,7 +111,7 @@ class Differences(HarnessTest):
             path.write_text(differences.dump(CAUSES))
             self.assertEqual(differences.load(path), CAUSES)
             good, example = 'about = "some functions refuse their keywords"\n', '\nexample = ["f()", "1", "2"]'
-            for wrong in ('about = "todo"\neffect = "error"' + example, good + example, good + 'effect = "bad"' + example, good + 'effect = "result"', good + 'effect = "unknown"' + example, good + 'effect = "error"\nexample = ["f()", "1"]', good + f'effect = "error"{example}\nwrong_result = "x"'):
+            for wrong in ('about = "todo"\neffect = "error"' + example, good + example, good + 'effect = "bad"' + example, good + 'effect = "result"', good + 'effect = "unknown"' + example, good + 'effect = "error"\nexample = ["f()", "1"]', good + f'effect = "error"{example}\nwrong_result = "x"', good + f'effect = "error"{example}\nwhen = "a call passes the key"\nwords = "key"', good + f'effect = "error"{example}\nwhen = "a call passes the key"\nwords = [1]'):
                 path.write_text(f"[keys]\n{wrong}\n")
                 with self.subTest(wrong), self.assertRaises(SystemExit):
                     differences.load(path)
