@@ -74,8 +74,8 @@ export function PackageAudit() {
       <p className="text-sm text-fd-muted-foreground">
         Unverified includes sources that compile and checks that could not
         finish. Use the reason filter to distinguish them. Source compilation
-        does not execute imports, exercise package APIs, or show that a
-        package works.
+        does not execute imports, exercise package APIs, or show that a package
+        works.
       </p>
       <AuditTable records={audit.records} />
     </div>

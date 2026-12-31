@@ -1,0 +1,48 @@
+{
+  "kipferl": "0.11.0",
+  "system": "Linux x86_64",
+  "app_bytes": 2868418,
+  "scripts": {
+    "filetypes.py": "625f32a7f190dc67b0131a2c71d03cc2c5de50e1a723d247b20cf2afdb4040b0",
+    "pinger.py": "4e33e9b0baab772ee70f6b7d47a0c0582f600a995dde94d2aad4553f595f7776",
+    "backup.py": "b6819e1c856f30c44b3bd1e294b279e65ea9914a35016573fce484e3e3cc4faa"
+  },
+  "commands": {
+    "check": [
+      {
+        "command": "kipferl check pinger.py",
+        "output": "\u001b[1mpinger.py:1:8\u001b[0m \u001b[31munsupported\u001b[0m Kipferl does not support the module asyncio yet.\n    Run the steps one after another, or start programs with subprocess.Popen.\n\u001b[1mpinger.py:5:1\u001b[0m \u001b[31munsupported\u001b[0m Kipferl does not support async def yet.\n    Use def and call the function directly.\n    \u001b[2mAlso on line 11\u001b[0m\n\n\u001b[31m✗\u001b[0m 1 file: 3 unsupported"
+      }
+    ],
+    "terminal": [
+      {
+        "command": "kipferl run backup.py",
+        "output": "╭─\u001b[1m Backup \u001b[0m──────────────────╮\n│ 3 folders to the USB disk │\n╰───────────────────────────╯\n┌──────────┬───────┬────────┐\n│ \u001b[1mFolder\u001b[0m   │ \u001b[1mFiles\u001b[0m │ \u001b[1mSize\u001b[0m   │\n├──────────┼───────┼────────┤\n│ photos   │ 1204  │ 3.1 GB │\n│ invoices │ 42    │ 18 MB  │\n│ notes    │ 87    │ \u001b[32m2.4 MB\u001b[0m │\n└──────────┴───────┴────────┘\n\rCopying \u001b[32m████████████████\u001b[0m 100%\u001b[K\n\u001b[1;33m⚠ \u001b[0mnotes changed while copying\n\u001b[1;32m✓ \u001b[0mBackup finished"
+      }
+    ],
+    "release": [
+      {
+        "command": "kipferl release filetypes.py --version 1.0.0 --repository ada/filetypes --dry-run",
+        "output": "\u001b[36m\u001b[1mKipferl release\u001b[0m\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[2m  App:      \u001b[0mfiletypes 1.0.0\n\u001b[2m  Script:   \u001b[0mfiletypes.py\n\u001b[2m  Output:   \u001b[0mdist/release/1.0.0\n\u001b[2m  Download: \u001b[0mhttps://github.com/ada/filetypes/releases/download/v1.0.0\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\n  filetypes-1.0.0-macos-aarch64.tar.gz  \u001b[2mmacOS (Apple Silicon)\u001b[0m\n  filetypes-1.0.0-macos-x86_64.tar.gz   \u001b[2mmacOS (Intel)\u001b[0m\n  filetypes-1.0.0-linux-aarch64.tar.gz  \u001b[2mLinux (ARM64)\u001b[0m\n  filetypes-1.0.0-linux-x86_64.tar.gz   \u001b[2mLinux (x86_64)\u001b[0m\n  install.sh                            \u001b[2minstall script for macOS and Linux\u001b[0m\n  filetypes.rb                          \u001b[2mHomebrew formula\u001b[0m\n  RELEASE_NOTES.md                      \u001b[2mtext for the release page\u001b[0m\n  SHA256SUMS                            \u001b[2mSHA-256 checksums of the files\u001b[0m\n\n\u001b[2mThis was a dry run. Nothing was built, written or uploaded.\u001b[0m"
+      },
+      {
+        "command": "kipferl release filetypes.py --version 1.0.0 --repository ada/filetypes --target linux-x86_64",
+        "output": "\u001b[36m\u001b[1mKipferl release\u001b[0m\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[2m  App:      \u001b[0mfiletypes 1.0.0\n\u001b[2m  Script:   \u001b[0mfiletypes.py\n\u001b[2m  Output:   \u001b[0mdist/release/1.0.0\n\u001b[2m  Download: \u001b[0mhttps://github.com/ada/filetypes/releases/download/v1.0.0\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\n  filetypes-1.0.0-linux-x86_64.tar.gz  \u001b[2mLinux (x86_64)\u001b[0m\n  install.sh                           \u001b[2minstall script for macOS and Linux\u001b[0m\n  filetypes.rb                         \u001b[2mHomebrew formula\u001b[0m\n  RELEASE_NOTES.md                     \u001b[2mtext for the release page\u001b[0m\n  SHA256SUMS                           \u001b[2mSHA-256 checksums of the files\u001b[0m\n\n\u001b[32m✓\u001b[0m filetypes-1.0.0-linux-x86_64.tar.gz\n\u001b[32m✓\u001b[0m install.sh\n\u001b[32m✓\u001b[0m filetypes.rb\n\u001b[32m✓\u001b[0m RELEASE_NOTES.md\n\u001b[32m✓\u001b[0m SHA256SUMS\n\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[32m\u001b[1m✓ filetypes 1.0.0 is ready in dist/release/1.0.0\u001b[0m\n\n\u001b[1mNext:\u001b[0m upload the files to https://github.com/ada/filetypes/releases/download/v1.0.0\n\u001b[2m      Add --github --confirm v1.0.0 to create the release on ada/filetypes with your gh login.\u001b[0m\n\n\u001b[1mUsers can then install it with:\u001b[0m\n  curl -fsSL https://github.com/ada/filetypes/releases/download/v1.0.0/install.sh | sh\n\n\u001b[1mHomebrew:\u001b[0m copy filetypes.rb into the Formula directory of your tap."
+      }
+    ],
+    "build": [
+      {
+        "command": "kipferl check filetypes.py",
+        "output": "\u001b[32m✓\u001b[0m 1 file: nothing unsupported found"
+      },
+      {
+        "command": "kipferl build filetypes.py -o filetypes",
+        "output": "\u001b[36m\u001b[1mKipferl build\u001b[0m\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[2m  Input:  \u001b[0mfiletypes.py\n\u001b[2m  Output: \u001b[0mfiletypes\n\u001b[2m  Mode:   \u001b[0m\u001b[36muniversal\u001b[0m\n\u001b[2m  Target: \u001b[0m\u001b[36mlinux-x86_64\u001b[0m\u001b[2m (Linux (x86_64))\u001b[0m\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\n\u001b[32m✓\u001b[0m Bundled 0 Python modules and 0 assets\n\u001b[32m✓\u001b[0m Runtime profile \u001b[1mcore\u001b[0m\u001b[2m (tree-shaken)\u001b[0m\n\u001b[32m✓\u001b[0m Using \u001b[1mpocketpy-kipferl\u001b[0m\u001b[2m for linux-x86_64 (2799 KB)\u001b[0m\n\u001b[32m✓\u001b[0m Wrote self-executing v2 binary \u001b[2m(2801 KB)\u001b[0m\n\n\u001b[2m─────────────────────────────────────────\u001b[0m\n\u001b[32m\u001b[1m✓ Built successfully!\u001b[0m\n\u001b[2m  Output:  \u001b[0mfiletypes\n\u001b[2m  Target:  \u001b[0mLinux (x86_64)\n\u001b[2m  Size:    \u001b[0m2801 KB \u001b[2m(standalone, no dependencies)\u001b[0m\n\n\u001b[2m  Run with: \u001b[0m./filetypes"
+      },
+      {
+        "command": "./filetypes .",
+        "output": "   14  .jpg\n    6  .pdf\n    3  .csv\n    1  no type\n    1  .py"
+      }
+    ]
+  }
+}

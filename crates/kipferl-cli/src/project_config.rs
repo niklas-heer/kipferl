@@ -6,6 +6,8 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::named_error::at;
+
 const MAX_CONFIG_SIZE: u64 = 64 * 1024;
 const SETTINGS: [&str; 11] = [
     "entry",
@@ -44,7 +46,7 @@ pub struct ProjectConfig {
 }
 
 pub fn discover(start: &Path) -> io::Result<Option<ProjectConfig>> {
-    let start = start.canonicalize()?;
+    let start = start.canonicalize().map_err(at(start))?;
     for root in start.ancestors() {
         let path = root.join("kipferl.json");
         match std::fs::metadata(&path) {
@@ -57,10 +59,7 @@ pub fn discover(start: &Path) -> io::Result<Option<ProjectConfig>> {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!("{}: {error}", path.display()),
-                ));
+                return Err(at(&path)(error));
             }
         }
         // A nonblocking open also protects against a file becoming a FIFO
@@ -72,7 +71,7 @@ pub fn discover(start: &Path) -> io::Result<Option<ProjectConfig>> {
         {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
+            Err(error) => return Err(at(&path)(error)),
         };
         let result = (|| {
             if !file.metadata()?.is_file() {

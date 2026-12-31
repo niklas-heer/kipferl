@@ -1,20 +1,22 @@
 ---
 title: Check a program
-description: Find out what Kipferl does not support before you build.
+description: kipferl check finds what Kipferl does not support in your program before you build it.
 ---
 
-`kipferl check` reads your program and lists what will not work in Kipferl. It
-does not run the program, so it is safe for scripts that delete files or call a
-server.
+`kipferl check` reads your program and names the problems that Kipferl knows about.
+It doesn't run the program, so it is safe for scripts that delete files or call a
+server. It can miss a problem, so test the finished app as well.
 
+{/* docs: skip the examples below run the command */}
 ```bash
 kipferl check            # the project around the current directory
 kipferl check app.py     # one script and the local files it imports
 kipferl check scripts/   # every Python file in a directory
 ```
 
-Take this script:
+Save this script as `hello.py`:
 
+{/* docs: file hello.py */}
 ```python
 import sys
 import asyncio
@@ -29,8 +31,14 @@ def plot():
 print("Hello", *sys.argv[1:])
 ```
 
-The check finds two problems:
+{/* docs: run exit=1 */}
+```bash
+kipferl check hello.py
+```
 
+The check finds two problems. Each one starts with the file, the line and the column:
+
+{/* docs: output */}
 ```text
 hello.py:2:8 unsupported Kipferl does not support the module asyncio yet.
     Run the steps one after another, or start programs with subprocess.Popen.
@@ -38,37 +46,108 @@ hello.py:9:12 unsupported The module matplotlib is not part of Kipferl and not a
     If it is a pure Python package, try: kipferl add matplotlib
 
 ✗ 1 file: 2 unsupported
-  1 finding that the program handles itself (see --json)
+  rich is not available, but the program handles that itself
 ```
 
-`rich` is missing too, but the script handles that itself. The check only
-counts it.
+`rich` is missing too, but the script catches the `ImportError`, so this is only a note.
 
 ## What the results mean
 
 | Result | Meaning |
 | --- | --- |
 | `unsupported` | Fails in Kipferl when the program gets there, or never runs |
-| `different` | Works, with a known difference from Python |
 | `unknown` | Cannot be decided by reading the source |
-| `invalid` | Not valid Python 3.12 |
+| `invalid` | Not valid Python 3.12. The check stops at the first such line of a file |
 
-The check also names code that Kipferl accepts but ignores. A `__del__` method
-never runs, so clean up with a `with` statement, `contextlib.closing` or
-`atexit` instead. `kipferl build` and `kipferl release` warn about each
-`__del__` in your own files too. `__slots__` has no effect: an attribute with a
-mistyped name works.
+A program without these can still use something that works a little differently in
+Kipferl. The next section explains how the check shows that.
 
-The check compares your program with the results of Kipferl's own tests against
-CPython, the standard Python. It can miss a problem, so test the finished app
-as well. [Differences from CPython](/docs/guides/differences) has the whole list.
+## Differences from Python
+
+Some functions work, with a known difference from CPython, the standard Python. Many
+differences need a condition, such as a very large number. The check looks for an answer
+in your source:
+
+- **Your source shows the condition.** The check lists the difference under "Known
+  differences from Python", or as `unsupported` if the call fails.
+- **Your source rules it out.** The check says nothing.
+- **Your source doesn't show it.** The check names the question if ordinary programs can
+  meet it. It only counts the other differences.
+
+Save this script as `draw.py`:
+
+{/* docs: file draw.py */}
+```python
+import random
+import sys
+
+names = sys.stdin.read().split()
+random.shuffle(names)
+print(names[:int(sys.argv[1])])
+```
+
+{/* docs: run */}
+```bash
+kipferl check draw.py
+```
+
+{/* docs: output */}
+```text
+✓ 1 file: nothing unsupported found
+  int differs from Python if a whole number goes beyond ±9,223,372,036,854,775,807, which the source does not show
+  1 known difference from Python depends on what the source does not show (list with --all)
+```
+
+Only you know which number the script gets. `--all` lists every difference that your
+source leaves open, with each place and its condition:
+
+{/* docs: run */}
+```bash
+kipferl check --all draw.py
+```
+
+{/* docs: output */}
+```text
+Differences that depend on what the source does not show:
+  draw.py:5 random.shuffle: random.shuffle() takes only a list. This matters only when the argument is something other than a list.
+  draw.py:6 int: an int has at most 64 bits. A larger one raises OverflowError, also in struct and uuid. This matters only when a whole number goes beyond ±9,223,372,036,854,775,807.
+
+✓ 1 file: nothing unsupported found
+```
+
+`draw.py` shuffles a list, so the first difference changes nothing for it.
+[Differences from CPython](/docs/guides/differences) has all known differences.
+
+## Names without a test
+
+The check knows the results of our tests, which run the same code in CPython and in
+Kipferl. It says so if your program uses a function that no test compares yet. That is
+not an error, but nobody has checked the result. Look at it once if it is important.
+
+## Code that has no effect
+
+Kipferl never calls a `__del__` method. If the method does something, the check,
+`kipferl build` and `kipferl release` warn about it. Clean up with a `with`
+statement, `contextlib.closing` or `atexit` instead. A `__del__` that contains only
+`pass` gives no warning, because nothing gets lost.
+
+`__slots__` has no effect either: an attribute with a mistyped name works.
 
 ## Use it in CI
 
 The exit status is 0 if nothing is unsupported or invalid, 1 if something is,
-and 2 if the check could not run. With `--strict`, differences and unknown
-results also give 1.
+and 2 if the check could not run. With `--strict`, unknown results and listed
+differences also give 1. A difference that your source leaves open doesn't.
 
-`kipferl check --json` prints the result as JSON. `kipferl check --schema`
-prints the JSON Schema that describes it. In the JSON, `"guarded": true` marks
-a problem that the program handles itself.
+`kipferl check --json` prints the result as JSON, with every finding. `kipferl check
+--schema` prints the JSON Schema that describes it. These fields help you to filter:
+
+| Field | Meaning |
+| --- | --- |
+| `guarded` | `true`: the program handles the problem itself |
+| `rare` | `true`: your source does not show whether the difference matters |
+| `condition` | When the difference matters |
+| `untested` | The names that no test compares yet |
+
+In `summary`, `different` counts all known differences, and `rare` says how many of them
+your source leaves open.

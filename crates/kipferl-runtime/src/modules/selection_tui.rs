@@ -1,11 +1,13 @@
 use std::io::{self, Stdout};
 
-use ratatui::backend::CrosstermBackend;
+use ratatui::backend::{Backend, ClearType, CrosstermBackend};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph};
 use ratatui::{Frame, Terminal, TerminalOptions, Viewport};
+
+use super::terminal_text::width;
 
 const MIN_VIEWPORT_HEIGHT: u16 = 5;
 const MAX_VIEWPORT_HEIGHT: u16 = 16;
@@ -45,6 +47,16 @@ pub(super) fn draw_selection(
 ) -> io::Result<()> {
     terminal.draw(|frame| render_selection(frame, view))?;
     Ok(())
+}
+
+/// Remove the list, so that the next output starts where it stood.
+pub(super) fn close_selection(terminal: &mut SelectionTerminal) -> io::Result<()> {
+    let top = terminal.get_frame().area().as_position();
+    // `Terminal::clear` asks for the cursor position, which can swallow keys.
+    let backend = terminal.backend_mut();
+    backend.set_cursor_position(top)?;
+    backend.clear_region(ClearType::AfterCursor)?;
+    Backend::flush(backend)
 }
 
 fn render_selection(frame: &mut Frame<'_>, view: &SelectionView<'_>) {
@@ -113,16 +125,22 @@ fn render_selection(frame: &mut Frame<'_>, view: &SelectionView<'_>) {
     let mut state = ListState::default().with_selected(Some(view.cursor));
     frame.render_stateful_widget(list, list_area, &mut state);
 
-    let footer = if area.width < 52 {
-        if view.is_multiple() {
-            "↑↓ move · Space toggle · Enter done"
-        } else {
-            "↑↓ move · Enter select · Esc close"
-        }
-    } else if view.is_multiple() {
-        "[↑/k] up  [↓/j] down  [Space] toggle  [Enter] confirm  [Esc/q] cancel"
+    let footers: [&str; 2] = if view.is_multiple() {
+        [
+            "[↑/k] up  [↓/j] down  [Space] toggle  [Enter] confirm  [Esc/q] cancel",
+            "↑↓ move · Space toggle · Enter done",
+        ]
     } else {
-        "[↑/k] up  [↓/j] down  [Enter] select  [Esc/q] cancel"
+        [
+            "[↑/k] up  [↓/j] down  [Enter] select  [Esc/q] cancel",
+            "↑↓ move · Enter select · Esc close",
+        ]
+    };
+    let [long, short] = footers;
+    let footer = if width(long) <= usize::from(footer_area.width) {
+        long
+    } else {
+        short
     };
     frame.render_widget(Paragraph::new(footer).style(muted_style), footer_area);
 }
@@ -202,6 +220,38 @@ mod tests {
                 .iter()
                 .any(|cell| cell.modifier.contains(Modifier::REVERSED))
         );
+    }
+
+    /// The page about `input` shows what a user sees. Another test runs its
+    /// examples, but without this list.
+    #[test]
+    fn the_documentation_shows_the_real_lists() {
+        let page = include_str!("../../../../website/content/docs/modules/input.mdx");
+        let screen = |name: &str| {
+            page.split_once(&format!("{{/* screen: {name} */}}\n```\n"))
+                .and_then(|(_, rest)| rest.split_once("\n```"))
+                .map(|(screen, _)| screen.lines().map(str::to_owned).collect::<Vec<_>>())
+                .expect("the page shows the list")
+        };
+        let choices = ["Red", "Green", "Blue"].map(String::from);
+        let view = SelectionView {
+            prompt: "Choose a color:",
+            choices: &choices,
+            cursor: 0,
+            selected: None,
+            no_color: false,
+        };
+        assert_eq!(render(60, 6, &view), screen("select"));
+
+        let choices = ["Logging", "HTTP Client", "Database", "Config File"].map(String::from);
+        let view = SelectionView {
+            prompt: "Select features:",
+            choices: &choices,
+            cursor: 2,
+            selected: Some(&[true, false, true, false]),
+            no_color: false,
+        };
+        assert_eq!(render(60, 7, &view), screen("multiselect"));
     }
 
     #[test]

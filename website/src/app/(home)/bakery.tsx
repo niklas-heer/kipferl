@@ -11,36 +11,23 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
+import bakery from "@/examples/bakery.json";
 import { count } from "@/lib/site-counts";
 import styles from "./bakery.module.css";
 
-const examples = [
-  {
-    name: "trays",
-    lines: ["capacity = 12", "trays = (order + 11) // capacity"],
-    display: 'f"Baking trays: {trays}"',
-    result: (order: number) => `Baking trays: ${Math.ceil(order / 12)}`,
-  },
-  {
-    name: "flour",
-    lines: ["grams = 25", "flour = order * grams"],
-    display: 'f"Flour: {flour} g"',
-    result: (order: number) => `Flour: ${order * 25} g`,
-  },
-  {
-    name: "price",
-    lines: ["cents = order * 175", "total = cents / 100"],
-    display: 'f"Total: {total:.2f} EUR"',
-    result: (order: number) => `Total: ${(order * 1.75).toFixed(2)} EUR`,
-  },
-];
+// examples/record.py ran every combination with Kipferl and wrote this file.
+const { samples } = bakery;
+
+type Order = keyof (typeof samples)[number]["results"];
+const orders = bakery.orders.map(String) as Order[];
 
 export function Bakery() {
-  const [sample, setSample] = useState(examples[0]);
-  const [order, setOrder] = useState(24);
+  const [sample, setSample] = useState(samples[0]);
+  const [order, setOrder] = useState<Order>("24");
   const [step, setStep] = useState<"ready" | "ran" | "built">("ready");
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
-  const { name, lines, display, result } = sample;
+  const { name, lines, display, results } = sample;
+  const result = results[order];
   const source = [`order = ${order}`, ...lines, `print(${display})`].join("\n");
   const ran = step !== "ready";
   const built = step === "built";
@@ -68,16 +55,19 @@ export function Bakery() {
   return (
     <section className={styles.bakery} id="try" aria-labelledby="try-title">
       <div className={styles.intro}>
-        <h2 id="try-title">A little CLI for a bakery.</h2>
+        <h2 id="try-title">Try a script</h2>
         <p>
-          Pick a script, change the order and turn it into a standalone command.
+          Pick a script for a bakery, change the order and build it. This is a
+          simulation: your browser runs no Python and creates no files. It shows
+          what Kipferl {bakery.kipferl} printed when we ran these scripts on
+          Linux.
         </p>
       </div>
       <div className={styles.workbench}>
         <div className={styles.editor}>
           <fieldset className={styles.files}>
             <legend className="sr-only">Sample script</legend>
-            {examples.map((example) => (
+            {samples.map((example) => (
               <button
                 type="button"
                 key={example.name}
@@ -97,7 +87,7 @@ export function Bakery() {
             <fieldset className={styles.quantity}>
               <legend className="sr-only">Pastries in the order</legend>
               <span>Pastries</span>
-              {[8, 24, 50].map((amount) => (
+              {orders.map((amount) => (
                 <button
                   type="button"
                   key={amount}
@@ -151,23 +141,28 @@ export function Bakery() {
         <div className={styles.board}>
           <div className={styles.ticket}>
             <div className={styles.head}>
-              <Image src="/kipferl-logo.png" alt="" width={38} height={38} />
+              <Image
+                src="/kipferl-logo-small.png"
+                alt=""
+                width={38}
+                height={38}
+              />
               <div>
                 <strong>Kipferl Bakery</strong>
-                <small>ORDER × {order}</small>
+                <small>{order} pastries</small>
               </div>
               <Terminal size={19} aria-hidden="true" />
             </div>
             <output className={styles.output} aria-atomic="true">
               <code>$ kipferl run {name}.py</code>
-              {ran && <strong>{result(order)}</strong>}
+              {ran && <strong>{result}</strong>}
               {built && (
                 <>
                   <code>
                     $ kipferl build {name}.py -o {name}
                   </code>
                   <code>$ ./{name}</code>
-                  <strong>{result(order)}</strong>
+                  <strong>{result}</strong>
                 </>
               )}
               <span>
@@ -181,13 +176,6 @@ export function Bakery() {
           </div>
         </div>
       </div>
-      <p className={styles.note}>
-        This simulation shows results checked with Kipferl 0.9.4 on Apple
-        Silicon. Your browser runs no Python and creates no files.{" "}
-        <a href="/docs/getting-started/installation">
-          Install Kipferl to build locally.
-        </a>
-      </p>
     </section>
   );
 }

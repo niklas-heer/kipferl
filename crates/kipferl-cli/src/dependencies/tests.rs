@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, Cursor, Write};
 
-use super::{Artifact, Stage, invalid, registry, resolver, sha256, wheel};
+use super::{Artifact, Stage, catalog_rows, invalid, registry, resolver, sha256, wheel};
 
 fn check(condition: bool, message: &str) -> io::Result<()> {
     if condition {
@@ -495,4 +495,31 @@ fn compiler_checks_later_batches_without_executing_valid_sources() -> io::Result
         error.to_string().contains("source_33.py"),
         "later batch failure did not retain its filename",
     )
+}
+
+#[test]
+fn catalog_starts_with_this_runtime_and_shows_each_result_once() {
+    let record = |name: &str, status: &str, runtime: &str, target: &str| {
+        serde_json::json!({
+            "name": name, "version": "1", "status": status,
+            "runtime_sha256": runtime, "target": target,
+        })
+    };
+    let records = [
+        record("alpha", "incompatible", "old", "macos"),
+        record("alpha", "incompatible", "older", "macos"),
+        record("beta", "incompatible", "old", "linux"),
+        record("beta", "incompatible", "older", "linux"),
+        // This runtime has a newer result than the one with "old".
+        record("zeta", "incompatible", "old", "linux"),
+        record("zeta", "tested", "current", "linux"),
+    ];
+    assert_eq!(
+        catalog_rows(&records, "current", "linux"),
+        [
+            "zeta==1  tested  linux (this runtime)",
+            "beta==1  incompatible  linux (another runtime version)",
+            "alpha==1  incompatible  macos (another platform)",
+        ]
+    );
 }

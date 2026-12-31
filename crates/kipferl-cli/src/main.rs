@@ -10,10 +10,12 @@
     )
 )]
 
+use std::cell::Cell;
 use std::env;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
+use kipferl_cli::closed_pipe::{self, Watched};
 use kipferl_cli::color;
 
 fn main() -> ExitCode {
@@ -40,10 +42,18 @@ fn main() -> ExitCode {
         }
     };
 
+    kipferl_cli::layout::follow_terminal();
     let stdout = io::stdout();
     let stderr = io::stderr();
-    let mut styled_stdout = color::Output::new(stdout.lock(), color::enabled(stdout.is_terminal()));
-    let mut styled_stderr = color::Output::new(stderr.lock(), color::enabled(stderr.is_terminal()));
+    let closed = Cell::new(false);
+    let mut styled_stdout = color::Output::new(
+        Watched::new(stdout.lock(), &closed),
+        color::enabled(stdout.is_terminal()),
+    );
+    let mut styled_stderr = color::Output::new(
+        Watched::new(stderr.lock(), &closed),
+        color::enabled(stderr.is_terminal()),
+    );
     match kipferl_cli::run(
         &arguments,
         &current_directory,
@@ -51,9 +61,11 @@ fn main() -> ExitCode {
         &mut styled_stderr,
     ) {
         Ok(0) => ExitCode::SUCCESS,
+        _ if closed.get() => ExitCode::from(closed_pipe::EXIT_STATUS),
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            eprintln!("error: {error}");
+            // There is no better place for a message that cannot be written.
+            let _ = writeln!(styled_stderr, "error: {error}");
             ExitCode::FAILURE
         }
     }

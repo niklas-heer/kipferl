@@ -1,57 +1,54 @@
-use std::ffi::c_int;
+use super::ansi_core::Color;
+use super::py_api::{Args, Obj, Py, PyResult, callback, type_error, value_error};
+use crate::native::{NativeModule, NativeSignature};
 
-use kipferl_pocketpy_sys as ffi;
-
-use super::ansi_core;
-use crate::native::{Arguments, NativeFunction, NativeModule, Value, return_string, type_error};
-
-const FUNCTIONS: &[NativeFunction] = &[
-    NativeFunction {
-        name: c"reset",
+const SIGNATURES: &[NativeSignature] = &[
+    NativeSignature {
+        signature: c"reset()",
         callback: reset,
     },
-    NativeFunction {
-        name: c"fg",
+    NativeSignature {
+        signature: c"fg(color)",
         callback: foreground,
     },
-    NativeFunction {
-        name: c"bg",
+    NativeSignature {
+        signature: c"bg(color)",
         callback: background,
     },
-    NativeFunction {
-        name: c"rgb",
+    NativeSignature {
+        signature: c"rgb(r, g, b, bg=False)",
         callback: rgb,
     },
-    NativeFunction {
-        name: c"bold",
+    NativeSignature {
+        signature: c"bold()",
         callback: bold,
     },
-    NativeFunction {
-        name: c"dim",
+    NativeSignature {
+        signature: c"dim()",
         callback: dim,
     },
-    NativeFunction {
-        name: c"italic",
+    NativeSignature {
+        signature: c"italic()",
         callback: italic,
     },
-    NativeFunction {
-        name: c"underline",
+    NativeSignature {
+        signature: c"underline()",
         callback: underline,
     },
-    NativeFunction {
-        name: c"blink",
+    NativeSignature {
+        signature: c"blink()",
         callback: blink,
     },
-    NativeFunction {
-        name: c"reverse",
+    NativeSignature {
+        signature: c"reverse()",
         callback: reverse,
     },
-    NativeFunction {
-        name: c"hidden",
+    NativeSignature {
+        signature: c"hidden()",
         callback: hidden,
     },
-    NativeFunction {
-        name: c"strikethrough",
+    NativeSignature {
+        signature: c"strikethrough()",
         callback: strikethrough,
     },
 ];
@@ -59,110 +56,71 @@ const FUNCTIONS: &[NativeFunction] = &[
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"ansi",
     kind: crate::native::NativeModuleKind::Create,
-    functions: FUNCTIONS,
-    signatures: &[],
+    functions: &[],
+    signatures: SIGNATURES,
     int_constants: &[],
     type_aliases: &[],
     initializer: None,
 };
 
-unsafe extern "C" fn reset(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    no_argument_style(argc, stack, "\x1b[0m")
-}
+callback!(foreground, |arguments| color(arguments, false));
+callback!(background, |arguments| color(arguments, true));
 
-unsafe extern "C" fn foreground(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    color(argc, stack, false)
-}
-
-unsafe extern "C" fn background(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    color(argc, stack, true)
-}
-
-fn color(argc: c_int, stack: ffi::py_StackRef, background: bool) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
+/// The colour that a script names in text. An empty text means none.
+pub(super) fn named_color(name: &str) -> PyResult<Option<Color>> {
+    if name.is_empty() {
+        return Ok(None);
     }
-    let Some(value) = arguments.get(0) else {
-        return type_error(c"missing color");
-    };
-    if let Some(index) = value.integer() {
-        let code = if background {
-            ansi_core::background(index)
-        } else {
-            ansi_core::foreground(index)
-        };
-        return return_string(&code);
-    }
-    if let Some(name) = value.string() {
-        if name.len() >= 64 {
-            return return_string("");
-        }
-        let code = if name.starts_with('#') {
-            if background {
-                ansi_core::hex_background(&name)
-            } else {
-                ansi_core::hex_foreground(&name)
-            }
-        } else if background {
-            ansi_core::named_background(&name)
-        } else {
-            ansi_core::named_foreground(&name)
-        };
-        return return_string(&code);
-    }
-    type_error(c"color must be a string or int")
+    Color::parse(name).map(Some).ok_or_else(|| {
+        let shown: String = name.chars().take(40).collect();
+        value_error(&format!(
+            "unknown color {shown:?}, use a name such as 'red' or 'bright_red', or a hex code such as '#ff5500'"
+        ))
+    })
 }
 
-unsafe extern "C" fn rgb(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(3, 4) {
-        return false;
-    }
-    let Some(red) = arguments.get(0).and_then(Value::integer) else {
-        return type_error(c"r must be int");
+fn color(arguments: &Args, background: bool) -> PyResult<Py> {
+    let value = arguments.get(0)?;
+    let color = if let Some(index) = value.value().integer() {
+        let index =
+            u8::try_from(index).map_err(|_| value_error("a color number must be from 0 to 255"))?;
+        Some(Color::Index(index))
+    } else if let Some(name) = value.string() {
+        named_color(&name)?
+    } else {
+        return Err(type_error("color must be a string or int"));
     };
-    let Some(green) = arguments.get(1).and_then(Value::integer) else {
-        return type_error(c"g must be int");
-    };
-    let Some(blue) = arguments.get(2).and_then(Value::integer) else {
-        return type_error(c"b must be int");
-    };
-    let background = arguments.get(3).is_some_and(Value::truthy);
-    return_string(&ansi_core::rgb(
-        low_byte(red),
-        low_byte(green),
-        low_byte(blue),
-        background,
-    ))
+    Ok(color
+        .map_or_else(String::new, |color| color.sequence(background))
+        .into())
 }
 
-fn no_argument_style(argc: c_int, stack: ffi::py_StackRef, code: &'static str) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    arguments.require_arity(0, 0) && return_string(code)
-}
-
-macro_rules! style_callback {
-    ($name:ident, $code:literal) => {
-        unsafe extern "C" fn $name(argc: c_int, stack: ffi::py_StackRef) -> bool {
-            no_argument_style(argc, stack, $code)
-        }
-    };
-}
-
-style_callback!(bold, "\x1b[1m");
-style_callback!(dim, "\x1b[2m");
-style_callback!(italic, "\x1b[3m");
-style_callback!(underline, "\x1b[4m");
-style_callback!(blink, "\x1b[5m");
-style_callback!(reverse, "\x1b[7m");
-style_callback!(hidden, "\x1b[8m");
-style_callback!(strikethrough, "\x1b[9m");
-
-const fn low_byte(value: i64) -> u8 {
+/// A part of a colour. Only the lowest 8 bits count, so a calculation that
+/// goes a little too far does not end the program.
+fn channel(value: Obj, name: &str) -> PyResult<u8> {
+    let value = value
+        .value()
+        .integer()
+        .ok_or_else(|| type_error(&format!("{name} must be int")))?;
     let [low, ..] = value.to_le_bytes();
-    low
+    Ok(low)
 }
+
+callback!(rgb, |arguments| {
+    let color = Color::Rgb(
+        channel(arguments.get(0)?, "r")?,
+        channel(arguments.get(1)?, "g")?,
+        channel(arguments.get(2)?, "b")?,
+    );
+    Ok(color.sequence(arguments.get(3)?.truthy()?).into())
+});
+
+callback!(reset, |_| Ok(Py::from("\x1b[0m")));
+callback!(bold, |_| Ok(Py::from("\x1b[1m")));
+callback!(dim, |_| Ok(Py::from("\x1b[2m")));
+callback!(italic, |_| Ok(Py::from("\x1b[3m")));
+callback!(underline, |_| Ok(Py::from("\x1b[4m")));
+callback!(blink, |_| Ok(Py::from("\x1b[5m")));
+callback!(reverse, |_| Ok(Py::from("\x1b[7m")));
+callback!(hidden, |_| Ok(Py::from("\x1b[8m")));
+callback!(strikethrough, |_| Ok(Py::from("\x1b[9m")));

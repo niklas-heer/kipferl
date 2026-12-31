@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "kipferl-cli"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "flate2",
  "kipferl-format",
@@ -996,11 +996,11 @@ dependencies = [
 
 [[package]]
 name = "kipferl-format"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "kipferl-loader"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "criterion",
  "kipferl-format",
@@ -1010,14 +1010,14 @@ dependencies = [
 
 [[package]]
 name = "kipferl-pocketpy-sys"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "kipferl-runtime"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "flate2",
  "kdl",
@@ -1033,6 +1033,7 @@ dependencies = [
  "sha1",
  "sha2",
  "toml",
+ "unicode-width 0.2.2",
  "ureq",
  "yaml_serde",
 ]

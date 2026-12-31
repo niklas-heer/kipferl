@@ -122,6 +122,19 @@ const ADVICE: &[Advice] = &[
     ),
 ];
 
+/// Advice for a line that Python 3 rejects. The parser describes the error in
+/// general terms, and this mistake is common in old scripts.
+pub fn for_invalid(source: &str, offset: usize) -> Option<&'static str> {
+    let start = source
+        .get(..offset)?
+        .rfind('\n')
+        .map_or(0, |newline| newline.saturating_add(1));
+    let line = source.get(start..)?.lines().next()?.trim_start();
+    line.strip_prefix("print ")
+        .is_some_and(|rest| !rest.trim_start().starts_with(['(', '=']))
+        .then_some("print needs parentheses: print(\"text\").")
+}
+
 /// Advice for a name, or for the module it belongs to.
 pub fn suggest(name: &str, support: &Support) -> Option<String> {
     let usable = |advice: &&Advice| {

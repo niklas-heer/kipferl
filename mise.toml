@@ -80,10 +80,15 @@ description = "Verify documentation recipes and isolated standalone binaries"
 depends = ["build"]
 run = "python3 scripts/check_recipes.py --runtime target/release/pocketpy-kipferl --cli target/release/kipferl"
 
+[tasks.docs-commands]
+description = "Run the commands of the README and the first documentation pages, and compare their output"
+depends = ["build"]
+run = "python3 scripts/check_docs_commands.py --kipferl target/release/kipferl"
+
 # Keep full/core Cargo gates and performance measurements sequential.
 [tasks.test]
 description = "Run all project checks, including the website"
-run = [{ task = "check" }, { task = "compat" }, { task = "vision" }, { task = "recipes" }, { task = "website-check" }]
+run = [{ task = "check" }, { task = "compat" }, { task = "vision" }, { task = "recipes" }, { task = "docs-commands" }, { task = "website-check" }]
 
 [tasks.test-e2e]
 description = "Run CLI end-to-end tests"
@@ -100,7 +105,7 @@ depends = ["build"]
 run = "target/release/kipferl run examples/simple_cli.py"
 
 [tasks.demo-gif]
-description = "Record the published v0.9.0 workflow as homepage MP4 and poster (requires VHS)"
+description = "Record the homepage video: mise run demo-gif PATH_TO_KIPFERL (needs Podman or Docker)"
 run = "bash scripts/record_demo.sh"
 
 [tasks.bindings]
@@ -196,10 +201,10 @@ dir = "website"
 run = "bun run build"
 
 [tasks.website-check]
-description = "Test, type-check, and build the website"
+description = "Lint, test, type-check, and build the website"
 depends = ["website-install"]
 dir = "website"
-run = ["bun run test", "bun run types:check", "bun run build"]
+run = ["bun run lint", "bun run test", "bun run types:check", "bun run build"]
 
 [tasks.build-app]
 description = "Build a standalone executable"

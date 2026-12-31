@@ -8,7 +8,7 @@ check makes a stable VERSION fail until the documentation offers it too:
 - the website's shared `stableVersion` constant must equal VERSION;
 - installation entry points must link to the VERSION release, and no current
   document may link to a newer one (older releases stay linkable as history);
-- "`kipferl --version` reports" claims and printed version lines must equal VERSION.
+- "`kipferl --version` reports" and "prints" claims and printed version lines must equal VERSION.
 
 A release-candidate VERSION leaves the stable documentation alone, so it is
 skipped. Release articles under website/src/app/blog are history and are not
@@ -28,6 +28,7 @@ CONSTANT_PATTERN = re.compile(r'export const stableVersion = "([^"]+)";')
 RELEASE_LINK = re.compile(r"niklas-heer/kipferl/releases/(?:tag|download)/v" + STABLE)
 VERSION_CLAIMS = (
     re.compile(r"reports\s+`v" + STABLE + "`"),
+    re.compile(r"prints\s+`Kipferl v" + STABLE + "`"),
     re.compile(r"^Kipferl v" + STABLE + r"\s*$", re.MULTILINE),
 )
 

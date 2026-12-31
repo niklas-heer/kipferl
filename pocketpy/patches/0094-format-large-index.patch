@@ -1,0 +1,13 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 93924ac..7529663 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -8136,7 +8137,7 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
+             goto __OUT;
+         }
+         if(index >= py_tuple_len(st->args)) {
+-            IndexError("Replacement index %d out of range for positional args tuple", (int)index);
++            IndexError("Replacement index %i out of range for positional args tuple", index);
+             goto __OUT;
+         }
+         *value = *py_tuple_getitem(st->args, (int)index);

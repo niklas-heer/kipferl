@@ -1,7 +1,8 @@
 use super::Lines;
-use super::analysis::{Kind, Origin, Verdict, analyze};
+use super::analysis::{Doubt, Kind, Origin, Verdict, analyze};
 use super::compiler::{Rejected, parse_error, rejected};
-use super::support::Support;
+use super::evidence;
+use super::support::{Difference, Support};
 
 const STATUS: &[u8] = include_bytes!("../../tests/fixtures/conformance-status.json");
 
@@ -420,7 +421,7 @@ fn a_status_file_without_kinds_takes_them_from_the_embedded_data() {
 fn known_failures_explain_a_difference() {
     let entry = support();
     let entry = entry.get("os.path.basename").expect("entry");
-    assert_eq!(entry.reasons, ["rejects a Path"]);
+    assert_eq!(abouts(&entry.reasons), ["rejects a Path"]);
 }
 
 #[test]
@@ -850,16 +851,166 @@ fn a_member_with_a_common_name_is_not_guessed() {
     );
 }
 
+fn abouts(differences: &[Difference]) -> Vec<String> {
+    differences
+        .iter()
+        .map(|difference| difference.about.clone())
+        .collect()
+}
+
 #[test]
 fn a_known_failure_is_attached_only_to_its_own_name() {
     let support = support();
-    let reasons = |name: &str| support.get(name).expect("entry").reasons.clone();
+    let reasons = |name: &str| abouts(&support.get(name).expect("entry").reasons);
     // The case has two names and does not say which one the reason is about.
     assert_eq!(reasons("re.search"), Vec::<String>::new());
     assert_eq!(reasons("re.VERBOSE"), Vec::<String>::new());
     assert_eq!(reasons("pathlib.Path.stat"), Vec::<String>::new());
     assert_eq!(reasons("gzip.compress"), Vec::<String>::new());
     assert_eq!(reasons("gzip.decompress"), ["another error text"]);
+}
+
+/// A measurement with one difference of each sort. The names are invented, but
+/// the module has to be one that this program contains.
+const RARE: &[u8] = br#"{"schema": 1, "python": "3.12",
+    "cases": {"glob/option": {"behaviours": ["glob.open.takes-an-option"], "known_failures": {
+        "all": {"reason": "it refuses the option safe", "when": "a call passes the option safe", "words": ["safe"]}}}},
+    "behaviours": {"glob.open.takes-an-option": {"case": "glob/option"}},
+    "causes": {
+        "long": {"about": "a long text is cut", "when": "a text has over 99 letters", "names": {"glob.open": ["fuzzing: 3 of 9 differ"]}},
+        "order": {"about": "the order is another one", "names": {"glob.keys": ["fuzzing: 9 of 9 differ"]}}},
+    "symbols": {
+        "glob": {"kind": "module", "status": "verified"},
+        "glob.open": {"kind": "function", "status": "different", "reasons": ["fuzzing: 3 of 9 differ"], "failing": ["glob.open.takes-an-option"]},
+        "glob.keys": {"kind": "function", "status": "untested", "reasons": ["fuzzing: 9 of 9 differ"], "compared": {"same": 0, "differ": 9}},
+        "glob.size": {"kind": "function", "status": "untested", "compared": {"same": 9, "differ": 0}},
+        "glob.name": {"kind": "function", "status": "untested"}}}"#;
+
+/// `about (rare)` for each finding of a program that uses `RARE`.
+fn differences(source: &str) -> Vec<String> {
+    let support = Support::parse(RARE, None).expect("status");
+    analyze(source, &support, &|_| Origin::Elsewhere)
+        .findings
+        .into_iter()
+        .filter(|finding| finding.verdict == Verdict::Different)
+        .map(|finding| {
+            let rare = if finding.doubt.is_some() {
+                " (rare)"
+            } else {
+                ""
+            };
+            format!("{}{rare}", finding.about.unwrap_or_default())
+        })
+        .collect()
+}
+
+#[test]
+fn a_difference_with_a_condition_is_rare_until_a_call_shows_it() {
+    let cut = "a long text is cut (rare)";
+    let option = "it refuses the option safe";
+    assert_eq!(
+        differences(
+            "import json\njson.open('a')\n"
+                .replace("json", "glob")
+                .as_str()
+        ),
+        [cut]
+    );
+    for (hint, option) in [
+        ("glob.open('a', safe=True)", option),
+        (
+            "glob.open('a', **{'safe': True})",
+            "it refuses the option safe (rare)",
+        ),
+    ] {
+        let mut differences = differences(&format!("import glob\n{hint}\n"));
+        differences.sort();
+        assert_eq!(differences, [cut, option], "{hint}");
+    }
+}
+
+#[test]
+fn people_never_read_the_words_of_the_suite() {
+    // The name has no case, and still a known difference.
+    assert_eq!(
+        differences("import glob\nglob.keys()\n"),
+        ["the order is another one"]
+    );
+}
+
+/// The suite writes its measurements for itself, and people explain them. Only
+/// the explanations may reach a user of `kipferl check`.
+#[test]
+fn every_difference_of_this_version_has_a_sentence_for_people() {
+    let support = super::embedded().expect("embedded data");
+    let mut count = 0;
+    for (name, difference) in support.differences() {
+        count += 1;
+        let about = &difference.about;
+        assert!(about.split_whitespace().count() > 3, "{name}: {about}");
+        for internal in ["fuzzing", "](", "inventory", "could not be compared"] {
+            assert!(!about.contains(internal), "{name}: {about}");
+        }
+    }
+    assert!(count > 0);
+}
+
+#[test]
+fn a_name_that_was_compared_without_a_case_is_not_called_untested() {
+    let support = Support::parse(RARE, None).expect("status");
+    let source = "import glob\nglob.size(), glob.keys(), glob.name()\n";
+    let analysis = analyze(source, &support, &|_| Origin::Elsewhere);
+    assert_eq!(
+        analysis.untested.into_iter().collect::<Vec<_>>(),
+        ["glob.name"]
+    );
+}
+
+#[test]
+fn a_whole_digest_as_a_number_needs_more_than_64_bits() {
+    let digest = "import hashlib\nh = hashlib.md5()\n";
+    let fails = "unsupported builtins.int.keeps-values-over-64-bits";
+    for (source, is_beyond) in [
+        ("int(h.hexdigest(), 16)", true),
+        ("int.from_bytes(h.digest(), 'big')", true),
+        ("int(h.hexdigest()[:8], 16)", false),
+        ("int(h.digest_size)", false),
+        ("int()", false),
+        // The program can have a method with this name.
+        ("int(make().hexdigest(), 16)", false),
+    ] {
+        let answers = answers(&format!("{digest}{source}\n"));
+        assert_eq!(
+            answers.iter().any(|answer| answer == fails),
+            is_beyond,
+            "{source}: {answers:?}"
+        );
+    }
+}
+
+#[test]
+fn the_place_of_a_build_problem_is_said_once() {
+    for (message, expected) in [
+        ("app.py:3: no module x. Add one.", "no module x. Add one"),
+        ("a: b", "a: b"),
+        ("plain", "plain"),
+    ] {
+        assert_eq!(super::without_place(message), expected);
+    }
+}
+
+#[test]
+fn a_print_statement_gets_advice() {
+    let advice = |source: &str| {
+        let result = analyze(source, &support(), &|_| Origin::Elsewhere);
+        result
+            .findings
+            .first()
+            .and_then(|first| first.suggestion.clone())
+    };
+    assert!(advice("if 1:\n    print 'hello'\n").is_some_and(|text| text.contains("print(")));
+    assert_eq!(advice("x = (1,\n"), None);
+    assert_eq!(advice("print ('a') b\n"), None);
 }
 
 #[test]
@@ -973,4 +1124,146 @@ fn slots_are_a_difference_where_python_refuses_other_attributes() {
     ] {
         assert_eq!(ignored(source), Vec::<String>::new(), "{source}");
     }
+}
+
+/// What the check says with the data of this version: `different name` or
+/// `unsupported name` for what it shows, `asks name` for a question in the short
+/// report, and `counts name` for the rest.
+fn answers(source: &str) -> Vec<String> {
+    let support = super::embedded().expect("embedded data");
+    let mut answers: Vec<_> = analyze(source, &support, &|_| Origin::Elsewhere)
+        .findings
+        .iter()
+        .filter(|finding| !finding.guarded)
+        .map(|finding| {
+            let status = match (finding.doubt, finding.verdict) {
+                (Some(Doubt::Common), _) => "asks",
+                (Some(Doubt::Rare), _) => "counts",
+                (None, Verdict::Different) => "different",
+                (None, Verdict::Unsupported) => "unsupported",
+                (None, _) => "other",
+            };
+            format!("{status} {}", finding.name)
+        })
+        .collect();
+    answers.dedup();
+    answers
+}
+
+#[test]
+fn a_difference_that_the_source_shows_is_never_hidden() {
+    for (source, expected) in [
+        (
+            "import sqlite3\nsqlite3.connect(':memory:', 5.0, 1)",
+            "sqlite3.connect",
+        ),
+        ("int('ffffffffffffffff', 16)", "builtins.int"),
+        ("int('9' * 30)", "builtins.int"),
+        ("int.from_bytes(b'\\xff' * 8, 'big')", "builtins.int"),
+        (
+            "import struct\nstruct.unpack('>Q', b'\\xff' * 8)",
+            "struct.unpack",
+        ),
+        (
+            "import struct\nFORMAT = '>4sQ'\nstruct.unpack(FORMAT, b'KIPF' + b'\\xff' * 8)",
+            "struct.unpack",
+        ),
+        (
+            "import importlib, math\nimportlib.reload(math)",
+            "importlib.reload",
+        ),
+        ("import re\nre.I.name", "re.I"),
+        ("import re\nprint(re.IGNORECASE.name)", "re.IGNORECASE"),
+        (
+            "import signal\nprint(signal.SIGTERM.name)",
+            "signal.SIGTERM",
+        ),
+        (
+            "import json\njson.loads('{\"id\": 12345678901234567890}')",
+            "builtins.int",
+        ),
+        (
+            "from json import loads\nTEXT = '[12345678901234567890]'\nloads(TEXT)",
+            "builtins.int",
+        ),
+        ("'\u{915}\u{93e}'.isalpha()", "builtins.str.isalpha"),
+        (
+            "import hashlib\nint(hashlib.sha256(b'a').hexdigest(), 16)",
+            "builtins.int",
+        ),
+        ("import math\nmath.factorial(25)", "builtins.int"),
+        (
+            "import shutil\nshutil.make_archive('out', 'xztar', 'd')",
+            "shutil.make_archive",
+        ),
+    ] {
+        let answers = answers(source);
+        assert!(
+            answers.iter().any(|answer| {
+                let shown = answer
+                    .strip_prefix("different ")
+                    .or_else(|| answer.strip_prefix("unsupported "));
+                shown.is_some_and(|name| name.starts_with(expected))
+            }) && !answers.iter().any(|answer| answer.starts_with("asks ")),
+            "{source}: {answers:?}"
+        );
+    }
+}
+
+#[test]
+fn a_difference_that_the_source_rules_out_is_not_mentioned() {
+    for source in [
+        "import sqlite3\nsqlite3.connect(':memory:')",
+        "import sqlite3\nsqlite3.connect(':memory:', 5.0, isolation_level=None)",
+        "int('ff', 16)",
+        "int('9223372036854775807')",
+        "int.from_bytes(b'\\x01\\x02', 'big')",
+        "import struct\nstruct.unpack('>HH', data)",
+        "import json\njson.loads('{\"id\": 1234567890, \"name\": \"12345678901234567890\"}')",
+        "import re\nre.sub('a', 'b', 'A', flags=re.I | re.M)",
+        "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_DFL)",
+        "import hashlib\nint(hashlib.sha256(b'a').hexdigest()[:8], 16)",
+        "import hashlib\nint.from_bytes(hashlib.sha256(b'a').digest()[:4], 'big')",
+        "import math\nmath.factorial(5)",
+        "'K\u{e4}se'.isalpha()",
+    ] {
+        assert_eq!(answers(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn an_open_question_about_common_code_is_asked() {
+    for (source, expected) in [
+        ("int(input())", "asks builtins.int"),
+        ("import json\njson.load(open('a'))", "asks json.load"),
+        (
+            "class Checksum:\n    def hexdigest(self):\n        return 'ff'\nint(Checksum().hexdigest(), 16)",
+            "asks builtins.int",
+        ),
+        (
+            "result = 1\nfor number in range(30):\n    result *= number",
+            "asks builtins.int",
+        ),
+    ] {
+        assert_eq!(answers(source), [expected], "{source}");
+    }
+    assert_eq!(
+        answers("total = 0\nfor number in range(9):\n    total += number"),
+        Vec::<String>::new()
+    );
+}
+
+/// The check decides about some differences by the name of their case or cause.
+/// A renamed one would lose its answer in silence.
+#[test]
+fn every_difference_with_its_own_rule_is_in_the_data() {
+    let status: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../../conformance/status.json"))
+            .expect("conformance/status.json");
+    let missing: Vec<_> = evidence::keys()
+        .into_iter()
+        .filter(|key| status["causes"].get(key).is_none())
+        .filter(|key| status["cases"][key].get("known_failures").is_none())
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
 }

@@ -6,10 +6,13 @@ mod analysis;
 mod classes;
 mod compiler;
 mod conditions;
+mod evidence;
 mod ignored;
 mod names;
 pub mod needs;
 mod support;
+mod text;
+mod words;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +25,7 @@ use serde::Serialize;
 
 use crate::bundle::{self, Problem, Resolver};
 use crate::{arguments, project_config, run_command};
-use analysis::{Finding, Kind, Origin, Verdict};
+use analysis::{Doubt, Finding, Kind, Origin, Verdict};
 pub use ignored::CLEAN_UP;
 use needs::Need;
 pub use support::Support;
@@ -64,9 +67,11 @@ struct Report {
 struct Summary {
     invalid: usize,
     unsupported: usize,
+    /// All known differences, with the rare ones.
     different: usize,
     unknown: usize,
     guarded: usize,
+    rare: usize,
     untested: usize,
 }
 
@@ -83,11 +88,40 @@ struct Located {
     reason: String,
     suggestion: Option<String>,
     guarded: bool,
+    /// What has to happen before a difference shows.
+    condition: Option<String>,
+    /// The source does not show whether that happens.
+    rare: bool,
+    /// An ordinary program can meet it, so the text names it in any case.
     #[serde(skip)]
-    from_example: bool,
+    common: bool,
+    #[serde(skip)]
+    about: Option<String>,
+    /// The line of an error in the syntax.
+    #[serde(skip)]
+    source: Option<String>,
+    #[serde(skip)]
+    treatment: Treatment,
+}
+
+/// What the steps after the analysis do with a finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Treatment {
+    Report,
+    /// Only one example of this syntax was tried, so ask the compiler.
+    AskCompiler,
     /// `build` has already said this in its own words.
-    #[serde(skip)]
-    told_by_build: bool,
+    ToldByBuild,
+}
+
+impl Treatment {
+    const fn told_by_build(told: bool) -> Self {
+        if told {
+            Self::ToldByBuild
+        } else {
+            Self::Report
+        }
+    }
 }
 
 #[derive(Default)]
@@ -96,6 +130,7 @@ struct Options {
     status: Option<String>,
     json: bool,
     strict: bool,
+    all: bool,
 }
 
 pub fn execute(
@@ -118,6 +153,7 @@ pub fn execute(
             }
             "--json" => options.json = true,
             "--strict" => options.strict = true,
+            "--all" => options.all = true,
             "--status" => match arguments::value(argument, "a file", &mut rest) {
                 Ok(path) => options.status = Some(path),
                 Err(message) => return failure(stderr, &message),
@@ -142,13 +178,13 @@ pub fn execute(
         serde_json::to_writer_pretty(&mut *stdout, &report)?;
         writeln!(stdout)?;
     } else {
-        write_text(&report, stdout)?;
+        text::write(&report, options.all, stdout)?;
     }
     let summary = &report.summary;
     let mut problems = summary.invalid.saturating_add(summary.unsupported);
     if options.strict {
         problems = problems
-            .saturating_add(summary.different)
+            .saturating_add(summary.different.saturating_sub(summary.rare))
             .saturating_add(summary.unknown);
     }
     Ok(if problems == 0 { 0 } else { FAILED })
@@ -176,7 +212,10 @@ pub fn note_after_build(
     };
     let mut names = BTreeMap::new();
     for finding in &report.findings {
-        if finding.status == Verdict::Unsupported && !finding.guarded && !finding.told_by_build {
+        if finding.status == Verdict::Unsupported
+            && !finding.guarded
+            && finding.treatment != Treatment::ToldByBuild
+        {
             names
                 .entry((&finding.name, &finding.reason))
                 .or_insert(finding);
@@ -289,7 +328,17 @@ fn check(options: &Options, current_directory: &Path) -> io::Result<Report> {
             .findings
             .push(finalizers_of_package(&package, first, count));
     }
+    let invalid: BTreeSet<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.status == Verdict::Invalid)
+        .map(|finding| finding.file.clone())
+        .collect();
     for problem in &program.problems {
+        // Nothing else in a file counts until Python can read it.
+        if invalid.contains(&program.shown(&problem.path)) {
+            continue;
+        }
         add_import_problem(problem, &program, &mut report.findings);
     }
     add_compiler_findings(&compiled, &mut report.findings)?;
@@ -374,6 +423,11 @@ fn summarize(report: &Report) -> Summary {
         different: count(Verdict::Different),
         unknown: count(Verdict::Unknown),
         guarded: report.findings.iter().filter(|f| f.guarded).count(),
+        rare: report
+            .findings
+            .iter()
+            .filter(|finding| finding.rare && !finding.guarded)
+            .count(),
         untested: report.untested.len(),
     }
 }
@@ -398,7 +452,10 @@ fn read_source(path: &Path) -> io::Result<String> {
 }
 
 fn named(error: &io::Error, path: &Path) -> io::Error {
-    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+    let message = error.to_string();
+    // The number of the system's error says nothing more than its text.
+    let message = message.split(" (os error").next().unwrap_or_default();
+    io::Error::new(error.kind(), format!("{}: {message}", path.display()))
 }
 
 /// Ask Kipferl's own compiler as well. It decides about syntax: the conformance
@@ -417,7 +474,7 @@ fn add_compiler_findings(
         finding.kind == Kind::Syntax && rejected.lines.contains(&finding.line)
     };
     findings.retain(|finding| {
-        !finding.from_example
+        finding.treatment != Treatment::AskCompiler
             || rejected
                 .get(finding.file.as_str())
                 .is_some_and(|all| all.iter().any(|rejected| covers(rejected, finding)))
@@ -446,6 +503,7 @@ fn add_compiler_findings(
                     ),
                 )
             };
+            let source = rejected.is_invalid.then(|| text.to_owned());
             findings.push(Located {
                 file: name.clone(),
                 line,
@@ -458,8 +516,12 @@ fn add_compiler_findings(
                 reason,
                 suggestion: None,
                 guarded: false,
-                from_example: false,
-                told_by_build: false,
+                condition: None,
+                rare: false,
+                common: false,
+                about: None,
+                source,
+                treatment: Treatment::Report,
             });
         }
     }
@@ -480,7 +542,7 @@ fn add_import_problem(problem: &Problem, program: &Program, findings: &mut Vec<L
         explained = true;
         if finding.kind == Kind::Module {
             finding.guarded |= problem.need.is_optional();
-            finding.told_by_build = problem.need == Need::Later;
+            finding.treatment = Treatment::told_by_build(problem.need == Need::Later);
         }
     }
     // Code that never runs needs no explanation.
@@ -496,12 +558,32 @@ fn add_import_problem(problem: &Problem, program: &Program, findings: &mut Vec<L
         status: Verdict::Unsupported,
         kind: Kind::Module,
         name: "import".to_owned(),
-        reason: format!("This import cannot be built: {}.", problem.message),
+        reason: format!(
+            "This import cannot be built: {}.",
+            without_place(&problem.message)
+        ),
         suggestion: None,
         guarded: problem.need.is_optional(),
-        from_example: false,
-        told_by_build: problem.need == Need::Later,
+        condition: None,
+        rare: false,
+        common: false,
+        about: None,
+        source: None,
+        treatment: Treatment::told_by_build(problem.need == Need::Later),
     });
+}
+
+/// The message of `build` without `file.py:3: ` at its start and the full stop.
+fn without_place(message: &str) -> &str {
+    let text = message
+        .split_once(": ")
+        .filter(|(place, _)| {
+            place
+                .rsplit_once(':')
+                .is_some_and(|(_, line)| line.parse::<usize>().is_ok())
+        })
+        .map_or(message, |(_, text)| text);
+    text.trim_end_matches('.')
 }
 
 /// The files to check and where their imports are found.
@@ -532,7 +614,7 @@ impl Program {
         );
         let start = start
             .canonicalize()
-            .map_err(|error| named(&error, &start))?;
+            .map_err(|error| named(&error, path.map_or(&start, Path::new)))?;
         if !start.is_dir() {
             let contents = bundle::inspect(&start)?;
             return Ok(Self {
@@ -684,159 +766,27 @@ impl<'a> Lines<'a> {
             reason: finding.reason,
             suggestion: finding.suggestion,
             guarded: finding.guarded,
-            from_example: finding.from_example,
-            told_by_build: finding.name == ignored::FINALIZER,
+            condition: finding.condition,
+            rare: finding.doubt.is_some(),
+            common: finding.doubt == Some(Doubt::Common),
+            about: finding.about,
+            source: (finding.verdict == Verdict::Invalid)
+                .then(|| self.source.lines().nth(line.saturating_sub(1)))
+                .flatten()
+                .map(str::to_owned),
+            treatment: if finding.from_example {
+                Treatment::AskCompiler
+            } else {
+                Treatment::told_by_build(finding.name == ignored::FINALIZER)
+            },
             name: finding.name,
         }
     }
 }
 
-fn write_text(report: &Report, stdout: &mut dyn Write) -> io::Result<()> {
-    // The same gap often occurs many times, so show it once with all lines.
-    let mut groups: Vec<(&Located, Vec<usize>)> = Vec::new();
-    let mut index = BTreeMap::new();
-    let shown = |finding: &&Located| !finding.guarded;
-    let (differences, problems): (Vec<_>, Vec<_>) = report
-        .findings
-        .iter()
-        .filter(shown)
-        .partition(|finding| finding.status == Verdict::Different);
-    let any = !problems.is_empty();
-    for finding in problems {
-        let key = (
-            &finding.file,
-            finding.status,
-            &finding.name,
-            &finding.reason,
-        );
-        let position = *index.entry(key).or_insert(groups.len());
-        match groups.get_mut(position) {
-            Some((_, lines)) => lines.push(finding.line),
-            None => groups.push((finding, Vec::new())),
-        }
-    }
-    for (finding, more) in groups {
-        let (color, label) = match finding.status {
-            Verdict::Invalid => (RED, "invalid"),
-            Verdict::Unsupported => (RED, "unsupported"),
-            Verdict::Different => (YELLOW, "different"),
-            Verdict::Unknown => (YELLOW, "unknown"),
-        };
-        writeln!(
-            stdout,
-            "{BOLD}{}:{}:{}{RESET} {color}{label}{RESET} {}",
-            finding.file, finding.line, finding.column, finding.reason
-        )?;
-        if let Some(suggestion) = &finding.suggestion {
-            writeln!(stdout, "    {suggestion}")?;
-        }
-        if !more.is_empty() {
-            let shown: Vec<_> = more.iter().take(10).map(ToString::to_string).collect();
-            let rest = if more.len() > shown.len() {
-                " and more"
-            } else {
-                ""
-            };
-            writeln!(
-                stdout,
-                "    {DIM}Also on line {}{rest}{RESET}",
-                shown.join(", ")
-            )?;
-        }
-    }
-    if any {
-        writeln!(stdout)?;
-    }
-    write_differences(&differences, stdout)?;
-    write_summary(report, stdout)
-}
-
-/// A difference concerns some uses of a name, and rarely this one. One line for
-/// each keeps the list of real problems readable.
-fn write_differences(findings: &[&Located], stdout: &mut dyn Write) -> io::Result<()> {
-    let mut seen = BTreeSet::new();
-    if !findings.is_empty() {
-        writeln!(
-            stdout,
-            "{BOLD}Known differences from Python in what this program uses:{RESET}"
-        )?;
-    }
-    for finding in findings {
-        if seen.insert(&finding.reason) {
-            let reason = finding.reason.replacen(" differs from Python:", ":", 1);
-            writeln!(
-                stdout,
-                "  {} {DIM}({}:{}){RESET}",
-                reason.trim_end_matches('.'),
-                finding.file,
-                finding.line
-            )?;
-        }
-    }
-    if !findings.is_empty() {
-        writeln!(stdout)?;
-    }
-    Ok(())
-}
-
-fn write_summary(report: &Report, stdout: &mut dyn Write) -> io::Result<()> {
-    let summary = &report.summary;
-    let plural = |count: usize, one: &str, many: &str| {
-        format!("{count} {}", if count == 1 { one } else { many })
-    };
-    let files = plural(report.files.len(), "file", "files");
-    if summary.invalid > 0 || summary.unsupported > 0 {
-        let mut parts = Vec::new();
-        if summary.invalid > 0 {
-            parts.push(format!("{} not valid Python 3.12", summary.invalid));
-        }
-        if summary.unsupported > 0 {
-            parts.push(format!("{} unsupported", summary.unsupported));
-        }
-        writeln!(stdout, "{RED}✗{RESET} {files}: {}", parts.join(", "))?;
-    } else {
-        writeln!(stdout, "{GREEN}✓{RESET} {files}: nothing unsupported found")?;
-    }
-    if summary.different > 0 {
-        writeln!(
-            stdout,
-            "  {} from Python",
-            plural(summary.different, "use differs", "uses differ")
-        )?;
-    }
-    if summary.unknown > 0 {
-        writeln!(
-            stdout,
-            "  {} not be decided from the source",
-            plural(summary.unknown, "use could", "uses could")
-        )?;
-    }
-    if summary.guarded > 0 {
-        writeln!(
-            stdout,
-            "  {DIM}{} that the program handles itself (see --json){RESET}",
-            plural(summary.guarded, "finding", "findings")
-        )?;
-    }
-    if summary.untested > 0 {
-        writeln!(
-            stdout,
-            "  {DIM}{} here without a test against CPython yet (see --json){RESET}",
-            plural(summary.untested, "name is used", "names are used")
-        )?;
-    }
-    if report.python.is_none() {
-        writeln!(
-            stdout,
-            "  {YELLOW}This build has no conformance data, so only syntax and Kipferl's own modules were checked.{RESET}"
-        )?;
-    }
-    Ok(())
-}
-
 pub fn help() -> String {
     format!(
-        "{BOLD}Kipferl check{RESET} - Find what Kipferl does not support, without running the app\n\n{DIM}USAGE:{RESET}\n    kipferl check [file.py | directory] [OPTIONS]\n\n{DIM}ARGUMENTS:{RESET}\n    [file.py]        Check a script and the local files it imports\n    [directory]      Check every Python file in it\n                     (default: the project around the current directory)\n\n{DIM}OPTIONS:{RESET}\n    --json           Print the result as JSON, for tools and coding agents\n    --schema         Print the JSON Schema of that output\n    --strict         Fail on differences and unknowns too\n    --status <file>  Use another conformance status file (Kipferl development)\n    -h, --help       Show this help\n\n{DIM}RESULTS:{RESET}\n    unsupported      Fails in Kipferl\n    different        Works, with a known difference from Python\n    unknown          Cannot be decided by reading the source\n    invalid          Not valid Python 3.12\n\n{DIM}EXIT STATUS:{RESET}\n    0  nothing unsupported found\n    1  something is unsupported or invalid\n    2  the check could not run\n\n{DIM}EXAMPLES:{RESET}\n    kipferl check\n    kipferl check app.py\n    kipferl check --json\n"
+        "{BOLD}Kipferl check{RESET} - Find what Kipferl does not support, without running the app\n\n{DIM}USAGE:{RESET}\n    kipferl check [file.py | directory] [OPTIONS]\n\n{DIM}ARGUMENTS:{RESET}\n    [file.py]        Check a script and the local files it imports\n    [directory]      Check every Python file in it\n                     (default: the project around the current directory)\n\n{DIM}OPTIONS:{RESET}\n    --json           Print the result as JSON, for tools and coding agents\n    --schema         Print the JSON Schema of that output\n    --all            List open differences and untested names too\n    --strict         Fail on unknowns and listed differences too\n    --status <file>  Use another conformance status file (Kipferl development)\n    -h, --help       Show this help\n\n{DIM}RESULTS:{RESET}\n    unsupported      Fails in Kipferl\n    different        Works, with a known difference from Python\n    unknown          Cannot be decided by reading the source\n    invalid          Not valid Python 3.12\n\n{DIM}EXIT STATUS:{RESET}\n    0  nothing unsupported found\n    1  something is unsupported or invalid\n    2  the check could not run\n\n{DIM}EXAMPLES:{RESET}\n    kipferl check\n    kipferl check app.py\n    kipferl check --json\n"
     )
 }
 

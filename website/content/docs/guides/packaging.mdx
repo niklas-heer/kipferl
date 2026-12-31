@@ -1,18 +1,19 @@
 ---
 title: Portable applications
-description: Bundle local Python modules and application resources into one executable
+description: Pack your Python modules and data files into one executable
 ---
 
 
-A universal build contains the runtime, entry script, discovered local Python
-modules, and explicitly included assets. Its recipient needs no Python or
-Kipferl installation. The executable must match their operating system and CPU.
-External commands your program starts, such as `git`, are still external tools.
+The file that `kipferl build` writes contains the runtime, your script, the Python
+modules that it imports, and the data files that you name. It runs on computers with
+the same operating system and processor type.
 
-## Put code and resources in a project
+It doesn't contain other programs. If your app starts `git`, for example, `git` has to
+be installed on that computer.
 
-For example:
+## Example: a project with a module and a data file [#put-code-and-resources-in-a-project]
 
+{/* docs: skip a picture of the folder */}
 ```text
 hello/
   kipferl.json
@@ -24,8 +25,9 @@ hello/
     test_app.py
 ```
 
-Use these defaults in `kipferl.json`:
+`kipferl.json`:
 
+{/* docs: file kipferl.json */}
 ```json
 {
   "entry": "app.py",
@@ -35,16 +37,24 @@ Use these defaults in `kipferl.json`:
 }
 ```
 
-Create `assets/welcome.txt` containing `Welcome to my app!`. Define a local
-helper in `greetings.py`:
+`assets/welcome.txt`:
 
+{/* docs: file assets/welcome.txt */}
+```txt
+Welcome to my app!
+```
+
+`greetings.py`:
+
+{/* docs: file greetings.py */}
 ```python
 def greeting(name):
     return "Hello, " + name + "!"
 ```
 
-Then use both in `app.py`:
+`app.py` uses both:
 
+{/* docs: file app.py */}
 ```python
 import os
 from greetings import greeting
@@ -55,94 +65,96 @@ with open(resource, "r") as source:
 print(greeting("Ada"))
 ```
 
-Create `tests/test_app.py` to protect the helper's behavior:
+`tests/test_app.py`:
 
+{/* docs: file tests/test_app.py */}
 ```python
 from greetings import greeting
 
 assert greeting("Ada") == "Hello, Ada!"
 ```
 
-Build from the project root:
+Test, build and run it in the folder `hello`:
 
+{/* docs: run */}
 ```bash
+kipferl test
 kipferl build
 ./dist/hello
 ```
 
-The builder follows the import to `greetings.py` and includes the configured
-assets directory. You can also include resources on the command line:
+{/* docs: ends */}
+```text
+Welcome to my app!
+Hello, Ada!
+```
 
+The build follows the import to `greetings.py` and adds the folder `assets`. Without
+`kipferl.json`, name the files in the command. You can repeat `--asset`:
+
+{/* docs: run */}
 ```bash
 kipferl build app.py -o dist/hello --asset assets
 ```
 
-Repeat `--asset` to include other existing files or directories. Every supplied
-path must exist. Paths are relative to the nearest `kipferl.json`
-project root, or the entry script's parent when there is no configuration.
+Every path must exist and lie inside the project.
 
-## Choose paths by their purpose
+## Find your data files [#choose-paths-by-their-purpose]
 
-In an app that is built with `--asset`, `__file__` lies in the folder with the
-unpacked assets. Use its directory for bundled resources. Without assets,
-`__file__` is an absolute path in the folder of the executable, and no file
-exists there. The application preserves the caller's working directory, so a path passed by a user, such as `sales.csv`, still means
-a file in the directory where they invoked the executable.
+| File | How your app finds it |
+| --- | --- |
+| A packed data file | In the folder of `__file__`, as in the example |
+| A file that the user names, such as `sales.csv` | As usual. The app keeps the folder in which the user started it |
+| A file that the app writes | In a place that the user chooses, or in their home folder |
 
-Treat bundled assets as initial resources, not persistent storage. Save edited
-configuration, logs, reports, and databases in an explicit user-selected or
-application data location. Never bundle credentials or machine-specific secret
-configuration as assets.
+The app unpacks its data files into a cache folder. Don't write there, because your
+changes can disappear. Without data files, `__file__` is a path in the folder of the
+executable, and no file exists there.
+
+Never pack passwords or keys. Everybody who has the app can read them.
 
 ## What is included
 
-Static imports recursively discover local `.py` modules and regular packages,
-including imports inside functions and relative imports inside packages.
-Packages need `__init__.py`. The builder validates imported source and checks
-external static imports against the runtime's supported modules before success.
+**Your modules.** Kipferl follows every `import` with a fixed name, also inside
+functions. A folder counts as a package only if it has an `__init__.py`. If your
+program computes the name of a module, as with `__import__(name)`, Kipferl can't find
+the file. Add an ordinary `import` for it.
 
-Locked PyPI dependencies installed with `kipferl add` are available to the same
-import discovery. `run`, `test`, and `build` check the lock and installed file
-hashes first. Package resources and license metadata are bundled automatically.
-Dependencies select the full runtime used for compatibility checks. Cross-target
-builds and modes using an external runtime need tests on that destination
-runtime; the host catalog evidence does not cover them. See the
-[package guide](/docs/guides/packages) for installation and evidence limits.
+**Packages.** [Packages from PyPI](/docs/guides/packages) that you installed with
+`kipferl add` go into the app with their data files and licences.
 
-Dynamic names passed to `__import__` or `importlib` do not discover local files.
-Prefer a static import for local modules so the builder can include them. A full
-runtime includes optional built-in capabilities, but does not install pip
-packages or validate code hidden behind computed import names.
+**Data files.** Folders go in with everything inside, also empty folders. Symbolic
+links and paths outside the project are not allowed.
 
-Asset paths may name files or directories; directories are included recursively,
-including empty directories.
-Paths must stay inside the project root. Symlinks and path escapes are rejected.
-Current limits are 1 MiB per Python source, 8 MiB per asset file, 32 MiB of combined source and resource input, and 1,024 bundled files. The final executable can be larger because it also
-contains the runtime and encoded resource payload. Asset selection also has a separate limit
-of 1,024 filesystem entries, counting files and directories together, and a
-directory depth of 32. Use runtime input files for large datasets instead of
-embedding them.
+| Limit | Value |
+| --- | --- |
+| One Python file | 1 MiB |
+| One data file | 8 MiB |
+| All your files together | 32 MiB |
+| Number of files | 1,024 |
+| Files and folders below `assets` | 1,024 |
+| Depth of folders | 32 |
 
-All build modes include application resources. Only the default `universal`
-mode embeds the runtime and is fully standalone; `single` and `executable` still
-need `pocketpy-kipferl` installed. See the [build reference](/docs/commands/build)
-for target selection and runtime profiles.
+Let the user pass larger data as a file.
 
-## Verify the handoff
+## Test the finished file [#verify-the-handoff]
 
-Test the application, then run a copy of the executable away from your source:
+In your project folder, an app can find files by accident that your users don't have.
+So copy the finished file to an empty folder and start it there:
 
+{/* docs: run */}
 ```bash
-kipferl test
-kipferl build
-mkdir -p /tmp/kipferl-portable-check
-cp dist/hello /tmp/kipferl-portable-check/hello
-cd /tmp/kipferl-portable-check
+mkdir ../try
+cp dist/hello ../try/hello
+cd ../try
 ./hello
 ```
 
-For a release check, run that directory on a clean machine or container matching
-the target. Exercise the paths that load assets, local modules, and optional
-features. Merely running from your checkout can hide accidental dependencies
-on local files. Kipferl's recipe checker goes further: it deletes the temporary
-build source directory before executing every packaged recipe.
+{/* docs: output */}
+```text
+Welcome to my app!
+Hello, Ada!
+```
+
+Try the parts that read data files and import optional modules. For another system,
+do this on a computer or in a container with that system.

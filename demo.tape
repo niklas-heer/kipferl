@@ -1,99 +1,101 @@
-# Real stable-release workflow. Run through scripts/record_demo.sh (mise run demo-gif).
-# The wrapper provides an isolated workspace and checks every command's exit status.
-Output "website/public/demos/kipferl-0.9.0.mp4"
+# The video on kipferl.dev. Record it with scripts/record_demo.sh, which prepares
+# the folder and fails if one of these commands fails.
+#
+# "# Chapter: title | detail" names the part that starts at the next cleared screen.
+# "# Poster" makes the last picture of the current chapter the preview image.
+# The script reads the start times from the finished video.
+
+Output "/out/kipferl-demo.raw.mp4"
 Set Shell "bash"
-Set FontFamily "Menlo"
-Set FontSize 22
+Set FontFamily "JetBrains Mono"
+Set FontSize 40
+Set LineHeight 0.9
+Set LetterSpacing 0
 Set Width 1280
 Set Height 800
-Set Theme "Catppuccin Mocha"
-Set Padding 28
-Set Framerate 24
-Set TypingSpeed 35ms
+Set Padding 24
+Set Framerate 25
+Set TypingSpeed 32ms
 Set CursorBlink false
+Set WaitTimeout 20s
+Set Theme { "name": "Kipferl", "background": "#101916", "foreground": "#ecf3e8", "cursor": "#f2c879", "selection": "#304038", "black": "#17231e", "red": "#f0917f", "green": "#9fdac1", "yellow": "#f2c879", "blue": "#9cc4e4", "magenta": "#d9b3d6", "cyan": "#9fdac1", "white": "#ecf3e8", "brightBlack": "#a6b6ac", "brightRed": "#f0917f", "brightGreen": "#9fdac1", "brightYellow": "#f2c879", "brightBlue": "#9cc4e4", "brightMagenta": "#d9b3d6", "brightCyan": "#9fdac1", "brightWhite": "#ffffff" }
+
 Hide
-Type `source "$DEMO_ROOT/environment"`
+Type "source /tmp/demo-environment"
 Enter
-Sleep 150ms
-Sleep 500ms
-Show
-Type "# 01 / Create a project"
-Enter
-Sleep 150ms
-Type "kipferl --version"
-Enter
-Sleep 150ms
 Sleep 1s
-Type "kipferl new hello"
+
+# Chapter: Write a script | Plain Python with argparse and a table
+Show
+Sleep 400ms
+Type "cat split.py"
 Enter
-Sleep 150ms
-Wait+Line /^\$$/
-Sleep 3s
-Ctrl+L
-Type "cd hello"
-Enter
-Sleep 150ms
-Type "kipferl run -- --name Ada"
-Enter
-Sleep 150ms
-Wait+Line /^\$$/
-Sleep 2s
-Type "kipferl test"
-Enter
-Sleep 150ms
 Wait+Line /^\$$/
 Sleep 4s
+
+# Chapter: Check and run it | See what Kipferl supports before you build
 Ctrl+L
-Type "# 02 / Add a reviewed PyPI package"
+Sleep 300ms
+Type "kipferl check split.py"
 Enter
-Sleep 150ms
-Type "kipferl add tzdata==2025.2"
-Enter
-Sleep 150ms
 Wait+Line /^\$$/
-Sleep 2s
-Type "kipferl deps check"
+Sleep 1500ms
+Type "kipferl run split.py 93.60 Ada Ben Cleo"
 Enter
-Sleep 150ms
 Wait+Line /^\$$/
-Sleep 2s
-Type "cp ../fixtures/zones.py ."
-Enter
-Sleep 150ms
-Type "cat zones.py"
-Enter
-Sleep 150ms
-Sleep 6s
+Sleep 3s
+
+# Chapter: Build one file | The app and its runtime in one executable
 Ctrl+L
-Type "# 03 / Ship one executable"
+Sleep 300ms
+Type "kipferl build split.py -o split"
 Enter
-Sleep 150ms
-Type "kipferl build zones.py --mode universal -o ../dist/zones"
-Enter
-Sleep 150ms
 Wait+Line /^\$$/
-Sleep 5s
+Sleep 1500ms
+Type "ls -lh split"
+Enter
+Wait+Line /^\$$/
+Sleep 3s
+
+# Chapter: Run it without Python | An empty folder on a system without Python
 Ctrl+L
-Type "cd ../dist"
+Sleep 300ms
+Type "mkdir empty && cp split empty && cd empty"
 Enter
-Sleep 150ms
-Type "rm -rf ../hello ../state"
-Enter
-Sleep 150ms
-Type "unset TMPDIR KIPFERL_CACHE_DIR"
-Enter
-Sleep 150ms
-Type "# Source, installed packages and caches are gone."
-Enter
-Sleep 150ms
-Sleep 1s
-Type "./zones"
-Enter
-Sleep 150ms
 Wait+Line /^\$$/
-Sleep 6s
+Sleep 400ms
+Type `command -v python3 || echo "No Python here"`
+Enter
+Wait+Line /^\$$/
+Sleep 900ms
+Type "./split 93.60 Ada Ben Cleo"
+Enter
+Wait+Line /^\$$/
+# Poster
+Sleep 3s
+
+# Chapter: Release it | Archive, checksums, installer and Homebrew formula
+Ctrl+L
+Sleep 300ms
+Type "cd .."
+Enter
+Wait+Line /^\$$/
+Type "kipferl release split.py --version 1.0.0 \"
+Enter
+Type "  --repository ada/split --target $TARGET"
+Enter
+Wait+Line /^\$$/
+Sleep 1500ms
+Type "cd dist/release/1.0.0 && ls"
+Enter
+Wait+Line /^\$$/
+Sleep 1200ms
+Type "sha256sum -c SHA256SUMS"
+Enter
+Wait+Line /^\$$/
+Sleep 4s
+
 Hide
-Type `test ! -e ../hello && test ! -e ../state && touch "$DEMO_ROOT/complete"`
+Type "touch /out/complete"
 Enter
-Sleep 150ms
 Sleep 500ms

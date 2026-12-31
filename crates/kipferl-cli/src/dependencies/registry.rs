@@ -7,6 +7,8 @@ use std::time::Duration;
 use pep508_rs::pep440_rs::Version;
 use serde_json::Value;
 
+use crate::named_error::at;
+
 use super::{Artifact, invalid, sha256};
 
 pub(super) const MAX_WHEEL_BYTES: u64 = 32 * 1024 * 1024;
@@ -203,8 +205,9 @@ pub(super) fn read_regular(path: &Path, maximum: u64) -> io::Result<Vec<u8>> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let metadata = file.metadata()?;
+        .open(path)
+        .map_err(at(path))?;
+    let metadata = file.metadata().map_err(at(path))?;
     if !metadata.is_file() || metadata.len() > maximum {
         return Err(invalid(format!(
             "{}: expected a regular file of at most {maximum} bytes",
@@ -213,9 +216,13 @@ pub(super) fn read_regular(path: &Path, maximum: u64) -> io::Result<Vec<u8>> {
     }
     let mut bytes = Vec::new();
     file.take(maximum.saturating_add(1))
-        .read_to_end(&mut bytes)?;
+        .read_to_end(&mut bytes)
+        .map_err(at(path))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > maximum {
-        return Err(invalid("file exceeds size limit"));
+        return Err(invalid(format!(
+            "{}: file exceeds size limit",
+            path.display()
+        )));
     }
     Ok(bytes)
 }

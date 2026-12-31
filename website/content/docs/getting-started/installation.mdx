@@ -1,33 +1,58 @@
 ---
 title: Installation
-description: Install kipferl on macOS or Linux
+description: Install Kipferl on macOS or Linux
 ---
 
+Kipferl runs on macOS and Linux, on ARM64 and x86_64. Homebrew is the easiest way:
 
-Kipferl 0.10.0 supports macOS and Linux, with project templates, local-module
-bundling, and compatibility-checked PyPI packages. Choose a direct download for
-an exact version or use Homebrew for the stable release channel.
+```bash
+brew install niklas-heer/tap/kipferl
+kipferl --version
+```
 
-## Stable release
+The second command prints `Kipferl v0.11.0`. Then continue with
+[your first app](/docs/getting-started/quick-start).
 
-Download [v0.10.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.10.0)
+You can also [download the file](#stable-release), or use the packages for
+[Arch Linux](#arch-linux--omarchy) and [Nix](#nix-flake).
+
+## Homebrew: upgrade [#stable-homebrew]
+
+```bash
+brew update
+brew upgrade kipferl
+```
+
+Read the [upgrade notes](/docs/guides/upgrading) before you move a project to a new
+version. If Homebrew still installs an older version, wait a little or use the
+direct download below.
+
+If the old μcharm 0.5 Homebrew formula is installed, replace it once. Kipferl had
+that name before 0.6.
+
+```bash
+brew uninstall --force ucharm
+brew install niklas-heer/tap/kipferl
+```
+
+## Direct download [#stable-release]
+
+Download [v0.11.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.11.0)
 for your operating system and CPU:
 
 | Platform | Stable binary | Checksum |
 | --- | --- | --- |
-| macOS Apple Silicon | [kipferl-macos-aarch64](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-macos-aarch64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-macos-aarch64.sha256) |
-| macOS Intel | [kipferl-macos-x86_64](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-macos-x86_64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-macos-x86_64.sha256) |
-| Linux x86_64 | [kipferl-linux-x86_64](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-linux-x86_64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-linux-x86_64.sha256) |
-| Linux ARM64 | [kipferl-linux-aarch64](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-linux-aarch64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-linux-aarch64.sha256) |
+| macOS Apple Silicon | [kipferl-macos-aarch64](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-macos-aarch64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-macos-aarch64.sha256) |
+| macOS Intel | [kipferl-macos-x86_64](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-macos-x86_64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-macos-x86_64.sha256) |
+| Linux x86_64 | [kipferl-linux-x86_64](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-linux-x86_64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-linux-x86_64.sha256) |
+| Linux ARM64 | [kipferl-linux-aarch64](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-linux-aarch64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-linux-aarch64.sha256) |
 
-Choose `asset` from the table before running these commands. This installs into
-a new directory and leaves your previous executable available for rollback:
+Set `asset` to the file for your computer, then download it with its checksum:
 
 ```bash
 asset=kipferl-macos-aarch64
-release=https://github.com/niklas-heer/kipferl/releases/download/v0.10.0
-release_dir=$(mktemp -d "$HOME/kipferl-0.10.0.XXXXXX")
-cd "$release_dir"
+release=https://github.com/niklas-heer/kipferl/releases/download/v0.11.0
+cd "$(mktemp -d)"
 curl -fLO "$release/$asset"
 curl -fLO "$release/$asset.sha256"
 ```
@@ -41,46 +66,23 @@ shasum -a 256 -c "$asset.sha256"
 sha256sum -c "$asset.sha256"
 ```
 
-Continue only when verification reports `OK`. Keep the downloaded files under
-their original names until verification succeeds. Then:
+Continue only if the command prints `OK`. The names of the two files must stay as
+they are until then. Now install the file:
 
 ```bash
-chmod +x "$asset"
-mv "$asset" kipferl
-./kipferl --version
-export PATH="$release_dir:$PATH"
-kipferl new --help
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$asset" "$HOME/.local/bin/kipferl"
+export PATH="$HOME/.local/bin:$PATH"
+kipferl --version
 ```
 
-The version should be `Kipferl v0.10.0`. The `PATH` change applies to this
-shell; opening a fresh shell restores your previous selection. Before upgrading
-a project, read the [changes that can affect your scripts](/docs/guides/packages#upgrade-to-0100).
-
-## Stable Homebrew
-
-Install the stable release on macOS or Linux:
-
-```bash
-brew install niklas-heer/tap/kipferl
-```
-
-Existing Kipferl users can run `brew update` and `brew upgrade kipferl`. The
-stable release workflow updates the formula on publication. If your tap still
-reports an older version, use the exact v0.10.0 download above.
-
-If the old μcharm 0.5 Homebrew formula is installed, replace it once.
-The deprecated `ucharm` command, imports, environment variables, and release
-asset aliases ended in 0.7.1. Update scripts to use `kipferl`; see the
-[0.7.1 migration steps](/docs/guides/packages#upgrade-to-071).
-
-```bash
-brew uninstall --force ucharm
-brew install niklas-heer/tap/kipferl
-```
+The last command prints `Kipferl v0.11.0`. The `export` line counts only for this
+terminal. Add it to the startup file of your shell, such as `~/.zshrc` or
+`~/.bashrc`, to keep it.
 
 ## Arch Linux / Omarchy
 
-On x86_64, add my signed `[nheer]` pacman repository once:
+On x86_64, add the signed `[nheer]` pacman repository once:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/niklas-heer/arch-repo/main/scripts/install-repo.sh | bash
@@ -93,87 +95,41 @@ omarchy pkg add kipferl    # Omarchy
 sudo pacman -S kipferl     # Arch Linux
 ```
 
-The packages and the repository database are GPG-signed (`x86_64`). See
+The packages and the package list are signed with GPG. See
 [niklas-heer/arch-repo](https://github.com/niklas-heer/arch-repo) for manual
-setup and key fingerprint verification.
-
-Confirm the installed version with `kipferl --version`.
+setup and to verify the key. A new version can arrive there a little later than on
+GitHub.
 
 ## Nix flake
 
-With [Nix](https://nixos.org) flakes on Linux or Apple Silicon macOS, build and
-install the latest `main` from source:
+On Linux or Apple Silicon macOS, [Nix](https://nixos.org) builds the newest source
+code of the `main` branch. It can be newer than the last release.
 
 ```bash
+nix run github:niklas-heer/kipferl -- --version   # try it without installing
 nix profile add github:niklas-heer/kipferl
 ```
 
-`main` may be ahead of the stable release; check `kipferl --version`.
-
 ## Older releases
 
-Keep a previous executable and project revision if you need rollback. Historical
-[v0.6.0 downloads](https://github.com/niklas-heer/kipferl/releases/tag/v0.6.0)
-remain available; that release predates the project and package workflows in
-these guides. Verify the checksum attached to the version you download.
+[All releases](https://github.com/niklas-heer/kipferl/releases) stay available. Keep
+the old executable until your projects work with the new one. The
+[v0.6.0 downloads](https://github.com/niklas-heer/kipferl/releases/tag/v0.6.0) and
+older ones don't have the project and package commands of this documentation.
 
-## Development checkout
+## Build it yourself
 
-To change Kipferl itself or try changes after the stable release, install the
-source checkout with the repository's pinned mise setup. This requires Git,
-mise 2026.9.1 or newer, and a native C compiler/linker. On macOS, use the Xcode Command Line Tools.
+To change Kipferl or to try its newest source code, follow
+[Developing Kipferl](/docs/guides/development).
 
-```bash
-git clone https://github.com/niklas-heer/kipferl.git
-cd kipferl
-mise trust
-mise install --locked rust python node bun cargo:bacon aqua:nextest-rs/nextest/cargo-nextest watchexec
-mise run setup
-mise run install
-export PATH="$HOME/.local/bin:$PATH"
-kipferl new --help
-```
+## If the wrong version starts
 
-`mise run install` links this checkout's CLI into `~/.local/bin`. Review task
-definitions before trusting them. See [Developing Kipferl](/docs/guides/development)
-for tool pins, tests, website tasks, and the distinction between newly compiled
-runtime code and the CLI's embedded prebuilt components.
+`command -v kipferl` shows which file your shell uses. If it is an old one, delete
+that file or put the folder of the new one first in `PATH`.
 
-If `--template` is absent from `kipferl new --help`, your shell is still finding
-an older CLI. Check `command -v kipferl` and select v0.10.0 or put
-the development symlink first on `PATH`. Source builds can share a version label
-while embedding different runtime bytes; package locks also check that identity.
+## Set up your editor
 
-## Verify Installation
-
-```bash
-kipferl --version
-```
-
-Stable installations show:
-
-```
-Kipferl v0.10.0
-```
-
-## Editor setup
-
-With v0.10.0, new projects include autocomplete stubs and Pyright configuration:
-
-```bash
-kipferl new my-cli --template cli
-cd my_cli
-```
-
-For an existing project, run `kipferl init` to add editor stubs. Use
-`kipferl init --help` for optional AI-tool instructions and editor integrations.
-See [project commands](/docs/commands/projects) to enable shell completion.
-
-## Next Steps
-
-<Cards>
-  <Card title="Quick Start" href="/docs/getting-started/quick-start" />
-  <Card title="What's new in 0.7" href="/blog/kipferl-0-7" />
-  <Card title="Kipferl 0.6 archive" href="/blog/kipferl-0-6" />
-  <Card title="Why we moved to Rust" href="/blog/rust-migration" />
-</Cards>
+`kipferl new` creates each project with autocomplete for the modules of Kipferl. For
+a project that you already have, run `kipferl init` in its folder.
+[Projects and tests](/docs/commands/projects#shell-completion) explains how to
+complete commands in your shell.

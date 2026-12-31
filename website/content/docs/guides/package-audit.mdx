@@ -1,6 +1,6 @@
 ---
 title: Compatibility guide
-description: See what you can build, which package workflows are verified, and what support should come next
+description: What you can build with the built-in modules, which PyPI packages work, and why many don't
 full: true
 ---
 
@@ -9,122 +9,40 @@ import { CompatibilityGuide, SupportPrioritiesGuide } from '@/components/package
 
 ## What can I use today?
 
-Build your CLI with the native modules first, then choose a PyPI package when
-you need something more. This guide separates useful behavior that has actually
-been exercised from a package that merely passes the compiler.
+Try the built-in modules first. Take a package from PyPI only if you need more. Few
+packages work so far.
 
 <CompatibilityGuide />
 
-## Inspect verified scopes from the CLI
+## Ask your own version of Kipferl [#inspect-verified-scopes-from-the-cli]
 
-Since 0.7.3, the CLI has an offline view of tested catalog records that match
-its exact embedded runtime and platform:
+We made the tests on this page with an older version, on a Mac with Apple Silicon.
+Your version knows which packages were tested with exactly its runtime and your
+system:
 
 ```bash
 kipferl deps verified
-kipferl deps verified --json
 ```
 
-It lists only the behavior scopes present in that binary's catalog; it does
-not copy website ratings into an existing installation. Website evidence can be
-newer than a released catalog, so use the exact package-card commands above,
-including `--allow-unverified` when shown.
-
-Since 0.7.3, the installer also skips optional transitive dependencies when
-their extra markers prove they are inactive. This does not add general extras
-or environment-marker support.
+If a package on this page is missing there, add it with `--allow-unverified` and test
+it in your program. [PyPI packages](/docs/guides/packages) explains how.
 
 ## What should work next?
 
 <SupportPrioritiesGuide />
 
-## Explore all 1,000 screened packages
+## Explore 1,000 popular packages [#explore-all-1000-screened-packages]
 
-The broad screen helps explain why a popular package is blocked. It checks
-compilation, not behavior, and does not resolve every dependency tree. Its
-44 compilation-complete distributions include 24 with Python source and 20
-without; they are **not 44 verified working libraries**. The behavior cards
-above answer a different, more useful question: what can I actually do with it?
+We also compiled the 1,000 packages with the most downloads. This shows why a package
+can't work, for example because it uses syntax that Kipferl doesn't have or contains
+native code.
 
-<details>
-<summary>Open the full source audit, filters, and technical evidence</summary>
+It doesn't show that a package works. Nothing was run. A package that compiles can
+still need a module that is missing. So a package without a known problem is
+**untested**, and that is all we know.
 
-The screen below was refreshed for 0.7.2 on macOS ARM64. The ranking uses the
-August 2026 monthly PyPI download snapshot, including automated downloads.
-Each release CLI embeds a fresh audit for its own runtime and platform. The
-0.7.2 rerun kept the same 999 available metadata pins, with ddtrace still
-metadata-limited. It found 770 source compiler blockers, 178 native-wheel
-constraints, five Python-version conflicts, one release without a usable wheel,
-and two resource limits. No category or first compiler blocker changed.
-
-<PackageAudit />
-
-Read the [0.7.2 comparison](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/release-0.7.2-comparison.md)
-for the controlled rerun. The comparisons below preserve the earlier language
-changes that produced the existing compilation gains.
-
-## Earlier dotted-import comparison
-
-The September 5, 2026 development comparison measured native dotted imports,
-which initialize parents, bind roots and aliases, and handle circular imports
-and failed-import retries. All **170 releases** whose first blocker was a
-dotted import progressed. Four finished compilation:
-`entrypoints==0.4`, `pytest-metadata==3.1.1`, `zope-event==6.2`, and
-`python-http-client==3.3.7`. The other **166** reached later syntax blockers.
-
-That comparison reached **44 compilation-complete distributions**, including
-**24 with Python source**, up from 40 and 20 respectively. These are candidates for
-focused dependency and behavior tests, not new compatibility approvals. Both
-screens use the same module compiler mode and the same 999 available metadata
-pins; ddtrace remains metadata-limited. Read the
-[dotted-import comparison](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/dotted-import-comparison.md).
-
-## Earlier language-patch comparison
-
-The earlier September 5, 2026 comparison measured trailing commas in
-parenthesized imports and function parameters,
-plus adjacent plain string and bytes literals. Its syntax checks use normal
-module compilation without executing the package. Source-bearing candidates
-that finish compilation increased from **12 to 20**; another **383 packages**
-reach a different first blocker. These candidates still need dependency,
-import, and behavior tests.
-
-The comparison reuses identical pinned releases and artifacts for 999 packages;
-ddtrace remained metadata-limited. Nine original `global` failures reflected the
-old checker's dynamic compilation mode, so the improvement is not entirely from
-new language constructs. Read the
-[before/after report](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/language-patch-comparison.md)
-and [next compatibility priorities](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/priorities.md).
-
-## Read the evidence correctly
-
-This broad audit inspects each package's selected latest release and wheel
-metadata, validates
-downloaded artifact hashes when available, and checks source compilation on the
-recorded PocketPy runtime. It does not run arbitrary package code or establish
-that imports, transitive dependencies, optional features, or application APIs
-work. **Sources that compile remain unverified.** A blocker in the selected
-release does not establish that older releases, other wheels, or the entire
-project are incompatible.
-
-The reason filter distinguishes source syntax failures, native or source-only
-distributions, unsupported dependency requirements, Python-version constraints,
-resource limits, and download failures. A failed download is missing evidence,
-not proof that a package is incompatible. Metadata-only findings do not claim
-that an artifact was downloaded or tested; each row makes that scope explicit.
-
-Verified source syntax failures also generate exact artifact/runtime blockers
-that the CLI merges with its [installation catalog](/docs/guides/packages).
-Metadata-only findings are not turned into verified artifact records. Passing
-compilation never becomes a catalog approval: tested entries still require
-reviewed behavior hooks. Even a tested catalog record
-only covers the behavior named in its evidence. A changed version, wheel,
-runtime build, or platform needs new evidence.
-
-## View the report from the CLI
-
-Release CLIs since 0.7.2 embed their platform's report and can show it offline, including
-outside a project directory:
+Every version of Kipferl contains this report for its own runtime and your system. Look
+there for current results:
 
 ```bash
 kipferl deps audit
@@ -132,33 +50,38 @@ kipferl deps audit --limit 100
 kipferl deps audit --json
 ```
 
-The default view summarizes categories and shows the first 20 ranked entries.
-`--limit` accepts 1 through 1,000. JSON always exports the complete embedded
-report, including provenance and runtime identity, and cannot be combined with
-`--limit`. Release preparation verifies that the report matches the exact
-embedded runtime and target. A development build can still report a mismatch
-when its runtime has been rebuilt without refreshing evidence; the CLI does not
-silently reuse that evidence.
+`--limit` takes 1 to 1,000. `--json` prints the whole report and can't be combined with
+`--limit`. You need no network and no project.
 
-## Inspect and reproduce
+<details>
+<summary>Open the table of the older report</summary>
 
-The interactive explorer reads the checked-in macOS ARM64 audit JSON at build
-time. Its summaries, filters, and rows all derive from that source. The release
-summary above describes the 0.7.2 rerun.
+This table comes from Kipferl 0.7.2 on macOS with Apple Silicon and from the download
+counts of August 2026. These counts include automated downloads. Newer versions of
+Kipferl accept more syntax, so a package can have another result today.
 
-- [Complete JSON evidence](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/popularity-audit.json)
-- [CSV results](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/popularity-audit.csv)
-- [Markdown report](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/popularity-audit.md)
-- [Per-platform release reports and checksums](https://github.com/niklas-heer/kipferl/releases/tag/v0.10.0)
-- [Package audit contributor reference](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/README.md)
+<PackageAudit />
 
-Use the recorded source location and parser diagnostic to create a minimal
-reproduction before changing the runtime. Add a focused regression for a fix,
-rerun the audit against the newly built binary, and keep its runtime hash with
-the result. See [runtime and catalog development](/docs/guides/development).
+## How to read it [#read-the-evidence-correctly]
 
-The release also attaches `popularity-snapshot.json` and
-`popularity-metadata.json`, each with a SHA-256 sidecar, so the ranking and
-shared metadata pins can be verified without a source checkout.
+- The report looks at one version of each package: the newest one at that time. Another
+  version can behave differently.
+- It stops at the first problem in a file. There can be more.
+- It doesn't check the packages that a package needs.
+- A failed download says nothing about the package.
+
+If a file has a syntax problem, `kipferl add` refuses exactly this file. A package that
+compiles never counts as tested because of that.
+
+## Get the data [#inspect-and-reproduce]
+
+- [JSON](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/popularity-audit.json),
+  [CSV](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/popularity-audit.csv)
+  and [summary](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/popularity-audit.md)
+  of this table
+- [Reports of the current release](https://github.com/niklas-heer/kipferl/releases/tag/v0.11.0)
+  for each system, with checksums
+- [How the report is made](https://github.com/niklas-heer/kipferl/blob/main/compatibility/packages/README.md),
+  with the comparisons of earlier versions
 
 </details>

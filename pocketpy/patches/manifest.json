@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 85,
+  "patchset_version": 87,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -655,6 +655,22 @@
     {
       "id": "0090-module-objects",
       "file": "pocketpy/patches/0090-module-objects.patch"
+    },
+    {
+      "id": "0091-format-fields",
+      "file": "pocketpy/patches/0091-format-fields.patch"
+    },
+    {
+      "id": "0092-assigned-function-names",
+      "file": "pocketpy/patches/0092-assigned-function-names.patch"
+    },
+    {
+      "id": "0093-generator-declaration",
+      "file": "pocketpy/patches/0093-generator-declaration.patch"
+    },
+    {
+      "id": "0094-format-large-index",
+      "file": "pocketpy/patches/0094-format-large-index.patch"
     }
   ]
 }

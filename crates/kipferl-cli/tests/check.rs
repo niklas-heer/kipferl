@@ -2,7 +2,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use serde_json::Value;
 
@@ -36,16 +36,21 @@ impl Fixture {
         fs::write(path, source).unwrap();
     }
 
-    fn check_in(&self, directory: &str, arguments: &[&str]) -> Output {
+    /// The check with the data of this version, as people run it.
+    fn plain(&self, directory: &str, arguments: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_kipferl"))
             .current_dir(self.0.join(directory))
             .env("KIPFERL_CACHE_DIR", self.0.join(".cache"))
             .env_remove("CLICOLOR_FORCE")
             .env_remove("FORCE_COLOR")
-            .args(["check", "--status", STATUS])
+            .arg("check")
             .args(arguments)
             .output()
             .unwrap()
+    }
+
+    fn check_in(&self, directory: &str, arguments: &[&str]) -> Output {
+        self.plain(directory, &[&["--status", STATUS], arguments].concat())
     }
 
     fn check(&self, arguments: &[&str]) -> Output {
@@ -88,11 +93,222 @@ app.py:3:8 unsupported Kipferl does not support the module asyncio yet.
 app.py:5:24 unsupported Kipferl's subprocess.run does not accept the argument text.
     Also on line 6
 
-Known differences from Python in what this program uses:
-  os.path.basename: rejects a Path (app.py:9)
+Known differences from Python:
+  app.py:9 os.path.basename: rejects a Path.
+    Also on line 10
 
 ✗ 1 file: 4 unsupported
-  2 uses differ from Python
+  1 known difference from Python listed above
+"
+    );
+}
+
+const RARE: &str = r#"{"schema": 1, "python": "3.12",
+    "causes": {"cut": {"about": "a long text is cut", "when": "a text has over 99 letters", "names": {
+        "os.getcwd": ["odd"], "os.getpid": ["odd"]}}},
+    "symbols": {
+        "os": {"kind": "module", "status": "verified"},
+        "os.fork": {"kind": "function", "status": "missing"},
+        "os.getcwd": {"kind": "function", "status": "different", "reasons": ["odd"]},
+        "os.getpid": {"kind": "function", "status": "different", "reasons": ["odd"]},
+        "os.a": {"kind": "function", "status": "untested"},
+        "os.b": {"kind": "function", "status": "untested"},
+        "os.c": {"kind": "function", "status": "untested"},
+        "os.d": {"kind": "function", "status": "untested"}}}"#;
+
+#[test]
+fn what_matters_rarely_is_counted_and_listed_on_request() {
+    let fixture = Fixture::new();
+    fixture.write("rare.json", RARE);
+    fixture.write(
+        "app.py",
+        "import os\ntry:\n    import rich\nexcept ImportError:\n    rich = None\nos.getcwd(), os.getcwd(), os.getpid()\nos.a(), os.b(), os.c(), os.d()\n",
+    );
+    let output = fixture.check(&["app.py", "--strict", "--status", "rare.json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "\
+✓ 1 file: nothing unsupported found
+  rich is not available, but the program handles that itself
+  1 known difference from Python depends on what the source does not show (list with --all)
+  No test compares os.a, os.b, os.c and 1 more with Python yet (list with --all)
+"
+    );
+    let output = fixture.check(&["app.py", "--all", "--status", "rare.json"]);
+    assert_eq!(
+        text(&output.stdout),
+        "\
+Differences that depend on what the source does not show:
+  app.py:6 os.getcwd and os.getpid: a long text is cut. This matters only when a text has over 99 letters.
+
+Handled by the program itself:
+  app.py:3 The module rich is not part of Kipferl and not a file of this program.
+
+No test compares these with Python yet:
+  os.a, os.b, os.c and os.d
+
+✓ 1 file: nothing unsupported found
+"
+    );
+    let report = fixture.json(&["app.py", "--status", "rare.json"]);
+    assert_eq!(report["summary"]["different"], 3);
+    assert_eq!(report["summary"]["rare"], 3);
+    assert_eq!(
+        report["findings"][1]["condition"],
+        "a text has over 99 letters"
+    );
+    assert_eq!(report["findings"][1]["rare"], true);
+}
+
+#[test]
+fn a_question_about_common_code_stands_in_the_short_report() {
+    let fixture = Fixture::new();
+    fixture.write("app.py", "import json\nprint(json.loads(input()))\n");
+    let output = fixture.plain("", &["app.py", "--strict"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "\
+✓ 1 file: nothing unsupported found
+  json.loads differs from Python if a whole number goes beyond ±9,223,372,036,854,775,807, which the source does not show
+"
+    );
+}
+
+#[test]
+fn strict_fails_on_a_difference_that_the_source_shows() {
+    let fixture = Fixture::new();
+    fixture.write("flag.py", "import re\nprint(re.IGNORECASE.name)\n");
+    fixture.write("text.py", "import re\nprint(re.IGNORECASE)\n");
+    for (file, arguments, code) in [
+        ("flag.py", &["--strict"][..], 1),
+        ("text.py", &[], 0),
+        ("text.py", &["--strict"], 1),
+    ] {
+        let output = fixture.plain("", &[&[file], arguments].concat());
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{file} {arguments:?}: {}",
+            text(&output.stdout)
+        );
+    }
+}
+
+/// Short calls with the verdict of the check and what `CPython` 3.12 prints.
+/// Kipferl runs each one, so a wrong verdict fails here:
+///
+/// - `fails`: the check says unsupported, and Kipferl stops with an error.
+/// - `differs`: the check shows a difference, and Kipferl prints something else.
+/// - `silent`: the check says nothing, and Kipferl prints the same.
+/// - `open`: the check asks or counts, and claims nothing.
+#[test]
+fn the_verdict_on_a_call_is_what_the_engine_does() {
+    let calls: Vec<(String, String, String)> =
+        serde_json::from_str(include_str!("fixtures/check-verdicts.json")).expect("calls");
+    let fixture = Fixture::new();
+    for (index, (_, source, _)) in calls.iter().enumerate() {
+        fixture.write(&format!("app/{index}.py"), source);
+    }
+    let checked = fixture.plain("app", &[".", "--json"]);
+    let report: Value = serde_json::from_slice(&checked.stdout).expect("JSON");
+    let findings = report["findings"].as_array().expect("findings");
+    let problem = |index: usize| {
+        let (verdict, source, expected) = calls.get(index)?;
+        let file = format!("{index}.py");
+        let mut said = findings.iter().filter(|finding| finding["file"] == file);
+        let is_open = said.clone().all(|finding| finding["rare"] == true);
+        let ran = Command::new(env!("CARGO_BIN_EXE_kipferl"))
+            .args(["run", &file])
+            .current_dir(fixture.0.join("app"))
+            .env("KIPFERL_CACHE_DIR", fixture.0.join(".cache"))
+            .output()
+            .expect("kipferl run");
+        let is_same = ran.status.success() && text(&ran.stdout) == *expected;
+        let is_right = match verdict.as_str() {
+            "fails" => {
+                !ran.status.success() && said.any(|finding| finding["status"] == "unsupported")
+            }
+            "differs" => {
+                ran.status.success()
+                    && !is_same
+                    && !is_open
+                    && said.all(|finding| finding["status"] == "different")
+            }
+            "silent" => is_same && said.next().is_none(),
+            "open" => is_open && said.next().is_some(),
+            _ => false,
+        };
+        (!is_right).then(|| {
+            let said: Vec<_> = findings
+                .iter()
+                .filter(|finding| finding["file"] == file)
+                .map(|finding| (&finding["status"], &finding["name"], &finding["rare"]))
+                .collect();
+            format!(
+                "{verdict}: {source}\n  the check: {said:?}\n  Kipferl: {}{}",
+                text(&ran.stdout),
+                text(&ran.stderr).lines().last().unwrap_or_default()
+            )
+        })
+    };
+    let next = AtomicUsize::new(0);
+    let problems: Vec<_> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed))
+                        .take_while(|index| *index < calls.len())
+                        .filter_map(problem)
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("worker"))
+            .collect()
+    });
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn every_file_with_the_same_difference_is_named() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "a.py",
+        "import re\nprint(re.I)\nprint(re.I)\nint(input())\n",
+    );
+    fixture.write("b.py", "import re\nprint(re.I)\nint(input())\n");
+    let output = fixture.plain("", &[".", "--all"]);
+    let shown = text(&output.stdout);
+    for expected in [
+        "  a.py:2 re.I: ",
+        "    Also in a.py:3, b.py:2\n",
+        "  a.py:4 int: ",
+        "    Also in b.py:3\n",
+    ] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+}
+
+#[test]
+fn a_syntax_error_shows_its_line_and_what_follows_from_it() {
+    let fixture = Fixture::new();
+    fixture.write("app.py", "import asyncio\nif True:\n    print 'hello'\n");
+    let output = fixture.check(&["app.py"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stdout),
+        "\
+app.py:3:11 invalid Simple statements must be separated by newlines or semicolons.
+        print 'hello'
+              ^
+    print needs parentheses: print(\"text\").
+    Python stops here, so the rest of the file was not checked.
+
+✗ 1 file: 1 not valid Python 3.12
 "
     );
 }
@@ -111,14 +327,15 @@ fn json_has_stable_fields_and_matches_its_schema() {
     assert_eq!(report["untested"], serde_json::json!(["os.walk"]));
     assert_eq!(
         report["summary"],
-        serde_json::json!({"invalid": 0, "unsupported": 1, "different": 0, "unknown": 1, "guarded": 1, "untested": 1})
+        serde_json::json!({"invalid": 0, "unsupported": 1, "different": 0, "unknown": 1, "guarded": 1, "rare": 0, "untested": 1})
     );
     assert_eq!(
         report["findings"][1],
         serde_json::json!({
             "file": "app.py", "line": 6, "column": 4, "end_line": 6, "end_column": 8,
             "status": "unsupported", "kind": "name", "name": "os.fork",
-            "reason": "Kipferl does not support os.fork yet.", "suggestion": null, "guarded": false
+            "reason": "Kipferl does not support os.fork yet.", "suggestion": null, "guarded": false,
+            "condition": null, "rare": false
         })
     );
 
@@ -403,7 +620,7 @@ fn a_build_names_every_del_method_and_the_app_says_nothing() {
         "part.py:2:9",
         "    Clean up with",
         "Kipferl ignores __slots__",
-        "(app.py:5)",
+        "app.py:5 Kipferl ignores",
     ] {
         assert!(checked.contains(expected), "{expected}: {checked}");
     }

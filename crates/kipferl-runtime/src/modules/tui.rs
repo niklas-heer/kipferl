@@ -1,64 +1,70 @@
-use std::ffi::c_int;
-use std::fmt::Write as _;
-use std::io::{self, Write};
+//! `tui`: boxes, tables, rules, messages and progress for people.
+//!
+//! The signatures here are the ones in `stubs/tui.pyi`. A test compares them.
 
-use kipferl_pocketpy_sys as ffi;
-
-use super::tui_core::{self, BorderStyle};
-use crate::native::{
-    Arguments, NativeFunction, NativeIntConstant, NativeModule, NativeSignature, RootFrame, Value,
-    return_string, return_value, runtime_error, type_error, value_error,
+use super::ansi::named_color;
+use super::ansi_core::Color;
+use super::py_api::{
+    Args, Error, Kept, Obj, Py, PyResult, callback, raise, type_error, value_error,
 };
+use super::terminal_output::{columns, write};
+use super::terminal_text::{fill, lines, one_line, pad, width};
+use super::tui_core::{self, BorderStyle, Style};
+use crate::native::{NativeIntConstant, NativeModule, NativeSignature};
 
-const FUNCTIONS: &[NativeFunction] = &[
-    NativeFunction {
-        name: c"visible_len",
-        callback: visible_len,
-    },
-    NativeFunction {
-        name: c"success",
-        callback: success,
-    },
-    NativeFunction {
-        name: c"error",
-        callback: error,
-    },
-    NativeFunction {
-        name: c"warning",
-        callback: warning,
-    },
-    NativeFunction {
-        name: c"info",
-        callback: info,
-    },
-    NativeFunction {
-        name: c"progress_done",
-        callback: progress_done,
-    },
-    NativeFunction {
-        name: c"spinner_frame",
-        callback: spinner_frame,
-    },
-];
+/// The largest box, rule or bar, in columns.
+const MAX_COLUMNS: usize = 1_000_000;
+/// The largest table, in characters.
+const MAX_TABLE: usize = 100_000_000;
+const DEFAULT_RULE: usize = 80;
+const DEFAULT_BAR: usize = 40;
+/// A label gives up its space before a progress bar becomes shorter than this.
+const SHORT_BAR: usize = 10;
 
 const SIGNATURES: &[NativeSignature] = &[
     NativeSignature {
         signature: c"style(text, fg=None, bg=None, bold=False, dim=False, italic=False, underline=False, strikethrough=False)",
         callback: style,
     },
-    // These declarations intentionally preserve the production Zig binding,
-    // including its historical parameter-name mismatches with the stubs.
     NativeSignature {
-        signature: c"box(content, title=None, border_color=None, padding=0, border_style=None)",
+        signature: c"box(content, title=None, border='rounded', border_color=None, padding=1)",
         callback: box_output,
     },
     NativeSignature {
-        signature: c"rule(title=None, color=None, align=0, width=0)",
+        signature: c"rule(title=None, char='─', color=None, width=None, align=2)",
         callback: rule,
     },
     NativeSignature {
         signature: c"progress(current, total, label=None, width=40, color=None, elapsed=None)",
         callback: progress,
+    },
+    NativeSignature {
+        signature: c"progress_done()",
+        callback: progress_done,
+    },
+    NativeSignature {
+        signature: c"visible_len(text)",
+        callback: visible_len,
+    },
+    NativeSignature {
+        signature: c"success(message)",
+        callback: success,
+    },
+    NativeSignature {
+        signature: c"error(message)",
+        callback: error,
+    },
+    NativeSignature {
+        signature: c"warning(message)",
+        callback: warning,
+    },
+    NativeSignature {
+        signature: c"info(message)",
+        callback: info,
+    },
+    NativeSignature {
+        signature: c"spinner_frame(index)",
+        callback: spinner_frame,
     },
     NativeSignature {
         signature: c"spinner(frame, message=None, color=None)",
@@ -73,23 +79,23 @@ const SIGNATURES: &[NativeSignature] = &[
 const INT_CONSTANTS: &[NativeIntConstant] = &[
     NativeIntConstant {
         name: c"BORDER_ROUNDED",
-        value: tui_core::BORDER_ROUNDED,
+        value: 0,
     },
     NativeIntConstant {
         name: c"BORDER_SQUARE",
-        value: tui_core::BORDER_SQUARE,
+        value: 1,
     },
     NativeIntConstant {
         name: c"BORDER_DOUBLE",
-        value: tui_core::BORDER_DOUBLE,
+        value: 2,
     },
     NativeIntConstant {
         name: c"BORDER_HEAVY",
-        value: tui_core::BORDER_HEAVY,
+        value: 3,
     },
     NativeIntConstant {
         name: c"BORDER_NONE",
-        value: tui_core::BORDER_NONE,
+        value: 4,
     },
     NativeIntConstant {
         name: c"ALIGN_LEFT",
@@ -108,510 +114,512 @@ const INT_CONSTANTS: &[NativeIntConstant] = &[
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"tui",
     kind: crate::native::NativeModuleKind::Create,
-    functions: FUNCTIONS,
+    functions: &[],
     signatures: SIGNATURES,
     int_constants: INT_CONSTANTS,
     type_aliases: &[],
     initializer: None,
 };
 
-fn write_output(bytes: &[u8]) {
-    let mut output = io::stdout().lock();
-    let _ = output.write_all(bytes);
-    let _ = output.flush();
-}
-
-fn return_none() -> bool {
-    let mut roots = RootFrame::new();
-    let none = roots.none();
-    return_value(none)
-}
-
-fn legacy_c_string(mut value: String) -> String {
-    if let Some(nul) = value.find('\0') {
-        value.truncate(nul);
-    }
+/// The text of a `str`. A lone surrogate cannot be shown and becomes "�".
+fn characters(value: Obj) -> Option<String> {
     value
+        .str_bytes()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn optional_string(arguments: &Arguments, index: usize, c_string: bool) -> Option<String> {
-    let value = arguments.get(index)?;
-    if value.is_none() {
-        return None;
+fn text(arguments: &Args, index: usize, name: &str) -> PyResult<String> {
+    characters(arguments.get(index)?).ok_or_else(|| type_error(&format!("{name} must be a string")))
+}
+
+fn optional_text(arguments: &Args, index: usize, name: &str) -> PyResult<Option<String>> {
+    arguments
+        .some(index)
+        .map(|value| {
+            characters(value).ok_or_else(|| {
+                type_error(&format!(
+                    "{name} must be a string or None, not {}",
+                    value.type_name()
+                ))
+            })
+        })
+        .transpose()
+}
+
+/// Text that is only shown, so it can be any value.
+fn optional_label(arguments: &Args, index: usize) -> PyResult<Option<String>> {
+    arguments.some(index).map(shown).transpose()
+}
+
+/// The text of any value, as `print()` shows it.
+fn shown(value: Obj) -> PyResult<String> {
+    if let Some(text) = characters(value) {
+        return Ok(text);
     }
-    let value = value.string()?;
-    Some(if c_string {
-        legacy_c_string(value)
+    Ok(characters(value.str()?).unwrap_or_default())
+}
+
+fn integer(value: Obj, name: &str) -> PyResult<i64> {
+    value
+        .value()
+        .integer()
+        .ok_or_else(|| type_error(&format!("{name} must be int, not {}", value.type_name())))
+}
+
+/// An argument that counts columns. `None` stands for the default.
+fn size(arguments: &Args, index: usize, name: &str, default: usize) -> PyResult<usize> {
+    let Some(value) = arguments.some(index) else {
+        return Ok(default);
+    };
+    let size = usize::try_from(integer(value, name)?)
+        .map_err(|_| value_error(&format!("{name} must be non-negative")))?;
+    if size > MAX_COLUMNS {
+        return Err(raise(Error::Runtime, &format!("{name} is too large")));
+    }
+    Ok(size)
+}
+
+fn color(arguments: &Args, index: usize, name: &str) -> PyResult<Option<Color>> {
+    optional_text(arguments, index, name)?.map_or(Ok(None), |color| named_color(&color))
+}
+
+/// A border by its name or by its `BORDER_*` number.
+fn border(arguments: &Args, index: usize, default: BorderStyle) -> PyResult<BorderStyle> {
+    let named = arguments.some(index);
+    let Some(value) = named.filter(|name| characters(*name).as_deref() != Some("")) else {
+        return Ok(default);
+    };
+    let style = if let Some(number) = value.value().integer() {
+        BorderStyle::numbered(number)
+    } else if let Some(name) = characters(value) {
+        BorderStyle::named(&name)
     } else {
-        value
+        return Err(type_error(&format!(
+            "border must be a string, not {}",
+            value.type_name()
+        )));
+    };
+    style.ok_or_else(|| {
+        let shown: String = value
+            .repr()
+            .ok()
+            .and_then(characters)
+            .unwrap_or_default()
+            .chars()
+            .take(40)
+            .collect();
+        value_error(&format!(
+            "unknown border {shown}, use 'rounded', 'square', 'double', 'heavy' or 'none'"
+        ))
     })
 }
 
-fn style_prefix(color: Option<&str>) -> (String, &'static str) {
-    if tui_core::no_color() {
-        return (String::new(), "");
-    }
-    let start = tui_core::style_code(color, None, false, false, false, false, false);
-    if start.is_empty() {
-        (start, "")
-    } else {
-        (start, "\x1b[0m")
+#[derive(Clone, Copy)]
+enum Align {
+    Left,
+    Right,
+    Center,
+}
+
+/// Where a title stands, by its `ALIGN_*` number.
+fn align(arguments: &Args, index: usize) -> PyResult<Align> {
+    let Some(value) = arguments.some(index) else {
+        return Ok(Align::Center);
+    };
+    match integer(value, "align")? {
+        0 => Ok(Align::Left),
+        1 => Ok(Align::Right),
+        2 => Ok(Align::Center),
+        number => Err(value_error(&format!(
+            "unknown align {number}, use tui.ALIGN_LEFT, tui.ALIGN_CENTER or tui.ALIGN_RIGHT"
+        ))),
     }
 }
 
-unsafe extern "C" fn visible_len(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
-    let Some(text) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"text must be a string");
-    };
+callback!(visible_len, |arguments| {
+    let text = shown(arguments.get(0)?)?;
     if text.len() >= 4096 {
-        return value_error(c"text too long");
+        return Err(value_error("text too long"));
     }
-    let mut roots = RootFrame::new();
-    let length = roots.integer(i64::try_from(tui_core::visible_len(&text)).unwrap_or(i64::MAX));
-    return_value(length)
-}
+    Ok(Py::Int(i64::try_from(width(&text)).unwrap_or(i64::MAX)))
+});
 
-unsafe extern "C" fn style(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(text) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"text must be a string");
-    };
-    let foreground = optional_string(&arguments, 1, true);
-    let background = optional_string(&arguments, 2, true);
-    let prefix = tui_core::style_code(
-        foreground.as_deref(),
-        background.as_deref(),
-        arguments.get(3).and_then(Value::boolean).unwrap_or(false),
-        arguments.get(4).and_then(Value::boolean).unwrap_or(false),
-        arguments.get(5).and_then(Value::boolean).unwrap_or(false),
-        arguments.get(6).and_then(Value::boolean).unwrap_or(false),
-        arguments.get(7).and_then(Value::boolean).unwrap_or(false),
-    );
-    if prefix.is_empty() || tui_core::no_color() {
-        return return_string(&text);
+callback!(style, |arguments| {
+    let text = text(arguments, 0, "text")?;
+    let foreground = color(arguments, 1, "fg")?;
+    let background = color(arguments, 2, "bg")?;
+    let mut decorations = [false; 5];
+    for (index, decoration) in (3..).zip(&mut decorations) {
+        *decoration = arguments.get(index)?.truthy()?;
     }
-    return_string(&format!("{prefix}{text}\x1b[0m"))
-}
+    Ok(Style::new(decorations, foreground, background)
+        .apply(&text)
+        .into())
+});
 
-unsafe extern "C" fn box_output(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(content) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"content must be a string");
-    };
-    let title = optional_string(&arguments, 1, true);
-    let border = optional_string(&arguments, 2, true).unwrap_or_else(|| "rounded".to_owned());
-    let border_color = optional_string(&arguments, 3, true);
-    let Ok(padding) = usize::try_from(arguments.get(4).and_then(Value::integer).unwrap_or(1))
-    else {
-        return value_error(c"padding must be non-negative");
-    };
-    if padding > 1_000_000 {
-        return runtime_error(c"box is too large");
-    }
+callback!(box_output, |arguments| {
+    let content = text(arguments, 0, "content")?;
+    let title = optional_label(arguments, 1)?.filter(|title| !title.is_empty());
+    let chars = tui_core::border_chars(border(arguments, 2, BorderStyle::Rounded)?);
+    let edge = Style::color(color(arguments, 3, "border_color")?);
+    let padding = size(arguments, 4, "padding", 1)?;
+    let sides = padding.saturating_mul(2);
+    let room = columns().map(|columns| columns.saturating_sub(sides.saturating_add(2)).max(1));
 
-    let chars = tui_core::box_chars(BorderStyle::for_box(&border));
-    let maximum_width = content
-        .split('\n')
-        .map(tui_core::visible_len)
+    // The title stands between a border character and a space on each side.
+    let title = title.map(|title| {
+        one_line(
+            &title,
+            room.map(|room| room.saturating_add(sides).saturating_sub(4)),
+        )
+    });
+    let title_width = title.as_deref().map_or(0, width);
+    let content = lines(&content, room);
+    let content_width = content
+        .iter()
+        .map(|line| width(line))
+        .chain(title.is_some().then(|| {
+            let least = title_width.saturating_add(4).saturating_sub(sides);
+            let usual = title_width.saturating_add(2);
+            room.map_or(usual, |room| usual.min(room)).max(least)
+        }))
         .max()
         .unwrap_or(0);
-    let title_length = title.as_ref().map_or(0, String::len);
-    let title_width = if title.is_some() {
-        title_length.saturating_add(4)
-    } else {
-        0
-    };
-    let content_width = maximum_width.max(title_width.saturating_sub(2));
-    let Some(inner_width) = content_width.checked_add(padding.saturating_mul(2)) else {
-        return runtime_error(c"box is too large");
-    };
-    if inner_width > 1_000_000 {
-        return runtime_error(c"box is too large");
+    let inner_width = content_width.saturating_add(sides);
+    if inner_width > MAX_COLUMNS {
+        return Err(raise(Error::Runtime, "box is too large"));
     }
 
-    let (color_start, color_end) = style_prefix(border_color.as_deref());
-    let mut output = String::new();
-    output.push_str(&color_start);
+    let mut output = edge.start.clone();
     output.push_str(chars.tl);
-    if let Some(title) = title.as_deref() {
+    if let Some(title) = title {
         output.push_str(chars.h);
-        output.push_str(color_end);
-        output.push_str(tui_core::own_style("\x1b[1m"));
-        output.push(' ');
-        output.push_str(title);
-        output.push(' ');
-        output.push_str(tui_core::own_style("\x1b[0m"));
-        output.push_str(&color_start);
-        output.push_str(&tui_core::repeat(
-            chars.h,
-            inner_width.saturating_sub(title_length.saturating_add(3)),
-        ));
+        output.push_str(edge.end);
+        output.push_str(&Style::bold().apply(&format!(" {title} ")));
+        output.push_str(&edge.start);
+        let used = title_width.saturating_add(3);
+        output.push_str(&chars.h.repeat(inner_width.saturating_sub(used)));
     } else {
-        output.push_str(&tui_core::repeat(chars.h, inner_width));
+        output.push_str(&chars.h.repeat(inner_width));
     }
-
     output.push_str(chars.tr);
-    output.push_str(color_end);
+    output.push_str(edge.end);
     output.push('\n');
 
-    let side_padding = " ".repeat(padding);
-    for line in content.split('\n') {
-        let line = legacy_c_string(line.to_owned());
-        output.push_str(&color_start);
-        output.push_str(chars.v);
-        output.push_str(color_end);
-        output.push_str(&side_padding);
-        output.push_str(&tui_core::pad_left(&line, content_width));
-        output.push_str(&side_padding);
-        output.push_str(&color_start);
-        output.push_str(chars.v);
-        output.push_str(color_end);
-        output.push('\n');
+    let side = edge.apply(chars.v);
+    let space = " ".repeat(padding);
+    for line in content {
+        let line = pad(&line, content_width);
+        output.extend([&side, &space, &line, &space, &side, "\n"]);
     }
 
-    output.push_str(&color_start);
-    output.push_str(chars.bl);
-    output.push_str(&tui_core::repeat(chars.h, inner_width));
-    output.push_str(chars.br);
-    output.push_str(color_end);
+    let bottom = format!("{}{}{}", chars.bl, chars.h.repeat(inner_width), chars.br);
+    output.push_str(&edge.apply(&bottom));
     output.push('\n');
-    write_output(output.as_bytes());
-    return_none()
-}
+    write(&output)?;
+    Ok(Py::None)
+});
 
-unsafe extern "C" fn rule(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let title = optional_string(&arguments, 0, true);
-    let character = optional_string(&arguments, 1, true).unwrap_or_else(|| "─".to_owned());
-    let color = optional_string(&arguments, 2, true);
-    let width = arguments
-        .get(3)
-        .and_then(Value::integer)
-        .unwrap_or(80)
-        .max(0);
-    if width > 1_000_000 {
-        return runtime_error(c"rule is too large");
-    }
-    let (color_start, color_end) = style_prefix(color.as_deref());
-    let mut output = String::new();
-    if let Some(title) = title.as_deref() {
-        let title_length = i64::try_from(title.len()).unwrap_or(i64::MAX);
-        let side = ((width.saturating_sub(title_length).saturating_sub(2)) / 2).max(0);
-        output.push_str(&color_start);
-        output.push_str(&tui_core::repeat(
-            &character,
-            usize::try_from(side).unwrap_or(0),
-        ));
-        output.push_str(color_end);
-        output.push(' ');
-        output.push_str(title);
-        output.push(' ');
-        let remaining = width
-            .saturating_sub(side)
-            .saturating_sub(title_length)
-            .saturating_sub(2)
-            .max(0);
-        output.push_str(&color_start);
-        output.push_str(&tui_core::repeat(
-            &character,
-            usize::try_from(remaining).unwrap_or(0),
-        ));
-    } else {
-        output.push_str(&color_start);
-        output.push_str(&tui_core::repeat(
-            &character,
-            usize::try_from(width).unwrap_or(0),
-        ));
-    }
-    output.push_str(color_end);
-    output.push('\n');
-    write_output(output.as_bytes());
-    return_none()
-}
-
-fn status_message(
-    argc: c_int,
-    stack: ffi::py_StackRef,
-    color: &'static str,
-    symbol: &'static str,
-) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
-    let Some(message) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"message must be a string");
+callback!(rule, |arguments| {
+    let title = optional_label(arguments, 0)?.filter(|title| !title.is_empty());
+    let character = optional_text(arguments, 1, "char")?.unwrap_or_else(|| "─".to_owned());
+    let line = Style::color(color(arguments, 2, "color")?);
+    let available = columns();
+    let columns = match arguments.some(3).map(|value| value.value().integer()) {
+        // As with a width of 0, only the title is left.
+        Some(Some(..0)) => 0,
+        _ => size(arguments, 3, "width", DEFAULT_RULE)?,
     };
+    let align = align(arguments, 4)?;
+    let columns = available.map_or(columns, |available| available.min(columns));
+
+    let output = title.map_or_else(
+        || line.apply(&fill(&character, columns)),
+        |title| {
+            let room = available.map(|available| available.saturating_sub(2));
+            let title = one_line(&title, room);
+            let part = |columns| line.apply(&fill(&character, columns));
+            let title_width = width(&title);
+            let beside = columns.saturating_sub(title_width.saturating_add(1));
+            match align {
+                Align::Left => format!("{title} {}", part(beside)),
+                Align::Right => format!("{} {title}", part(beside)),
+                Align::Center => {
+                    let around = beside.saturating_sub(1);
+                    let left = around.checked_div(2).unwrap_or(0);
+                    let right = around.saturating_sub(left);
+                    format!("{} {title} {}", part(left), part(right))
+                }
+            }
+        },
+    );
+    write(&format!("{output}\n"))?;
+    Ok(Py::None)
+});
+
+fn status_message(arguments: &Args, color: &str, symbol: &str) -> PyResult<Py> {
+    let message = shown(arguments.get(0)?)?;
     let output = if tui_core::no_color() {
         format!("{symbol} {message}\n")
     } else {
         format!("\x1b[1;{color}m{symbol} \x1b[0m{message}\n")
     };
-    write_output(output.as_bytes());
-    return_none()
+    write(&output)?;
+    Ok(Py::None)
 }
 
-unsafe extern "C" fn success(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    status_message(argc, stack, "32", tui_core::SYMBOL_SUCCESS)
+callback!(success, |arguments| status_message(
+    arguments,
+    "32",
+    tui_core::SYMBOL_SUCCESS
+));
+callback!(error, |arguments| status_message(
+    arguments,
+    "31",
+    tui_core::SYMBOL_ERROR
+));
+callback!(warning, |arguments| status_message(
+    arguments,
+    "33",
+    tui_core::SYMBOL_WARNING
+));
+callback!(info, |arguments| status_message(
+    arguments,
+    "34",
+    tui_core::SYMBOL_INFO
+));
+
+/// Replace the line that the cursor is on. It must fit the terminal, because
+/// the next call cannot replace a line that went on below.
+fn write_status_line(line: &str) -> PyResult<Py> {
+    write(&format!("\r{line}\x1b[K"))?;
+    Ok(Py::None)
 }
 
-unsafe extern "C" fn error(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    status_message(argc, stack, "31", tui_core::SYMBOL_ERROR)
+/// The columns of a line that is drawn again and again. The last column stays
+/// free, because the cursor waits there.
+fn status_columns() -> Option<usize> {
+    columns().map(|columns| columns.saturating_sub(1))
 }
 
-unsafe extern "C" fn warning(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    status_message(argc, stack, "33", tui_core::SYMBOL_WARNING)
-}
+callback!(progress, |arguments| {
+    let current = integer(arguments.get(0)?, "current")?;
+    let total = integer(arguments.get(1)?, "total")?;
+    let label = optional_label(arguments, 2)?;
+    let mut bar = size(arguments, 3, "width", DEFAULT_BAR)?;
+    let style = Style::color(color(arguments, 4, "color")?);
+    let elapsed = arguments
+        .some(5)
+        .map(|value| {
+            value
+                .value()
+                .number()
+                .map(tui_core::elapsed)
+                .or_else(|| characters(value).map(|text| one_line(&text, None)))
+                .ok_or_else(|| {
+                    type_error(&format!(
+                        "elapsed must be a number, a string or None, not {}",
+                        value.type_name()
+                    ))
+                })
+        })
+        .transpose()?;
 
-unsafe extern "C" fn info(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    status_message(argc, stack, "34", tui_core::SYMBOL_INFO)
-}
-
-unsafe extern "C" fn progress(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(current) = arguments.get(0).and_then(Value::integer) else {
-        return type_error(c"current must be int");
-    };
-    let Some(total) = arguments.get(1).and_then(Value::integer) else {
-        return type_error(c"total must be int");
-    };
-    let label = optional_string(&arguments, 2, true);
-    let Ok(width) = u32::try_from(arguments.get(3).and_then(Value::integer).unwrap_or(40)) else {
-        return value_error(c"width must be a non-negative 32-bit integer");
-    };
-    if width > 1_000_000 {
-        return runtime_error(c"progress bar is too large");
-    }
-    let color = optional_string(&arguments, 4, true);
-    let elapsed = arguments.get(5).and_then(|value| {
-        if value.is_none() {
-            None
-        } else {
-            value.number()
-        }
-    });
-    let (color_start, color_end) = style_prefix(color.as_deref());
-    let mut output = String::from("\r");
-    if let Some(label) = label {
-        output.push_str(&label);
-        output.push(' ');
-    }
-    output.push_str(&color_start);
-    output.push_str(&tui_core::progress_bar(
-        low_word(current),
-        low_word(total),
-        width,
-    ));
-    output.push_str(color_end);
-    output.push(' ');
-    output.push_str(&tui_core::percent_string(
-        low_word(current),
-        low_word(total),
-    ));
+    let mut behind = format!(" {}", tui_core::percent(current, total));
     if let Some(elapsed) = elapsed {
-        let _ = write!(output, "  {}s", tui_core::elapsed_string(elapsed));
+        behind.push_str("  ");
+        behind.push_str(&elapsed);
     }
-    output.push_str("\x1b[K");
-    write_output(output.as_bytes());
-    return_none()
-}
-
-unsafe extern "C" fn progress_done(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 0) {
-        return false;
+    let room = status_columns().map(|columns| columns.saturating_sub(width(&behind)));
+    let mut before = String::new();
+    if let Some(label) = label {
+        let room = room.map(|room| room.saturating_sub(bar.min(SHORT_BAR).saturating_add(1)));
+        let label = one_line(&label, room);
+        if room != Some(0) {
+            before = format!("{label} ");
+        }
     }
-    write_output(b"\n");
-    return_none()
-}
-
-unsafe extern "C" fn spinner_frame(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
+    if let Some(room) = room {
+        bar = bar.min(room.saturating_sub(width(&before)));
     }
-    let Some(index) = arguments.get(0).and_then(Value::integer) else {
-        return type_error(c"index must be int");
-    };
-    return_string(tui_core::spinner_frame(low_word(index)))
-}
+    let bar = style.apply(&tui_core::progress_bar(current, total, bar));
+    write_status_line(&format!("{before}{bar}{behind}"))
+});
 
-unsafe extern "C" fn spinner(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(index) = arguments.get(0).and_then(Value::integer) else {
-        return type_error(c"index must be int");
-    };
-    let message = optional_string(&arguments, 1, false);
-    let color = optional_string(&arguments, 2, true);
-    let (color_start, color_end) = style_prefix(color.as_deref());
-    let mut output = format!(
-        "\r{color_start}{}{color_end}",
-        tui_core::spinner_frame(low_word(index))
-    );
+callback!(progress_done, |_| {
+    write("\n")?;
+    Ok(Py::None)
+});
+
+callback!(spinner_frame, |arguments| Ok(Py::from(
+    tui_core::spinner_frame(integer(arguments.get(0)?, "index")?)
+)));
+
+callback!(spinner, |arguments| {
+    let frame = tui_core::spinner_frame(integer(arguments.get(0)?, "frame")?);
+    let message = optional_label(arguments, 1)?;
+    let style = Style::color(color(arguments, 2, "color")?);
+    let mut line = style.apply(frame);
     if let Some(message) = message {
-        output.push(' ');
-        output.push_str(&message);
+        let room = status_columns().map(|columns| columns.saturating_sub(2));
+        line.push(' ');
+        line.push_str(&one_line(&message, room));
     }
-    output.push_str("\x1b[K");
-    write_output(output.as_bytes());
-    return_none()
-}
+    write_status_line(&line)
+});
 
-fn horizontal_line(
-    output: &mut String,
-    edges: (&str, &str, &str),
-    horizontal: &str,
-    widths: &[usize],
-    color_start: &str,
-    color_end: &str,
-) {
-    let (left, middle, right) = edges;
-    output.push_str(color_start);
-    output.push_str(left);
-    for (index, width) in widths.iter().enumerate() {
-        output.push_str(&tui_core::repeat(horizontal, width.saturating_add(2)));
-        if index < widths.len().saturating_sub(1) {
-            output.push_str(middle);
+/// The cells of a table. A cell can be any value; `None` leaves it empty. A
+/// row that is `None` is left out.
+fn cells(table: Obj) -> PyResult<Vec<Vec<String>>> {
+    let rows = table.map_items(|row| {
+        if row.is_none() {
+            return Ok(None);
         }
-    }
-    output.push_str(right);
-    output.push_str(color_end);
-    output.push('\n');
-}
-
-unsafe extern "C" fn table(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(rows) = arguments.get(0) else {
-        return type_error(c"rows must be a list");
-    };
-    let Some(row_count) = rows.list_len() else {
-        return type_error(c"rows must be a list");
-    };
-    if row_count == 0 {
-        return return_none();
-    }
-    let Some(first_row) = rows.list_item(0) else {
-        return type_error(c"rows must not be empty");
-    };
-    let Some(column_count) = first_row.list_len() else {
-        return type_error(c"each row must be a list");
-    };
-    if column_count == 0 {
-        return return_none();
-    }
-
-    let has_headers = arguments.get(1).and_then(Value::boolean).unwrap_or(false);
-    let border = optional_string(&arguments, 2, false).unwrap_or_else(|| "square".to_owned());
-    let border_color = optional_string(&arguments, 3, true);
-    let chars = tui_core::table_chars(BorderStyle::for_table(&border));
-    let actual_columns = column_count.min(32);
-    let mut widths = vec![0_usize; actual_columns];
-    measure_columns(rows, row_count, actual_columns, &mut widths);
-
-    let (color_start, color_end) = style_prefix(border_color.as_deref());
-    let mut output = String::new();
-    horizontal_line(
-        &mut output,
-        (chars.tl, chars.th, chars.tr),
-        chars.h,
-        &widths,
-        &color_start,
-        color_end,
-    );
-    for row_index in 0..row_count {
-        let Some(row) = rows.list_item(row_index) else {
-            continue;
-        };
-        let Some(row_length) = row.list_len() else {
-            continue;
-        };
-        output.push_str(&color_start);
-        output.push_str(chars.v);
-        output.push_str(color_end);
-        for (column_index, width) in widths.iter().enumerate() {
-            output.push(' ');
-            let cell = if column_index < row_length {
-                row.list_item(column_index)
-                    .and_then(Value::string)
-                    .unwrap_or_default()
+        row.map_items(|cell| {
+            if cell.is_none() {
+                Ok(String::new())
             } else {
-                String::new()
-            };
-            if has_headers && row_index == 0 {
-                output.push_str(tui_core::own_style("\x1b[1m"));
+                shown(cell)
             }
-            output.push_str(&cell);
-            if has_headers && row_index == 0 {
-                output.push_str(tui_core::own_style("\x1b[0m"));
-            }
-            output.push_str(&" ".repeat(width.saturating_sub(tui_core::visible_len(&cell))));
-            output.push(' ');
-            output.push_str(&color_start);
-            output.push_str(chars.v);
-            output.push_str(color_end);
-        }
-        output.push('\n');
-        if has_headers && row_index == 0 && row_count > 1 {
-            horizontal_line(
-                &mut output,
-                (chars.lv, chars.cross, chars.rv),
-                chars.h,
-                &widths,
-                &color_start,
-                color_end,
-            );
-        }
+        })
+        .ok_or_else(|| {
+            type_error(&format!(
+                "each row must be a list or tuple, not {}",
+                row.type_name()
+            ))
+        })?
+        .map(Some)
+    });
+    let rows = rows.ok_or_else(|| {
+        type_error(&format!(
+            "rows must be a list or tuple, not {}",
+            table.type_name()
+        ))
+    })??;
+    Ok(rows.into_iter().flatten().collect())
+}
+
+/// The lines of a cell in a column that got `limit` columns.
+fn cell_lines(cell: &str, limit: Option<usize>) -> Vec<String> {
+    match limit {
+        Some(limit) if limit < tui_core::WRAPPED => vec![one_line(cell, Some(limit))],
+        limit => lines(cell, limit),
     }
-    horizontal_line(
-        &mut output,
-        (chars.bl, chars.bh, chars.br),
-        chars.h,
-        &widths,
-        &color_start,
-        color_end,
-    );
-    write_output(output.as_bytes());
-    return_none()
 }
 
-// These legacy counters use their low 32 bits, including negative spinner indices.
-const fn low_word(value: i64) -> u32 {
-    let [a, b, c, d, ..] = value.to_le_bytes();
-    u32::from_le_bytes([a, b, c, d])
+/// The width of each column when its cells may take `limits`.
+fn column_widths(rows: &[Vec<String>], limits: &[Option<usize>]) -> Vec<usize> {
+    limits
+        .iter()
+        .enumerate()
+        .map(|(column, limit)| {
+            rows.iter()
+                .filter_map(|row| row.get(column))
+                .flat_map(|cell| cell_lines(cell, *limit))
+                .map(|line| width(&line))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect()
 }
 
-fn measure_columns(rows: Value, row_count: usize, actual_columns: usize, widths: &mut [usize]) {
-    for row_index in 0..row_count {
-        let Some(row) = rows.list_item(row_index) else {
-            continue;
-        };
-        let Some(row_length) = row.list_len() else {
-            continue;
-        };
-        for (column_index, width) in widths
-            .iter_mut()
+callback!(table, |arguments| {
+    let rows = Kept::new(arguments.get(0)?);
+    let headers = arguments.get(1)?.truthy()?;
+    let style = border(arguments, 2, BorderStyle::Square)?;
+    let edge = Style::color(color(arguments, 3, "border_color")?);
+    let rows = cells(rows.get())?;
+    let count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if count == 0 {
+        return Ok(Py::None);
+    }
+
+    let open = style == BorderStyle::None;
+    // Borders and the spaces beside them, or two spaces between open columns.
+    let between = if open {
+        count.saturating_sub(1).saturating_mul(2)
+    } else {
+        count.saturating_mul(3).saturating_add(1)
+    };
+    let natural = column_widths(&rows, &vec![None; count]);
+    let mut limits = natural.clone();
+    if let Some(columns) = columns() {
+        tui_core::shrink(&mut limits, columns.saturating_sub(between));
+    }
+    let limits: Vec<Option<usize>> = natural
+        .iter()
+        .zip(&limits)
+        .map(|(natural, limit)| (limit < natural).then_some(*limit))
+        .collect();
+    let widths = if limits.iter().all(Option::is_none) {
+        natural
+    } else {
+        column_widths(&rows, &limits)
+    };
+    let total = widths
+        .iter()
+        .fold(between, |total, width| total.saturating_add(*width));
+    if total.saturating_mul(rows.len()) > MAX_TABLE {
+        return Err(raise(Error::Runtime, "table is too large"));
+    }
+
+    let chars = tui_core::border_chars(style);
+    let horizontal = |left: &str, middle: &str, right: &str| {
+        let parts: Vec<String> = widths
+            .iter()
+            .map(|width| chars.h.repeat(width.saturating_add(2)))
+            .collect();
+        let line = format!("{left}{}{right}", parts.join(middle));
+        format!("{}\n", edge.apply(&line))
+    };
+    let side = edge.apply(chars.v);
+    let bold = Style::bold();
+
+    let mut output = String::new();
+    if !open {
+        output.push_str(&horizontal(chars.tl, chars.th, chars.tr));
+    }
+    let last = rows.len().saturating_sub(1);
+    for (index, row) in rows.iter().enumerate() {
+        let header = headers && index == 0;
+        let row: Vec<Vec<String>> = limits
+            .iter()
             .enumerate()
-            .take(row_length.min(actual_columns))
-        {
-            let cell = row
-                .list_item(column_index)
-                .and_then(Value::string)
-                .unwrap_or_default();
-            *width = (*width).max(tui_core::visible_len(&cell));
+            .map(|(column, limit)| {
+                row.get(column)
+                    .map_or_else(Vec::new, |cell| cell_lines(cell, *limit))
+            })
+            .collect();
+        for line in 0..row.iter().map(Vec::len).max().unwrap_or(0).max(1) {
+            let parts = widths.iter().zip(&row).map(|(width, cell)| {
+                let text = cell.get(line).map_or("", String::as_str);
+                let text = pad(text, *width);
+                let end = text.trim_end_matches(' ').len();
+                let (text, space) = text.split_at_checked(end).unwrap_or((&text, ""));
+                if header && !text.is_empty() {
+                    format!("{}{space}", bold.apply(text))
+                } else {
+                    format!("{text}{space}")
+                }
+            });
+            if open {
+                let line = parts.collect::<Vec<_>>().join("  ");
+                output.push_str(line.trim_end_matches(' '));
+            } else {
+                output.push_str(&side);
+                for part in parts {
+                    output.extend([" ", &part, " ", &side]);
+                }
+            }
+            output.push('\n');
+        }
+        if header && index != last && !open {
+            output.push_str(&horizontal(chars.lv, chars.cross, chars.rv));
         }
     }
-}
+    if !open {
+        output.push_str(&horizontal(chars.bl, chars.bh, chars.br));
+    }
+    write(&output)?;
+    Ok(Py::None)
+});

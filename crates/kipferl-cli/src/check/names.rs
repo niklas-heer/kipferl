@@ -139,6 +139,40 @@ impl<'a> Names<'a> {
         })
     }
 
+    /// The one expression that gives a name its value, and the scope to read it
+    /// in. A name with several values, or one from outside, has none.
+    pub fn definition(&self, expression: &Expr, start: usize) -> Option<(&'a Expr, usize)> {
+        let Expr::Name(name) = expression else {
+            return None;
+        };
+        let mut next = Some(start);
+        while let Some(index) = next {
+            let scope = self.scopes.get(index)?;
+            next = scope.parent;
+            if scope.is_class && index != start {
+                continue;
+            }
+            match scope.names.get(name.id.as_str()).map(Vec::as_slice) {
+                None => {}
+                Some([Binding::Expression(value, scope)]) => return Some((value, *scope)),
+                Some(_) => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether a name gets a whole number from the source somewhere.
+    pub fn holds_whole_number(&self, name: &str, scope: usize) -> bool {
+        let bindings = self
+            .scopes
+            .get(scope)
+            .and_then(|scope| scope.names.get(name));
+        bindings.into_iter().flatten().any(|binding| {
+            matches!(binding, Binding::Expression(Expr::NumberLiteral(literal), _)
+                if literal.value.is_int())
+        })
+    }
+
     /// The class of an object that a module holds, such as `sys.stdout`.
     pub fn object(&self, name: &str) -> Option<&'static str> {
         self.support
@@ -273,7 +307,10 @@ fn result_of(name: &str) -> Option<&'static str> {
         | "datetime.datetime.fromtimestamp"
         | "datetime.datetime.strptime" => "datetime.datetime",
         "datetime.date.today" => "datetime.date",
-        "hashlib.sha256" | "hashlib.md5" | "hashlib.sha1" | "hashlib.new" => "hashlib.HASH",
+        "hashlib.md5" | "hashlib.new" | "hashlib.sha1" | "hashlib.sha224" | "hashlib.sha256"
+        | "hashlib.sha384" | "hashlib.sha512" | "hashlib.HASH.copy" => "hashlib.HASH",
+        "uuid.uuid1" | "uuid.uuid3" | "uuid.uuid4" | "uuid.uuid5" => "uuid.UUID",
+        "hmac.new" | "hmac.HMAC.copy" => "hmac.HMAC",
         "logging.getLogger" => "logging.Logger",
         "sqlite3.connect" => "sqlite3.Connection",
         "sqlite3.Connection.cursor" => "sqlite3.Cursor",
@@ -303,9 +340,14 @@ fn result_of(name: &str) -> Option<&'static str> {
         | "pathlib.Path.stem"
         | "pathlib.Path.suffix"
         | "pathlib.Path.read_text"
+        | "hashlib.HASH.hexdigest"
+        | "hmac.HMAC.hexdigest"
         | "json.dumps" => "builtins.str",
         "builtins.str.split" | "builtins.str.splitlines" | "builtins.sorted" => "builtins.list",
-        "builtins.str.encode" | "pathlib.Path.read_bytes" => "builtins.bytes",
+        "builtins.str.encode"
+        | "hashlib.HASH.digest"
+        | "hmac.HMAC.digest"
+        | "pathlib.Path.read_bytes" => "builtins.bytes",
         _ => return None,
     })
 }

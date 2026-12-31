@@ -1,106 +1,138 @@
 ---
 title: Your first app
-description: Create, develop, test, and ship your first standalone Kipferl CLI
+description: Create, change, test and ship your first command-line app
 ---
 
+In this tutorial you create a small command-line app, change it, and build one
+executable from it. You need [Kipferl](/docs/getting-started/installation)
+and an editor.
 
-This tutorial takes a small CLI from an empty directory to an executable you
-can move to another machine with the same operating system and architecture.
-Install [v0.10.0](/docs/getting-started/installation#stable-release)
-for this workflow; v0.6.0 predates these project commands. Confirm that
-`kipferl --version` reports `v0.10.0` and `kipferl new --help` lists
-`--template` before continuing. A development checkout also supports the workflow.
+## Create a project
 
-## Create a working project
-
+{/* docs: run */}
 ```bash
-kipferl new hello --template cli
+kipferl new hello
 cd hello
 ```
 
-You now have `hello.py`, a `README.md`, a starter test in `tests/test_app.py`,
-editor stubs under `.kipferl/stubs`, a `pyrightconfig.json`, and project defaults:
+The folder now has these files:
 
+| File | Purpose |
+| --- | --- |
+| `hello.py` | The program |
+| `tests/test_app.py` | A first test |
+| `kipferl.json` | The settings of the project |
+| `README.md` | How to run, test and build it |
+| `pyrightconfig.json` and `.kipferl/` | Autocomplete for your editor |
+
+`kipferl.json` tells the other commands what to run and what to build:
+
+{/* docs: same kipferl.json */}
 ```json
 {
+  "assets": [],
+  "description": "Look around your computer.",
   "entry": "hello.py",
   "output": "dist/hello",
-  "assets": [],
-  "tests": ["tests"]
+  "tests": [
+    "tests"
+  ],
+  "version": "0.1.0"
 }
 ```
 
-The CLI template includes argument parsing and `--help`. Explore it before
-making changes:
+## Run it
 
+{/* docs: run */}
 ```bash
 kipferl run -- --help
-kipferl run -- tools git python3
 ```
 
-For an API client or a guided interactive app, choose `--template api` or
-`--template interactive` when creating the project. Each comes with runnable
-code and a test, and needs no pip install. The generated README explains its
-arguments. See [project commands](/docs/commands/projects) for the full layout.
+{/* docs: output */}
+```text
+usage: hello.py [-h] COMMAND ...
 
-## Develop and test
+Look around your computer.
 
+options:
+  -h, --help  show this help message and exit
+
+commands:
+  COMMAND
+    tools     show which programs are installed
+    files     show the largest files in a folder
+```
+
+Everything after `--` goes to your program. Try its two commands:
+
+{/* docs: run */}
+```bash
+kipferl run -- tools git python3
+kipferl run -- files . --top 3
+```
+
+## Change it
+
+Start the program so that it runs again after every change:
+
+{/* docs: run */}
 ```bash
 kipferl dev
 ```
 
-Kipferl runs `hello.py` immediately. Open it in your editor, change the text in
-`description`, and save: the app restarts. The watcher stays open after the app exits and
-restores terminal settings after interactive prompts. Stop it with `Ctrl-C`.
-Use `kipferl run` for one execution, or `kipferl dev --clear` for a fresh screen
-on each restart. Configuration and template files are watched too.
+It shows a table of installed programs and waits. Now open `hello.py` in your editor
+and find this line:
 
-Run the starter test and add assertions for your changes:
-
-```bash
-kipferl test
+{/* docs: in hello.py */}
+```python
+TOOLS = ["git", "python3", "node", "cargo", "docker"]
 ```
 
-Tests are ordinary Python scripts named `test_*.py`. Each runs in a separate
-process; failed assertions or other nonzero exits make the command fail. There
-is no pytest dependency. Run the tests after each meaningful change and before
-shipping. See [the development reference](/docs/commands/dev) for extra watch
-paths and application arguments.
+Remove some names or add your own, then save the file. The program runs again and
+shows a new table. Press `Ctrl-C` to stop.
 
-## Ship one executable
+## Test and check it
 
+{/* docs: run */}
+```bash
+kipferl test
+kipferl check
+```
+
+`kipferl test` runs every `test_*.py` file in `tests/`. These are ordinary Python
+scripts. If an `assert` fails, the command fails too. You don't need pytest.
+
+`kipferl check` looks for Python features that Kipferl does not support. It reads
+your program and doesn't run it. It finds no such problem in this one. The line about
+`int` names a limit: a whole number in Kipferl has at most 64 bits.
+[The page about `check`](/docs/commands/check) explains the output.
+
+## Build one executable
+
+{/* docs: run */}
 ```bash
 kipferl build
 ./dist/hello --help
 ```
 
-The default build embeds the runtime and your application's local Python
-modules. A missing module stops the build, unless the program handles it.
-You do not need a Rust compiler. Try the result from a directory containing
-only the executable:
+`dist/hello` contains your program and everything it needs. Copy it to another
+folder, or to another computer with the same operating system and processor type. It
+runs there without Python and without Kipferl.
 
+For another system, name the target:
+
+{/* docs: skip the download of the other runtime needs the network */}
 ```bash
-mkdir -p /tmp/kipferl-hello-demo
-cp dist/hello /tmp/kipferl-hello-demo/hello
-cd /tmp/kipferl-hello-demo
-./hello --help
+kipferl build --target linux-aarch64 -o dist/hello-linux-arm
 ```
 
-The recipient needs no Kipferl or Python installation. Choose a different
-target when the recipient has a different operating system or CPU:
+Kipferl asks before it downloads the runtime for that system.
 
-```bash
-# Run this from your hello project
-kipferl build --target linux-x86_64 -o dist/hello-linux
-```
+## Next steps
 
-Data files need an explicit `assets` entry or `--asset`; read them relative to
-`__file__` so they work after packaging. See [portable packaging](/docs/guides/packaging)
-for a complete example, dependency limits, and isolation checks.
-
-## Build your second app
-
-Use a [tested recipe](/docs/guides/recipes) to process CSV, fetch a JSON API,
-inspect a source directory, or generate a report. Keep the generated editor
-configuration for autocomplete, and enable [shell completion](/docs/commands/projects#shell-completion)
-for commands and options.
+- [Start from another template](/docs/commands/projects#start-with-a-template): an
+  HTTP client, or a program with menus and questions.
+- [Adapt a recipe](/docs/guides/recipes): summarize a CSV file, read a JSON API, count
+  the files of a project, or write a report.
+- [Pack data files](/docs/guides/packaging) into your app.
+- [Release your app](/docs/commands/release) for macOS and Linux.

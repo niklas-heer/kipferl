@@ -10,7 +10,8 @@ print(repr(ansi.fg(196)))\n\
 print(repr(ansi.bg('#f50')))\n\
 print(repr(ansi.rgb(1, 2, 3)))\n\
 print(repr(ansi.rgb(1, 2, 3, True)))\n\
-print(repr(ansi.rgb(256, -1, 511)))\n\
+print(ansi.rgb(300, 256, -1) == ansi.rgb(44, 0, 255))\n\
+print(repr(ansi.bg(color=236) + ansi.rgb(r=1, g=2, b=3, bg=True)))\n\
 print(repr(ansi.strikethrough()))");
 
     assert!(output.status.success(), "{}", text(&output.stderr));
@@ -23,7 +24,8 @@ print(repr(ansi.strikethrough()))");
 '\\x1b[48;2;255;85;0m'\n\
 '\\x1b[38;2;1;2;3m'\n\
 '\\x1b[48;2;1;2;3m'\n\
-'\\x1b[38;2;0;255;255m'\n\
+True\n\
+'\\x1b[48;5;236m\\x1b[48;2;1;2;3m'\n\
 '\\x1b[9m'\n"
     );
     assert_eq!(text(&output.stderr), "");
@@ -32,7 +34,18 @@ print(repr(ansi.strikethrough()))");
 #[test]
 fn preserves_ansi_argument_errors() {
     for (source, expected) in [
-        ("import ansi; ansi.fg()", "TypeError: too few arguments"),
+        (
+            "import ansi; ansi.fg()",
+            "TypeError: fg() missing 1 required positional argument: 'color'",
+        ),
+        (
+            "import ansi; ansi.fg('purple')",
+            "ValueError: unknown color \"purple\", use a name such as 'red' or 'bright_red', or a hex code such as '#ff5500'",
+        ),
+        (
+            "import ansi; ansi.bg(256)",
+            "ValueError: a color number must be from 0 to 255",
+        ),
         (
             "import ansi; ansi.fg([])",
             "TypeError: color must be a string or int",
@@ -41,7 +54,10 @@ fn preserves_ansi_argument_errors() {
             "import ansi; ansi.rgb('1', 2, 3)",
             "TypeError: r must be int",
         ),
-        ("import ansi; ansi.bold(1)", "TypeError: too many arguments"),
+        (
+            "import ansi; ansi.bold(1)",
+            "TypeError: bold() takes 0 positional arguments but 1 was given",
+        ),
     ] {
         let output = run(source);
         assert_eq!(output.status.code(), Some(1));

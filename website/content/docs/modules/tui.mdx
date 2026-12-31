@@ -10,23 +10,34 @@ The `tui` module provides high-level UI components for beautiful terminal output
 import tui
 ```
 
-`from kipferl import ...` remains a source-transform compatibility path, but
-new code should use the native module directly.
+Older scripts may contain `from kipferl import tui`. That still works, but new code
+should use `import tui`.
 
 ## Status Messages
 
-Display styled status messages with icons:
+Print a message with a colored symbol:
 
 ```python
-tui.success("Build completed!")    # ✓ Build completed!
-tui.error("Build failed")          # ✗ Build failed
-tui.warning("Deprecated API")      # ⚠ Deprecated API
-tui.info("Starting server...")     # ℹ Starting server...
+tui.success("Build completed!")
+tui.error("Build failed")
+tui.warning("Deprecated API")
+tui.info("Starting server...")
 ```
+
+Output:
+```
+✓ Build completed!
+✗ Build failed
+⚠ Deprecated API
+ℹ Starting server...
+```
+
+A message can be any value, such as an exception. All four functions write to
+the standard output.
 
 ## Boxes
 
-Draw bordered boxes around content:
+Draw a border around text:
 
 ```python
 tui.box("Hello, World!", title="Greeting", border_color="cyan")
@@ -34,10 +45,13 @@ tui.box("Hello, World!", title="Greeting", border_color="cyan")
 
 Output:
 ```
-╭─ Greeting ────────╮
-│ Hello, World!     │
-╰───────────────────╯
+╭─ Greeting ────╮
+│ Hello, World! │
+╰───────────────╯
 ```
+
+The text can have several lines. In a terminal, lines that do not fit wrap
+inside the box.
 
 ### Parameters
 
@@ -45,9 +59,9 @@ Output:
 |-----------|------|---------|-------------|
 | `content` | str | required | Text to display inside the box |
 | `title` | str | None | Optional title in the top border |
-| `border` | str | "rounded" | Border style: "rounded", "square", "double", "heavy", "none" |
+| `border` | str | "rounded" | Border style: "rounded", "square", "double", "heavy", "none". Another name raises `ValueError` |
 | `border_color` | str | None | Border color (see colors below) |
-| `padding` | int | 1 | Padding inside the box |
+| `padding` | int | 1 | Spaces to the left and right of the text |
 
 ## Tables
 
@@ -56,8 +70,8 @@ Display formatted tables with optional headers:
 ```python
 tui.table([
     ["Name", "Age", "Role"],
-    ["Alice", "28", "Engineer"],
-    ["Bob", "34", "Designer"],
+    ["Alice", 28, "Engineer"],
+    ["Bob", 34, "Designer"],
 ], headers=True)
 ```
 
@@ -71,11 +85,35 @@ Output:
 └───────┴─────┴──────────┘
 ```
 
+A cell can be any value. `None` leaves it empty. Rows can have different
+lengths, and cells can have several lines. A row that is `None` is left out.
+
+If the table is wider than the terminal, its widest columns become narrower:
+
+1. Long cells wrap, in columns of at least 4 characters.
+2. If that is not enough, columns get as narrow as 2 characters. Cells in
+   columns of less than 4 characters are cut and end with `…`.
+3. If the table still does not fit, it keeps its full width.
+
+Output to a file or pipe always has the full width.
+
+`border="none"` prints columns without lines:
+
+```python
+tui.table([["Name", "Size"], ["app.py", "2 KB"]], headers=True, border="none")
+```
+
+Output:
+```
+Name    Size
+app.py  2 KB
+```
+
 ### Parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `rows` | list | required | List of rows, each row is a list of cell values |
+| `rows` | list | required | The rows. Each row is a list or tuple of cells |
 | `headers` | bool | False | If True, first row is styled as header with separator |
 | `border` | str | "square" | Border style: "square", "rounded", "double", "heavy", "none" |
 | `border_color` | str | None | Border color |
@@ -85,7 +123,7 @@ Output:
 Draw horizontal dividers:
 
 ```python
-tui.rule("Section Title", color="cyan")
+tui.rule("Section Title", color="cyan", width=47)
 ```
 
 Output:
@@ -93,14 +131,28 @@ Output:
 ──────────────── Section Title ────────────────
 ```
 
+Use `align` to put the title at one end:
+
+```python
+tui.rule("Files", align=tui.ALIGN_LEFT, width=20)
+tui.rule("Done", align=tui.ALIGN_RIGHT, width=20)
+```
+
+Output:
+```
+Files ──────────────
+─────────────── Done
+```
+
 ### Parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `title` | str | None | Optional centered title |
-| `char` | str | "─" | Character to use for the rule |
+| `title` | str | None | Optional title |
+| `char` | str | "─" | What the rule is made of |
 | `color` | str | None | Color for the rule |
-| `width` | int | 80 | Total width of the rule |
+| `width` | int | None | Columns of the rule. The default is 80, or the width of the terminal if that is less |
+| `align` | int | `tui.ALIGN_CENTER` | Where the title stands: `tui.ALIGN_LEFT`, `tui.ALIGN_CENTER` or `tui.ALIGN_RIGHT` |
 
 ## Progress Bars
 
@@ -117,10 +169,13 @@ for i in range(101):
 tui.progress_done()
 ```
 
-Output:
+Output after a few seconds:
 ```
-Downloading ████████████████░░░░░░░░░░░░░░ 53%  2.6s
+Downloading ███████████████░░░░░░░░░░░░░░░ 53%  2.6s
 ```
+
+Every call draws over the line of the call before. `progress_done()` ends the
+line. In a narrow terminal the bar becomes shorter, and a long label is cut.
 
 ### Parameters
 
@@ -131,7 +186,7 @@ Downloading ████████████████░░░░░░�
 | `label` | str | None | Label before the progress bar |
 | `width` | int | 40 | Width of the progress bar |
 | `color` | str | None | Color for the filled portion |
-| `elapsed` | float | None | Elapsed time in seconds to display |
+| `elapsed` | float or str | None | Elapsed time in seconds to display, or your own text |
 
 ## Spinners
 
@@ -145,6 +200,12 @@ for i in range(30):
     time.sleep(0.1)
 tui.progress_done()
 tui.success("Done!")
+```
+
+Output at the end:
+```
+⠏ Loading data...
+✓ Done!
 ```
 
 ### Parameters
@@ -164,6 +225,11 @@ styled = tui.style("Important!", fg="red", bold=True)
 print(styled)
 ```
 
+Output:
+```
+Important!
+```
+
 ### Parameters
 
 | Parameter | Type | Default | Description |
@@ -180,9 +246,11 @@ print(styled)
 ## Colors
 
 Available color names:
-- Basic: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`/`grey`
-- Hex: `#ff5500`, `#abc`
-- RGB values via `ansi.rgb(r, g, b)`
+- Names: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray` or `grey`
+- Bright names: `bright_red`, `bright_green`, `bright_yellow`, `bright_blue`, `bright_magenta`, `bright_cyan`, `bright_white`
+- Hex codes: `#ff5500`, `#abc`
+
+A name that `tui` does not know raises `ValueError`.
 
 ## Colors and NO_COLOR
 
@@ -202,18 +270,32 @@ should print plain text into files and pipes.
 
 ### visible_len
 
-Get the visible length of text (excluding ANSI escape codes):
+Get the width of text in a terminal, without its escape codes:
 
 ```python
 styled = tui.style("Hello", fg="red", bold=True)
-print(len(styled))              # 19 (includes escape codes)
-print(tui.visible_len(styled)) # 5 (visible characters only)
+print(len(styled), tui.visible_len(styled))
+print(tui.visible_len("界"))
 ```
+
+Output:
+```
+16 5
+2
+```
+
+The result is the number of columns in a terminal, where characters such as `界`
+and most emoji take two. A text of 4096 bytes or more raises `ValueError`.
 
 ### spinner_frame
 
-Get a single spinner frame character:
+Get a single spinner character:
 
 ```python
-frame = tui.spinner_frame(0)  # Returns "⠋"
+print(tui.spinner_frame(0), tui.spinner_frame(1))
+```
+
+Output:
+```
+⠋ ⠙
 ```

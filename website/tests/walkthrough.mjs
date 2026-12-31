@@ -105,8 +105,9 @@ async function desktop(browser) {
     `${production}/`,
   );
   assert.ok(await page.locator('a[href="https://nheer.io/?v=1"]').count());
-  await page.locator('a[href="#try"]').click();
   const panel = page.locator("#try");
+  // The visitor knows that this is a simulation before the first click.
+  await panel.getByText("This is a simulation").waitFor();
   for (const [file, results] of Object.entries(cases)) {
     await button(page, `${file}.py`).focus();
     await page.keyboard.press("Enter");
@@ -143,23 +144,83 @@ async function desktop(browser) {
     320, 360, 390, 430, 700, 701, 800, 801, 1024, 1440, 1920,
   ]) {
     await page.setViewportSize({ width, height: 900 });
-    const overflow = await page.evaluate(() =>
-      [...document.querySelectorAll("body, #try, #try *")]
+    const overflow = await page.evaluate(() => {
+      // Code may be wider than the screen if it scrolls inside its window.
+      const scrolls = (el) =>
+        el &&
+        (getComputedStyle(el).overflowX === "auto" ||
+          scrolls(el.parentElement));
+      return [...document.querySelectorAll("body, main *")]
         .filter(
-          (el) => el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1,
+          (el) =>
+            el.clientWidth > 1 &&
+            el.scrollWidth > el.clientWidth + 1 &&
+            !scrolls(el),
         )
-        .map((el) => el.className),
-    );
+        .map((el) => el.className);
+    });
     assert.deepEqual(overflow, [], String(width));
   }
   await button(page, "Start over").click();
   assert.equal(await panel.locator("output strong").count(), 0);
-  await page.locator('a[href="#demo"]').click();
-  await page.locator("#demo button").first().click();
+  await page.getByRole("button", { name: /^Play the video/ }).click();
   await page.waitForFunction(
     () => document.querySelector("#demo video").currentTime > 0.1,
   );
+  await page.locator("#demo ol button").nth(1).click();
+  await page.waitForFunction(() => {
+    const [, second] = document.querySelectorAll("#demo ol button");
+    const [minutes, seconds] = second.innerText.split("\n")[0].split(":");
+    const time = document.querySelector("#demo video").currentTime;
+    return second.ariaCurrent === "step" && time >= +minutes * 60 + +seconds;
+  });
+  for (const [name, start] of [
+    ["Copy filetypes.py", "import argparse"],
+    ["Copy three commands", "kipferl check filetypes.py\nkipferl build"],
+  ]) {
+    await button(page, name).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(copied.startsWith(start), copied);
+  }
   await page.close();
+}
+
+// The install command and the picture are both there without scrolling. The
+// picture is loaded once, in the right shape, and nothing moves while it loads.
+async function hero(browser) {
+  for (const [width, height, shape] of [
+    [390, 844, "kipferl-small-"],
+    [1280, 800, "kipferl-"],
+  ]) {
+    for (const colorScheme of ["light", "dark"]) {
+      const page = await browser.newPage({
+        viewport: { width, height },
+        colorScheme,
+      });
+      const pictures = [];
+      page.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (pathname.startsWith("/hero/")) pictures.push(pathname);
+      });
+      await page.addInitScript(() => {
+        window.shift = 0;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) window.shift += entry.value;
+        }).observe({ type: "layout-shift", buffered: true });
+      });
+      await page.goto(live ? production : local, { waitUntil: "networkidle" });
+      const copy = await button(page, "Copy install command").boundingBox();
+      const picture = await page.locator("picture img").boundingBox();
+      assert.ok(copy.y + copy.height < height, "the command is visible");
+      assert.ok(picture.y + picture.height < height, "the picture is visible");
+      assert.equal(pictures.length, 1, pictures.join());
+      assert.match(pictures[0], new RegExp(`^/hero/${shape}\\d+\\.avif$`));
+      const shift = await page.evaluate(() => window.shift);
+      assert.ok(shift < 0.01, `the page moved by ${shift}`);
+      await accessibility(page);
+      await page.close();
+    }
+  }
 }
 
 async function phone(browser) {
@@ -244,14 +305,24 @@ async function privacy(browser) {
   }
 }
 
+// For example: node tests/walkthrough.mjs --only=chromium
+const only = process.argv
+  .find((option) => option.startsWith("--only="))
+  ?.slice(7);
 for (const engine of [chromium, webkit]) {
+  if (only && engine.name() !== only) continue;
   const browser = await engine.launch();
   try {
     if (engine === chromium) {
-      await desktop(browser);
-      if (!live) await privacy(browser);
+      await Promise.all([
+        desktop(browser),
+        hero(browser),
+        phone(browser),
+        live || privacy(browser),
+      ]);
+    } else {
+      await phone(browser);
     }
-    await phone(browser);
     assert.deepEqual(errors, []);
     console.log(engine.name(), live ? "live" : "local", "passed");
   } finally {

@@ -55,12 +55,13 @@ fn builtin_input_raises_eof_error_instead_of_looping_on_closed_input() {
 }
 
 #[test]
-fn builtin_input_treats_crlf_as_one_line_end_and_keeps_the_last_line() {
+fn builtin_input_ends_a_line_at_a_line_feed_only_and_keeps_the_last_line() {
     let code = "lines = []\ntry:\n    while True:\n        lines.append(input())\nexcept EOFError as error:\n    print(lines, error)\n    print(isinstance(error, Exception))";
     for (stdin, expected) in [
-        (&b"a\r\nb\r\n\r\nc\r\n"[..], "['a', 'b', '', 'c']"),
+        // CPython translates the line ends of standard input on Windows only.
+        (&b"a\r\nb\r\n\r\nc\r\n"[..], r"['a\r', 'b\r', '\r', 'c\r']"),
         (b"a\n\nunterminated", "['a', '', 'unterminated']"),
-        (b"a\rb\r\rc\r", "['a', 'b', '', 'c']"),
+        (b"a\rb\r\rc\r", r"['a\rb\r\rc\r']"),
         (b"", "[]"),
     ] {
         let output = read_lines(code, stdin);
@@ -208,6 +209,239 @@ fn interactions_end_at_end_of_stdin_without_a_terminal() {
     }
 }
 
+#[test]
+fn choices_can_be_any_value_and_defaults_are_texts_or_indexes() {
+    let output = run(
+        "import input\n\
+print(repr(input.select('Pick:', [1, 'two', None], default='two')))\n\
+print(repr(input.select('Pick:', [1, 'two', None])))\n\
+print(repr(input.multiselect('Pick:', (1, 'two', None), defaults=['1', 2])))\n\
+print(len(input.multiselect('Pick:', list(range(300)), defaults=[299])))",
+        "enter,enter,enter,enter",
+    );
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    let shown = text(&output.stdout);
+    for expected in ["h'two'\n", "h1\n", "h[1, None]\n", "◉ 299"] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+}
+
+// Letters outside ASCII were ignored, and an arrow key cancelled the question.
+#[test]
+fn text_prompts_take_every_letter_and_skip_other_keys() {
+    for (typed, expected) in [
+        ("Müller 界🙂\n", "'Müller 界🙂'\n"),
+        ("ab\x1b[D\x1b[1;5Cc\x1bOA\n", "'abc'\n"),
+        ("Zoë\x7f\x7fe\n", "'Ze'\n"),
+    ] {
+        for function in ["prompt", "password"] {
+            let source = format!("import input; print(repr(input.{function}('Name:')))");
+            let (finished, output) = run_without_terminal(&source, typed.as_bytes());
+            assert!(
+                finished && output.status.success(),
+                "{}",
+                diagnostic(&output)
+            );
+            assert!(
+                output.stdout.ends_with(expected.as_bytes()),
+                "{}",
+                diagnostic(&output)
+            );
+        }
+    }
+}
+
+// The rest of a long pasted text answered the next question.
+#[test]
+fn a_long_text_never_answers_the_next_question() {
+    let typed = format!("{}\nn\n", "y".repeat(70_000));
+    let (finished, output) = run_without_terminal(
+        "import input; print(len(input.password('Key:')), input.confirm('Sure?'))",
+        typed.as_bytes(),
+    );
+    assert!(
+        finished && output.status.success(),
+        "{}",
+        diagnostic(&output)
+    );
+    assert!(
+        output.stdout.ends_with(b"65536 False\n"),
+        "{}",
+        diagnostic(&output)
+    );
+}
+
+// A character of several bytes went over the limit.
+/// Sends `keys` at once to a question that reads a terminal but writes to a
+/// pipe, so that it does not draw the list with Ratatui.
+#[expect(
+    clippy::expect_used,
+    reason = "This test-only helper fails the test immediately when its explicitly described process or fixture setup fails."
+)]
+fn run_with_terminal_input(source: &str, keys: &[u8]) -> Output {
+    let (master, slave) = open_pty();
+    let child = without_terminal(source)
+        .stdin(Stdio::from(duplicate_file(slave.0)))
+        .spawn()
+        .expect("start runtime");
+    for _ in 0..1_000 {
+        if terminal_settings(slave.0).c_lflag & libc::ICANON == 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    write_descriptor(master.0, keys);
+    child.wait_with_output().expect("collect runtime")
+}
+
+// The read of eight bytes ended with an Escape, which cancelled the question.
+#[test]
+fn a_key_can_start_anywhere_in_what_arrives() {
+    let _pty_guard = PTY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for before in 0..10_usize {
+        let choice = ["A", "B", "C"][before.saturating_add(1) % 3];
+        for (question, filler, end, expected) in [
+            (
+                "select('?', ['A', 'B', 'C'])",
+                "j",
+                "\r",
+                format!("'{choice}'\n"),
+            ),
+            (
+                "multiselect('?', ['A', 'B', 'C'])",
+                "j",
+                " \r",
+                format!("['{choice}']\n"),
+            ),
+            ("confirm('?')", "z", "y", "True\n".to_owned()),
+        ] {
+            let source = format!("import input; print(repr(input.{question}))");
+            let keys = format!("{}\x1b[B{end}", filler.repeat(before));
+            let (_, piped) = run_without_terminal(&source, keys.as_bytes());
+            for output in [piped, run_with_terminal_input(&source, keys.as_bytes())] {
+                assert!(
+                    text(&output.stdout).ends_with(&expected),
+                    "{before} {question}: {}",
+                    diagnostic(&output)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_question_leaves_the_rest_of_a_pipe_to_the_next_one() {
+    for (source, keys, expected) in [
+        (
+            "input.select('?', ['A', 'B']), input.prompt('?')",
+            "\x1b[B\rname\n",
+            "('B', 'name')\n",
+        ),
+        (
+            "input.prompt('?', 'd'), input.confirm('?')",
+            "\x1by",
+            "('d', True)\n",
+        ),
+        (
+            "input.confirm('?'), input.prompt('?')",
+            "\x1bname\n",
+            "(False, 'name')\n",
+        ),
+    ] {
+        let (_, output) =
+            run_without_terminal(&format!("import input; print(({source}))"), keys.as_bytes());
+        assert!(
+            text(&output.stdout).ends_with(expected),
+            "{}",
+            diagnostic(&output)
+        );
+    }
+}
+
+// The question waited for the byte after the Escape.
+#[test]
+fn an_escape_ends_a_question_while_the_pipe_stays_open() {
+    for question in [
+        "select('?', ['A'])",
+        "confirm('?')",
+        "prompt('?')",
+        "password('?')",
+    ] {
+        let mut child = without_terminal(&format!("import input; input.{question}"))
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("start runtime");
+        let mut keys = child.stdin.take().expect("piped stdin");
+        std::io::Write::write_all(&mut keys, b"\x1b").expect("send Escape");
+        let finished = (0..1_000).any(|_| {
+            thread::sleep(Duration::from_millis(5));
+            child.try_wait().expect("poll runtime").is_some()
+        });
+        drop(keys);
+        assert!(finished, "{question}");
+    }
+}
+
+#[test]
+fn a_question_without_choices_ignores_its_default() {
+    let output = run(
+        "import input\n\
+print(input.select('?', [], default=99), input.select('?', [], default='x'))\n\
+print(input.multiselect('?', [], defaults=[99]))",
+        "",
+    );
+    assert_eq!(text(&output.stdout), "None None\n[]\n");
+}
+
+#[test]
+fn a_default_of_a_prompt_can_be_any_value() {
+    let output = run(
+        "import input; print(repr(input.prompt('Port:', default=8080)))",
+        "enter",
+    );
+    assert!(
+        text(&output.stdout).contains("(8080)"),
+        "{}",
+        diagnostic(&output)
+    );
+    assert!(
+        text(&output.stdout).ends_with("'8080'\n"),
+        "{}",
+        diagnostic(&output)
+    );
+}
+
+#[test]
+fn a_text_never_gets_longer_than_its_limit() {
+    for (typed, expected) in [
+        (format!("{}🙂b", "y".repeat(65_535)), "65535 y"),
+        (format!("{}🙂b", "y".repeat(65_532)), "65536 🙂"),
+        (format!("{}🙂\x7fb", "y".repeat(65_535)), "65535 b"),
+    ] {
+        let (_, output) = run_without_terminal(
+            "import input; key = input.password('Key:'); print(len(key.encode()), key[-1])",
+            format!("{typed}\n").as_bytes(),
+        );
+        assert!(
+            text(&output.stdout).ends_with(&format!("{expected}\n")),
+            "{expected}: {}",
+            text(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn questions_come_after_what_the_program_printed() {
+    let output = run("import input; print('first'); input.confirm('Sure?')", "y");
+    assert!(
+        text(&output.stdout).starts_with("first\n"),
+        "{}",
+        diagnostic(&output)
+    );
+}
+
 // make, git hooks and CI runners pass open descriptors to their children. What
 // they hold must never answer a question.
 #[test]
@@ -252,14 +486,8 @@ fn an_inherited_descriptor_never_answers_a_question() {
     );
 }
 
-/// Run detached from the controlling terminal with `stdin` as the whole input,
-/// killing the runtime if it is still waiting after ten seconds.
-#[expect(
-    clippy::expect_used,
-    reason = "This test-only helper fails the test immediately when the detached runtime cannot be started, fed or collected."
-)]
-fn run_without_terminal(source: &str, stdin: &[u8]) -> (bool, Output) {
-    use std::io::Write;
+/// A runtime that has only its standard input to read keys from.
+fn without_terminal(source: &str) -> Command {
     use std::os::unix::process::CommandExt;
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_pocketpy-kipferl"));
@@ -280,7 +508,21 @@ fn run_without_terminal(source: &str, stdin: &[u8]) -> (bool, Output) {
             Ok(())
         });
     }
-    let mut child = command.spawn().expect("start detached input runtime");
+    command
+}
+
+/// Run detached from the controlling terminal with `stdin` as the whole input,
+/// killing the runtime if it is still waiting after ten seconds.
+#[expect(
+    clippy::expect_used,
+    reason = "This test-only helper fails the test immediately when the detached runtime cannot be started, fed or collected."
+)]
+fn run_without_terminal(source: &str, stdin: &[u8]) -> (bool, Output) {
+    use std::io::Write;
+
+    let mut child = without_terminal(source)
+        .spawn()
+        .expect("start detached input runtime");
     // The input fits the pipe buffer; closing it marks the end of input.
     let mut input = child.stdin.take().expect("detached child stdin");
     input.write_all(stdin).expect("write detached child stdin");
@@ -395,6 +637,38 @@ fn preserves_binding_and_argument_errors() {
             "TypeError: 'nope' is an invalid keyword argument for select()",
         ),
         (
+            "import input; input.select('x', 'AB')",
+            "TypeError: choices must be a list or tuple, not str",
+        ),
+        (
+            "import input; input.select('x', ['A'], default='B')",
+            "ValueError: default \"B\" is not one of the choices",
+        ),
+        (
+            "import input; input.select('x', ['A', 'B'], default=2)",
+            "ValueError: default 2 is not the index of a choice",
+        ),
+        (
+            "import input; input.select('x', ['A', 'B'], default=-1)",
+            "ValueError: default -1 is not the index of a choice",
+        ),
+        (
+            "import input; input.multiselect('x', ['A'], [-1])",
+            "ValueError: default -1 is not the index of a choice",
+        ),
+        (
+            "import input; input.multiselect('x', ['A'], ['B'])",
+            "ValueError: default \"B\" is not one of the choices",
+        ),
+        (
+            "import input; input.multiselect('x', ['A'], [1])",
+            "ValueError: default 1 is not the index of a choice",
+        ),
+        (
+            "import input; input.multiselect('x', ['A'], 'A')",
+            "TypeError: defaults must be a list or tuple, not str",
+        ),
+        (
             "import input; input.multiselect(1, [])",
             "TypeError: prompt must be a string",
         ),
@@ -412,11 +686,11 @@ fn preserves_binding_and_argument_errors() {
         ),
         (
             "import input; input.password()",
-            "TypeError: too few arguments",
+            "TypeError: password() missing 1 required positional argument: 'message'",
         ),
         (
             "import input; input.password('x', 1)",
-            "TypeError: too many arguments",
+            "TypeError: password() takes 1 positional argument but 2 were given",
         ),
     ] {
         let output = run(source, "enter");
@@ -488,11 +762,37 @@ fn ratatui_select_renders_in_a_real_terminal_and_restores_it() {
     let output = run_ratatui_in_pty(
         "import input; print(repr(input.select('Choose:', ['Build', 'Test', 'Deploy'])))",
         "[Enter] select",
-        b"j\r",
+        &[b"j\r"],
     );
     assert!(output.contains('╭') && output.contains('╯'), "{output:?}");
     assert!(output.contains("[Enter] select"), "{output:?}");
     assert!(output.contains("'Test'"), "{output:?}");
+    // The list goes away, and the next output starts where it stood.
+    assert!(
+        output.contains("\x1b[1;1H\x1b[J"),
+        "the list stays: {output:?}"
+    );
+    assert!(
+        output.contains("Choose: \x1b[36mTest\x1b[0m\r\n'Test'"),
+        "{output:?}"
+    );
+}
+
+// The Escape at the start of a slow arrow key cancelled the list.
+#[test]
+fn a_list_takes_an_arrow_key_that_arrives_in_parts() {
+    let output = run_ratatui_in_pty(
+        "import input; print(repr(input.select('Choose:', ['Build', 'Test', 'Deploy'])))",
+        "[Enter] select",
+        &[b"\x1b", b"[B", b"\x1b", b"[", b"B", b"\x1bO", b"A", b"\r"],
+    );
+    assert!(output.contains("'Test'"), "{output:?}");
+    let output = run_ratatui_in_pty(
+        "import input; print(repr(input.select('Choose:', ['Build', 'Test'])))",
+        "[Enter] select",
+        &[b"\x1b"],
+    );
+    assert!(output.contains("cancelled"), "{output:?}");
 }
 
 #[test]
@@ -500,16 +800,20 @@ fn ratatui_multiselect_handles_batched_keys_in_a_real_terminal() {
     let output = run_ratatui_in_pty(
         "import input; print(repr(input.multiselect('Features:', ['Logging', 'HTTP', 'Config'])))",
         "[Space] toggle",
-        b" j \r",
+        &[b" j \r"],
     );
     assert!(output.contains("[Space] toggle"), "{output:?}");
     assert!(output.contains("['Logging', 'HTTP']"), "{output:?}");
+    assert!(
+        output.contains("Features: \x1b[36mLogging, HTTP\x1b[0m"),
+        "{output:?}"
+    );
 }
 #[expect(
     clippy::expect_used,
     reason = "This test-only helper fails the test immediately when its explicitly described process or fixture setup fails."
 )]
-fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[u8]) -> String {
+fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[&[u8]]) -> String {
     let _pty_guard = PTY_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -548,7 +852,10 @@ fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[u8]) -> String {
             .windows(ready.len())
             .any(|window| window == ready.as_bytes());
         if drawn && answered_cursor_query && !sent_selection {
-            write_descriptor(master.0, keys);
+            for part in keys {
+                write_descriptor(master.0, part);
+                thread::sleep(Duration::from_millis(15));
+            }
             sent_selection = true;
         }
         if child.try_wait().expect("poll Ratatui child").is_some() {

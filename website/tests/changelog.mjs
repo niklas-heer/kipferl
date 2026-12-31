@@ -58,10 +58,46 @@ async function filter(browser, javaScriptEnabled) {
   }
   await page.getByRole("radio", { name: "All" }).check();
   assert.equal((await visible(page, "section[data-kinds]")).length, all);
-  const more = page.locator('[id="v0.9.0"] summary').first();
-  await more.focus();
+  const release = page.locator('[id="v0.10.0"]');
+  assert.equal(await release.locator("details[open]").count(), 0);
+  assert.ok(await release.getByText("Much more of Python works").isVisible());
+  const breaking = page.locator('[id="v0.10.0-breaking"]');
+  const titles = await breaking.locator("li[data-kind]").count();
+  assert.ok(titles > 0);
+  assert.match(
+    await breaking.locator("h3").innerText(),
+    RegExp(`\\D${titles}\\D`),
+  );
+  await release.locator("details[data-kind=added] > summary").focus();
   await page.keyboard.press("Enter");
-  assert.ok(await page.locator('[id="v0.9.0"] details[open] li').count());
+  assert.ok(
+    await release.locator("details[data-kind=added] li").first().isVisible(),
+  );
+  // A short release needs no click.
+  assert.equal(
+    await page.locator('[id="v0.9.1"] details:not([open])').count(),
+    0,
+  );
+  await page.context().close();
+}
+
+/** A link to an entry opens what is around it, on load and later. */
+async function links(browser, javaScriptEnabled) {
+  const start = await open(browser, {});
+  const ids = await start
+    .locator('[id="v0.10.0"] details:not([data-kind=development])')
+    .evaluateAll((nodes) => nodes.map((node) => node.querySelector("[id]").id));
+  await start.context().close();
+  const [first, last] = [ids[0], ids.at(-1)];
+  const page = await open(browser, { javaScriptEnabled }, `#${last}`);
+  for (const id of [last, first]) {
+    if (id === first) await page.goto(`${origin}/changelog#${first}`);
+    const target = page.locator(`[id="${id}"]`);
+    await target.waitFor({ state: "visible" });
+    await page.waitForTimeout(150);
+    const { y } = await target.boundingBox();
+    assert.ok(y > 56 && y < 800, `${id} lands at ${y}`);
+  }
   await page.context().close();
 }
 
@@ -121,6 +157,9 @@ for (const engine of [chromium, webkit]) {
   try {
     await filter(browser, true);
     await filter(browser, false);
+    await links(browser, true);
+    // Without JavaScript the browser has to open the parts on its own.
+    if (engine === chromium) await links(browser, false);
     await layout(browser);
     if (engine === chromium) await feed(browser);
     assert.deepEqual(errors, []);

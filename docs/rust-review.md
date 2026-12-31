@@ -1,5 +1,9 @@
 # Rust review: restrictions, diagnostics, and development workflow
 
+This is the record of one review in September 2026. The lint rules in it still apply.
+Versions, numbers and paths are those of that day. For the workflow of today, read
+[development.md](development.md).
+
 Reviewed 2026-09-05 against the existing architecture, all workspace manifests,
 Cargo.lock, stable Rust 1.97.1 / MSRV 1.97, CI, tests, and the user's complete Rust
 guidance. Mise remains authoritative. Nix/devenv is excluded by request.

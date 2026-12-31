@@ -179,7 +179,7 @@ print(urls.quote("hello world"))`}</code>
           </ul>
           <p>
             Follow the{" "}
-            <Link href="/docs/guides/packages#upgrade-to-070">
+            <Link href="/docs/guides/upgrading#upgrade-to-070">
               upgrade notes
             </Link>{" "}
             before updating an existing application.

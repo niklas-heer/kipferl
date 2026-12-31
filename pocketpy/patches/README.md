@@ -11,7 +11,8 @@ From repo root:
 ./scripts/apply-pocketpy-patches.sh
 ```
 
-The script is idempotent: it applies missing patches and skips patches that are already applied.
+Run the script on the original `pocketpy.c` of a release. It cannot continue on a
+partly patched file, because later patches change the lines of earlier ones.
 
 Patches in this directory change `pocketpy.c` only, because the verification
 replays them on the upstream `pocketpy.c`. Changes to `pocketpy.h` are in
@@ -1273,3 +1274,10 @@ Different from CPython: a NaN from `array.array` or `json.loads` is a new or the
 - The global names of a frame come from a dict or from an object with a `__dict__`. Only modules were allowed, and
   `exec(code, obj.__dict__)` crashed for other objects. The names of a class are an error, as in CPython.
 - Functions and classes that `exec()` makes in the names of a module have the name of this module in `__module__`.
+
+## 0092: the assigned name of a function in call errors
+
+`0092-assigned-function-names.patch` names a function by its `__qualname__` in the error for a wrong call, also when
+the program assigned it. `functools.wraps` and `dataclass` do that, so a wrong call of a decorated function said
+`deco.<locals>.wrapper()` and not the name of the function. The name comes from `k_function_qualname()` in
+`pocketpy/kipferl/vm.c`.

@@ -5,7 +5,7 @@
 <h1 align="center">Kipferl</h1>
 
 <p align="center">
-  <strong>Python CLIs. Standalone binaries. Fast startup.</strong>
+  <strong>Build one small executable from a Python script.</strong>
 </p>
 
 <p align="center">
@@ -14,27 +14,47 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Write a command-line tool in Python and ship it as one file. The people who use
-it need no Python, no `pip` and no virtual environment.
+You write a command-line tool in Python, and Kipferl turns it into one file. The
+people who use it need no Python, no `pip` and no virtual environment.
 
-```bash
-kipferl build hello.py -o hello
-./hello
+Take a small script, `hello.py`:
+
+<!-- docs: file hello.py -->
+```python
+import sys
+import tui
+
+name = sys.argv[1] if len(sys.argv) > 1 else "world"
+tui.box(f"Hello, {name}!", title="Kipferl", border_color="green")
 ```
 
-- **One small file.** A simple app has about 2.8 MB on Linux. It holds your code,
-  your data files and the runtime.
-- **Starts fast.** On Linux, hello world starts in under 2 ms and a tool with
-  `argparse` and `json` in about 3 ms. Python itself needs 8 ms and 21 ms on the
-  same machine. On a Mac with Apple Silicon, it is about 5 ms and 7 ms.
+Build it, then run it:
+
+<!-- docs: run -->
+```bash
+kipferl build hello.py -o hello
+./hello Ada
+```
+
+<!-- docs: ends -->
+```text
+╭─ Kipferl ───╮
+│ Hello, Ada! │
+╰─────────────╯
+```
+
+- **One small file.** It holds your code, your data files and the runtime. A
+  simple app has about 2.8 MB on Linux.
+- **Starts fast.** Hello world starts in under 2 ms on our Linux test machine.
+  [How we measure](benchmarks/README.md).
 - **Looks good.** Boxes, tables, progress bars, menus and prompts are built in.
-- **Says what it can't do.** `kipferl check` lists everything in your program
-  that Kipferl does not support, before you build it.
+- **Warns you early.** `kipferl check` names known problems in your program before
+  you build it. It doesn't run your code.
 - **Ready to share.** `kipferl release` builds for macOS and Linux and writes the
   checksums, an install script and a Homebrew formula.
 
-[Try a script in your browser](https://www.kipferl.dev/#try) ·
 [Documentation](https://kipferl.dev/docs) ·
+[Website](https://www.kipferl.dev) with examples, start times and a video ·
 [Changelog](CHANGELOG.md) · [Releases](https://github.com/niklas-heer/kipferl/releases)
 
 ## Does my script work?
@@ -42,15 +62,18 @@ kipferl build hello.py -o hello
 Often, but not always. Kipferl runs Python 3.12 code on its own small runtime, not
 on CPython, the standard Python. Ask before you build:
 
+<!-- docs: run -->
 ```bash
-kipferl check my_tool.py
+kipferl check hello.py
 ```
 
-We measure this and don't guess. The same code runs in CPython and in Kipferl,
-and only an equal result counts:
+The check compares your program with what our tests know. It can miss a problem, so
+test the finished app too.
+
+We run the same code in CPython and in Kipferl, and only an equal result counts:
 
 <!-- conformance:summary -->
-Compared with CPython 3.12.14 on linux-x86_64, Kipferl passes 1314 named behaviours and is known to differ in 100. 37 of 50 ordinary scripts run unchanged. See [what is proven and what is not](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md).
+Compared with CPython 3.12.14 on linux-x86_64, Kipferl passes 1519 named behaviours and is known to differ in 102. 37 of 50 ordinary scripts run unchanged. See [what is proven and what is not](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md).
 <!-- /conformance -->
 
 These things don't work yet:
@@ -62,189 +85,36 @@ These things don't work yet:
 - packages with native code, such as numpy
 - some modules, such as `decimal`, `ast` and `urllib.request`
 
-[The status page](conformance/STATUS.md) lists every module: what works, what
-differs, and what no test covers yet.
+[Differences from CPython](https://kipferl.dev/docs/guides/differences) has the
+whole list, and [the status page](conformance/STATUS.md) every module.
 
----
+## Quick start
 
-## Quickstart
-
-Install [Kipferl v0.10.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.10.0)
-with Homebrew:
+Install [Kipferl v0.11.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.11.0)
+with Homebrew on macOS or Linux:
 
 ```bash
 brew install niklas-heer/tap/kipferl
 ```
 
-`kipferl --version` then reports `v0.10.0`. [Installation](#installation) has the
-other ways. Now create a project, run it and build it:
+[Installation](https://kipferl.dev/docs/getting-started/installation) has the
+direct downloads and the packages for Arch Linux and Nix. Now create a project:
 
+<!-- docs: run -->
 ```bash
-kipferl new hello --template cli
-cd hello
-kipferl run -- tools git python3
-kipferl dev
-# Press Ctrl-C when you finish editing
+kipferl new greeter
+cd greeter
+kipferl run -- tools git python3   # everything after -- goes to your program
+kipferl dev                        # run again after every change, stop with Ctrl-C
 kipferl test
 kipferl build
-./dist/hello --help
+./dist/greeter --help
 ```
 
-New projects include an argument-parsing CLI, a starter test, editor stubs,
-and `kipferl.json` defaults. Choose `--template api` for an HTTP client or
-`--template interactive` for terminal prompts. Bare `run`, `dev`, `test`, and
-`build` use the project configuration; explicit script paths still work.
-
-The build packs your own Python modules. Add `--asset assets` or list paths in
-`kipferl.json` to pack data files too, and read them relative to `__file__`. If
-an import can't work, the build stops and says why.
-
-`kipferl dev` restarts on Python, config, and template changes and keeps waiting
-after the app exits. Use `--watch <path>` for additional files, `--clear` for a
-fresh screen, or `--debounce <ms>` for tools that write in bursts.
-
-Follow the [complete first-app tutorial](https://kipferl.dev/docs/getting-started/quick-start),
-[project and completion reference](https://kipferl.dev/docs/commands/projects),
-[portable packaging guide](https://kipferl.dev/docs/guides/packaging), or
-[development reference](https://kipferl.dev/docs/commands/dev).
-
-### PyPI packages with compatibility checks
-
-Use `kipferl deps catalog` to see tested package versions and known blockers.
-`kipferl add <requirement>` resolves pure-Python wheels and their dependencies,
-checks their source with the embedded runtime, and installs accepted artifacts
-inside the project. It records exact versions, wheel and installed-file hashes,
-and the embedded runtime/target identity in `kipferl.lock`.
-An unknown package stays **unverified**; `--allow-unverified` makes that choice
-explicit without bypassing known incompatibilities. This choice is stored in
-the lock for reproducible syncs; compilation alone is not a behavioral test.
-
-```bash
-kipferl deps catalog
-# Requires a tested record for your exact release runtime and platform:
-kipferl add 'tzdata==2025.2'
-kipferl deps list
-kipferl deps check
-kipferl sync --locked
-# After the wheels have been cached locally:
-kipferl sync --locked --offline
-```
-
-The release pipeline generates a fresh catalog for each exact runtime
-and platform: macOS/Linux on ARM64 and x86_64. The tested `tzdata` scope covers
-version constants and four timezone data headers, not timezone conversion or
-`zoneinfo`. Test your own package usage. Release verification produces
-`package-catalog-<target>.json` and `package-smoke-<target>.json` evidence.
-
-Upgrading the CLI can change its runtime hash and invalidate an existing lock.
-Re-run `kipferl add` for your declared requirements, review the new lock, and
-run your application tests; do not edit hashes to bypass a mismatch. Dynamic
-`__import__("http.client")` now returns the root `http` module. Use
-`import http.client as client` for the child module. See the
-[package guide](https://kipferl.dev/docs/guides/packages) and
-[0.7 upgrade notes](https://kipferl.dev/docs/guides/packages#upgrade-to-072) for details.
-
-Commit `kipferl.json` and `kipferl.lock`. Run, test, and build use the same
-verified installation; standalone builds carry the imported Python modules,
-package data, and license metadata. Neither pip nor a system Python is needed
-to install supported wheels. Native extensions and source builds are unsupported.
-See the [package guide](https://kipferl.dev/docs/guides/packages) for the supported
-requirement syntax, catalog evidence, and recovery commands. Contributors can
-validate or extend the [checked-in catalog](compatibility/packages/README.md)
-with exact wheel/runtime hashes and focused behavior hooks.
-
-### Find out what works
-
-The [compatibility guide](https://kipferl.dev/docs/guides/package-audit) starts
-with useful workflows: native CLI tools, HTTP clients, and local data tools.
-Package cards distinguish **Verified**, **Limited**, **Unsupported**, and
-**Untested**, with the exact tested scope, version, platform, and install command.
-Typing and dependency-only distributions are separate from runnable libraries.
-New website evidence can be newer than the catalog embedded in a released CLI;
-follow the exact install command and test your own usage. Since 0.7.3,
-`kipferl deps verified` lists the tested scopes matching your CLI offline.
-
-The guide also ranks **100 future support priorities**, with concrete use cases,
-blockers, and proposed acceptance tests. This is a development shortlist, not
-100 supported packages.
-
-The underlying screen still covers the top **1,000 PyPI projects** in the pinned
-August 2026 snapshot. Its 44 compilation-complete distributions (24 with Python
-source, 20 without) are not a behavioral allowlist. Expand the full audit for
-searchable compiler findings, or inspect your CLI's exact runtime evidence:
-
-```bash
-kipferl deps audit
-kipferl deps audit --limit 100
-kipferl deps audit --json
-```
-
-This audit compiles sources without importing or executing package code.
-Compilation-only results remain **unverified**, and a blocker in one release is
-not a verdict on every version of that project. The generated
-[Markdown report](compatibility/packages/popularity-audit.md),
-[JSON evidence](compatibility/packages/popularity-audit.json), and
-[CSV export](compatibility/packages/popularity-audit.csv) contain the current
-counts and distinguish verified artifact findings from metadata-only checks.
-Verified syntax failures supply exact blockers to the installation catalog;
-compilation-only successes do not create tested approvals.
-
-See [the compatibility priorities](compatibility/packages/priorities.md) for the
-most common first parser failures and candidates for focused behavior tests.
-The [first language-patch rerun](compatibility/packages/language-patch-comparison.md)
-increased source-bearing compilation-complete candidates from **12 to 20**.
-The [dotted-import rerun](compatibility/packages/dotted-import-comparison.md)
-raises that to **24**: all **170** releases that first hit dotted imports
-progress, with four completing compilation and 166 reaching later blockers.
-These remain unverified until dependency and behavior tests pass.
-
-### Useful, tested recipes
-
-Start with complete tools for [CSV summaries](examples/recipes/csv_summary.py),
-[JSON APIs](examples/recipes/api_client.py),
-[repository inspection](examples/recipes/repository_summary.py), and
-[Markdown reports](examples/recipes/generate_report.py). The
-[recipe guide](https://kipferl.dev/docs/guides/recipes) includes their exact
-sources and example commands. CI checks snippet drift and runs them against
-local fixtures, including a local HTTP server.
-
----
-
-## Example: Nice CLI
-
-**app.py**
-```python
-import tui
-import input
-import subprocess
-
-tui.box("Deploying build...", title="Release", border="rounded")
-result = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True)
-commit = result.stdout.decode().strip()
-tui.success(f"Built commit {commit}")
-
-features = input.multiselect("Select features:", ["Logging", "HTTP", "Config"])
-if input.confirm("Deploy now?", default=True):
-    tui.progress(68, 100, label="Uploading")
-    tui.success(f"Deployed with {len(features)} features")
-else:
-    tui.warning("Canceled")
-```
-
-**Output**
-```
-╭─ Release ─────────────────────────────╮
-│ Deploying build...                    │
-╰───────────────────────────────────────╯
-✓ Built commit a1b2c3d
-
-? Select features:  ◉ Logging  ◉ HTTP  ○ Config
-? Deploy now? (Y/n) y
-Uploading  [███████████░░░░░░] 68%  3.2s
-✓ Deployed with 2 features
-```
-
----
+You get a small program with a test, and autocomplete for your editor.
+[Your first app](https://kipferl.dev/docs/getting-started/quick-start) explains each
+step. `--template api` starts with an HTTP client and `--template interactive` with
+menus and questions.
 
 ## Comparison
 
@@ -259,510 +129,29 @@ Uploading  [███████████░░░░░░] 68%  3.2s
 Choose PyInstaller if you need numpy, `async` or any package from PyPI. Choose
 Kipferl if you want a small tool that starts at once.
 
----
+## Read more
 
-## Features
-
-### TUI Components
-
-```python
-import tui
-
-print(tui.style("Bold cyan", fg="cyan", bold=True))
-tui.box("Important notice", title="Notice")
-tui.table([
-    ["Name", "Role"],
-    ["Alice", "Engineer"],
-    ["Bob", "Designer"],
-], headers=True)
-tui.progress(50, 100, label="Downloading")
-```
-
-### Prompts
-
-```python
-import input
-
-choice = input.select("Pick one:", ["Build", "Test", "Deploy"])
-name = input.prompt("Project name:", default="my-app")
-if input.confirm("Continue?", default=True):
-    print("Running...")
-```
-
-### System Integration
-
-```python
-import subprocess
-
-result = subprocess.run(["echo", "Fast!"], capture_output=True)
-print(result.stdout.decode().strip())
-```
-
-### HTTP and HTTPS
-
-```python
-import http.client as http
-
-connection = http.HTTPSConnection("example.com")
-connection.request("GET", "/")
-response = connection.getresponse()
-print(response.status, len(response.read()))
-```
-
-### Configuration and data files
-
-Kipferl ships file and string APIs for the formats CLI applications commonly
-need. JSON, YAML, and TOML use ordinary Python dictionaries, lists, and scalar
-values. KDL uses an explicit node/entry representation so positional values,
-properties, children, and type annotations survive a round trip.
-
-| Format | Module | Read | Write | Notes |
-|---|---|---|---|---|
-| JSON | `json` | `load`, `loads` | `dump`, `dumps` | JSON-compatible values |
-| YAML 1.2 | `yaml` | `load`, `loads`, `safe_load` | `dump`, `dumps`, `safe_dump` | JSON-compatible values; native Rust parser |
-| TOML | `tomllib`, `toml` | `load`, `loads` | `toml.dump`, `toml.dumps` | `tomllib` remains read-only like CPython |
-| KDL 2.0 | `kdl` | `load`, `loads` | `dump`, `dumps` | Ordered node/entry model; native Rust parser |
-| XML | `xml.etree.ElementTree` | `parse`, `fromstring` | `ElementTree.write`, `tostring` | Namespaces, path expressions and comments |
-| CSV | `csv` | `reader`, `DictReader` | `writer`, `DictWriter` | Dialects, quoting and records over several lines |
-| INI / CFG | `configparser` | `read`, `read_string` | `write` | Default values and references |
-
-```python
-import kdl
-import yaml
-
-settings = yaml.load("settings.yaml")
-settings["debug"] = True
-yaml.dump(settings, "settings.yaml")
-
-document = kdl.loads('package "kipferl" version=6')
-document[0]["entries"].append(kdl.property("stable", True))
-kdl.dump(document, "package.kdl")
-```
-
-See the [data-format guide](https://kipferl.dev/docs/modules/data-formats) for
-the KDL data model, file-object usage, and current compatibility boundaries.
-
----
-
-## Standard Library Support
-
-Every app can import these modules:
-
-abc, argparse, array, atexit, base64, bisect, collections, configparser,
-contextlib, copy, csv, dataclasses, datetime, difflib, enum, errno, fnmatch,
-functools, glob, heapq, importlib, inspect, io, itertools, json, logging, math,
-operator, os, pathlib, pickle, random, re, reprlib, secrets, shlex, shutil,
-signal, stat, statistics, string, struct, subprocess, sys, tempfile, textwrap,
-time, traceback, types, typing, unicodedata, unittest, urllib.parse, uuid,
-warnings, xml.etree.ElementTree and zoneinfo.
-
-These need the larger runtime. `kipferl build` chooses it when you import one:
-
-calendar, cmath, getopt, gzip, hashlib, hmac, http.client, optparse, pprint,
-sqlite3, tarfile, tomllib and zipfile, and Kipferl's own input, kdl, toml and yaml.
-
-A module in this list can lack functions. [The status page](conformance/STATUS.md)
-has the details for each one.
-
----
-
-## Installation
-
-### Stable v0.10.0: Homebrew (macOS/Linux)
-
-```bash
-brew install niklas-heer/tap/kipferl
-```
-
-For an existing installation, run `brew update && brew upgrade kipferl` and
-verify `kipferl --version` reports `v0.10.0`. If you added an RC directory to your
-`PATH`, remove that entry so it does not shadow Homebrew. Read the
-[upgrade guide](https://kipferl.dev/docs/guides/packages#upgrade-to-0100)
-for the changes that can affect your scripts and
-for dependency-lock changes. Users with the old μcharm 0.5 formula should replace
-it once:
-
-```bash
-brew uninstall --force ucharm
-brew install niklas-heer/tap/kipferl
-```
-
-The deprecated `ucharm` command alias ended in 0.7.1. Update scripts to invoke
-`kipferl`. See the [0.6 release story](https://kipferl.dev/blog/kipferl-0-6) for
-the final artifact sizes, migration outcome, and verified release evidence.
-
-### Arch Linux / Omarchy (x86_64)
-
-Add my signed `[nheer]` pacman repository once:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/niklas-heer/arch-repo/main/scripts/install-repo.sh | bash
-```
-
-Then install Kipferl with the command for your system:
-
-```bash
-omarchy pkg add kipferl    # Omarchy
-sudo pacman -S kipferl     # Arch Linux
-```
-
-The packages and the repository database are GPG-signed (`x86_64`). See
-[niklas-heer/arch-repo](https://github.com/niklas-heer/arch-repo) for manual
-setup and key fingerprint verification.
-
-### Nix flake (Linux/Apple Silicon macOS)
-
-```bash
-nix profile add github:niklas-heer/kipferl
-```
-
-The flake builds the latest `main` from source, which may be ahead of the
-stable release. Run `nix run github:niklas-heer/kipferl -- --version` to try it
-without installing.
-
-### v0.10.0: direct download
-
-Download the stable binary explicitly from its
-[GitHub release](https://github.com/niklas-heer/kipferl/releases/tag/v0.10.0).
-Choose the release asset for the machine running Kipferl:
-
-| Platform | Asset |
+| You want to | Read |
 | --- | --- |
-| macOS Apple Silicon | `kipferl-macos-aarch64` |
-| macOS Intel | `kipferl-macos-x86_64` |
-| Linux x86_64 | `kipferl-linux-x86_64` |
-| Linux ARM64 | `kipferl-linux-aarch64` |
-
-Download both files **with their original names** so checksum verification
-matches the filename inside the `.sha256` file. For example, on Apple Silicon:
-
-```bash
-asset=kipferl-macos-aarch64
-release=https://github.com/niklas-heer/kipferl/releases/download/v0.10.0
-release_dir=$(mktemp -d)
-cd "$release_dir"
-curl -fLO "$release/$asset"
-curl -fLO "$release/$asset.sha256"
-shasum -a 256 -c "$asset.sha256"
-# On Linux, use: sha256sum -c "$asset.sha256"
-mkdir -p "$HOME/.local/bin"
-install -m 755 "$asset" "$HOME/.local/bin/kipferl"
-export PATH="$HOME/.local/bin:$PATH"
-kipferl --version
-```
-
-Choose the correct `asset` before running the commands. Verify the checksum
-successfully before installing the binary. Add `~/.local/bin` to your shell's
-`PATH` permanently if needed, and remove an earlier RC directory that would
-otherwise select the old binary.
-
----
-
-## Build Modes
-
-| Mode | Size on Linux | Needs | Use it for |
-|------|------|--------------|----------|
-| `universal` | 2.8 or 5.6 MB, plus your files | Nothing | Sharing your app |
-| `executable` | A few KB | pocketpy-kipferl | Machines that have the runtime |
-| `single` | A few KB | pocketpy-kipferl | A plain Python file |
-
-```bash
-# Fully standalone binary (recommended)
-kipferl build app.py -o app --mode universal
-
-# Cross-compile for another platform (downloads the target components once, with SHA-256 verification)
-kipferl build app.py -o app-linux --target linux-x86_64
-# In scripts and CI, add --yes to allow that download (0.9.1 and later)
-
-# Keep every optional capability when imports cannot be analyzed statically
-kipferl build app.py -o app --full-runtime
-
-# Shell wrapper (needs pocketpy-kipferl installed)
-kipferl build app.py -o app --mode executable
-
-# Just transform the Python file
-kipferl build app.py -o dist/app.py --mode single
-```
-
-`kipferl build` looks at your imports and takes the smaller runtime if it is
-enough. JSON, CSV, regular expressions, files, subprocesses and output with `tui`
-all work there. `sqlite3`, `http.client`, `input`, YAML, TOML, KDL, hashes and
-archives need the larger one. If Kipferl can't tell what a program imports, it
-takes the larger one too. You never need a compiler.
-See the [build reference](https://kipferl.dev/docs/commands/build) for the exact
-rules and diagnostics.
-
----
-
-## Development
-
-### Prerequisites
-
-- [mise](https://mise.jdx.dev/installing-mise.html) 2026.9.1 or newer
-- Git and a native C compiler: Xcode Command Line Tools on macOS, or
-  `build-essential` on Debian/Ubuntu
-
-`mise.toml` pins Rust (with Clippy, rustfmt, Rust Analyzer, and standard-library
-sources), Python, Node.js, Bun, Bacon, nextest, and watchexec.
-`mise.lock` records downloadable tool artifacts for macOS/Linux ARM64 and x86_64.
-Cargo uses `Cargo.lock`; the website uses `website/bun.lock`.
-
-### Quick Start
-
-```bash
-git clone https://github.com/niklas-heer/kipferl
-cd kipferl
-
-mise trust
-mise install --locked rust python node bun cargo:bacon aqua:nextest-rs/nextest/cargo-nextest watchexec
-mise run setup
-mise run demo
-mise run test
-```
-
-`mise run setup` checks the pinned tools and C compiler, fetches locked Cargo
-packages, installs the website with `bun install --frozen-lockfile`, and builds
-the release workspace. It is safe to rerun. `mise tasks` lists all commands;
-`mise run website-dev` starts the documentation site. Shell activation is optional
-when using `mise run` or `mise exec -- <command>`.
-
-For deliberate tool upgrades, edit the exact pins in `mise.toml`, keep Rust
-aligned with `rust-toolchain.toml` and Bun with `website/package.json`, then run
-`mise lock --platform macos-arm64,macos-x64,linux-arm64,linux-x64`.
-Review the lockfile changes and run `mise run test`. OS SDKs/linkers remain host
-prerequisites; this setup pins project tools and dependencies, not the entire OS.
-VHS/video tools and bindgen/libclang are optional prerequisites for recording
-demos and regenerating FFI. Bacon builds from its pinned source release and
-upstream Cargo.lock; the other developer tools use locked platform downloads.
-
-The hand-authored `stubs/*.pyi` files are canonical. After adding or removing a
-stub, run `mise run stubs`; `mise run check` and CI verify Python syntax and ensure the
-CLI's generated include manifest has not drifted.
-
-### Focused checks
-
-`mise run check` runs the development/release tooling tests, stub verification,
-Rust formatting, all-target/all-feature compilation and strict Clippy, and both
-full and core runtime tests through nextest. `mise run test-doc` runs public API
-examples through Cargo because nextest does not execute doctests.
-`mise run test` also builds release binaries and runs compatibility, vision, and
-documented recipe checks, including standalone executables without their sources,
-and type-checks and builds the website. Run `mise run lint-audit` as well to
-verify the exception inventory and require zero outstanding review findings.
-
-See the [development guide](docs/development.md) for setup troubleshooting,
-full/core feedback loops, and release-asset boundaries, and the
-[benchmark guide](benchmarks/README.md) for reproducible performance work.
-
-For Rust editing, enable your editor's Rust Analyzer integration. The pinned
-toolchain includes the server and `rust-src` for standard-library navigation;
-run the editor within `mise exec -- <editor> .` if it does not inherit the mise
-environment. `mise exec -- rust-analyzer --version` verifies the server path.
-
-Use the feedback tools to investigate errors and regressions:
-
-```bash
-mise run bacon       # c: strict Clippy; t: tests; r: core Clippy; d: doctests
-mise run watch       # sequential check, test, build after edits; never runs the app
-mise run test-ci     # full/core nextest suites with failure output and JUnit reports
-mise run lint-audit  # require zero findings; inventory reviewed exceptions
-mise run bench       # statistical loader/cache benchmarks with HTML reports
-mise run seek        # optional interactive crate, feature, and MSRV inspection
-```
-
-Nextest retries are disabled, slow tests have deadlines, and leaked child
-processes that hold output pipes open fail the run. CI uploads full/core JUnit
-reports under `target/nextest/` and a separate restriction audit under
-`target/lint-audit/`. Bacon exports navigable diagnostics to
-`target/bacon-locations`; Criterion reports live under `target/criterion/`.
-
-The workspace enforces every restriction in the Rust review guidance, including
-pedantic and nursery checks. `mise run lint-audit` requires zero outstanding
-findings across full/core profiles and records every explicit exception and its
-reason in `target/lint-audit/exceptions.json` and the Markdown report. Blanket
-Clippy group exceptions and missing reasons fail the audit. Test prototyping
-settings remain confined to tests. See [the Rust review record](docs/rust-review.md)
-for confirmed fixes and the assessment of every proposed tool and crate.
-
-For a runtime change, iterate on its Rust integration test and compare the
-matching Python fixture with the freshly built runtime:
-
-```bash
-cargo test -p kipferl-runtime --test crypto_compression_wave
-cargo build --release -p kipferl-runtime
-python3 tests/compat_runner.py --runtime target/release/pocketpy-kipferl --module io --verbose
-```
-
-The CLI embeds prebuilt runtime and loader assets from
-`crates/kipferl-cli/assets/`; changing Rust runtime source alone does not refresh
-those assets. Use the freshly built `pocketpy-kipferl` binary to test runtime
-changes. CI and release builds refresh the embedded components for each target.
-
-The executable recipe check also keeps the published examples honest:
-
-```bash
-python3 scripts/check_recipes.py --runtime target/release/pocketpy-kipferl --cli target/release/kipferl
-```
-
-This checks exact documentation snippets, runs real file and local HTTP
-fixtures, and executes each standalone binary after deleting its build sources.
-Use `--docs-only` for a quick snippet check.
-
-The compatibility runner fails on runtime or CPython baseline failures, crashed
-processes, and missing fixtures. `--ci` is an explicit report-only mode; omit it when gating changes.
-The vision suite reports timeouts as failures and continues collecting results.
-Use `--runs 1 --warmup 0` for a quick functional smoke test; use the default
-sample count for startup measurements.
-
-### Project Structure
-
-```
-kipferl/
-├── crates/        # Rust CLI, runtime, loader, format, and PocketPy FFI
-├── pocketpy/      # Vendored PocketPy sources and tracked patches
-├── tests/         # Test suite
-├── examples/      # Example apps
-├── benchmarks/    # Reproducible migration and performance evidence
-└── assets/        # Branding
-```
-
----
-
-## Compatibility and Limitations
-
-- Kipferl does not run every Python program. See
-  [Does my script work?](#does-my-script-work) and
-  [the status page](conformance/STATUS.md).
-- Kipferl never calls `__del__` and ignores `__slots__`.
-- `kipferl add` installs PyPI packages that are pure Python. Packages with native
-  code and source builds don't work.
-- A package counts as tested only for one exact version and runtime. The tests
-  don't cover all of it, so test your own use.
-- Uncaught exceptions print their traceback on stderr and exit with status 1,
-  as in CPython (since 0.8; 0.7 and earlier used stdout).
-- Kipferl's own messages are styled only on a terminal and honour `NO_COLOR`;
-  `CLICOLOR_FORCE` or `FORCE_COLOR` force styling. `tui` and `input` drop their
-  styling under `NO_COLOR`, while `ansi` always returns the codes requested
-  (since 0.8).
-
-## How it is built
-
-Kipferl is written in Rust around an embedded C engine, PocketPy, which we extend:
-
-- `kipferl-cli` has the commands, and builds apps for all systems.
-- `kipferl-runtime` runs the program and has the modules.
-- `kipferl-loader` and `kipferl-format` make one file out of runtime and program.
-- `pocketpy-sys` is the only place where Rust calls C.
-
-**Compatibility is a gate, not a promise.** Every change runs about 840 small
-programs in CPython and in Kipferl and compares output, errors and exit status.
-A second test combines operators, methods and built-in functions with values of
-all built-in types. The build fails if a result differs and nobody has written
-down why. The numbers in this README come from these runs, so nobody can type
-them in by hand. Earlier versions claimed a perfect score from our own tests.
-That was misleading, because those tests also accepted wrong results.
-[How the tests work](conformance/README.md).
-
-**Startup is a gate too.** The checks fail if an app needs clearly more than a
-third of the time that it needed with 0.9.7. [How we measure](benchmarks/README.md).
-
-More to read: [why we moved to Rust](https://kipferl.dev/blog/rust-migration) and
-[how builds stay small](https://kipferl.dev/blog/tree-shaken-builds).
-
-## Showcase
-
-Built something with Kipferl? Open a PR to add it here.
-
-- (your app)
-
----
-
-## FAQ
-
-<details>
-<summary>Where does the name come from?</summary>
-
-A Kipferl is a crescent-shaped pastry. The name gives a playful nod to Bun and
-fits what the tool does: it bakes a Python-style CLI into a compact standalone
-binary. Before 0.6, the project was called μcharm.
-</details>
-
-<details>
-<summary>Why is it so fast?</summary>
-
-Hello world starts in 1.6 ms on our Linux test machine, about seven times as fast
-as with 0.9.7. Three things help:
-
-1. If you build for your own system, Kipferl compiles your program at build time
-   and not at each start.
-2. Modules are inside the file. Nothing searches for them on the disk.
-3. A module costs time only when your program imports it.
-</details>
-
-<details>
-<summary>Why is the binary so small?</summary>
-
-The runtime has only what command-line tools need. Apps that need no database,
-no network and no archives get a smaller runtime with 2.8 MB instead of 5.6 MB.
-The small one had only 1.4 MB in 0.9.7. It has grown because it now follows
-CPython much more closely.
-</details>
-
-<details>
-<summary>Why PocketPy over MicroPython?</summary>
-
-We evaluated both and chose PocketPy for CLI tooling:
-
-| Aspect | PocketPy | MicroPython |
-|--------|----------|-------------|
-| Target | General Python 3.x | Embedded/IoT |
-| C API | Clean, embedding-focused | Complex, hardware-focused |
-| Syntax | Python 3 subset with project compatibility tests | Subset of Python 3.4 |
-| Rust host integration | Narrow C FFI | More embedded-runtime glue |
-| Product fit | CLI-focused embedding | Microcontroller-focused runtime |
-
-MicroPython excels at microcontrollers. PocketPy excels at embedding Python in applications.
-</details>
-
-<details>
-<summary>What Python features are supported?</summary>
-
-Nearly all of the syntax of Python 3.12: classes, decorators, generators, `match`,
-f-strings, type hints, dataclasses, context managers and more.
-[Does my script work?](#does-my-script-work) lists what is missing.
-
-Integers have 64 bits. A larger result raises `OverflowError`. The largest one is
-`sys.maxsize`. Write the smallest one as `-sys.maxsize - 1`, because `-2**63`
-computes `2**63` first.
-</details>
-
----
-
-## Docs
-
-- [Website documentation](https://kipferl.dev/docs)
-- [Product direction](vision.md)
-- [Implementation priorities](PLAN.md)
-- [Rust migration record](RUST_MIGRATION.md)
-- [Launch plan](LAUNCH.md)
-
----
+| see complete, tested tools | [Recipes](https://kipferl.dev/docs/guides/recipes) |
+| know which modules exist | [Modules](https://kipferl.dev/docs/modules) |
+| use a package from PyPI | [PyPI packages](https://kipferl.dev/docs/guides/packages) |
+| pack data files or build for another system | [Portable applications](https://kipferl.dev/docs/guides/packaging) |
+| publish your app | [Release an app](https://kipferl.dev/docs/commands/release) |
+| move a project to a new version | [Upgrade notes](https://kipferl.dev/docs/guides/upgrading) |
+| know why it is small and fast, or where the name comes from | [How Kipferl works](https://kipferl.dev/docs/guides/how-it-works) |
+| know what comes next | [Direction and roadmap](docs/roadmap.md) |
 
 ## Contributing
 
-Contributions are welcome. Areas that help the most:
+Reports of scripts that don't work help the most. Please
+[open an issue](https://github.com/niklas-heer/kipferl/issues) with a small example.
+Did you build something with Kipferl? Tell us, and we link it here.
 
-- CLI ergonomics (subcommands, completions)
-- Config and HTTP modules
-- Unicode width correctness
-- Docs and examples
-
----
+To change Kipferl itself, install [mise](https://mise.jdx.dev/installing-mise.html)
+and a C compiler, then follow the
+[development guide](https://kipferl.dev/docs/guides/development).
 
 ## License
 
-MIT License. See `LICENSE` for details.
-
-<p align="center">
-  <strong>Kipferl</strong>: Python CLIs in one file
-</p>
+MIT, see [LICENSE](LICENSE).

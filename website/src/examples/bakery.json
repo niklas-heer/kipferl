@@ -1,0 +1,36 @@
+{
+  "kipferl": "0.11.0",
+  "orders": [8, 24, 50],
+  "samples": [
+    {
+      "name": "trays",
+      "lines": ["capacity = 12", "trays = (order + 11) // capacity"],
+      "display": "f\"Baking trays: {trays}\"",
+      "results": {
+        "8": "Baking trays: 1",
+        "24": "Baking trays: 2",
+        "50": "Baking trays: 5"
+      }
+    },
+    {
+      "name": "flour",
+      "lines": ["grams = 25", "flour = order * grams"],
+      "display": "f\"Flour: {flour} g\"",
+      "results": {
+        "8": "Flour: 200 g",
+        "24": "Flour: 600 g",
+        "50": "Flour: 1250 g"
+      }
+    },
+    {
+      "name": "price",
+      "lines": ["cents = order * 175", "total = cents / 100"],
+      "display": "f\"Total: {total:.2f} EUR\"",
+      "results": {
+        "8": "Total: 14.00 EUR",
+        "24": "Total: 42.00 EUR",
+        "50": "Total: 87.50 EUR"
+      }
+    }
+  ]
+}

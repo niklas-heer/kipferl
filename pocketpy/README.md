@@ -22,19 +22,37 @@ From the repository root, check whether a newer upstream release exists:
 ./scripts/check-pocketpy-version.sh
 ```
 
-A newer release makes this check exit with status 1 and print update guidance.
+A newer release makes this check exit with status 1. Status 2 means that the
+check failed: GitHub did not answer, or its answer has no version. Set `GH_TOKEN`
+if GitHub refuses the request because of its rate limit.
+
+A workflow runs the same check every Sunday. It keeps one open issue with the
+label `pocketpy-update` and changes that issue when an even newer version
+appears. To skip a version, close its issue. The workflow then opens the next
+issue only for a newer version.
+
 When intentionally updating the vendor sources:
 
 ```console
 ./scripts/check-pocketpy-version.sh --update
 ```
 
-The updater downloads the new sources, updates `POCKETPY_VERSION`, and applies
-the tracked patches automatically. Review the resulting vendor and version
-diff. If upstream changes conflict with a patch, resolve and review the patch
-and its manifest entry before verification. The updater is not a transactional
-operation: a patch failure can leave partially updated files that need repair.
-Do not blindly apply the patchset a second time after a successful update.
+The updater downloads both files and checks them before it replaces the vendored
+ones, so a failed download changes nothing. It then updates `POCKETPY_VERSION`
+and applies the patches of `pocketpy.c` in order. It stops at the first patch
+that does not apply. In that case, correct the patch file for the new source, then
+apply it and the ones after it in order with `git apply`. Remove patches that
+the release makes unnecessary, also from the manifest. Do not run
+`apply-pocketpy-patches.sh` again on a partly patched file: later patches change
+the same lines, so it cannot recognize the earlier ones.
+
+Apply the patches of `pocketpy.h` separately:
+
+```console
+git apply pocketpy/patches/header/*.patch
+```
+
+Review the resulting vendor and version diff.
 
 Verify both the local patchset and reconstruction from the recorded upstream
 revision, then run the complete local checks:

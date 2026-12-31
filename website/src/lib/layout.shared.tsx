@@ -7,7 +7,7 @@ export function baseOptions(): BaseLayoutProps {
       title: (
         <span className="flex items-center gap-2 font-bold">
           <Image
-            src="/kipferl-logo.png"
+            src="/kipferl-logo-small.png"
             alt=""
             width={28}
             height={28}

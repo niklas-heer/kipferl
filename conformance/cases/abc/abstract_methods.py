@@ -1,44 +1,35 @@
 # behaviour: abc.ABC.refuses-classes-with-missing-methods
+# behaviour: abc.abstractmethod.keeps-a-class-from-being-made
 from abc import ABC, abstractmethod
 
 
 class Shape(ABC):
-    def __init__(self, name):
-        self.name = name
-
     @abstractmethod
     def area(self):
-        return "unknown"
+        return 1
 
     @property
     @abstractmethod
-    def sides(self):
-        return 0
+    def name(self):
+        return "shape"
 
-    def describe(self):
+    def show(self):
         return f"{self.name}: {self.area()}"
 
 
-class Square(Shape):
-    def __init__(self, size):
-        super().__init__("square")
-        self.size = size
-
+class Half(Shape):
     def area(self):
-        return super().area() + str(self.size**2)
-
-    @property
-    def sides(self):
-        return super().sides + 4
+        return super().area() + len(super().name)
 
 
-class Partial(Shape):
-    label = "partial"
+class Square(Half):
+    name = "square"
 
 
-print(Square(3).describe(), Square(3).sides, isinstance(Square(1), Shape), issubclass(Square, ABC))
-for kind in (Shape, Partial):
+print(Square().show(), sorted(Shape.__abstractmethods__), sorted(Half.__abstractmethods__), Square.__abstractmethods__)
+for kind in (Shape, Half):
     try:
-        kind("x")
+        kind()
     except TypeError as error:
         print(error)
+print(Shape.area.__isabstractmethod__)

@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use kipferl_format::{V2AssetFile, V2Module, V2Payload};
 
 use crate::check::needs::{self, Need, Needs};
+use crate::named_error::at;
 use crate::{builtin_modules, check, dependencies, project_config, run_command, tree_shake};
 
 const MAX_FILES: usize = 1024;
@@ -233,10 +234,14 @@ pub fn development_payload(script: &Path) -> io::Result<V2Payload> {
 }
 
 fn gather(script: &Path, explicit_assets: &[PathBuf], purpose: Purpose) -> io::Result<Gathered> {
-    if fs::symlink_metadata(script)?.file_type().is_symlink() {
+    if fs::symlink_metadata(script)
+        .map_err(at(script))?
+        .file_type()
+        .is_symlink()
+    {
         return Err(invalid("input scripts must not be symbolic links"));
     }
-    let absolute = script.canonicalize()?;
+    let absolute = script.canonicalize().map_err(at(script))?;
     let parent = absolute
         .parent()
         .ok_or_else(|| invalid("script has no parent directory"))?;
@@ -298,8 +303,23 @@ fn gather(script: &Path, explicit_assets: &[PathBuf], purpose: Purpose) -> io::R
         let configured = config
             .as_ref()
             .map_or(&[][..], |config| config.assets.as_slice());
-        for asset in configured.iter().chain(explicit_assets) {
+        let configured = configured
+            .iter()
+            .map(|asset| (asset, "\"assets\" in kipferl.json"));
+        let explicit = explicit_assets.iter().map(|asset| (asset, "--asset"));
+        for (asset, setting) in configured.chain(explicit) {
             validate_relative(asset)?;
+            let path = project.join(asset);
+            if !path.exists() && !path.is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!(
+                        "asset '{}' not found: there is no {}. Create it or correct {setting}. The path starts at the project folder.",
+                        asset.display(),
+                        path.display()
+                    ),
+                ));
+            }
             collector.add_asset(asset, 0)?;
         }
     }
@@ -411,7 +431,11 @@ impl Resolver {
         let mut path = self.root.clone();
         for component in relative.components() {
             path.push(component);
-            if fs::symlink_metadata(&path)?.file_type().is_symlink() {
+            if fs::symlink_metadata(&path)
+                .map_err(at(relative))?
+                .file_type()
+                .is_symlink()
+            {
                 return Err(invalid(&format!(
                     "{}: symbolic links cannot be bundled",
                     relative.display()
@@ -504,7 +528,7 @@ impl Collector {
 
     fn read_file(&mut self, relative: &Path, limit: usize) -> io::Result<Vec<u8>> {
         let path = self.resolver.checked_path(relative)?;
-        if !fs::symlink_metadata(&path)?.is_file() {
+        if !fs::symlink_metadata(&path).map_err(at(relative))?.is_file() {
             return Err(invalid(&format!(
                 "{}: expected a regular file",
                 relative.display()
@@ -513,8 +537,9 @@ impl Collector {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&path)?;
-        if !file.metadata()?.is_file() {
+            .open(&path)
+            .map_err(at(relative))?;
+        if !file.metadata().map_err(at(relative))?.is_file() {
             return Err(invalid(&format!(
                 "{}: expected a regular file",
                 relative.display()
@@ -526,7 +551,8 @@ impl Collector {
                 .map_err(io::Error::other)?
                 .saturating_add(1),
         )
-        .read_to_end(&mut data)?;
+        .read_to_end(&mut data)
+        .map_err(at(relative))?;
         if data.len() > limit {
             return Err(invalid(&format!(
                 "{} exceeds the {} MiB file limit",
@@ -902,7 +928,8 @@ impl Collector {
         let path = self.resolver.checked_path(relative)?;
         if path.is_dir() {
             self.asset_directories.insert(relative.to_owned());
-            let mut entries = fs::read_dir(&path)?
+            let mut entries = fs::read_dir(&path)
+                .map_err(at(relative))?
                 .take(MAX_FILES + 1)
                 .collect::<Result<Vec<_>, _>>()?;
             entries.sort_by_key(std::fs::DirEntry::file_name);
@@ -920,7 +947,12 @@ impl Collector {
             if relative == Path::new(&format!("{HELPER}.py")) {
                 return Err(invalid("asset name is reserved by the packager"));
             }
-            let executable = (fs::symlink_metadata(&path)?.permissions().mode() & 0o111) != 0;
+            let executable = (fs::symlink_metadata(&path)
+                .map_err(at(relative))?
+                .permissions()
+                .mode()
+                & 0o111)
+                != 0;
             let data = self.read_file(relative, MAX_FILE_BYTES)?;
             self.assets
                 .insert(relative.to_owned(), AssetEntry { data, executable });

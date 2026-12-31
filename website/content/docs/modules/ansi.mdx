@@ -24,6 +24,12 @@ import ansi, os
 
 color = not os.environ.get("NO_COLOR")
 warn = (ansi.fg("yellow") + "warning:" + ansi.reset()) if color else "warning:"
+print(warn, "disk is almost full")
+```
+
+Output:
+```
+warning: disk is almost full
 ```
 
 ## Colors
@@ -53,6 +59,9 @@ print(ansi.rgb(255, 128, 0) + "Orange" + ansi.reset())
 print(ansi.rgb(50, 50, 50, bg=True) + "Dark bg" + ansi.reset())
 ```
 
+Each number goes from 0 to 255. Of a number outside this range, `rgb()` uses
+only the lowest 8 bits, so 256 is the same as 0.
+
 ## Available Colors
 
 ### Named Colors
@@ -76,6 +85,8 @@ print(ansi.rgb(50, 50, 50, bg=True) + "Dark bg" + ansi.reset())
 | `bright_cyan` | 96 |
 | `bright_white` | 97 |
 
+A name that is not in this list raises `ValueError`.
+
 ### Hex Colors
 
 Both 3-digit and 6-digit hex codes are supported:
@@ -96,6 +107,8 @@ ansi.fg(196)   # Bright red
 ansi.fg(46)    # Bright green
 ansi.bg(236)   # Dark gray
 ```
+
+Another number raises `ValueError`.
 
 ## Text Styles
 
@@ -155,6 +168,14 @@ log_error("Something went wrong")
 log_warn("Deprecated function used")
 log_info("Server started on port 8080")
 log_debug("Processing request...")
+```
+
+Output:
+```
+[ERROR] Something went wrong
+[WARN] Deprecated function used
+[INFO] Server started on port 8080
+[DEBUG] Processing request...
 ```
 
 ## Example: Syntax Highlighting

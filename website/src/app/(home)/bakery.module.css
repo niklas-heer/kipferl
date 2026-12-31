@@ -1,40 +1,26 @@
 .bakery {
-  padding: 14px 0 42px;
-  scroll-margin-top: 77px;
+  padding-block: 64px;
 }
 .intro {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px 22px;
-  margin-bottom: 17px;
+  max-width: 700px;
+  margin-bottom: 30px;
 }
 .intro h2 {
-  font-size: 26px;
-  line-height: 1.2;
-  letter-spacing: -0.04em;
-  font-weight: 580;
+  font-size: 38px;
+  font-weight: 620;
+  line-height: 1.12;
+  letter-spacing: -0.036em;
 }
-.intro p,
-.note {
+.intro p {
+  margin-top: 14px;
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-.note {
-  margin-top: 16px;
-}
-.note a {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  color: var(--accent);
+  text-wrap: pretty;
 }
 .workbench {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 12px 26px #091e1110;
 }
 .editor {
   display: flex;
@@ -56,9 +42,7 @@
 }
 .files {
   display: flex;
-  font:
-    13px ui-monospace,
-    monospace;
+  font: 13px var(--mono);
   color: #c1d5cd;
   background: #0e211e;
 }
@@ -93,9 +77,7 @@
   min-width: 48px;
   border: 1px solid #547870;
   border-radius: 7px;
-  font:
-    14px ui-monospace,
-    monospace;
+  font: 14px var(--mono);
 }
 .quantity button[aria-pressed="true"] {
   background: #ffd994;
@@ -103,9 +85,7 @@
   border-color: #ffd994;
 }
 .source {
-  font:
-    clamp(13px, 1.45vw, 16px) / 1.8 ui-monospace,
-    monospace;
+  font: clamp(13px, 1.45vw, 16px) / 1.8 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -192,19 +172,18 @@
 .head small {
   display: block;
   color: #48604d;
-  font:
-    11px ui-monospace,
-    monospace;
-  letter-spacing: 0.08em;
+  font: 11px var(--mono);
 }
 .output {
   margin-top: 14px;
   display: grid;
   align-content: start;
   gap: 4px;
-  font:
-    13px / 1.5 ui-monospace,
-    monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.output :is(code, strong) {
+  font-family: var(--mono);
 }
 .output strong {
   color: #06594b;
@@ -212,7 +191,6 @@
 }
 .output > span {
   font-size: 13px;
-  font-family: var(--font-sans), sans-serif;
   color: #465f52;
   border-top: 1px dashed #8ca494;
   padding-top: 11px;
@@ -229,13 +207,6 @@
     padding: 16px 18px 19px;
     gap: 16px;
   }
-  .intro h2 {
-    font-size: 23px;
-  }
-  .intro p,
-  .note {
-    font-size: 12px;
-  }
   .ticket {
     width: min(100%, 510px);
     padding: 15px 19px;
@@ -248,6 +219,14 @@
   }
   .output {
     margin-top: 10px;
+  }
+}
+@media (max-width: 720px) {
+  .bakery {
+    padding-block: 42px;
+  }
+  .intro h2 {
+    font-size: 30px;
   }
 }
 @media (max-width: 460px) {
