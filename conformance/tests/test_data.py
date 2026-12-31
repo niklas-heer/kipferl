@@ -462,6 +462,23 @@ class KnownFailures(HarnessTest):
         edit.promote(parse(known.path.read_bytes(), known.path, "area/known"))
         self.assertNotIn("known-", known.path.read_text())
 
+    def test_recording_again_keeps_when_it_matters_and_promoting_drops_it(self):
+        known, _ = self.recorded()
+        known.path.write_text(known.path.read_text().replace("# known-about: subprocess.run\n", "# known-about: subprocess.run\n# known-when: the program asks for bytes\n# known-words: text, stdout\n"))
+        known = parse(known.path.read_bytes(), known.path, "area/known")
+        edit.record_known(known, "another reason", "x")
+        again = parse(known.path.read_bytes(), known.path, "area/known")
+        self.assertEqual([(entry.when, entry.words) for entry in again.known.values()], [("the program asks for bytes", ["text", "stdout"])])
+        self.assertEqual(again.fingerprint(), known.fingerprint())
+        edit.promote(again)
+        self.assertNotIn("known-", known.path.read_text())
+
+    def test_a_condition_must_end_a_sentence(self):
+        start = "# behaviour: os.path.join.joins-parts\n# known-failure: it joins nothing at all\n# known-signature: x\n"
+        for lines in ("# known-when: often\n", "# known-when: The program joins two parts.\n", "# known-words: sep\n"):
+            with self.subTest(lines), self.assertRaises(CaseError):
+                parse((start + lines).encode(), Path("p.py"), "area/p")
+
     def test_a_reason_is_required(self):
         with self.assertRaises(CaseError):
             parse(b"# behaviour: os.path.join.joins-parts\n# known-signature: x\n", Path("p.py"), "area/p")

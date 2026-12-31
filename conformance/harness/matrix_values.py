@@ -255,10 +255,10 @@ FIXED = [
     "'a'.encode(None)",
     "setattr(5, 'x', 1)",
     "1 / (1+2j)",
+    "'{0[0]}'.format(5)",
 ]
 
 EXAMPLES = {
-    "format-index-error": ("'{0[0]}'.format(5)",),
     "big-int": ("2 ** 64",),
     "subclass-of-built-in": (
         "class Stack(list): pass\nlen(Stack([1, 2]))",

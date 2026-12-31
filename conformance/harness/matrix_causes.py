@@ -75,6 +75,7 @@ def _any(*rules: Callable[[Difference], object]) -> Callable[[Difference], objec
 
 CAUSES = (
     Cause("crash", COMMON, "the program dies or hangs", (), lambda d: d.kind == "dies"),
+    # Gone with the next runtime, so its example stands in FIXED. Remove it then.
     Cause("format-index-error", RARE, "'{0[0]}'.format(5) raises AttributeError instead of TypeError", (),
           _all(_form(r"\{0\[0\]\}"), _says("__getitem__"))),
     Cause("big-int", COMMON, "an int has at most 64 bits, a larger result raises OverflowError",

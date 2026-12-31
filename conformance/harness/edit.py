@@ -7,7 +7,7 @@ from .case import Case, split_header
 
 def _write(case: Case, extra: list[str], selector: str) -> None:
     header, body = split_header(case.source)
-    drop = re.compile(rb"#\s?known-(failure|signature|about)" + (re.escape(f"[{selector}]").encode() if selector else b"") + rb":")
+    drop = re.compile(rb"#\s?known-(failure|signature|about|when|words)" + (re.escape(f"[{selector}]").encode() if selector else b"") + rb":")
     kept = [line for line in header if not drop.match(line)]
     if kept and not kept[-1].endswith(b"\n"):
         kept[-1] += b"\n"
@@ -19,6 +19,10 @@ def record_known(case: Case, reason: str, signature: str, selector: str = "", ab
     before = case.known.get(tuple(sorted(selector.split(","))) if selector else ())
     about = about or ", ".join(before.about if before else [])
     lines = [f"known-failure{tags}: {' '.join(reason.split())}", f"known-signature{tags}: {signature}", *([f"known-about{tags}: {about}"] if about else [])]
+    if before and before.when:
+        lines.append(f"known-when{tags}: {before.when}")
+    if before and before.words:
+        lines.append(f"known-words{tags}: {', '.join(before.words)}")
     _write(case, lines, selector)
 
 

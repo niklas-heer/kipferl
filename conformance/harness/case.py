@@ -24,8 +24,9 @@ RUNTIME_TOPICS = {"traceback", "exit-status", "argv", "stdin", "stdout", "stderr
 BEHAVIOUR = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*\.[a-z0-9_]+(-[a-z0-9_]+)+")
 HEADER_LINE = re.compile(r"#\s?([A-Za-z-]+)(?:\[([a-z,]+)\])?:\s*(.*)")
 SINGLE = {"argv", "stdin", "timeout", "targets", "profiles", "modes", "note"}
-KNOWN_LINE = re.compile(rb"#\s?known-(failure|signature|about)")
-MULTI = {"behaviour", "file", "env", "volatile", "known-failure", "known-signature", "known-about"}
+KNOWN_KEYS = {"known-failure": "reason", "known-signature": "signature", "known-about": "about", "known-when": "when", "known-words": "words"}
+KNOWN_LINE = re.compile(rb"#\s?known-(failure|signature|about|when|words)")
+MULTI = {"behaviour", "file", "env", "volatile", *KNOWN_KEYS}
 
 
 class CaseError(ValueError):
@@ -37,6 +38,8 @@ class Known:
     reason: str = ""
     signature: str = ""
     about: list[str] = field(default_factory=list)  # the names that the reason is about; empty means the one name that the case claims
+    when: str = ""  # what has to happen before a program meets it, for `kipferl check`; empty means that any use can meet it
+    words: list[str] = field(default_factory=list)  # keywords or attributes without which a program cannot meet it
 
 
 @dataclass
@@ -100,6 +103,15 @@ def split_header(source: bytes) -> tuple[list[bytes], bytes]:
 def sentence(text: str) -> bool:
     """People have to say why. One letter, or one word four times, says nothing."""
     return len({word.lower() for word in re.findall(r"[^\W\d_]{2,}", text)}) >= 4
+
+
+def condition_problem(when: str, words: list[str] | tuple[str, ...]) -> str:
+    """`kipferl check` prints "This matters only when ...", so the condition has to end that sentence."""
+    if when and (not sentence(when) or when[0].isupper() and not when.startswith("Kipferl") or when.endswith(".")):
+        return f"the condition {when!r} has to go on after 'only when', such as 'a number has more than 64 bits'"
+    if words and not when:
+        return "words without a condition: say when the difference shows"
+    return "" if all(word.isidentifier() for word in words) else f"{', '.join(words)}: the words are names of keywords or attributes"
 
 
 def symbol_of(behaviour: str) -> str:
@@ -189,15 +201,17 @@ def parse(source: bytes, path: Path, name: str) -> Case:
             if not value:
                 raise CaseError(f"{where}: {key} needs text")
             entry = case.known.setdefault(selector, Known())
-            attribute = {"known-failure": "reason", "known-signature": "signature", "known-about": "about"}[key]
+            attribute = KNOWN_KEYS[key]
             if getattr(entry, attribute):
                 raise CaseError(f"{where}: {key} appears twice for the same tags")
-            setattr(entry, attribute, [name.strip() for name in value.split(",") if name.strip()] if attribute == "about" else value)
+            setattr(entry, attribute, [name.strip() for name in value.split(",") if name.strip()] if attribute in ("about", "words") else value)
     if not case.behaviours:
         raise CaseError(f"{name}: the header names no behaviour")
     for selector, entry in case.known.items():
         if not (entry.reason and entry.signature):
             raise CaseError(f"{name}: a known failure needs both a reason and a signature; use --record-known (tags: {selector or 'none'})")
+        if problem := condition_problem(entry.when, entry.words):
+            raise CaseError(f"{name}: {problem}")
     try:
         ast.parse(source)
     except SyntaxError as error:
