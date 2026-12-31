@@ -2,6 +2,7 @@
 # known-failure: re.I and signal.SIGINT are plain integers
 # known-signature: stdout line 1: expected 're.IGNORECASE', got '2'
 # known-about: re.I,re.M,signal.SIGINT
+# known-when: the program prints the value or reads its name
 import pickle
 import re
 import signal

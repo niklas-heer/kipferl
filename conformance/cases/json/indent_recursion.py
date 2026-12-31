@@ -1,6 +1,7 @@
 # behaviour: json.dumps.indent-follows-the-recursion-limit
 # known-failure: json.dumps with indent stops at 9997 levels, whatever the recursion limit is
 # known-signature: stdout line 1: expected 'RecursionError maximum recursion depth exceeded', got '3601 4401'
+# known-when: the data is nested thousands of levels deep
 import json
 import sys
 

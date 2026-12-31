@@ -16,6 +16,7 @@ def abstractmethod(funcobj):
 
 
 _FUNCTION = type(abstractmethod)
+_NO_NAMES = frozenset()
 _PLAIN_TYPES = (str, int, tuple, bool, bytes, float, type(None))
 
 
@@ -90,7 +91,7 @@ def _set_up(cls):
         for name in base_abstracts:
             if name not in names and _is_abstract(getattr(cls, name, None)):
                 names.append(name)
-    cls.__abstractmethods__ = tuple(sorted(names))
+    cls.__abstractmethods__ = frozenset(names) if names else _NO_NAMES
 
 
 def update_abstractmethods(cls):
@@ -142,11 +143,12 @@ class ABC:
     inheritance."""
 
     __slots__ = ()
-    __abstractmethods__ = ()
+    __abstractmethods__ = _NO_NAMES
 
     def __new__(cls, *args, **kwargs):
         names = cls.__abstractmethods__
         if names:
+            names = sorted(names)
             raise TypeError(
                 "Can't instantiate abstract class %s without an implementation "
                 "for abstract method%s %s"

@@ -42,6 +42,7 @@ fn main() -> ExitCode {
         }
     };
 
+    kipferl_cli::layout::follow_terminal();
     let stdout = io::stdout();
     let stderr = io::stderr();
     let closed = Cell::new(false);

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::project_config::{self, ReleaseSettings};
-use crate::{arguments, build_command, bundle};
+use crate::{arguments, build_command, bundle, layout};
 use metadata::Metadata;
 
 const RESET: &str = "\x1b[0m";
@@ -349,15 +349,21 @@ fn run(plan: &Plan, stdout: &mut dyn Write, stderr: &mut dyn Write) -> io::Resul
         if plan.options.github
             && let Some(repository) = &plan.metadata.repository
         {
-            writeln!(
+            layout::line(
                 stdout,
-                "With --confirm {0} instead of --dry-run, gh would create the release {BOLD}{0}{RESET} on {repository}.",
-                plan.metadata.tag()
+                "",
+                0,
+                &format!(
+                    "With --confirm {0} instead of --dry-run, gh would create the release {BOLD}{0}{RESET} on {repository}.",
+                    plan.metadata.tag()
+                ),
             )?;
         }
-        writeln!(
+        layout::line(
             stdout,
-            "{DIM}This was a dry run. Nothing was built, written or uploaded.{RESET}"
+            DIM,
+            0,
+            &format!("This was a dry run. Nothing was built, written or uploaded.{RESET}"),
         )?;
         return Ok(());
     }
@@ -382,13 +388,23 @@ fn run(plan: &Plan, stdout: &mut dyn Write, stderr: &mut dyn Write) -> io::Resul
     staging.publish(&plan.output, &earlier)?;
 
     writeln!(stdout, "\n{HEADER_LINE}")?;
-    writeln!(
+    layout::line(
         stdout,
-        "{GREEN}{BOLD}✓ {} {} is ready in {}{RESET}",
-        plan.metadata.name, plan.metadata.version, plan.output_display
+        &format!("{GREEN}{BOLD}✓ "),
+        2,
+        &format!(
+            "{} {} is ready in {}{RESET}",
+            plan.metadata.name, plan.metadata.version, plan.output_display
+        ),
     )?;
     if plan.has_macos() {
-        writeln!(stdout, "\n{YELLOW}Note:{RESET} {}", text::NOTARISATION)?;
+        writeln!(stdout)?;
+        layout::line(
+            stdout,
+            &format!("{YELLOW}Note:{RESET} "),
+            6,
+            text::NOTARISATION,
+        )?;
     }
     if let Some(approval) = &plan.approval {
         writeln!(stdout, "\nCreating the GitHub release {}", approval.tag())?;
@@ -410,24 +426,35 @@ fn write_plan(plan: &Plan, stdout: &mut dyn Write) -> io::Result<()> {
     let script = plan.script.strip_prefix(&plan.root).unwrap_or(&plan.script);
     writeln!(stdout, "{DIM}  Script:   {RESET}{}", script.display())?;
     writeln!(stdout, "{DIM}  Output:   {RESET}{}", plan.output_display)?;
-    writeln!(
+    layout::line(
         stdout,
-        "{DIM}  Download: {RESET}{}",
+        &format!("{DIM}  Download: {RESET}"),
+        12,
         metadata
             .download_url
             .as_deref()
-            .unwrap_or("not set, so no install script and no Homebrew formula")
+            .unwrap_or("not set, so no install script and no Homebrew formula"),
     )?;
     writeln!(stdout, "{HEADER_LINE}\n")?;
     let files = plan.files();
     let width = files.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
     for (name, description) in files {
-        writeln!(stdout, "  {name:<width$}  {DIM}{description}{RESET}")?;
+        layout::line(
+            stdout,
+            &format!("  {name:<width$}  {DIM}"),
+            width.saturating_add(4),
+            &format!("{description}{RESET}"),
+        )?;
     }
     if metadata.download_url.is_none() {
-        writeln!(
+        writeln!(stdout)?;
+        layout::line(
             stdout,
-            "\n{DIM}Set \"repository\" in kipferl.json, or pass --repository or --download-url, to get both.{RESET}"
+            DIM,
+            0,
+            &format!(
+                "Set \"repository\" in kipferl.json, or pass --repository or --download-url, to get both.{RESET}"
+            ),
         )?;
     }
     writeln!(stdout)
@@ -558,14 +585,24 @@ fn write_next_steps(plan: &Plan, stdout: &mut dyn Write) -> io::Result<()> {
         return Ok(());
     };
     if !plan.options.github {
-        writeln!(stdout, "\n{BOLD}Next:{RESET} upload the files to {url}")?;
+        writeln!(stdout)?;
+        layout::line(
+            stdout,
+            &format!("{BOLD}Next:{RESET} "),
+            6,
+            &format!("upload the files to {url}"),
+        )?;
         if let Some(repository) = &plan.metadata.repository
             && url.starts_with("https://github.com/")
         {
-            writeln!(
+            layout::line(
                 stdout,
-                "{DIM}      Add --github --confirm {} to create the release on {repository} with your gh login.{RESET}",
-                plan.metadata.tag()
+                &format!("{DIM}      "),
+                6,
+                &format!(
+                    "Add --github --confirm {} to create the release on {repository} with your gh login.{RESET}",
+                    plan.metadata.tag()
+                ),
             )?;
         }
     }
@@ -573,11 +610,17 @@ fn write_next_steps(plan: &Plan, stdout: &mut dyn Write) -> io::Result<()> {
         stdout,
         "\n{BOLD}Users can then install it with:{RESET}\n  curl -fsSL {url}/{INSTALLER} | sh"
     )?;
-    writeln!(
+    writeln!(stdout)?;
+    layout::line(
         stdout,
-        "\n{BOLD}Homebrew:{RESET} copy {} into the Formula directory of your tap.\n",
-        plan.formula_name()
-    )
+        &format!("{BOLD}Homebrew:{RESET} "),
+        0,
+        &format!(
+            "copy {} into the Formula directory of your tap.",
+            plan.formula_name()
+        ),
+    )?;
+    writeln!(stdout)
 }
 
 fn sha256(content: &[u8]) -> String {

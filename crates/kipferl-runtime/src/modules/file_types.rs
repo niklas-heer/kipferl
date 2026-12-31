@@ -1676,11 +1676,8 @@ pub fn install_standard_streams(sys: Obj) -> PyResult<()> {
             encoding_name: "utf-8".to_owned(),
             errors: Errors::parse(errors_name).unwrap_or(Errors::Strict),
             errors_name: errors_name.to_owned(),
-            newline: if write {
-                Newline::LineFeed
-            } else {
-                Newline::Translate
-            },
+            // Only Windows translates the line ends of standard input.
+            newline: Newline::LineFeed,
             line_buffering: descriptor == 2 || is_terminal(descriptor),
             write_through: write && (unbuffered || descriptor == 2),
         };

@@ -23,6 +23,7 @@ mod dev_command;
 mod embedded_json;
 mod embedded_runtime;
 mod encoding;
+pub mod layout;
 mod named_error;
 mod package_compat;
 mod project;

@@ -4,6 +4,7 @@
 # known-failure: importlib.reload() refuses an object whose class extends types.ModuleType
 # known-signature: TypeError: reload() argument must be a module
 # known-about: importlib.reload
+# known-when: a module object comes from your own subclass of types.ModuleType
 import importlib
 import sys
 from types import ModuleType

@@ -3,6 +3,8 @@
 # known-failure: errors of sqlite3 have no sqlite_errorcode and no sqlite_errorname
 # known-about: sqlite3.Error
 # known-signature: AttributeError: 'IntegrityError' object has no attribute 'sqlite_errorcode'
+# known-when: the program reads the code or the name of an error
+# known-words: sqlite_errorcode, sqlite_errorname
 import sqlite3
 
 connection = sqlite3.connect(":memory:")

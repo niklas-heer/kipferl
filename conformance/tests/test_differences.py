@@ -50,6 +50,27 @@ class Differences(HarnessTest):
     def test_a_second_reason_needs_a_cause_too(self):
         self.assertEqual(self.problems(lambda symbols: symbols["m.b"]["reasons"].append("rejects key")), ["m.b: rejects key. No cause"])
 
+    def test_the_section_for_check_has_only_what_a_program_can_meet(self):
+        causes = {
+            "keys": CAUSES["keys"]._replace(when="a call passes the key", words=("key",)),
+            "types": CAUSES["types"]._replace(names={"m.a": ["has another type", "gone"], "m.d": ["gone"]}),
+            "more": CAUSES["keys"]._replace(effect="accepts-more"),
+            "fixed": CAUSES["types"]._replace(names={"m.d": ["gone"]}),
+        }
+        self.assertEqual(
+            differences.section(STATUS, causes),
+            {
+                "keys": {"about": "some functions refuse their keywords", "effect": "error", "names": CAUSES["keys"].names, "when": "a call passes the key", "words": ["key"]},
+                "types": {"about": "some values have another type", "effect": "result", "names": {"m.a": ["has another type"]}},
+            },
+        )
+
+    def test_a_condition_ends_the_sentence_of_check(self):
+        self.assertEqual(differences.condition_problem("a call passes the option", ["option"]), "")
+        for when, words in (("often", []), ("A call passes it", []), ("a call passes it.", []), ("", ["option"]), ("a call passes the option", ["the option"])):
+            with self.subTest(when=when, words=words):
+                self.assertNotEqual(differences.condition_problem(when, words), "")
+
     def test_a_name_without_any_reason_is_a_problem(self):
         self.assertEqual(self.problems(lambda symbols: symbols["m.d"].update(status="different")), ["m.d: gives no reason. No cause"])
 

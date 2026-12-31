@@ -17,7 +17,8 @@ use super::conditions::{self, Condition};
 use super::ignored;
 use super::names::{Names, Value, defined_members};
 use super::needs::{self, Needs};
-use super::support::{Entry, Status, Support};
+use super::support::{Difference, Entry, Status, Support};
+use super::words;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -51,6 +52,12 @@ pub struct Finding {
     pub name: String,
     pub reason: String,
     pub suggestion: Option<String>,
+    /// What has to happen before the difference shows, if the suite knows.
+    pub condition: Option<String>,
+    /// Nothing in the file hints at that condition.
+    pub rare: bool,
+    /// What differs, without the name. Several names can share it.
+    pub about: Option<String>,
     /// The program checks for this itself, for example with `except ImportError`.
     pub guarded: bool,
     /// Only one example of this syntax was tried, so ask the compiler.
@@ -104,8 +111,12 @@ pub fn analyze(source: &str, support: &Support, origin: &dyn Fn(&str) -> Origin)
                 verdict: Verdict::Invalid,
                 kind: Kind::Syntax,
                 name: "syntax".to_owned(),
-                reason,
-                suggestion: None,
+                reason: sentence(&reason),
+                suggestion: advice::for_invalid(source, range.start().to_usize())
+                    .map(str::to_owned),
+                condition: None,
+                rare: false,
+                about: None,
                 guarded: false,
                 from_example: false,
             }],
@@ -120,6 +131,7 @@ pub fn analyze(source: &str, support: &Support, origin: &dyn Fn(&str) -> Origin)
         names,
         classes: Classes::collect(&module.body, support),
         members: defined_members(&module.body),
+        words: words::collect(&module.body),
         result: Analysis::default(),
         scope: 0,
         guards: 0,
@@ -143,6 +155,8 @@ struct Checker<'a> {
     needs: Needs,
     classes: Classes<'a>,
     members: BTreeSet<String>,
+    /// Attributes and keywords of the file, which hint at rare differences.
+    words: BTreeSet<&'a str>,
     result: Analysis,
     scope: usize,
     /// How many surrounding statements handle a missing feature.
@@ -173,9 +187,43 @@ impl<'a> Checker<'a> {
                 .then(|| advice::suggest(name, self.support))
                 .flatten(),
             reason,
+            condition: None,
+            rare: false,
+            about: None,
             guarded: self.guards > 0,
             from_example: kind == Kind::Syntax && !name.contains('-'),
         });
+    }
+
+    /// Report each known difference of a name on its own, because one of them
+    /// may be rare and another may not.
+    fn differences(
+        &mut self,
+        range: TextRange,
+        kind: Kind,
+        name: &str,
+        what: &str,
+        differences: &[Difference],
+    ) {
+        for difference in differences {
+            let is_hinted = difference
+                .words
+                .iter()
+                .any(|word| self.words.contains(word.as_str()));
+            self.result.findings.push(Finding {
+                range,
+                verdict: Verdict::Different,
+                kind,
+                name: name.to_owned(),
+                reason: format!("{what} differs from Python: {}.", difference.about),
+                suggestion: None,
+                condition: difference.when.clone(),
+                rare: difference.when.is_some() && !is_hinted,
+                about: Some(difference.about.clone()),
+                guarded: self.guards > 0,
+                from_example: false,
+            });
+        }
     }
 
     /// Look at an import statement. Its place alone decides whether the program
@@ -231,19 +279,13 @@ impl<'a> Checker<'a> {
         let Some(entry) = self.support.get(&name) else {
             return;
         };
-        if !entry.identity.is_empty() {
-            self.report(
-                expression.range(),
-                Verdict::Different,
-                Kind::Name,
-                &name,
-                format!(
-                    "{} differs from Python: {}.",
-                    describe(&name, &entry.kind),
-                    entry.identity.join("; ")
-                ),
-            );
-        }
+        self.differences(
+            expression.range(),
+            Kind::Name,
+            &name,
+            &describe(&name, &entry.kind),
+            &entry.identity,
+        );
     }
 
     /// Report a use of one behaviour that a case proves to be different.
@@ -259,11 +301,33 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Remember a name that no case covers.
+    /// Report `int(x.hexdigest(), 16)`, which needs at least 128 bits.
+    fn long_digest(&mut self, range: TextRange) {
+        if self.support.failing(BIG_INTEGERS).is_none() {
+            return;
+        }
+        self.report(
+            range,
+            Verdict::Unsupported,
+            Kind::Name,
+            BIG_INTEGERS,
+            "Kipferl does not support whole numbers over 64 bits yet, and a whole digest is longer than that.".to_owned(),
+        );
+        if let Some(finding) = self.result.findings.last_mut() {
+            finding.suggestion = Some(
+                "Use a part of the digest, for example its first 15 characters: hexdigest()[:15]."
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// Remember a name that the suite never compared with `CPython`.
     fn used(&mut self, name: &str) {
         // Claims are about behaviours, never about a whole module.
         if self.support.get(name).is_some_and(|entry| {
-            matches!(entry.status, Status::Unknown | Status::Untested) && entry.kind != "module"
+            matches!(entry.status, Status::Unknown | Status::Untested)
+                && !entry.compared
+                && entry.kind != "module"
         }) {
             self.result.untested.insert(name.to_owned());
         }
@@ -275,35 +339,19 @@ impl<'a> Checker<'a> {
         let Some(entry) = self.support.get(name) else {
             return true;
         };
-        match entry.status {
-            Status::Missing => {
-                let what = describe(name, &entry.kind);
-                self.report(
-                    range,
-                    Verdict::Unsupported,
-                    kind,
-                    name,
-                    format!("Kipferl does not support {what} yet."),
-                );
-                return false;
-            }
-            Status::Different => {
-                if !entry.reasons.is_empty() {
-                    self.report(
-                        range,
-                        Verdict::Different,
-                        kind,
-                        name,
-                        format!(
-                            "{} differs from Python: {}.",
-                            describe(name, &entry.kind),
-                            entry.reasons.join("; ")
-                        ),
-                    );
-                }
-            }
-            _ => self.used(name),
+        let what = describe(name, &entry.kind);
+        if entry.status == Status::Missing {
+            self.report(
+                range,
+                Verdict::Unsupported,
+                kind,
+                name,
+                format!("Kipferl does not support {what} yet."),
+            );
+            return false;
         }
+        self.differences(range, kind, name, &what, &entry.reasons);
+        self.used(name);
         true
     }
 
@@ -366,8 +414,11 @@ impl<'a> Checker<'a> {
             .map_or(import.range, |module| module.range);
         let searchable = self.module(module, range);
         if module == "__future__" && searchable {
-            // A future import is a request to the compiler.
-            for alias in &import.names {
+            // A future import is a request to the compiler. All but these two
+            // are part of every Python 3, so they change nothing.
+            let changes =
+                |alias: &&Alias| matches!(alias.name.as_str(), "annotations" | "barry_as_FLUFL");
+            for alias in import.names.iter().filter(changes) {
                 self.known(
                     &format!("__future__.{}", alias.name),
                     Kind::Name,
@@ -527,6 +578,11 @@ impl<'a> Checker<'a> {
                     self.identity(classes);
                 }
             }
+            "builtins.int" | "builtins.int.from_bytes"
+                if argument(0).is_some_and(is_whole_digest) =>
+            {
+                self.long_digest(call.range());
+            }
             "importlib.import_module" | "builtins.__import__" => match text(argument(0)) {
                 Some(module) if (self.origin)(&module) == Origin::Unpacked => unknown(
                     self,
@@ -543,7 +599,13 @@ impl<'a> Checker<'a> {
                 ),
             },
             "builtins.exec" | "builtins.eval" | "builtins.compile" => {
-                unknown(self, "The code is known only at run time.".to_owned());
+                let function = describe(name, "");
+                unknown(
+                    self,
+                    format!(
+                        "{function}() runs code that exists only while the program runs, so the check could not read it."
+                    ),
+                );
             }
             "builtins.getattr" => {
                 let Some(target) = argument(0) else { return };
@@ -1068,6 +1130,15 @@ pub fn is_located(behaviour: &str) -> bool {
     matches!(behaviour, BIG_INTEGERS | DEBUG_SPECIFIER | MAPPING_CAPTURES)
 }
 
+/// Whether this is `digest()` or `hexdigest()` as a whole. The shortest one in
+/// `hashlib` has 128 bits. A slice of it may fit into 64.
+fn is_whole_digest(expression: &Expr) -> bool {
+    matches!(expression, Expr::Call(call)
+        if call.arguments.is_empty()
+            && matches!(&*call.func, Expr::Attribute(method)
+                if matches!(method.attr.as_str(), "digest" | "hexdigest")))
+}
+
 /// The value of a whole number that the source spells out.
 fn constant(expression: &Expr) -> Option<i64> {
     match expression {
@@ -1139,6 +1210,13 @@ fn captures(pattern: &Pattern) -> bool {
         Pattern::MatchOr(pattern) => pattern.patterns.iter().any(captures),
         _ => false,
     }
+}
+
+/// Some messages of the parser start with a small letter, and none has a stop.
+fn sentence(message: &str) -> String {
+    let mut characters = message.trim_end_matches('.').chars();
+    let first = characters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(characters).chain(['.']).collect()
 }
 
 /// How a person would say the name.

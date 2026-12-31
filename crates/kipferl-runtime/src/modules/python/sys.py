@@ -65,7 +65,7 @@ float_info = float_info((1.7976931348623157e+308, 1024, 308,
 
 
 def exit(status=None):
-    raise SystemExit(status)
+    raise SystemExit() if status is None else SystemExit(status)
 
 
 def intern(string):

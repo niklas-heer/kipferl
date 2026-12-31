@@ -2,6 +2,7 @@
 # known-failure: str() and timestamp() ask a tzinfo in another order: utcoffset() again where CPython calls dst()
 # known-signature: the output matches, but Kipferl takes another path: step 9 is line 15, function dst in CPython and line 12, function utcoffset in Kipferl
 # known-about: datetime.datetime.timestamp, datetime.datetime.__str__
+# known-when: you write a tzinfo class that counts or prints its calls
 from datetime import date, datetime, timedelta, tzinfo
 
 

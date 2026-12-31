@@ -109,8 +109,12 @@ fn conformance_status(directory: &Path) -> Result<Vec<u8>, Box<dyn std::error::E
     for (name, symbol) in symbols {
         let kind = surface.get(name).and_then(|entry| entry.get("kind"));
         if let Some(symbol) = symbol.as_object_mut() {
+            // Of these, the check asks whether any case passes.
+            let status = symbol.get("status").and_then(Value::as_str);
+            let is_unclear = matches!(status, Some("unknown" | "missing"));
             symbol.retain(|field, _| {
-                ["kind", "status", "reasons", "failing"].contains(&field.as_str())
+                ["kind", "status", "reasons", "failing", "compared"].contains(&field.as_str())
+                    || field == "passing" && is_unclear
             });
             if let Some(kind) = kind {
                 symbol.insert("kind".to_owned(), kind.clone());
@@ -128,7 +132,15 @@ fn keep_known_failures(status: &mut Value) -> Result<(), Box<dyn std::error::Err
         .as_object_mut()
         .ok_or("conformance/status.json is not an object")?;
     status.retain(|section, _| {
-        ["schema", "python", "symbols", "behaviours", "cases"].contains(&section.as_str())
+        [
+            "schema",
+            "python",
+            "symbols",
+            "behaviours",
+            "cases",
+            "causes",
+        ]
+        .contains(&section.as_str())
     });
     let mut failing = BTreeSet::new();
     if let Some(cases) = status.get_mut("cases").and_then(Value::as_object_mut) {

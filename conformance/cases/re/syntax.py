@@ -5,6 +5,7 @@
 # known-failure: flags are plain numbers instead of re.RegexFlag
 # known-signature: the output matches, but the claimed symbol gives object in CPython and int in Kipferl
 # known-about: re.VERBOSE, re.RegexFlag
+# known-when: the program prints the value or reads its name
 import re
 
 print(re.findall(r"(?<=\$)\d+(?!\d|%)", "5 $42 $7% $100"), re.findall(r"(?<!\w)\w(?=\.)", "a. bc. d."))
