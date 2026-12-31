@@ -1,91 +1,65 @@
 ---
 title: PyPI packages
-description: Install pure-Python dependencies with compatibility evidence and reproducible locks
+description: Install pure Python packages from PyPI and pack them into your app
 ---
 
-Kipferl can resolve and install pure-Python wheels from PyPI without pip or a
-system Python installation in **Kipferl 0.10.0**.
-[Install the stable release](/docs/getting-started/installation#stable-release)
-to use these commands; v0.6.0 predates the package manager.
+`kipferl add` installs a package from [PyPI](https://pypi.org), the public collection
+of Python packages, into your project. You need neither pip nor Python for this.
 
-## Find a package that fits
+Only pure Python packages can work, and many of those don't work yet, because they
+use parts of Python that Kipferl does not have. Look at the
+[built-in modules](/docs/modules) first.
+
+## Find a package that works
 
 ```bash
-kipferl deps catalog
-# Full machine-readable evidence and artifact hashes:
-kipferl deps catalog --json
+kipferl deps verified
 ```
 
-The built-in catalog records tested package versions and known incompatibilities.
-It is available offline. Results describe an exact wheel, runtime, and target;
-they are not permanent approvals or rejections of an entire library.
+This lists the packages that we tested with exactly your version of Kipferl on your
+system, and what the test covered. It works offline. `kipferl deps catalog` shows
+every record, also those of other systems and the packages that failed.
 
-| Status | What it establishes |
+| Status | Meaning |
 | --- | --- |
-| Tested | The recorded checks passed for that artifact and runtime. Read the evidence for the functions exercised. |
-| Incompatible | A specific blocker was reproduced, such as unsupported syntax or a required native extension. |
-| Unverified | No matching test evidence is available. This includes new versions and different runtime builds. |
+| `tested` | Our test of this exact file passed. Read what the test covered. The rest of the package can still fail |
+| `incompatible` | The test found a problem, such as syntax that Kipferl does not have, or native code |
+| `unverified` | We don't know. This is the usual status, also for a new version of a tested package |
 
-A successful import does not establish that every function works. Add application
-tests for the package APIs you actually use, including error paths. Host test
-evidence does not establish behavior on the other build targets. To contribute
-repeatable checks, see [extending the catalog](/docs/guides/development#extend-package-compatibility-evidence).
+The [compatibility guide](/docs/guides/package-audit) helps you to look for a package.
 
-The [compatibility guide](/docs/guides/package-audit) starts with verified
-workflows, explicit limits, and a ranked list of future support priorities.
-The broader audit supplies source and metadata findings. Verified syntax failures add
-exact blockers to the catalog; its compilation-only successes never promote a
-package to tested.
+## Add a package
 
-Since 0.7.3, `kipferl deps verified` (or `--json`) shows only the tested
-workflow scopes matching the CLI's exact runtime and platform, and optional
-transitive dependencies whose markers prove them inactive no longer block
-installation. Website evidence can be newer than a released catalog; the
-package cards include exact commands for the released CLI.
-
-## Add a dependency
-
-Run `kipferl add '<requirement>'` inside a project containing `kipferl.json`.
-Quote requirements containing shell metacharacters. The command resolves the
-dependency tree, downloads wheels into `.kipferl/cache` under their SHA-256
-hashes, verifies their contents,
-and compiles Python sources with the embedded runtime. This compilation does
-not import or execute the package.
-
-By default, packages need matching catalog evidence. Use
-`kipferl add <requirement> --allow-unverified` when you intend to evaluate an
-unverified package with your own application tests. This flag does not bypass
-known incompatibilities, invalid wheels, hash mismatches, or syntax failures.
-The choice applies to the resolved dependency tree and is recorded in the lock,
-so `sync --locked` does not need the flag. Each subsequent `add` evaluates the
-whole tree again; include the flag again if it still contains unverified packages.
-Version ranges resolve to the latest stable candidates that satisfy the
-dependency constraints; pin a tested version when the newest version has no
-matching evidence.
-
-Successful installation updates the `dependencies` array in `kipferl.json`,
-writes `kipferl.lock`, and installs files under `.kipferl/packages`. A failed
-compatibility check leaves the prior configuration and installation intact;
-downloaded wheels may remain cached for another attempt.
-
-## Try a recorded positive
-
-The release pipeline generates `tzdata==2025.2` evidence for each exact runtime
-on macOS Apple Silicon, macOS Intel, Linux x86_64, and Linux ARM64. All four
-v0.7.0 release binaries passed with their own matching records. Inspect
-`kipferl deps catalog` for your binary. The reviewed
-checks cover version constants and the `TZif` headers of four timezone data
-files. This is evidence for loading package resources;
-it does not establish timezone conversion support or provide `zoneinfo`.
-
-With the v0.10.0 CLI and a project, install the exact version:
+Run `kipferl add` in the folder of `kipferl.json`. For example, `tzdata` contains
+time zone data:
 
 ```bash
-kipferl deps catalog
 kipferl add 'tzdata==2025.2'
 ```
 
-For example, put this in `app.py`:
+Put quotes around the requirement, because `<`, `>` and `*` have a meaning in the
+shell. Kipferl finds the packages that this one needs, downloads them, verifies their
+checksums and compiles their source code. It doesn't run them.
+
+A package that is `unverified` stops the command. If you want to try it anyway, say
+so:
+
+```bash
+kipferl add six --allow-unverified
+```
+
+This accepts the package and everything that it needs. It doesn't accept packages
+with a known problem, a wrong checksum or a syntax error. Then write tests for the
+functions that you use. Without a version, Kipferl takes the newest stable one.
+
+`kipferl add` writes the requirement into `kipferl.json` and the exact files with
+their checksums into `kipferl.lock`. The packages go into `.kipferl/packages`. If
+something fails, your project stays as it was.
+
+## Use it
+
+The name in `import` can differ from the name on PyPI. The documentation of the
+package has it. This program reads a file that belongs to `tzdata`:
 
 ```python
 import os
@@ -97,331 +71,70 @@ with open(resource, "rb") as source:
 print("Timezone data:", tzdata.__version__)
 ```
 
-Run `kipferl run`, then build and test the executable. A different runtime hash
-or target correctly reports this version as unverified until matching evidence
-is recorded. Many pure-Python libraries still need syntax or CPython APIs that
-PocketPy does not implement; the catalog also records those concrete blockers.
+`kipferl run`, `test` and `build` use the installed packages. The build packs those
+that your program imports, with their data files and licences. Test the finished app,
+and test it on every system that you build for: our record for one system says
+nothing about another one.
 
-## Restore and inspect
+## Restore the packages on another computer
 
-Commit `kipferl.json` and `kipferl.lock`. Keep `.kipferl` out of version control;
-new project templates already ignore it.
+Commit `kipferl.json` and `kipferl.lock`. Leave `.kipferl` out of Git, as the
+`.gitignore` of a new project does. On another computer with the same version of
+Kipferl and the same system, run:
 
 ```bash
 kipferl sync --locked
-kipferl deps list
-kipferl deps check
-kipferl test
-kipferl build
 ```
 
-The lock records exact artifacts, installed file hashes, the embedded runtime
-hash, and its operating-system/CPU target. A locked
-sync restores those artifacts without selecting newer versions. Once the wheels
-have been cached in that project, restoration can work without network access:
+This installs exactly the files in the lock. If they are already in the cache of the
+project, `kipferl sync --locked --offline` needs no network.
 
-```bash
-kipferl sync --locked --offline
-```
-
-`deps list` shows the locked package versions and their current catalog statuses
-after validating the configuration,
-runtime identity, and dependency constraints. `deps check` also hashes every
-installed file and detects missing, changed, or extra files. It also rechecks
-current catalog evidence, so a newly recorded blocker is not bypassed by an
-older lock. Neither command
-runs package tests. Run, dev, test, and build validate the installation before
-preparing the application.
-
-| Failure | Recovery |
+| Command | What it does |
 | --- | --- |
-| Installed files changed or disappeared | Run `kipferl sync --locked` to restore the installation. |
-| A cached wheel has the wrong hash | Remove the specific cache file named in the error, then run `kipferl sync --locked` online. |
-| A wheel is missing in offline mode | Run `kipferl sync --locked` online once to populate this project's cache. |
-| Requirements, runtime hash, or target changed | Run `kipferl add '<requirement>'` again to resolve the current requirements and repeat compatibility checks. |
+| `kipferl deps list` | Shows the installed packages and their status |
+| `kipferl deps check` | Compares every installed file with the lock |
 
-Review and commit a changed lock after resolving. Do not edit wheel hashes or
-runtime identity in the lock to work around a mismatch.
+## If something fails
 
-## Upgrade to 0.10.0
-
-Version 0.10.0 follows Python 3.12 much more closely, so scripts that worked
-around the old behaviour need small edits. Start with this command. It lists what
-Kipferl does not support in your program and does not run it:
-
-```bash
-kipferl check app.py
-```
-
-`kipferl check` does not find changes in behaviour. Look for these first:
-
-- **Save before you upgrade:** pickles that Kipferl 0.9 wrote. The new version
-  refuses them. Load them with the old version and save the data as JSON.
-- **`sqlite3` keeps changes only after `commit()`.** Without it they are gone
-  when the program ends. Use `with connection:` or pass `isolation_level=None`.
-- **`json.load()` and `json.dump()` take an open file**, not a file name.
-- **`csv.reader` and `itertools` return iterators.** Use `list(...)` where you
-  need a list.
-- **Exceptions have the hierarchy of Python.** `struct.error` and
-  `zipfile.BadZipFile`, for example, are no longer a `ValueError`.
-- **Positions in text count characters**, not bytes. Remove corrections that you
-  added for letters such as "ä".
-- **Nothing is imported from the folder where you start the program.** Pack the
-  module into the app or add its folder to `sys.path`.
-
-The [changelog](/changelog) marks every change of this kind with "Breaking".
-
-The embedded runtime changed, so runtime-bound dependency locks need a refresh:
-rerun `kipferl add` for your declared requirements, review and commit the lock,
-then run your application tests. Never edit hashes to bypass a mismatch.
-Standalone applications built with earlier versions keep the old behaviour.
-Rebuild and redistribute them to give them the security fixes. Applications built
-with `--mode executable` or `--mode single` use the `pocketpy-kipferl` runtime
-found on `PATH`: test them against the 0.10.0 runtime before you install it.
-
-## Upgrade to 0.9.1
-
-Version 0.9.1 fixes security and data-loss problems in standalone applications
-and `kipferl build`. Two changes can affect existing scripts:
-
-- **`input()` raises `EOFError` when input ends.** It used to return an empty
-  string forever. A script that relied on `''` at end of input needs
-  `except EOFError`.
-- **Cross-builds in scripts and CI need `--yes`** when a target component is
-  not cached. `kipferl build` asks before downloading only on a terminal.
-
-Standalone applications now cache their executables in
-`$XDG_CACHE_HOME/kipferl` or `~/.cache/kipferl`. `KIPFERL_CACHE_DIR` still
-selects another location.
-
-The embedded runtime changed, so runtime-bound dependency locks need a refresh:
-rerun `kipferl add` for your declared requirements, review and commit the lock,
-then run your application tests. Never edit hashes to bypass a mismatch.
-Standalone applications built with earlier versions keep the old behaviour:
-rebuild and redistribute them to give them these fixes.
-
-## Upgrade to 0.9.0
-
-Version 0.9.0 closes everyday CPython gaps: `try`/`else`/`finally`, generator
-expressions, the format-specification mini-language, in-place operators and
-more. One change breaks existing scripts:
-
-- **Integer overflow raises `OverflowError` instead of wrapping.** Kipferl's
-  integers are 64-bit. `2**63`, `sys.maxsize + 1`, `1 << 64` and
-  `math.factorial(21)` used to return silently wrong numbers and now raise.
-  Code that relied on wrapping, such as a hash function that multiplies
-  freely, must keep every intermediate result within 64 bits, for example by
-  multiplying 32-bit halves. Masking afterwards does not help, because the
-  operation that overflows raises first.
-- Write the limits as `sys.maxsize` and `-sys.maxsize - 1`: `2**63 - 1` and
-  `-2**63` compute `2**63` first and raise. Integer literals beyond 64 bits,
-  such as `0xFFFFFFFFFFFFFFFF`, raise `OverflowError` when the line runs.
-- `int()`, `round()` and `math.floor`/`ceil`/`trunc` raise `OverflowError`
-  instead of `ValueError` for infinities and floats beyond 64 bits.
-  `OverflowError` is not a `ValueError`, so widen handlers that caught
-  `ValueError` for these calls.
-- `round()` rounds halves to even, as in CPython: `round(2.5)` is `2`.
-- Augmented assignment changes lists, dicts and sets in place, so
-  `items += more` inside a function changes the caller's list.
-- `repr()` of a string containing `'` but no `"` uses double quotes, and
-  many argument errors have a new text. Update tests that compare this text.
-
-The embedded runtime changed, so runtime-bound dependency locks need a refresh:
-rerun `kipferl add` for your declared requirements, review and commit the lock,
-then run your application tests. Never edit hashes to bypass a mismatch.
-Standalone applications built with earlier versions keep their old runtime and
-behaviour until you rebuild them. Applications built with `--mode executable`
-or `--mode single` use the `pocketpy-kipferl` runtime found on `PATH`: test
-them against the 0.9.0 runtime before installing it where they run.
-
-Moving a project from 0.7 or earlier? Also follow the sections below.
-
-## Upgrade to 0.8.0
-
-Version 0.8.0 updates the embedded PocketPy interpreter to 2.2.0 and fixes
-memory-safety issues that scripts could trigger. Some output changes for
-existing scripts:
-
-- Floats print with full round-trip precision, as in CPython: `0.1 + 0.2`
-  prints `0.30000000000000004` instead of `0.3`, and `json.dumps` and
-  f-strings follow.
-- `math.floor`, `math.ceil` and `math.trunc` return `int` instead of `float`.
-- Uncaught exceptions print their traceback on stderr instead of stdout. Read
-  stderr, for example with `2>&1`, if you parsed tracebacks from stdout.
-- PocketPy's undocumented `linalg` and `colorcvt` modules are gone.
-
-The embedded runtime changed, so runtime-bound dependency locks need a refresh:
-rerun `kipferl add` for your declared requirements, review and commit the lock,
-then run your application tests. Never edit hashes to bypass a mismatch.
-Standalone applications built with earlier versions keep running with their old
-runtime; rebuild and redistribute them to give them the memory-safety fixes.
-Applications built with `--mode executable` or `--mode single` use the
-`pocketpy-kipferl` runtime found on `PATH` instead: install the 0.8.0 runtime
-wherever they run and test them there.
-
-Moving a project from v0.6 or a 0.7 release candidate? Also follow the earlier
-sections below, from [Upgrade to 0.7.0](#upgrade-to-070) onwards, including the
-product rename in [Upgrade to 0.7.1](#upgrade-to-071).
-
-## Upgrade to 0.7.4
-
-Version 0.7.4 is a security update of the `zip` and `rustls` libraries. The
-`zipfile` module now decodes member names as UTF-8 whenever they are valid
-UTF-8 and as CP437 otherwise, whatever the entry's UTF-8 flag says. Non-ASCII
-names stored without the flag now read differently when their bytes also form
-valid UTF-8, whether they were mislabelled or genuine CP437; ASCII names are
-unaffected.
-
-The embedded runtime changed, so runtime-bound dependency locks need a refresh:
-rerun `kipferl add` for your declared requirements, review and commit the lock,
-then run your application tests. Never edit hashes to bypass a mismatch.
-Standalone applications built with earlier versions keep running with their old
-runtime; rebuild and redistribute those that read zip archives or make HTTPS
-requests to give them these fixes.
-
-## Upgrade to 0.7.3
-
-Version 0.7.3 adds `kipferl deps verified`, skips optional transitive
-requirements whose markers prove them inactive, and accepts Python octal
-escapes such as `\0` and `\101` in regular expressions.
-
-The embedded runtime changed, so runtime-bound dependency locks need a refresh:
-rerun `kipferl add` for your declared requirements, review and commit the lock,
-then run your application tests. Never edit hashes to bypass a mismatch.
-Standalone applications built with earlier versions keep running.
-
-## Upgrade to 0.7.2
-
-Version 0.7.2 refreshes the 1,000-package source audit. Each release CLI embeds
-its platform's report for the exact runtime it ships and exposes it offline
-with `kipferl deps audit`. Verified compiler failures join the installation
-catalog only for their recorded artifact, runtime, and target. Packages whose
-sources compile remain unverified: the audit does not test their imports,
-dependency closure, or application behavior.
-
-Install the [current stable release](/docs/getting-started/installation#stable-release),
-then check `kipferl --version` and `kipferl deps audit`. Refresh your dependency
-lock using the commands below if the runtime hash has changed; never edit the
-hash by hand. Run your application's tests after resolving.
-
-The homepage video was recorded with 0.7.1 and still demonstrates the same
-project, package, and bundling workflow.
-
-## Upgrade to 0.7.1
-
-Version 0.7.1 completes the product rename. The temporary aliases from 0.6
-are removed from new CLIs, runtimes, release assets, and the Homebrew formula:
-
-| Old spelling | Use in 0.7.1 |
+| Problem | What to do |
 | --- | --- |
-| `ucharm` command or Homebrew formula | `kipferl` |
-| `from ucharm import ...` | `from kipferl import ...` |
-| `UCHARM_*` environment variables | The matching `KIPFERL_*` variables |
-| `MCHARM_TEST_KEYS` | `KIPFERL_TEST_KEYS` |
-| `ucharm-*` release download filenames | `kipferl-*` filenames from the installation guide |
+| Installed files changed or are missing | Run `kipferl sync --locked` |
+| A file in the cache has a wrong checksum | Delete the file that the error names, then run `kipferl sync --locked` with a network connection |
+| A file is missing in offline mode | Run `kipferl sync --locked` once with a network connection |
+| The lock belongs to another runtime or system | Run `kipferl add '<requirement>'` again and review the new lock |
 
-Update shell scripts, CI configuration, Python imports, and environment settings
-before upgrading. Native imports such as `import tui` remain available. Remove
-an old command symlink or a stale binary directory from `PATH` if it still
-selects the previous executable, and verify `kipferl --version` reports
-`v0.10.0`. Homebrew users can run `brew update` and `brew upgrade kipferl`;
-users of the old formula should follow the
-[replacement instructions](/docs/getting-started/installation#stable-homebrew).
+Never edit the checksums in the lock by hand.
 
-The Kipferl v1 universal format preserves its existing wire bytes. Previously
-built standalone executables remain usable; this patch does not require
-rebuilding them solely for the rename. New runtime binaries have new hashes,
-so project dependency locks still need the refresh described below.
+## Limits [#first-version-boundaries]
 
-## Upgrade to 0.7.0
+- Packages come from PyPI only. Private indexes and URLs don't work.
+- A requirement can't contain extras, such as `package[extra]`, or conditions, such as
+  `; python_version < "3.12"`. If a package needs other packages only for its extras,
+  Kipferl skips those. Any other condition stops the command.
+- A package needs a wheel (a ready-made archive) for every Python 3 and every system.
+  Native code, source archives, `.pth` files, `.pyc` files and `.data` folders don't
+  work.
+- Each package folder needs an `__init__.py`, and source files must be UTF-8.
+- A package can ask for a Python version. Kipferl answers with `3.12.0`. That doesn't
+  mean that the package works.
+- All packages together can have 1,024 files and 32 MiB, with at most 1 MiB for one
+  Python file and 4 MiB for another file. The
+  [limits of an app](/docs/guides/packaging#what-is-included) apply too.
+- Kipferl ignores custom import finders and changes to `__path__`.
 
-The import changes below arrived in 0.7.0. Refresh dependency locks when
-upgrading from 0.6 or any earlier build, including 0.8.0 to 0.9.0.
+`--full-runtime` doesn't help with a missing package. It only adds built-in modules.
 
-An existing `kipferl.lock` identifies the exact runtime binary and platform.
-Switching from a release candidate, development build, or another target can
-invalidate it even when the visible version matches. Run `kipferl add` again for your declared
-requirements, review the resolved versions and new lock, then run your tests:
+## Upgrade notes
 
-```bash
-kipferl add 'tzdata==2025.2'
-kipferl deps check
-kipferl test
-kipferl build
-```
+<a id="upgrade-to-0100" />
+<a id="upgrade-to-091" />
+<a id="upgrade-to-090" />
+<a id="upgrade-to-080" />
+<a id="upgrade-to-074" />
+<a id="upgrade-to-073" />
+<a id="upgrade-to-072" />
+<a id="upgrade-to-071" />
+<a id="upgrade-to-070" />
 
-Use your own declared requirement in place of the example. Repeat
-`--allow-unverified` only when you intentionally accept and test the whole
-unverified dependency tree; it does not override concrete incompatibilities.
-Commit the resulting configuration and lock together. Do not change hashes
-manually to bypass a mismatch. Keep your prior project revision and stable
-executable available for rollback.
-
-Dynamic imports also change: `__import__("http.client")` now returns the root
-`http`, following Python's behavior. If your code previously used that result
-as the child module, replace it with `import http.client as http`, then call
-`http.HTTPConnection(...)`. A nonempty positional fromlist also returns the
-requested child. Relative from-import statements work; nonzero dynamic import
-levels, namespace packages, and custom import finders remain unsupported.
-
-## Use and ship the package
-
-Import installed modules normally. The PyPI distribution name can differ from
-the Python import name; consult the package's documentation.
-
-Kipferl 0.7 supports ordinary dotted imports:
-
-```python
-import http.client
-import urllib.parse as urls
-
-connection = http.client.HTTPSConnection("example.com")
-print(urls.quote("hello world"))
-```
-
-An unaliased dotted import binds the root package; an alias binds the requested
-child. Packages initialize before their children. Relative from-imports,
-reexports, circular imports, and failed-import retries have regression coverage
-against CPython. Dynamic `__import__` returns the root by default; a nonempty
-positional fromlist returns the leaf. Nonzero dynamic import levels, custom
-finders, and custom `__path__` searches remain unsupported. `sys.modules`
-reflects loading and loaded modules, but editing it does not control the native
-import cache. Use regular `__init__.py` packages and static imports when bundling.
-
-New editor configurations include `.kipferl/packages` in `extraPaths`. For an
-existing project, add that entry to `pyrightconfig.json` to enable package
-completions. Package annotations do not expand Kipferl's runtime API support.
-
-The packager follows static imports through installed packages and carries
-their resources and license metadata into the executable. Packages use the
-full runtime against which compatibility is checked. Read package resources
-relative to `__file__`, and test the built executable after removing access to
-the checkout. Cross-target builds reuse the pure wheel artifacts, but host
-checks do not establish behavior on the destination runtime. Test the result
-on that target. The `single` and `executable` modes use an external runtime,
-which may differ from the embedded runtime recorded in the lock. See [portable packaging](/docs/guides/packaging).
-
-## First-version boundaries
-
-- PyPI is the supported registry; private indexes and direct URL requirements
-  are not supported.
-- Version constraints use Python packaging version semantics. Extras and
-  environment markers are rejected explicitly, including in transitive
-  requirements, rather than silently ignored.
-- Only pure-Python wheels with a supported `py3`/`none`/`any` tag are accepted.
-  Native extensions, source builds, `.pth` hooks, `.pyc` files, and wheel `.data` installation
-  schemes are unsupported.
-- A package can require a Python version. Kipferl counts as Python `3.12.0`. That
-  says nothing about whether the package works, so test it.
-- Missing APIs, computed imports, plugin discovery, and optional code paths
-  cannot all be established by compilation. An unverified package may install
-  successfully and still fail an application test or the build's import check.
-- The installed tree is limited to 1,024 files and 32 MiB in total, with at most
-  1 MiB per Python source and 4 MiB per other file. Application code and assets
-  must also fit the [combined bundle limits](/docs/guides/packaging#what-is-included).
-- Packages need a regular-package layout. Namespace packages without
-  `__init__.py` are unsupported. Python source must use UTF-8.
-
-Use the failure's package/version and dependency path to identify the blocker.
-Prefer a tested version or a built-in module where appropriate; passing
-`--full-runtime` does not install packages or provide CPython extensions.
+A new version of Kipferl needs a new lock. The [upgrade notes](/docs/guides/upgrading)
+have the steps for each version.

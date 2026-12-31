@@ -1,25 +1,22 @@
 ---
 title: Guides
-description: Build useful tools, package your project, and diagnose problems
+description: Longer explanations for writing, packing and moving programs
 ---
 
+If you are new here, start with the
+[quick start](/docs/getting-started/quick-start). These pages go further.
 
-Use [Kipferl 0.10.0](/docs/getting-started/installation#stable-release)
-for the project and package workflows below. Start with the [first-app tutorial](/docs/getting-started/quick-start), then
-adapt one of these complete scripts to your own work. Every Python recipe below
-is copied directly from `examples/recipes/` and checked for drift. CI executes
-all four against the runtime using temporary files and a local HTTP server.
+- [Useful CLI recipes](/docs/guides/recipes): four complete programs for CSV files, web
+  APIs, folders and reports.
+- [Packaging an app](/docs/guides/packaging): several source files, templates and
+  images, and how to test the finished file.
+- [PyPI packages](/docs/guides/packages): install a pure Python package.
+- [Compatibility guide](/docs/guides/package-audit): which packages work, and why many
+  don't.
+- [Differences from CPython](/docs/guides/differences): read this before you move an
+  existing script.
+- [If something fails](/docs/guides/troubleshooting): error messages and what to do.
+- [Upgrade notes](/docs/guides/upgrading): what changes between versions.
 
-- [CSV summaries, API clients, repository inspection, and reports](/docs/guides/recipes)
-- [Project defaults, templates, tests, and shell completion](/docs/commands/projects)
-- [Local modules, bundled assets, and portable applications](/docs/guides/packaging)
-- [PyPI packages and compatibility catalog](/docs/guides/packages)
-- [Differences from CPython](/docs/guides/differences)
-- [Popular package audit](/docs/guides/package-audit)
-- [Debugging and supported dependencies](/docs/guides/troubleshooting)
-
-The recipes use the built-in modules only. They do not need pip, credentials,
-or external services to run their checks.
-
-For work on the Rust runtime, CLI, or website, use the
-[contributor setup and validation guide](/docs/guides/development).
+Do you want to change Kipferl itself? Read
+[Developing Kipferl](/docs/guides/development).
