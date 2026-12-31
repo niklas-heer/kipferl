@@ -96,7 +96,6 @@ What an ordinary script can meet:
 - A class has only one base class.
 - `int`: an int has at most 64 bits. A larger one raises OverflowError, also in struct and uuid.
 - `io.BufferedRandom`, `io.BufferedReader`, `io.BufferedWriter`: these classes work only over a file that `io.FileIO` opened, not over `io.BytesIO` or a stream class of your own.
-- Not explained yet.
 
 Special methods:
 
@@ -144,7 +143,7 @@ Modules:
 - `http`: Kipferl cannot choose the local address of a connection, so it refuses `source_address` with an error.
 - `importlib`: `importlib.reload()` does not load a built-in module again and raises ImportError.
 - `importlib`: `importlib.reload()` refuses an object whose class extends `types.ModuleType`.
-- `json`: an int has at most 64 bits, so a larger whole number in the text raises OverflowError.
+- `json`: an int has at most 64 bits, so `json.loads` raises OverflowError for a larger whole number in the JSON text.
 - `pathlib.PureWindowsPath`, `pathlib.PureWindowsPath.as_posix`, `pathlib.PureWindowsPath.as_uri` and 10 more: Kipferl has no paths of Windows. `pathlib.PureWindowsPath` raises NotImplementedError, so nobody can call its methods.
 - `random.Random.seed`, `random.seed`: `random.seed()` has no `version=1`, which gives the numbers of Python 3.1 and older.
 - `random.Random.shuffle`, `random.shuffle`: `random.shuffle()` takes only a list.

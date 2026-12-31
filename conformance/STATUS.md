@@ -8,8 +8,8 @@ The reference is CPython 3.12.14. Tested on:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | linux-x86_64 | raw | core | 0.10.0 | `222e0e178f2ce82d` | 1374 | 61 | 183 |
 | linux-x86_64 | raw | full | 0.10.0 | `737e8d04539207eb` | 1540 | 77 | 1 |
-| linux-x86_64 | run | full | 0.10.0 | `91ac90d523278dad` | 1540 | 75 | 3 |
-| linux-x86_64 | built | full | 0.10.0 | `91ac90d523278dad` | 1511 | 101 | 6 |
+| linux-x86_64 | run | full | 0.10.0 | `2e8340234f250d74` | 1540 | 75 | 3 |
+| linux-x86_64 | built | full | 0.10.0 | `2e8340234f250d74` | 1511 | 101 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
@@ -140,7 +140,7 @@ A program stops here with an error, and everything it printed before is right.
 | Kipferl cannot choose the local address of a connection, so it refuses `source_address` with an error | `` NotImplementedError: Kipferl does not support source_address: the system chooses the local address of a connec `` | [local_address](cases/http/local_address.py) |
 | `importlib.reload()` does not load a built-in module again and raises ImportError | `` ImportError: Kipferl cannot reload the built-in module 'json' `` | [reload_library_module](cases/importlib/reload_library_module.py) |
 | `importlib.reload()` refuses an object whose class extends `types.ModuleType` | `` TypeError: reload() argument must be a module `` | [reload_module_subclass](cases/importlib/reload_module_subclass.py) |
-| an int has at most 64 bits, so a larger whole number in the text raises OverflowError | `` OverflowError: integer overflow: the result does not fit in a 64-bit int `` | [numbers_over_64_bits](cases/json/numbers_over_64_bits.py) |
+| an int has at most 64 bits, so `json.loads` raises OverflowError for a larger whole number in the JSON text | `` OverflowError: integer overflow: the result does not fit in a 64-bit int `` | [numbers_over_64_bits](cases/json/numbers_over_64_bits.py) |
 | a built app needs every imported module when it is built, so kipferl build refuses one that only the program puts into `sys.modules` (only built) | `` kipferl build failed: Error: Build failed: case.py:14: unsupported import 'missing'. Add a local missing/__ini `` | [import_asks_sys_modules](cases/language/import_asks_sys_modules.py), [import_of_none_in_sys_modules](cases/language/import_of_none_in_sys_modules.py), [import_star_from_an_object](cases/language/import_star_from_an_object.py) |
 | a folder without `__init__.py` is not a package | `` ModuleNotFoundError: No module named 'plain' `` | [import_folder_without_init](cases/language/import_folder_without_init.py) |
 | `\N{NAME}` escapes are not supported | `` SyntaxError: \N{...} escapes are not supported by Kipferl yet; use \u or \U instead `` | [unicode_escapes](cases/language/unicode_escapes.py) |

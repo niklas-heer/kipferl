@@ -4,8 +4,8 @@
   "evidence": [
     {"kipferl": "0.10.0", "mode": "raw", "profile": "core", "sha256": "222e0e178f2ce82d6a21defe4524727e5c19b8728155e9b818d8fd5896387d94", "target": "linux-x86_64"},
     {"kipferl": "0.10.0", "mode": "raw", "profile": "full", "sha256": "737e8d04539207eb57693e7d05f5ca26348f2686cfee9f5f52ae789202fc31ed", "target": "linux-x86_64"},
-    {"kipferl": "0.10.0", "mode": "run", "profile": "full", "sha256": "91ac90d523278dad53df0c0793b73bd06b88ae83a1c4ed3213b521630c65fe32", "target": "linux-x86_64"},
-    {"kipferl": "0.10.0", "mode": "built", "profile": "full", "sha256": "91ac90d523278dad53df0c0793b73bd06b88ae83a1c4ed3213b521630c65fe32", "target": "linux-x86_64"}
+    {"kipferl": "0.10.0", "mode": "run", "profile": "full", "sha256": "2e8340234f250d746dbbad6e64b16dc7be3dd91d61b57660ea51326060b8e2e4", "target": "linux-x86_64"},
+    {"kipferl": "0.10.0", "mode": "built", "profile": "full", "sha256": "2e8340234f250d746dbbad6e64b16dc7be3dd91d61b57660ea51326060b8e2e4", "target": "linux-x86_64"}
   ],
   "surface_sha256": "68bc06cef959409cd87ba930449c28b3ea5c8e14027bc5b47fbae7220a543e79",
   "summary": {"behaviours": {"failing": 103, "passing": 1515}, "corpus": {"passing": 37, "scripts": 50}, "differences": {"error": 55, "message": 11, "result": 43}, "forms": {"refused": 68, "tested": 1144, "unchecked": 37, "untested": 6592}, "hooks": {"called": 106, "different": 3, "refused": 16}, "identity": {"exceptions": 2, "others": 127}, "modes": {"built full": {"failing": 101, "not_run": 6, "passing": 1511}, "raw core": {"failing": 61, "not_run": 183, "passing": 1374}, "raw full": {"failing": 77, "not_run": 1, "passing": 1540}, "run full": {"failing": 75, "not_run": 3, "passing": 1540}}, "symbols": {"different": 412, "missing": 3557, "unknown": 184, "untested": 5275, "verified": 845}},
@@ -523,7 +523,7 @@
     "json/loads_errors": {"behaviours": ["json.JSONDecodeError.describes-the-position"], "sha256": "8f54a536e654ebae96b3812d7e3ad648919e32feaa9a4c307172d475ad7298e3"},
     "json/loads_hooks": {"behaviours": ["json.loads.calls-hooks"], "sha256": "1a6287df789af187d41e340f238ca865e9a9d6fa726464ba6f41fd0cea66e514"},
     "json/loads_values": {"behaviours": ["json.loads.reads-every-value"], "sha256": "50a2a44e9d338b8e41a081d08e12ea02febf086a396fb5bfed03cbd7549c20a5"},
-    "json/numbers_over_64_bits": {"behaviours": ["json.loads.reads-a-whole-number-over-64-bits"], "known_failures": {"all": {"about": ["builtins.int"], "effect": "error", "fails_as": "OverflowError: integer overflow: the result does not fit in a 64-bit int", "reason": "an int has at most 64 bits, so a larger whole number in the text raises OverflowError", "when": "the text has a whole number beyond 9,223,372,036,854,775,807"}}, "sha256": "fd0b2a59ea1a89b643939235c45d483e4b7d898b950942a3129204dc38ea653e"},
+    "json/numbers_over_64_bits": {"behaviours": ["json.loads.reads-a-whole-number-over-64-bits"], "known_failures": {"all": {"about": ["builtins.int"], "effect": "error", "fails_as": "OverflowError: integer overflow: the result does not fit in a 64-bit int", "reason": "an int has at most 64 bits, so json.loads raises OverflowError for a larger whole number in the JSON text", "when": "a JSON text has a whole number beyond 9,223,372,036,854,775,807"}}, "sha256": "fd0b2a59ea1a89b643939235c45d483e4b7d898b950942a3129204dc38ea653e"},
     "json/object_attributes": {"behaviours": ["json.dumps.writes-the-attributes-of-an-object"], "sha256": "ade1a7912d1632fef59264ee4b13509ac466dd27340403fea0b5a686d6f05649"},
     "keyword/keywords": {"behaviours": ["keyword.iskeyword.accepts-only-hard-keywords", "keyword.issoftkeyword.accepts-only-soft-keywords", "keyword.kwlist.lists-the-keywords-of-python"], "sha256": "dc672468a7f6d5d04ed29b2b43b12cebe8cd9c1d4abcfd27ed7d853ad88e13c9"},
     "language/assertions": {"behaviours": ["syntax.Assert.makes-the-message-only-on-failure", "syntax.Assert.raises-with-the-message"], "sha256": "0e651575c461c133dd33df6d02105d9b52ed5912f363f265ac124a7fd888f507"},
@@ -3602,7 +3602,7 @@
     "builtins.hex": {"compared": {"differ": 6, "same": 11}, "kind": "function", "passing": ["builtins.hex.takes-every-index"], "status": "verified"},
     "builtins.id": {"compared": {"differ": 0, "same": 2}, "kind": "function", "passing": ["builtins.id.stable-for-the-same-object"], "status": "verified"},
     "builtins.input": {"kind": "function", "passing": ["builtins.input.end-of-the-input", "builtins.input.ends-with-eoferror", "builtins.input.prompt-and-line", "builtins.input.reads-one-line-and-shows-the-prompt"], "reasons": ["its parameters could not be compared"], "status": "unknown"},
-    "builtins.int": {"compared": {"differ": 9, "same": 25}, "failing": ["builtins.int.keeps-values-over-64-bits", "builtins.int.takes-no-new-attributes"], "kind": "class", "passing": ["builtins.int.accepts-the-base-by-name", "builtins.int.takes-only-the-base-by-name"], "reasons": ["fuzzing: int('9007199254740992', 16) raises an error", "an int has at most 64 bits, so a larger whole number in the text raises OverflowError"], "status": "different"},
+    "builtins.int": {"compared": {"differ": 9, "same": 25}, "failing": ["builtins.int.keeps-values-over-64-bits", "builtins.int.takes-no-new-attributes"], "kind": "class", "passing": ["builtins.int.accepts-the-base-by-name", "builtins.int.takes-only-the-base-by-name"], "reasons": ["fuzzing: int('9007199254740992', 16) raises an error", "an int has at most 64 bits, so json.loads raises OverflowError for a larger whole number in the JSON text"], "status": "different"},
     "builtins.int.__abs__": {"kind": "protocol", "status": "untested"},
     "builtins.int.__add__": {"kind": "protocol", "status": "untested"},
     "builtins.int.__and__": {"kind": "protocol", "status": "untested"},
@@ -13300,7 +13300,7 @@
     "_order_": {"state": "called", "ways": 1}
   },
   "matrix": {
-    "generator_sha256": "5653a748869a1ec59cfd461811ac963ca1c8017186d68c2bad2542e573b1148a",
+    "generator_sha256": "d7d3c33c5448aea75f5e4cca7197227fb7cfb46057a4efbbb59a250c41aee9ee",
     "tried": 578603,
     "differ": 47062,
     "error_texts": {
