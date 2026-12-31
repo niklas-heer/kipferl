@@ -1,3 +1,17 @@
+/// How long to wait after an Escape for the rest of a sequence. A slow
+/// connection splits an arrow key into parts, and a person who presses Escape
+/// does not notice this time.
+pub(super) const SEQUENCE_MILLISECONDS: u8 = 100;
+
+/// Whether `bytes` are the start of a sequence that another part can finish.
+pub(super) fn is_unfinished(bytes: &[u8]) -> bool {
+    match bytes {
+        [0x1b] => true,
+        [0x1b, b'[' | b'O', rest @ ..] => !rest.iter().any(|byte| (0x40..=0x7e).contains(byte)),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum DecodedKey<'a> {
     None,

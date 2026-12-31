@@ -271,6 +271,26 @@ fn a_long_text_never_answers_the_next_question() {
     );
 }
 
+// A character of several bytes went over the limit.
+#[test]
+fn a_text_never_gets_longer_than_its_limit() {
+    for (typed, expected) in [
+        (format!("{}🙂b", "y".repeat(65_535)), "65535 y"),
+        (format!("{}🙂b", "y".repeat(65_532)), "65536 🙂"),
+        (format!("{}🙂\x7fb", "y".repeat(65_535)), "65535 b"),
+    ] {
+        let (_, output) = run_without_terminal(
+            "import input; key = input.password('Key:'); print(len(key.encode()), key[-1])",
+            format!("{typed}\n").as_bytes(),
+        );
+        assert!(
+            text(&output.stdout).ends_with(&format!("{expected}\n")),
+            "{expected}: {}",
+            text(&output.stderr)
+        );
+    }
+}
+
 #[test]
 fn questions_come_after_what_the_program_printed() {
     let output = run("import input; print('first'); input.confirm('Sure?')", "y");
@@ -476,6 +496,18 @@ fn preserves_binding_and_argument_errors() {
             "ValueError: default \"B\" is not one of the choices",
         ),
         (
+            "import input; input.select('x', ['A', 'B'], default=2)",
+            "ValueError: default 2 is not the index of a choice",
+        ),
+        (
+            "import input; input.select('x', ['A', 'B'], default=-1)",
+            "ValueError: default -1 is not the index of a choice",
+        ),
+        (
+            "import input; input.multiselect('x', ['A'], [-1])",
+            "ValueError: default -1 is not the index of a choice",
+        ),
+        (
             "import input; input.multiselect('x', ['A'], ['B'])",
             "ValueError: default \"B\" is not one of the choices",
         ),
@@ -585,7 +617,7 @@ fn ratatui_select_renders_in_a_real_terminal_and_restores_it() {
     let output = run_ratatui_in_pty(
         "import input; print(repr(input.select('Choose:', ['Build', 'Test', 'Deploy'])))",
         "[Enter] select",
-        b"j\r",
+        &[b"j\r"],
     );
     assert!(output.contains('╭') && output.contains('╯'), "{output:?}");
     assert!(output.contains("[Enter] select"), "{output:?}");
@@ -601,12 +633,29 @@ fn ratatui_select_renders_in_a_real_terminal_and_restores_it() {
     );
 }
 
+// The Escape at the start of a slow arrow key cancelled the list.
+#[test]
+fn a_list_takes_an_arrow_key_that_arrives_in_parts() {
+    let output = run_ratatui_in_pty(
+        "import input; print(repr(input.select('Choose:', ['Build', 'Test', 'Deploy'])))",
+        "[Enter] select",
+        &[b"\x1b", b"[B", b"\x1b", b"[", b"B", b"\x1bO", b"A", b"\r"],
+    );
+    assert!(output.contains("'Test'"), "{output:?}");
+    let output = run_ratatui_in_pty(
+        "import input; print(repr(input.select('Choose:', ['Build', 'Test'])))",
+        "[Enter] select",
+        &[b"\x1b"],
+    );
+    assert!(output.contains("cancelled"), "{output:?}");
+}
+
 #[test]
 fn ratatui_multiselect_handles_batched_keys_in_a_real_terminal() {
     let output = run_ratatui_in_pty(
         "import input; print(repr(input.multiselect('Features:', ['Logging', 'HTTP', 'Config'])))",
         "[Space] toggle",
-        b" j \r",
+        &[b" j \r"],
     );
     assert!(output.contains("[Space] toggle"), "{output:?}");
     assert!(output.contains("['Logging', 'HTTP']"), "{output:?}");
@@ -619,7 +668,7 @@ fn ratatui_multiselect_handles_batched_keys_in_a_real_terminal() {
     clippy::expect_used,
     reason = "This test-only helper fails the test immediately when its explicitly described process or fixture setup fails."
 )]
-fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[u8]) -> String {
+fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[&[u8]]) -> String {
     let _pty_guard = PTY_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -658,7 +707,10 @@ fn run_ratatui_in_pty(source: &str, ready: &str, keys: &[u8]) -> String {
             .windows(ready.len())
             .any(|window| window == ready.as_bytes());
         if drawn && answered_cursor_query && !sent_selection {
-            write_descriptor(master.0, keys);
+            for part in keys {
+                write_descriptor(master.0, part);
+                thread::sleep(Duration::from_millis(15));
+            }
             sent_selection = true;
         }
         if child.try_wait().expect("poll Ratatui child").is_some() {

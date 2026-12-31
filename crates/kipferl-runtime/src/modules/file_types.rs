@@ -885,7 +885,7 @@ fn for_reading(arguments: &Args, verb: &str) -> PyResult<&'static BinaryFile> {
 }
 
 /// One system call on the descriptor, repeated when interrupted.
-fn raw_call<T>(mut operation: impl FnMut() -> Result<T, Fail>) -> PyResult<T> {
+pub(super) fn raw_call<T>(mut operation: impl FnMut() -> Result<T, Fail>) -> PyResult<T> {
     loop {
         match operation() {
             Err(Fail::Interrupted) => signal::run_pending()?,

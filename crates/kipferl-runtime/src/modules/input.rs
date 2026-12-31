@@ -4,13 +4,17 @@ use std::io::{self, IsTerminal};
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use super::py_api::{Args, Obj, Py, PyResult, callback, type_error, value_error};
 use super::selection_tui::{self, SelectionView};
-use super::term_core::character_length;
-use super::terminal_output::{columns, flush, show};
+use super::term::arrives;
+use super::term_core::{
+    DecodedKey, SEQUENCE_MILLISECONDS, character_length, decode_key, is_unfinished,
+};
+use super::terminal_output::{columns, flush, show, show_at_the_end};
 use super::terminal_text::{one_line, plain, width};
 use super::tui_core;
 use crate::input_core::wrap_index;
@@ -89,18 +93,19 @@ fn input_state() -> MutexGuard<'static, InputState> {
 }
 
 /// Write a style sequence this module adds itself, unless `NO_COLOR` is set.
-fn write_style(bytes: &[u8]) {
-    if !tui_core::no_color() {
-        show(bytes);
+fn write_style(bytes: &[u8]) -> PyResult<()> {
+    if tui_core::no_color() {
+        return Ok(());
     }
+    show(bytes)
 }
 
-fn write_text(text: &str) {
-    show(text.as_bytes());
+fn write_text(text: &str) -> PyResult<()> {
+    show(text.as_bytes())
 }
 
-fn write_newline() {
-    show(b"\n");
+fn write_newline() -> PyResult<()> {
+    show(b"\n")
 }
 
 /// Leave the question and its answer where the list was. `None` means that the
@@ -108,25 +113,23 @@ fn write_newline() {
 fn write_answer(question: &str, answer: Option<&str>) -> PyResult<()> {
     let question = one_line(question, None);
     write_question(&question)?;
-    show(b" ");
-    write_style(answer.map_or(DIM, |_| CYAN));
+    show(b" ")?;
+    write_style(answer.map_or(DIM, |_| CYAN))?;
     let used = width(&question).saturating_add(3);
     let room = columns().map(|columns| columns.saturating_sub(used).max(1));
-    write_text(&one_line(answer.unwrap_or("cancelled"), room));
-    write_style(RESET);
-    write_newline();
-    Ok(())
+    write_text(&one_line(answer.unwrap_or("cancelled"), room))?;
+    write_style(RESET)?;
+    write_newline()
 }
 
 /// Write the question behind everything that the program printed.
 fn write_question(question: &str) -> PyResult<()> {
     flush()?;
-    write_style(CYAN);
-    write_style(BOLD);
-    write_text("? ");
-    write_style(RESET);
-    write_text(question);
-    Ok(())
+    write_style(CYAN)?;
+    write_style(BOLD)?;
+    write_text("? ")?;
+    write_style(RESET)?;
+    write_text(question)
 }
 
 fn ensure_tty_fd(state: &mut InputState) -> c_int {
@@ -284,70 +287,43 @@ fn read_key() -> u8 {
     }
 
     let fd = ensure_tty_fd(&mut state);
-    let mut buffer = [0_u8; 8];
-    // SAFETY: the buffer is writable for seven bytes and the descriptor is
-    // either /dev/tty or stdin.
-    let count = unsafe {
-        libc::read(
-            fd,
-            buffer.as_mut_ptr().cast(),
-            buffer.len().saturating_sub(1),
-        )
-    };
-    if input_ended(fd, count) {
-        return end_of_input_key(false);
-    }
-    let Ok(count) = usize::try_from(count) else {
-        return 0;
-    };
-    if count == 0 {
-        return 0;
-    }
-
-    let mut total = count;
-    if buffer.first() == Some(&0x1b) && count == 1 {
-        let end = buffer.len().saturating_sub(1);
-        let Some(remaining) = buffer.get_mut(1..end) else {
-            return 0;
-        };
-        // SAFETY: the remaining buffer is writable and `fd` is valid.
-        let extra = unsafe { libc::read(fd, remaining.as_mut_ptr().cast(), remaining.len()) };
-        if let Ok(extra) = usize::try_from(extra) {
-            total = total.saturating_add(extra);
+    let mut keys = Vec::new();
+    loop {
+        let mut buffer = [0_u8; 8];
+        // SAFETY: the buffer is writable for its length and the descriptor is
+        // either /dev/tty or stdin.
+        let count = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if keys.is_empty() && input_ended(fd, count) {
+            return end_of_input_key(false);
+        }
+        let received = usize::try_from(count)
+            .ok()
+            .and_then(|count| buffer.get(..count))
+            .unwrap_or_default();
+        keys.extend_from_slice(received);
+        if received.is_empty() || !is_unfinished(&keys) || !arrives(fd) {
+            break;
         }
     }
-    queue_keys(
-        buffer.get(..total).unwrap_or_default(),
-        &mut state.pending_keys,
-    );
+    queue_keys(&keys, &mut state.pending_keys);
     state.pending_keys.pop_front().unwrap_or(0)
 }
 
 fn queue_keys(mut bytes: &[u8], output: &mut VecDeque<u8>) {
-    while let Some((&byte, tail)) = bytes.split_first() {
-        bytes = tail;
-        if byte == 0x1b {
-            if let [b'[', code, rest @ ..] = tail {
-                match code {
-                    b'A' => output.push_back(b'u'),
-                    b'B' => output.push_back(b'd'),
-                    _ => {}
-                }
-                bytes = rest;
-            } else {
-                output.push_back(b'q');
-            }
-        } else {
-            output.push_back(match byte {
-                b'\r' | b'\n' => b'e',
-                b' ' => b's',
-                b'j' => b'd',
-                b'k' => b'u',
-                b'q' | 0x03 => b'q',
-                0x7f | 0x08 => b'b',
-                _ => byte,
-            });
-        }
+    while !bytes.is_empty() {
+        let (key, length) = decode_key(bytes);
+        bytes = bytes.get(length.max(1)..).unwrap_or_default();
+        output.push_back(match key {
+            DecodedKey::Named("up") | DecodedKey::Text(b"k") => b'u',
+            DecodedKey::Named("down") | DecodedKey::Text(b"j") => b'd',
+            DecodedKey::Named("enter") => b'e',
+            DecodedKey::Named("escape" | "ctrl-c") | DecodedKey::Text(b"q") => b'q',
+            DecodedKey::Named("backspace") => b'b',
+            DecodedKey::Text(b" ") => b's',
+            DecodedKey::Text(&[byte]) => byte,
+            // No question here uses the other keys.
+            _ => continue,
+        });
     }
 }
 
@@ -429,15 +405,16 @@ impl Drop for RawModeGuard {
 struct CursorGuard;
 
 impl CursorGuard {
-    fn hide() -> Self {
-        show(HIDE_CURSOR);
-        Self
+    fn hide() -> PyResult<Self> {
+        let guard = Self;
+        show(HIDE_CURSOR)?;
+        Ok(guard)
     }
 }
 
 impl Drop for CursorGuard {
     fn drop(&mut self) {
-        show(SHOW_CURSOR);
+        show_at_the_end(SHOW_CURSOR);
     }
 }
 
@@ -489,12 +466,24 @@ fn choice_texts(choices: Obj) -> PyResult<Vec<String>> {
         })?
 }
 
-/// The place of the choice that a script names by its text.
-fn named_choice(name: &str, choices: &[String]) -> PyResult<usize> {
-    choices
-        .iter()
-        .position(|choice| choice == name)
-        .ok_or_else(|| value_error(&format!("default {name:?} is not one of the choices")))
+/// The place of the choice that a script names by its text or its index.
+/// `None` means that `default` is neither.
+fn default_choice(default: Obj, choices: &[String]) -> PyResult<Option<usize>> {
+    if let Some(name) = characters(default) {
+        return choices
+            .iter()
+            .position(|choice| *choice == name)
+            .map(Some)
+            .ok_or_else(|| value_error(&format!("default {name:?} is not one of the choices")));
+    }
+    let Some(index) = default.value().integer() else {
+        return Ok(None);
+    };
+    usize::try_from(index)
+        .ok()
+        .filter(|index| *index < choices.len())
+        .map(Some)
+        .ok_or_else(|| value_error(&format!("default {index} is not the index of a choice")))
 }
 
 fn read_tui_key() -> io::Result<Option<u8>> {
@@ -509,11 +498,37 @@ fn read_tui_key() -> io::Result<Option<u8>> {
         KeyCode::Down | KeyCode::Char('j') => Some(b'd'),
         KeyCode::Enter => Some(b'e'),
         KeyCode::Char(' ') => Some(b's'),
-        KeyCode::Esc | KeyCode::Char('q') => Some(b'q'),
+        KeyCode::Esc => return after_escape(),
+        KeyCode::Char('q') => Some(b'q'),
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(b'q'),
         _ => None,
     };
     Ok(mapped)
+}
+
+/// What an Escape means. On a slow connection, the rest of an arrow key can
+/// come as keys of its own.
+fn after_escape() -> io::Result<Option<u8>> {
+    let next = || {
+        if !event::poll(Duration::from_millis(u64::from(SEQUENCE_MILLISECONDS)))? {
+            return Ok(None);
+        }
+        Ok::<_, io::Error>(match event::read()? {
+            Event::Key(key) => key.code.as_char(),
+            _ => None,
+        })
+    };
+    if !matches!(next()?, Some('[' | 'O')) {
+        return Ok(Some(b'q'));
+    }
+    loop {
+        match next()? {
+            Some('A') => return Ok(Some(b'u')),
+            Some('B') => return Ok(Some(b'd')),
+            None | Some('@'..='~') => return Ok(None),
+            Some(_) => {}
+        }
+    }
 }
 
 fn run_ratatui_select(
@@ -609,23 +624,24 @@ fn run_ratatui_multiselect(
     Ok(result)
 }
 
-fn render_select(choices: &[String], selected: usize, clear: bool) {
+fn render_select(choices: &[String], selected: usize, clear: bool) -> PyResult<()> {
     for (index, choice) in choices.iter().enumerate() {
         if clear {
-            show(CLEAR_LINE);
+            show(CLEAR_LINE)?;
         }
         if index == selected {
-            write_style(CYAN);
-            show(b"  ");
-            show(SELECT);
-            write_text(choice);
-            write_style(RESET);
+            write_style(CYAN)?;
+            show(b"  ")?;
+            show(SELECT)?;
+            write_text(choice)?;
+            write_style(RESET)?;
         } else {
-            show(b"    ");
-            write_text(choice);
+            show(b"    ")?;
+            write_text(choice)?;
         }
-        write_newline();
+        write_newline()?;
     }
+    Ok(())
 }
 
 /// The place above or below `current`, from one end of the list to the other.
@@ -635,8 +651,8 @@ fn moved(current: usize, step: i32, count: usize) -> usize {
     usize::try_from(next).unwrap_or(0)
 }
 
-fn cursor_up(count: usize) {
-    write_text(&format!("\x1b[{count}A"));
+fn cursor_up(count: usize) -> PyResult<()> {
+    write_text(&format!("\x1b[{count}A"))
 }
 
 callback!(select, |arguments| {
@@ -646,19 +662,14 @@ callback!(select, |arguments| {
     if texts.is_empty() {
         return Ok(Py::None);
     }
-    let last = texts.len().saturating_sub(1);
-    let initial = match arguments.some(2) {
-        None => 0,
-        Some(default) => {
-            if let Some(index) = default.value().integer() {
-                usize::try_from(index.max(0)).unwrap_or(last).min(last)
-            } else if let Some(name) = characters(default) {
-                named_choice(&name, &texts)?
-            } else {
-                return Err(type_error("default must be the index or text of a choice"));
-            }
-        }
-    };
+    let initial = arguments
+        .some(2)
+        .map(|default| {
+            default_choice(default, &texts)?
+                .ok_or_else(|| type_error("default must be the index or text of a choice"))
+        })
+        .transpose()?
+        .unwrap_or(0);
     let chosen = choose(&question, &texts, initial)?;
     Ok(chosen
         .and_then(|index| choices.item(index))
@@ -681,10 +692,10 @@ fn choose(question: &str, choices: &[String], initial: usize) -> PyResult<Option
         .map(|choice| one_line(choice, None))
         .collect();
     write_question(question)?;
-    write_newline();
-    let cursor = CursorGuard::hide();
+    write_newline()?;
+    let cursor = CursorGuard::hide()?;
     let mut selected = initial;
-    render_select(&choices, selected, false);
+    render_select(&choices, selected, false)?;
     let raw = RawModeGuard::enable();
     let result = loop {
         match read_key() {
@@ -694,34 +705,40 @@ fn choose(question: &str, choices: &[String], initial: usize) -> PyResult<Option
             b'q' => break None,
             _ => continue,
         }
-        cursor_up(choices.len());
-        render_select(&choices, selected, true);
+        cursor_up(choices.len())?;
+        render_select(&choices, selected, true)?;
     };
     drop(raw);
     drop(cursor);
     Ok(result)
 }
 
-fn render_multiselect(choices: &[String], cursor: usize, selected: &[bool], clear: bool) {
+fn render_multiselect(
+    choices: &[String],
+    cursor: usize,
+    selected: &[bool],
+    clear: bool,
+) -> PyResult<()> {
     for (index, (choice, is_selected)) in choices.iter().zip(selected).enumerate() {
         if clear {
-            show(CLEAR_LINE);
+            show(CLEAR_LINE)?;
         }
         if index == cursor {
-            write_style(CYAN);
+            write_style(CYAN)?;
         }
-        show(b"  ");
+        show(b"  ")?;
         show(if *is_selected {
             CHECKBOX_ON
         } else {
             CHECKBOX_OFF
-        });
-        write_text(choice);
+        })?;
+        write_text(choice)?;
         if index == cursor {
-            write_style(RESET);
+            write_style(RESET)?;
         }
-        write_newline();
+        write_newline()?;
     }
+    Ok(())
 }
 
 /// Mark the choices that `defaults` names by text or by index.
@@ -733,18 +750,8 @@ fn preselect(defaults: Obj, choices: &[String], selected: &mut [bool]) -> PyResu
         ))
     })?;
     for default in defaults {
-        let index = if let Some(name) = characters(default) {
-            named_choice(&name, choices)?
-        } else if let Some(index) = default.value().integer() {
-            usize::try_from(index)
-                .ok()
-                .filter(|index| *index < choices.len())
-                .ok_or_else(|| {
-                    value_error(&format!("default {index} is not the index of a choice"))
-                })?
-        } else {
-            return Err(type_error("defaults must hold texts or indexes of choices"));
-        };
+        let index = default_choice(default, choices)?
+            .ok_or_else(|| type_error("defaults must hold texts or indexes of choices"))?;
         if let Some(slot) = selected.get_mut(index) {
             *slot = true;
         }
@@ -803,14 +810,14 @@ fn choose_many(question: &str, choices: &[String], selected: &mut [bool]) -> PyR
         .map(|choice| one_line(choice, None))
         .collect();
     write_question(question)?;
-    write_style(DIM);
-    show(b" (space to toggle, enter to confirm)");
-    write_style(RESET);
-    write_newline();
+    write_style(DIM)?;
+    show(b" (space to toggle, enter to confirm)")?;
+    write_style(RESET)?;
+    write_newline()?;
 
-    let cursor_guard = CursorGuard::hide();
+    let cursor_guard = CursorGuard::hide()?;
     let mut cursor = 0;
-    render_multiselect(&choices, cursor, selected, false);
+    render_multiselect(&choices, cursor, selected, false)?;
     let raw = RawModeGuard::enable();
     let confirmed = loop {
         match read_key() {
@@ -825,8 +832,8 @@ fn choose_many(question: &str, choices: &[String], selected: &mut [bool]) -> PyR
             b'q' => break false,
             _ => continue,
         }
-        cursor_up(choices.len());
-        render_multiselect(&choices, cursor, selected, true);
+        cursor_up(choices.len())?;
+        render_multiselect(&choices, cursor, selected, true)?;
     };
     drop(raw);
     drop(cursor_guard);
@@ -837,11 +844,11 @@ callback!(confirm, |arguments| {
     let question = text(arguments, 0, "prompt")?;
     let default = arguments.get(1)?.truthy()?;
     write_question(&question)?;
-    show(b" ");
-    write_style(DIM);
-    show(if default { b"(Y/n)" } else { b"(y/N)" });
-    write_style(RESET);
-    show(b" ");
+    show(b" ")?;
+    write_style(DIM)?;
+    show(if default { b"(Y/n)" } else { b"(y/N)" })?;
+    write_style(RESET)?;
+    show(b" ")?;
 
     let raw = RawModeGuard::enable();
     let result = loop {
@@ -854,10 +861,10 @@ callback!(confirm, |arguments| {
     };
     drop(raw);
 
-    write_style(CYAN);
-    show(if result { b"Yes" } else { b"No" });
-    write_style(RESET);
-    write_newline();
+    write_style(CYAN)?;
+    show(if result { b"Yes" } else { b"No" })?;
+    write_style(RESET)?;
+    write_newline()?;
     Ok(Py::Bool(result))
 });
 
@@ -889,35 +896,39 @@ fn read_character(first: u8) -> Option<char> {
 }
 
 /// Read a line that the user types, or `None` if they cancel. `echo` shows it.
-fn read_text(echo: bool) -> Option<String> {
+fn read_text(echo: bool) -> PyResult<Option<String>> {
     let _raw = RawModeGuard::enable();
     let mut input = String::new();
+    let mut is_full = false;
     loop {
         match read_raw_character() {
-            b'\r' | b'\n' => return Some(input),
-            END_OF_INPUT if !input.is_empty() => return Some(input),
-            0x03 | END_OF_INPUT => return None,
+            b'\r' | b'\n' => return Ok(Some(input)),
+            END_OF_INPUT if !input.is_empty() => return Ok(Some(input)),
+            0x03 | END_OF_INPUT => return Ok(None),
             0x1b => {
                 if !escape_begins_a_sequence() {
-                    return None;
+                    return Ok(None);
                 }
             }
             0x7f | 0x08 => {
+                is_full = false;
                 if let Some(removed) = input.pop()
                     && echo
                 {
                     let columns = width(removed.encode_utf8(&mut [0; 4]));
-                    write_text(&"\x08 \x08".repeat(columns));
+                    write_text(&"\x08 \x08".repeat(columns))?;
                 }
             }
             byte @ (b' '..=b'~' | 0x80..) => {
                 // What does not fit is lost, and never answers the next question.
-                if let Some(character) = read_character(byte)
-                    && input.len() < MAX_TEXT
-                {
+                let Some(character) = read_character(byte) else {
+                    continue;
+                };
+                is_full |= input.len().saturating_add(character.len_utf8()) > MAX_TEXT;
+                if !is_full {
                     input.push(character);
                     if echo {
-                        write_text(character.encode_utf8(&mut [0; 4]));
+                        write_text(character.encode_utf8(&mut [0; 4]))?;
                     }
                 }
             }
@@ -936,22 +947,22 @@ callback!(prompt, |arguments| {
         .transpose()?;
     write_question(&question)?;
     if let Some(default) = default.as_deref() {
-        write_style(DIM);
-        write_text(&format!(" ({})", one_line(default, None)));
-        write_style(RESET);
+        write_style(DIM)?;
+        write_text(&format!(" ({})", one_line(default, None)))?;
+        write_style(RESET)?;
     }
-    show(b" ");
-    let answer = read_text(true).filter(|answer| !answer.is_empty());
-    write_newline();
+    show(b" ")?;
+    let answer = read_text(true)?.filter(|answer| !answer.is_empty());
+    write_newline()?;
     Ok(answer.or(default).unwrap_or_default().into())
 });
 
 callback!(password, |arguments| {
     let question = text(arguments, 0, "message")?;
     write_question(&question)?;
-    show(b" ");
-    let answer = read_text(false);
-    write_newline();
+    show(b" ")?;
+    let answer = read_text(false)?;
+    write_newline()?;
     Ok(answer.unwrap_or_default().into())
 });
 

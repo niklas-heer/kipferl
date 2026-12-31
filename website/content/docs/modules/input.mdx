@@ -46,7 +46,7 @@ After the answer, one line with the question and the answer takes its place.
 |-----------|------|---------|-------------|
 | `prompt` | str | required | Question to display |
 | `choices` | list | required | List of options to choose from |
-| `default` | int or str | 0 | Index or text of the choice to start at |
+| `default` | int or str | 0 | Index, counted from 0, or text of the choice to start at. Another value raises `ValueError` |
 
 ### Returns
 
@@ -94,7 +94,7 @@ The user sees this list:
 |-----------|------|---------|-------------|
 | `prompt` | str | required | Question to display |
 | `choices` | list | required | List of options |
-| `defaults` | list | None | Texts or indexes of the choices that are on at the start |
+| `defaults` | list | None | Texts, or indexes counted from 0, of the choices that are on at the start. Another value raises `ValueError` |
 
 ### Returns
 
