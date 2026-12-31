@@ -146,7 +146,7 @@ class _Environ:
         del self._data[key]
 
     def __contains__(self, key):
-        return key in self._data
+        return _check_text(key) in self._data
 
     def __iter__(self):
         return iter(list(self._data))
@@ -192,18 +192,18 @@ class _Environ:
         return self._data.items()
 
     def get(self, key, default=None):
-        return self._data.get(key, default)
+        return self._data.get(_check_text(key), default)
 
     def copy(self):
         return dict(self._data)
 
     def setdefault(self, key, value):
-        if key not in self._data:
+        if key not in self:
             self[key] = value
         return self[key]
 
     def pop(self, key, default="\0missing"):
-        if key not in self._data:
+        if key not in self:
             if default == "\0missing":
                 raise KeyError(key)
             return default
