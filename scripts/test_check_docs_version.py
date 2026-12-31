@@ -42,6 +42,12 @@ class DocsVersionCheckTests(unittest.TestCase):
         )
         self.assertEqual(findings, ["website/content/docs/guides/packages.mdx:1: claims v0.7.2, VERSION is 0.7.3"])
 
+    def test_stale_printed_version_fails(self):
+        findings = self.check_fixture(
+            "0.7.3", files={"website/content/docs/index.mdx": "`kipferl --version` prints `Kipferl v0.7.2`.\n"}
+        )
+        self.assertEqual(findings, ["website/content/docs/index.mdx:1: claims v0.7.2, VERSION is 0.7.3"])
+
     def test_link_to_unreleased_version_fails(self):
         findings = self.check_fixture(
             "0.7.3", files={"compatibility/packages/README.md": f"[next]({RELEASES}/tag/v0.8.0)\n"}
