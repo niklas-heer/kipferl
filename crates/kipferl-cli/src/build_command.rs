@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use kipferl_format::{V2Bytecode, V2Payload, V2Trailer, find_runtime_bytecode_fingerprint, macho};
 use sha2::{Digest, Sha256};
 
+use crate::named_error::at;
 use crate::tree_shake::{self, RuntimeProfile};
 use crate::{arguments, bundle, embedded_runtime, run_command};
 
@@ -1080,7 +1081,7 @@ fn component_for(
     if let Some(directory) = env::var_os("KIPFERL_RUNTIME_DIR") {
         let component = PathBuf::from(directory).join(filename);
         if component.is_file() {
-            return fs::read(component).map(Cow::Owned);
+            return fs::read(&component).map(Cow::Owned).map_err(at(&component));
         }
     }
 
@@ -1097,7 +1098,9 @@ fn component_for(
     if let Some(source_path) =
         source_tree_component(filename, current_directory, SOURCE_TREE_COMPONENTS)
     {
-        return fs::read(source_path).map(Cow::Owned);
+        return fs::read(&source_path)
+            .map(Cow::Owned)
+            .map_err(at(&source_path));
     }
 
     let cache_directory = runtime_cache_directory();
@@ -1111,7 +1114,9 @@ fn component_for(
         && is_owned_regular_file(&version_path, expected_uid)?
         && fs::read_to_string(&version_path).is_ok_and(|cached| cached.trim() == crate::version())
     {
-        return fs::read(component_path).map(Cow::Owned);
+        return fs::read(&component_path)
+            .map(Cow::Owned)
+            .map_err(at(&component_path));
     }
 
     download_component(
@@ -1162,7 +1167,7 @@ fn runtime_cache_directory() -> PathBuf {
 }
 
 fn validate_runtime_cache_directory(directory: &Path, expected_uid: u32) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(directory)?;
+    let metadata = fs::symlink_metadata(directory).map_err(at(directory))?;
     if !metadata.file_type().is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -1298,7 +1303,7 @@ fn download_component(
         return Err(io::Error::other(format!("{description} download failed")));
     }
 
-    let downloaded = fs::read(&temporary_path)?;
+    let downloaded = fs::read(&temporary_path).map_err(at(&temporary_path))?;
     let actual: [u8; 32] = Sha256::digest(&downloaded).into();
     if actual != expected {
         let _ = fs::remove_file(&temporary_path);
@@ -1307,9 +1312,10 @@ fn download_component(
             format!("checksum mismatch for {filename}"),
         ));
     }
-    fs::set_permissions(&temporary_path, fs::Permissions::from_mode(0o755))?;
-    fs::rename(&temporary_path, component_path)?;
-    fs::write(version_path, format!("{}\n", crate::version()))?;
+    fs::set_permissions(&temporary_path, fs::Permissions::from_mode(0o755))
+        .map_err(at(&temporary_path))?;
+    fs::rename(&temporary_path, component_path).map_err(at(component_path))?;
+    fs::write(version_path, format!("{}\n", crate::version())).map_err(at(version_path))?;
     Ok(downloaded)
 }
 
@@ -1392,24 +1398,24 @@ fn parse_sha256(output: &[u8]) -> io::Result<[u8; 32]> {
 fn ensure_private_directory(directory: &Path) -> io::Result<()> {
     let expected_uid = kipferl_loader::cache_dir::effective_user();
     if let Some(parent) = directory.parent() {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent).map_err(at(parent))?;
     }
     let mut builder = DirBuilder::new();
     builder.mode(0o700);
     match builder.create(directory) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
+        Err(error) => return Err(at(directory)(error)),
     }
     validate_runtime_cache_directory(directory, expected_uid)?;
-    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).map_err(at(directory))
 }
 
 // The artifact is staged beside `path` and renamed over it, so an interrupted
 // build leaves any previous artifact intact.
 fn write_executable(path: &Path, pieces: &[&[u8]], inputs: &[PathBuf]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent).map_err(at(parent))?;
     }
     // Check again: creating the parent can make a path containing `..` resolve.
     ensure_not_input(path, inputs)?;
@@ -1422,13 +1428,13 @@ fn ensure_not_input(output: &Path, inputs: &[PathBuf]) -> io::Result<()> {
     let existing = match fs::metadata(output) {
         Ok(existing) => existing,
         Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(failure) => return Err(failure),
+        Err(failure) => return Err(at(output)(failure)),
     };
-    let canonical = output.canonicalize()?;
+    let canonical = output.canonicalize().map_err(at(output))?;
     for input in inputs {
-        let metadata = fs::metadata(input)?;
+        let metadata = fs::metadata(input).map_err(at(input))?;
         if (metadata.dev(), metadata.ino()) == (existing.dev(), existing.ino())
-            || input.canonicalize()? == canonical
+            || input.canonicalize().map_err(at(input))? == canonical
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

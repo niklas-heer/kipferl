@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::named_error::at;
 use crate::package_compat::{self, Status};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -472,9 +473,9 @@ fn install(
 ) -> io::Result<()> {
     let mut stage = Stage::new(&root.join(".kipferl"))?;
     let destination = stage.0.join("packages");
-    fs::create_dir(&destination)?;
+    fs::create_dir(&destination).map_err(at(&destination))?;
     let extraction_root = stage.0.join("wheels");
-    fs::create_dir(&extraction_root)?;
+    fs::create_dir(&extraction_root).map_err(at(&extraction_root))?;
     let mut seen = BTreeMap::new();
     for artifact in &lock.packages {
         let bytes = registry.wheel(artifact)?;
@@ -486,7 +487,7 @@ fn install(
             )));
         }
         let wheel_root = extraction_root.join(&artifact.name);
-        fs::create_dir(&wheel_root)?;
+        fs::create_dir(&wheel_root).map_err(at(&wheel_root))?;
         wheel::extract(&wheel, &wheel_root)?;
         let report = package_compat::inspect(
             &artifact.name,
@@ -588,7 +589,7 @@ fn inventory(root: &Path) -> io::Result<BTreeMap<String, String>> {
     let mut total = 0_u64;
     while let Some(directory) = pending.pop() {
         safe_directory(&directory, false)?;
-        for entry in fs::read_dir(&directory)? {
+        for entry in fs::read_dir(&directory).map_err(at(&directory))? {
             let entry = entry?;
             let kind = entry.file_type()?;
             if kind.is_dir() {
@@ -632,7 +633,7 @@ fn safe_directory(path: &Path, create: bool) -> io::Result<()> {
         match fs::create_dir(path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+            Err(error) => return Err(at(path)(error)),
         }
     }
     if !fs::symlink_metadata(path)?.file_type().is_dir() {
@@ -665,7 +666,7 @@ impl Stage {
     fn new(parent: &Path) -> io::Result<Self> {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = parent.join(format!("stage-{}-{id}", std::process::id()));
-        fs::create_dir(&path)?;
+        fs::create_dir(&path).map_err(at(&path))?;
         Ok(Self(path, false))
     }
 }
@@ -698,15 +699,15 @@ fn commit_install(
         .map_err(invalid)?;
     let had_packages = match fs::symlink_metadata(&destination) {
         Ok(metadata) if metadata.file_type().is_dir() => {
-            fs::rename(&destination, &backup)?;
+            fs::rename(&destination, &backup).map_err(at(&destination))?;
             true
         }
         Ok(_) => return Err(invalid(".kipferl/packages must be a real directory")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => return Err(error),
+        Err(error) => return Err(at(&destination)(error)),
     };
     let result: io::Result<()> = (|| {
-        fs::rename(staged, &destination)?;
+        fs::rename(staged, &destination).map_err(at(&destination))?;
         crate::run_command::write_atomically(&root.join("kipferl.lock"), &[&lock_bytes], 0o644)?;
         if let Some(bytes) = &config_bytes {
             crate::run_command::write_atomically(&root.join("kipferl.json"), &[bytes], 0o644)?;

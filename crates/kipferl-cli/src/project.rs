@@ -5,6 +5,8 @@ use std::path::Path;
 
 use ruff_python_ast::Stmt;
 
+use crate::named_error::at;
+
 include!("generated_stubs.rs");
 
 const RESET: &str = "\x1b[0m";
@@ -168,9 +170,10 @@ pub fn initialize(
 
     if options.add_stubs {
         let stub_directory = directory.join(".kipferl/stubs");
-        fs::create_dir_all(&stub_directory)?;
+        fs::create_dir_all(&stub_directory).map_err(at(&stub_directory))?;
         for (name, content) in STUBS {
-            fs::write(stub_directory.join(name), content)?;
+            let path = stub_directory.join(name);
+            fs::write(&path, content).map_err(at(&path))?;
         }
         writeln!(
             output,
@@ -197,7 +200,7 @@ pub fn initialize(
             }
             let file = directory.join(path);
             if let Some(parent) = file.parent() {
-                fs::create_dir_all(parent)?;
+                fs::create_dir_all(parent).map_err(at(parent))?;
             }
             files_created += usize::from(write_if_absent(
                 &file,
@@ -244,7 +247,7 @@ fn create_app(
         .replace("__APP_NAME__", &name.replace('"', "\\\""));
     let created = write_if_absent(&path, &content, &filename, output)?;
     if created {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).map_err(at(&path))?;
     }
     Ok(created)
 }
@@ -286,7 +289,8 @@ fn create_project_files(
     } else {
         "tests/test_app.py"
     };
-    fs::create_dir_all(directory.join("tests"))?;
+    let tests = directory.join("tests");
+    fs::create_dir_all(&tests).map_err(at(&tests))?;
     let mut created = 0;
     for (path, content) in [
         ("kipferl.json", config.as_str()),
@@ -319,9 +323,9 @@ fn write_if_absent(
             )?;
             return Ok(false);
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(at(path)(error)),
     };
-    file.write_all(content.as_bytes())?;
+    file.write_all(content.as_bytes()).map_err(at(path))?;
     writeln!(output, "{GREEN}+{RESET} Created {display_path}")?;
     Ok(true)
 }

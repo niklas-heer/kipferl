@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
+use crate::named_error::at;
 use crate::{arguments, project_config, run_command};
 
 const RESET: &str = "\x1b[0m";
@@ -235,7 +236,7 @@ fn run_project_tests(current_directory: &Path, stdout: &mut dyn Write) -> io::Re
 }
 
 fn discover_tests(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
-    for entry in fs::read_dir(directory)? {
+    for entry in fs::read_dir(directory).map_err(at(directory))? {
         let entry = entry?;
         let kind = entry.file_type()?;
         let name = entry.file_name();
