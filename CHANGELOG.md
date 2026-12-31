@@ -14,8 +14,8 @@ The breaking changes below name them.
   shows what matches CPython, what differs and what nobody has tested yet.
 - **Apps start faster.** On Linux they start four to nine times as fast as with
   0.9.7, on a Mac 1.6 to 5 times as fast.
-- **`kipferl check`** lists everything in your program that Kipferl does not
-  support. It does not run the program.
+- **`kipferl check`** names what in your program Kipferl does not support, with
+  file and line. It does not run the program.
 - **`kipferl release`** builds your app for macOS and Linux, with checksums, an
   install script and a Homebrew formula.
 - **Security fixes** for key presses, imports, `pickle` and memory. Rebuild your
@@ -129,8 +129,8 @@ The breaking changes below name them.
 
 #### Commands and documents
 
-- `kipferl check` reads a program and lists everything in it that Kipferl does
-  not support, with file, line and a suggestion where there is one. It runs
+- `kipferl check` reads a program and names what in it Kipferl does not
+  support, with file, line and a suggestion where there is one. It runs
   nothing. `--json` gives the result to editors, CI and coding agents.
 - `kipferl release` builds an app for macOS and Linux and writes everything
   needed to share it: an archive for each platform, SHA-256 checksums, an
@@ -570,7 +570,7 @@ read tracebacks from stdout or compare printed floats.
     raises.
 - Startup and the bundled benchmarks are unchanged or slightly faster; the full
   runtime grows by about 66 KB and the core runtime by about 83 KB.
-- **Tracebacks moved to stderr.** An uncaught exception now prints its
+- **Breaking: tracebacks moved to stderr.** An uncaught exception now prints its
   traceback on stderr, as CPython does, instead of stdout; the exit status is
   still 1 and stdout holds only what the program printed. This applies to
   `kipferl run`, `kipferl dev`, `kipferl test`, built applications, and both
