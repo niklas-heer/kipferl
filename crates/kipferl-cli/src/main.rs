@@ -40,6 +40,7 @@ fn main() -> ExitCode {
         }
     };
 
+    kipferl_cli::layout::follow_terminal();
     let stdout = io::stdout();
     let stderr = io::stderr();
     let mut styled_stdout = color::Output::new(stdout.lock(), color::enabled(stdout.is_terminal()));
