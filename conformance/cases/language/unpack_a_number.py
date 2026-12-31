@@ -2,7 +2,7 @@
 # volatile: traceback
 # known-failure: unpacking an object that is no iterable gives the error text of a for loop
 # known-signature: TypeError: 'int' object is not iterable
-# known-when: the program compares the text of the error
+# known-when: the program shows or compares the text of the error
 def size():
     return 5
 
