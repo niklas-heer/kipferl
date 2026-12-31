@@ -11,7 +11,8 @@ From repo root:
 ./scripts/apply-pocketpy-patches.sh
 ```
 
-The script is idempotent: it applies missing patches and skips patches that are already applied.
+Run the script on the original `pocketpy.c` of a release. It cannot continue on a
+partly patched file, because later patches change the lines of earlier ones.
 
 Patches in this directory change `pocketpy.c` only, because the verification
 replays them on the upstream `pocketpy.c`. Changes to `pocketpy.h` are in
