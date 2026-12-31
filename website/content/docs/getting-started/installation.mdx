@@ -10,7 +10,7 @@ brew install niklas-heer/tap/kipferl
 kipferl --version
 ```
 
-The second command prints `Kipferl v0.10.0`. Then continue with
+The second command prints `Kipferl v0.11.0`. Then continue with
 [your first app](/docs/getting-started/quick-start).
 
 You can also [download the file](#stable-release), or use the packages for
@@ -37,21 +37,21 @@ brew install niklas-heer/tap/kipferl
 
 ## Direct download [#stable-release]
 
-Download [v0.10.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.10.0)
+Download [v0.11.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.11.0)
 for your operating system and CPU:
 
 | Platform | Stable binary | Checksum |
 | --- | --- | --- |
-| macOS Apple Silicon | [kipferl-macos-aarch64](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-macos-aarch64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-macos-aarch64.sha256) |
-| macOS Intel | [kipferl-macos-x86_64](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-macos-x86_64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-macos-x86_64.sha256) |
-| Linux x86_64 | [kipferl-linux-x86_64](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-linux-x86_64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-linux-x86_64.sha256) |
-| Linux ARM64 | [kipferl-linux-aarch64](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-linux-aarch64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.10.0/kipferl-linux-aarch64.sha256) |
+| macOS Apple Silicon | [kipferl-macos-aarch64](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-macos-aarch64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-macos-aarch64.sha256) |
+| macOS Intel | [kipferl-macos-x86_64](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-macos-x86_64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-macos-x86_64.sha256) |
+| Linux x86_64 | [kipferl-linux-x86_64](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-linux-x86_64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-linux-x86_64.sha256) |
+| Linux ARM64 | [kipferl-linux-aarch64](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-linux-aarch64) | [SHA-256](https://github.com/niklas-heer/kipferl/releases/download/v0.11.0/kipferl-linux-aarch64.sha256) |
 
 Set `asset` to the file for your computer, then download it with its checksum:
 
 ```bash
 asset=kipferl-macos-aarch64
-release=https://github.com/niklas-heer/kipferl/releases/download/v0.10.0
+release=https://github.com/niklas-heer/kipferl/releases/download/v0.11.0
 cd "$(mktemp -d)"
 curl -fLO "$release/$asset"
 curl -fLO "$release/$asset.sha256"
@@ -76,7 +76,7 @@ export PATH="$HOME/.local/bin:$PATH"
 kipferl --version
 ```
 
-The last command prints `Kipferl v0.10.0`. The `export` line counts only for this
+The last command prints `Kipferl v0.11.0`. The `export` line counts only for this
 terminal. Add it to the startup file of your shell, such as `~/.zshrc` or
 `~/.bashrc`, to keep it.
 

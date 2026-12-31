@@ -111,7 +111,7 @@ gets another name, add its old address to `public/_redirects`.
 
 ## Documentation and changelog
 
-Documentation covers stable v0.10.0 and the current `main` checkout. Clearly
+Documentation covers stable v0.11.0 and the current `main` checkout. Clearly
 label future source-only changes. The homepage, shared docs notice, and
 AI-readable export read the stable version from `src/lib/release.ts`;
 `scripts/check_docs_version.py` keeps it, the installation guide, and the
