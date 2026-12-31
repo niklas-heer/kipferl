@@ -91,6 +91,18 @@ def _check_tzinfo(tz):
                         "not type '%s'" % _type_name(tz))
 
 
+def _zone_for_format(value, format):
+    """The offset and the name of a time zone. A tzinfo gets one call for each code, in the order of the format."""
+    offset = name = None
+    codes = format.replace("%%", "  ")
+    for _, code in sorted([(codes.find(code), code) for code in ("%z", "%:z", "%Z") if code in codes]):
+        if code == "%Z":
+            name = value.tzname()
+        else:
+            offset = value.utcoffset()
+    return offset, name
+
+
 def _check_name(name):
     if name is not None and not isinstance(name, str):
         raise TypeError("tzinfo.tzname() must return None or a string, not '%s'"
@@ -681,12 +693,12 @@ class time:
         if not isinstance(format, str):
             raise TypeError("strftime() argument 1 must be str, not %s"
                             % _type_name(format))
-        offset = self.utcoffset() if "z" in format else None
+        offset, name = _zone_for_format(self, format)
         return _native.strftime(
             format, (1900, 1, 1),
             (self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_microsecond),
             None if offset is None else offset._kipferl_state,
-            self.tzname() if "%Z" in format else None)
+            name)
 
     def __format__(self, format):
         if not isinstance(format, str):
@@ -1002,12 +1014,14 @@ class datetime(date):
         if not isinstance(format, str):
             raise TypeError("strftime() argument 1 must be str, not %s"
                             % _type_name(format))
-        offset = self.utcoffset() if "z" in format else None
+        if self._kipferl_tzinfo is not None:
+            self.timetuple()  # CPython starts from this tuple, so dst() runs for every format.
+        offset, name = _zone_for_format(self, format)
         return _native.strftime(
             format, (self._kipferl_year, self._kipferl_month, self._kipferl_day),
             (self._kipferl_hour, self._kipferl_minute, self._kipferl_second, self._kipferl_microsecond),
             None if offset is None else offset._kipferl_state,
-            self.tzname() if "%Z" in format else None)
+            name)
 
     def utcoffset(self):
         """Return self.tzinfo.utcoffset(self)."""

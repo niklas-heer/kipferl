@@ -84,6 +84,8 @@ first documentation pages now run in our tests.
   example on a full disk. Only a closed pipe stays quiet.
 - `str.format()` reports broken fields like CPython. `"{0:{1}".format(1, 2)` says
   "unmatched '{' in format spec".
+- `datetime.strftime()` calls `dst()` of your tzinfo class for every format, and asks
+  for the offset and the name in the order of the format.
 - Errors for a wrong call name the function that you wrote, also with
   `functools.wraps`. They named the wrapper.
 - `kipferl check` shows the line of a syntax error. It reports
