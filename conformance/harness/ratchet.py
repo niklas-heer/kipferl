@@ -118,7 +118,10 @@ def _reviewed(content: bytes | None) -> dict[tuple[str, str, str], str | None]:
 
 def only_removes(before: bytes | None, after: bytes | None) -> bool:
     """Whether this change of reviewed-claims.toml only takes sentences or `until` away. That makes the judge stricter, so it can hide nothing."""
-    old, new = _reviewed(before), _reviewed(after)
+    try:
+        old, new = _reviewed(before), _reviewed(after)
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, KeyError):
+        return False  # nobody can tell what a broken file takes away
     return all(key in old and until in {None, old[key]} for key, until in new.items())
 
 
@@ -165,11 +168,11 @@ def check_judge(base: str) -> list[str]:
         return []
 
     def both(paths: list[str], old: str, new: str) -> bool:
+        if not any(path.startswith(RUNTIME_PATHS) for path in paths):
+            return False
         judge = {path for path in paths if path.startswith(JUDGE_PATHS)}
         if REVIEWED in judge and only_removes(show(old, REVIEWED), show(new, REVIEWED)):
             judge.remove(REVIEWED)
-        if not any(path.startswith(RUNTIME_PATHS) for path in paths):
-            return False
         cases = [path for path in paths if path.startswith(CASES_PATH)]
         return bool(judge) or bool(weaker_warnings((show(old, path) for path in cases), (show(new, path) for path in cases)))
 
