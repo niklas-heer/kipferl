@@ -2,7 +2,7 @@
 
 The documentation and landing site use Next.js, Fumadocs, and the repository's
 pinned Node.js/Bun tools. Run these commands from the repository root after the
-[mise setup](../README.md#development):
+[mise setup](../docs/development.md):
 
 ```bash
 mise run website-dev
