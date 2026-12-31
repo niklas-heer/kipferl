@@ -96,6 +96,11 @@ def _calls(tree: ast.AST, owners: dict[str, str], surface: dict) -> Iterator[tup
         yield name, used(count, [item.arg for item in node.keywords if item.arg])
 
 
+def called(tree: ast.AST, owners: dict[str, str]) -> set[str]:
+    """The built-in names that a piece of code calls."""
+    return {name for name, _ in _calls(tree, owners, {})}
+
+
 def in_matrix(surface: dict, tables: list[matrix.Table], answers: dict[matrix.Row, list[str]]) -> dict[str, set[str]]:
     """The forms of built-in names that the matrix calls and that give a result in CPython."""
     receivers = {tuple(labels): owner for owner, labels in data.RECEIVERS.items()}

@@ -462,6 +462,8 @@ def command_differences(arguments: list[str]) -> int:
     if options.prune or options.cause:
         differences.FILE.write_text(differences.dump(causes))
         if options.status == status.STATUS:
+            measured["causes"] = differences.section(measured, causes)
+            status.STATUS.write_text(status.dump(measured))
             status.PAGE.write_text(status.render(measured, json.loads(inventory.surface_path(runner.target_os()).read_text())))
     problems = differences.problems(found, causes)
     print(*problems, f"{len(found)} names are different or unknown, {len(causes)} causes, {len(problems)} problems", sep="\n")

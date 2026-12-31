@@ -4,6 +4,7 @@ A list of labels stands for every combination of them, so [["()", "(1,)"], ["3"]
 every value of that axis. README.md documents the format.
 """
 
+import ast
 import collections
 import hashlib
 import itertools
@@ -12,7 +13,7 @@ import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from . import forms, inventory, matrix, matrix_causes, matrix_compare, matrix_values, syntax
+from . import forms, inventory, matrix, matrix_causes, matrix_compare, matrix_values, syntax, syntax_values
 from .compare import RESULT
 from .execute import Program, python_program
 
@@ -176,6 +177,42 @@ def _alone_fails(tables: list[matrix.Table], answers: dict, label: str) -> bool:
     return False
 
 
+def names(surface: dict, tables: list[matrix.Table], python: dict, found: list[matrix_compare.Found]) -> dict[str, dict]:
+    """How often each built-in name and each kind of syntax gave the `same` result as in CPython, and how often it did `differ`.
+
+    An error that both raise is no result. Of the syntax only the programs count, because each of them is about the syntax that it contains.
+    """
+    differs = {(item.row, item.column) for item in found}
+    owners = {tuple(labels): owner for owner, labels in matrix_values.RECEIVERS.items()}
+    counted: dict[str, dict] = {}
+    for number, table in enumerate(tables):
+        owner = owners.get(table.axes[0]) if table.axes else None
+        shared = None if table.template in ("CALL", "program") else _names_in(table, table.template, owner)
+        if shared is not None and not shared:
+            continue
+        for index in range(table.rows):
+            for column, answer in enumerate(python[matrix.Row(number, index)]):
+                differ = (matrix.Row(number, index), column) in differs
+                if not differ and not answer.startswith("R"):
+                    continue
+                for name in _names_in(table, table.axes[0][column], None) if shared is None else shared:
+                    if name in surface:
+                        entry = counted.setdefault(name, {"same": 0, "differ": 0})
+                        entry["differ" if differ else "same"] += 1
+    return {name: entry for name, entry in sorted(counted.items()) if entry["same"]}
+
+
+def _names_in(table: matrix.Table, code: str, owner: str | None) -> set[str]:
+    """The names that the code of a table or of one of its labels is about."""
+    if table.group == "syntax":
+        return {f"syntax.{type(node).__name__}" for node in ast.walk(ast.parse(syntax_values.SNIPPETS[code]))} if table.template == "program" else set()
+    try:
+        tree = ast.parse(matrix.function_source(matrix.Table(code, (), table.group)))
+    except SyntaxError:
+        return set()
+    return {f"builtins.{name}" for name in forms.called(tree, {"x": owner} if owner else {})}
+
+
 def measure(python: str, full: str, core: str | None, jobs: int) -> dict:
     if gaps := syntax.gaps():
         raise SystemExit("harness/syntax_values.py does not cover the grammar of this Python:\n" + "\n".join(gaps))
@@ -187,7 +224,7 @@ def measure(python: str, full: str, core: str | None, jobs: int) -> dict:
         raise SystemExit("The matrix does not call these built-in names in every form. Add a call to FORMS in harness/matrix_values.py:\n" + "\n".join(missing))
     if ignored := forms.ignored(surface, tables, found[0], lambda fewer: matrix.answers(hosts[0], fewer, jobs)):
         raise SystemExit("The matrix would not notice that Kipferl ignores these keywords. Add a call to FORMS in harness/matrix_values.py that needs them:\n" + "\n".join(ignored))
-    return section(tables, *found)
+    return section(tables, *found) | {"names": names(surface, tables, found[0], matrix_compare.compare(tables, *found[:2]))}
 
 
 def _differing(status: dict) -> Iterator[tuple[str, tuple[str, ...], str]]:
