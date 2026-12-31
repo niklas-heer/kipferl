@@ -88,11 +88,89 @@ app.py:3:8 unsupported Kipferl does not support the module asyncio yet.
 app.py:5:24 unsupported Kipferl's subprocess.run does not accept the argument text.
     Also on line 6
 
-Known differences from Python in what this program uses:
-  os.path.basename: rejects a Path (app.py:9)
+Known differences from Python:
+  app.py:9 os.path.basename: rejects a Path.
 
 ✗ 1 file: 4 unsupported
-  2 uses differ from Python
+  1 known difference from Python listed above
+"
+    );
+}
+
+const RARE: &str = r#"{"schema": 1, "python": "3.12",
+    "causes": {"cut": {"about": "a long text is cut", "when": "a text has over 99 letters", "names": {
+        "os.getcwd": ["odd"], "os.getpid": ["odd"]}}},
+    "symbols": {
+        "os": {"kind": "module", "status": "verified"},
+        "os.fork": {"kind": "function", "status": "missing"},
+        "os.getcwd": {"kind": "function", "status": "different", "reasons": ["odd"]},
+        "os.getpid": {"kind": "function", "status": "different", "reasons": ["odd"]},
+        "os.a": {"kind": "function", "status": "untested"},
+        "os.b": {"kind": "function", "status": "untested"},
+        "os.c": {"kind": "function", "status": "untested"},
+        "os.d": {"kind": "function", "status": "untested"}}}"#;
+
+#[test]
+fn what_matters_rarely_is_counted_and_listed_on_request() {
+    let fixture = Fixture::new();
+    fixture.write("rare.json", RARE);
+    fixture.write(
+        "app.py",
+        "import os\ntry:\n    import rich\nexcept ImportError:\n    rich = None\nos.getcwd(), os.getcwd(), os.getpid()\nos.a(), os.b(), os.c(), os.d()\n",
+    );
+    let output = fixture.check(&["app.py", "--strict", "--status", "rare.json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "\
+✓ 1 file: nothing unsupported found
+  rich is not available, but the program handles that itself
+  1 known difference from Python matters only in rare cases (list with --all)
+  No test compares os.a, os.b, os.c and 1 more with Python yet (list with --all)
+"
+    );
+    let output = fixture.check(&["app.py", "--all", "--status", "rare.json"]);
+    assert_eq!(
+        text(&output.stdout),
+        "\
+Differences that matter only in rare cases:
+  app.py:6 os.getcwd and os.getpid: a long text is cut. This matters only when a text has over 99 letters.
+
+Handled by the program itself:
+  app.py:3 The module rich is not part of Kipferl and not a file of this program.
+
+No test compares these with Python yet:
+  os.a, os.b, os.c and os.d
+
+✓ 1 file: nothing unsupported found
+"
+    );
+    let report = fixture.json(&["app.py", "--status", "rare.json"]);
+    assert_eq!(report["summary"]["different"], 0);
+    assert_eq!(report["summary"]["rare"], 3);
+    assert_eq!(
+        report["findings"][1]["condition"],
+        "a text has over 99 letters"
+    );
+    assert_eq!(report["findings"][1]["rare"], true);
+}
+
+#[test]
+fn a_syntax_error_shows_its_line_and_what_follows_from_it() {
+    let fixture = Fixture::new();
+    fixture.write("app.py", "import asyncio\nif True:\n    print 'hello'\n");
+    let output = fixture.check(&["app.py"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stdout),
+        "\
+app.py:3:11 invalid Simple statements must be separated by newlines or semicolons.
+        print 'hello'
+              ^
+    print is a function in Python 3, so it needs parentheses: print(\"text\").
+    Python stops here, so the rest of the file was not checked.
+
+✗ 1 file: 1 not valid Python 3.12
 "
     );
 }
@@ -111,14 +189,15 @@ fn json_has_stable_fields_and_matches_its_schema() {
     assert_eq!(report["untested"], serde_json::json!(["os.walk"]));
     assert_eq!(
         report["summary"],
-        serde_json::json!({"invalid": 0, "unsupported": 1, "different": 0, "unknown": 1, "guarded": 1, "untested": 1})
+        serde_json::json!({"invalid": 0, "unsupported": 1, "different": 0, "unknown": 1, "guarded": 1, "rare": 0, "untested": 1})
     );
     assert_eq!(
         report["findings"][1],
         serde_json::json!({
             "file": "app.py", "line": 6, "column": 4, "end_line": 6, "end_column": 8,
             "status": "unsupported", "kind": "name", "name": "os.fork",
-            "reason": "Kipferl does not support os.fork yet.", "suggestion": null, "guarded": false
+            "reason": "Kipferl does not support os.fork yet.", "suggestion": null, "guarded": false,
+            "condition": null, "rare": false
         })
     );
 
@@ -403,7 +482,7 @@ fn a_build_names_every_del_method_and_the_app_says_nothing() {
         "part.py:2:9",
         "    Clean up with",
         "Kipferl ignores __slots__",
-        "(app.py:5)",
+        "app.py:5 Kipferl ignores",
     ] {
         assert!(checked.contains(expected), "{expected}: {checked}");
     }

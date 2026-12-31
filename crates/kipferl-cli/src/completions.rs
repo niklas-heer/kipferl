@@ -50,7 +50,7 @@ _kipferl() {
         case "${COMP_WORDS[1]}" in
             new) choices="--template --minimal --stubs --ai --all --help" ;;
             init) choices="--stubs --ai --all --help" ;;
-            check) choices="--json --schema --strict --status --help" ;;
+            check) choices="--all --json --schema --strict --status --help" ;;
             build) choices="--output --mode --target --asset --targets --full-runtime --yes --help" ;;
             release) choices="--output --target --asset --full-runtime --yes --dry-run --github --confirm --name --version --description --homepage --license --repository --download-url --help" ;;
             dev) choices="--watch --clear --debounce --help" ;;
@@ -92,7 +92,7 @@ _kipferl() {
     case "$words[2]" in
         new) _arguments '--template[Starter template]:template:(cli api interactive)' '--minimal[Create only a script]' '--stubs[Add editor stubs]' '--ai[AI instructions]:type:(agents claude copilot all)' '--all[Add editor and AI support]' '--help[Show help]' '*:name:' ;;
         init) _arguments '--stubs[Add editor stubs]' '--ai[AI instructions]:type:(agents claude copilot all)' '--all[Add editor and AI support]' '--help[Show help]' ;;
-        check) _arguments '--json[Print the result as JSON]' '--schema[Print the JSON Schema of the output]' '--strict[Fail on differences and unknowns too]' '--status[Conformance status file]:path:_files' '--help[Show help]' '*:script or directory:_files' ;;
+        check) _arguments '--all[List rare differences and untested names too]' '--json[Print the result as JSON]' '--schema[Print the JSON Schema of the output]' '--strict[Fail on differences and unknowns too, except rare ones]' '--status[Conformance status file]:path:_files' '--help[Show help]' '*:script or directory:_files' ;;
         build) _arguments '--output[Output path]:path:_files' '*--asset[Bundle a path]:path:_files' '--mode[Build mode]:mode:(universal executable single)' '--target[Target platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '--full-runtime[Include all modules]' '--yes[Download missing components without asking]' '--targets[List targets]' '--help[Show help]' '*:script:_files' ;;
         release) _arguments '--output[Output directory]:path:_files -/' '*--target[Build only this platform]:target:(macos-aarch64 macos-x86_64 linux-aarch64 linux-x86_64)' '*--asset[Bundle a path]:path:_files' '--full-runtime[Include all modules]' '--yes[Download missing components without asking]' '--dry-run[Show the plan and stop]' '--github[Create a GitHub release with gh]' '--confirm[Tag to publish]:tag:' '--name[Command name]:name:' '--version[Version]:version:' '--description[One line]:text:' '--homepage[Website]:url:' '--license[SPDX identifier]:license:' '--repository[GitHub repository]:owner/name:' '--download-url[Where the files will be]:url:' '--help[Show help]' '*:script:_files' ;;
         dev) _arguments '*--watch[Watch a path]:path:_files' '--clear[Clear terminal]' '--debounce[Debounce milliseconds]:milliseconds:' '--help[Show help]' '*:script:_files' ;;
@@ -115,9 +115,10 @@ complete -c kipferl -n '__fish_seen_subcommand_from new' -l minimal -d 'Create o
 complete -c kipferl -n '__fish_seen_subcommand_from new init' -l stubs -d 'Add editor stubs'
 complete -c kipferl -n '__fish_seen_subcommand_from new init' -l ai -x -a 'agents claude copilot all'
 complete -c kipferl -n '__fish_seen_subcommand_from new init' -l all -d 'Add editor and AI support'
+complete -c kipferl -n '__fish_seen_subcommand_from check' -l all -d 'List rare differences and untested names too'
 complete -c kipferl -n '__fish_seen_subcommand_from check' -l json -d 'Print the result as JSON'
 complete -c kipferl -n '__fish_seen_subcommand_from check' -l schema -d 'Print the JSON Schema of the output'
-complete -c kipferl -n '__fish_seen_subcommand_from check' -l strict -d 'Fail on differences and unknowns too'
+complete -c kipferl -n '__fish_seen_subcommand_from check' -l strict -d 'Fail on differences and unknowns too, except rare ones'
 complete -c kipferl -n '__fish_seen_subcommand_from check' -l status -r -d 'Conformance status file'
 complete -c kipferl -n '__fish_seen_subcommand_from build' -s o -l output -r
 complete -c kipferl -n '__fish_seen_subcommand_from build' -l asset -r

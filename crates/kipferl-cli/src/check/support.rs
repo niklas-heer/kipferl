@@ -12,6 +12,7 @@ use std::io;
 
 use ruff_python_ast::{Expr, Parameters, Stmt};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use super::analysis::is_located;
 use crate::builtin_modules;
@@ -26,7 +27,7 @@ const SCHEMA: u64 = 1;
 pub enum Status {
     /// Present and exercised by passing cases.
     Verified,
-    /// Present, with no case yet.
+    /// Present, with no case yet. See `Entry::compared`.
     Untested,
     /// Present, and known to behave differently.
     Different,
@@ -39,14 +40,29 @@ pub enum Status {
     Native,
 }
 
+/// Something that a name does in another way than in `CPython`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    /// A sentence for people, without the full stop.
+    pub about: String,
+    /// What has to happen before a program meets it. `None` means that any use
+    /// of the name can.
+    pub when: Option<String>,
+    /// Keywords and attributes without which a program cannot meet it.
+    pub words: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub kind: String,
     pub status: Status,
-    /// Differences that any use of the name can meet.
-    pub reasons: Vec<String>,
-    /// Differences in what the object is, not in what it does.
-    pub identity: Vec<String>,
+    /// Whether the suite compared results of a name that is not `Verified`: with
+    /// a case, or without one by combining it with many values.
+    pub compared: bool,
+    /// Differences in what the name does.
+    pub reasons: Vec<Difference>,
+    /// Differences in what the object is.
+    pub identity: Vec<Difference>,
     /// Keywords that `CPython` accepts and Kipferl rejects.
     pub missing_keywords: Vec<String>,
     /// Numbers of positional arguments that `CPython` accepts and Kipferl rejects.
@@ -64,6 +80,20 @@ struct Document {
     behaviours: BTreeMap<String, Behaviour>,
     #[serde(default)]
     cases: BTreeMap<String, Case>,
+    #[serde(default)]
+    causes: BTreeMap<String, Cause>,
+}
+
+/// Why several names differ, in the words of a person. The `reasons` of a name
+/// are the words of the suite.
+#[derive(Debug, Deserialize)]
+struct Cause {
+    about: String,
+    when: Option<String>,
+    #[serde(default)]
+    words: Vec<String>,
+    /// The reasons that this cause explains, for each name.
+    names: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,6 +103,10 @@ struct Symbol {
     status: Status,
     #[serde(default)]
     reasons: Vec<String>,
+    compared: Option<IgnoredAny>,
+    /// Behaviours that a case proves to be the same.
+    #[serde(default)]
+    passing: Vec<IgnoredAny>,
     /// Names of behaviours that a case proves to be different.
     #[serde(default)]
     failing: Vec<String>,
@@ -97,6 +131,19 @@ struct KnownFailure {
     /// The names that the reason is about. Without them, it can be about any
     /// name that the case uses.
     about: Option<Vec<String>>,
+    when: Option<String>,
+    #[serde(default)]
+    words: Vec<String>,
+}
+
+impl KnownFailure {
+    fn difference(&self) -> Difference {
+        Difference {
+            about: self.reason.clone(),
+            when: self.when.clone(),
+            words: self.words.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -182,6 +229,15 @@ impl Support {
                 entry.status = Status::Untested;
             }
         }
+    }
+
+    /// Every text about a difference that the check can show.
+    #[cfg(test)]
+    pub fn differences(&self) -> impl Iterator<Item = (&str, &Difference)> {
+        self.symbols.iter().flat_map(|(name, entry)| {
+            let all = entry.reasons.iter().chain(&entry.identity);
+            all.map(|difference| (name.as_str(), difference))
+        })
     }
 
     #[cfg(test)]
@@ -302,6 +358,7 @@ impl Support {
             Entry {
                 kind: kind.to_owned(),
                 status: Status::Native,
+                compared: false,
                 reasons: Vec::new(),
                 identity: Vec::new(),
                 missing_keywords: Vec::new(),
@@ -317,25 +374,57 @@ impl Document {
         let mut entry = Entry {
             kind,
             status: symbol.status,
+            compared: symbol.compared.is_some()
+                || matches!(symbol.status, Status::Unknown | Status::Missing)
+                    && !symbol.passing.is_empty(),
             reasons: Vec::new(),
             identity: Vec::new(),
             missing_keywords: Vec::new(),
             missing_counts: Vec::new(),
             keywords: None,
         };
-        // The suite explains a difference in words. The two kinds that matter
-        // only to some calls have a fixed form.
-        for reason in &symbol.reasons {
+        // A person explained most differences of the suite. The two kinds that
+        // matter only to some calls have a fixed form and need no words.
+        let mut explained = BTreeSet::new();
+        for (cause, reasons) in self
+            .causes
+            .values()
+            .filter_map(|cause| Some((cause, cause.names.get(name)?)))
+        {
+            explained.extend(reasons.iter().map(String::as_str));
+            let difference = || Difference {
+                about: cause.about.clone(),
+                when: cause.when.clone(),
+                words: cause.words.clone(),
+            };
+            if reasons.iter().any(|reason| is_identity(reason)) {
+                entry.identity.push(difference());
+            } else if !reasons.iter().all(|reason| is_about_calls(reason)) {
+                entry.reasons.push(difference());
+            }
+        }
+        // For other states, the reasons say what the suite could not find out.
+        let reasons = match symbol.status {
+            Status::Different => symbol.reasons.as_slice(),
+            _ => &[],
+        };
+        for reason in reasons {
             if let Some(list) = reason.strip_prefix("rejects the keywords ") {
                 entry
                     .missing_keywords
                     .extend(list.split(", ").map(str::to_owned));
             } else if let Some(counts) = counts(reason) {
                 entry.missing_counts.extend(counts);
-            } else if is_identity(reason) {
-                entry.identity.push(reason.clone());
-            } else if !accepts_more(reason) {
-                entry.reasons.push(reason.clone());
+            } else if !explained.contains(reason.as_str())
+                && !accepts_more(reason)
+                && reason != NO_REASON
+            {
+                let known = self.known(name, reason);
+                if is_identity(reason) {
+                    entry.identity.push(known);
+                } else {
+                    entry.reasons.push(known);
+                }
             }
         }
         for behaviour in symbol.failing.iter().filter(|name| !is_located(name)) {
@@ -355,14 +444,54 @@ impl Document {
                 )
             };
             for failure in case.known_failures.values().filter(is_about) {
-                if !entry.reasons.contains(&failure.reason) {
-                    entry.reasons.push(failure.reason.clone());
-                }
+                add(&mut entry.reasons, failure.difference());
             }
         }
         entry
     }
+
+    /// A reason of the suite, with the condition from the case it comes from.
+    fn known(&self, name: &str, reason: &str) -> Difference {
+        self.cases
+            .values()
+            .flat_map(|case| case.known_failures.values())
+            .find(|failure| {
+                failure.reason == reason
+                    && failure
+                        .about
+                        .as_ref()
+                        .is_none_or(|names| names.iter().any(|about| about == name))
+            })
+            .map_or_else(
+                || Difference {
+                    about: reason.to_owned(),
+                    when: None,
+                    words: Vec::new(),
+                },
+                KnownFailure::difference,
+            )
+    }
 }
+
+/// Several cases can show one difference. It is as likely as the likeliest.
+fn add(differences: &mut Vec<Difference>, new: Difference) {
+    match differences
+        .iter_mut()
+        .find(|known| known.about == new.about)
+    {
+        Some(known) if new.when.is_none() => *known = new,
+        Some(_) => {}
+        None => differences.push(new),
+    }
+}
+
+/// These say which calls differ, and `call` compares them with the program.
+fn is_about_calls(reason: &str) -> bool {
+    reason.starts_with("rejects the keywords ") || counts(reason).is_some() || accepts_more(reason)
+}
+
+/// Says that the list of `CPython`'s names lacks this one, not what differs.
+const NO_REASON: &str = "no inventory entry; the behaviours are the only evidence";
 
 /// Read "rejects calls with 1 or 2 arguments".
 fn counts(reason: &str) -> Option<Vec<usize>> {
