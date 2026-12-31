@@ -1,3 +1,4 @@
+# behaviour: abc.ABC.refuses-classes-with-missing-methods
 # behaviour: abc.abstractmethod.keeps-a-class-from-being-made
 from abc import ABC, abstractmethod
 
