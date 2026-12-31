@@ -7,6 +7,7 @@
 # known-failure[built]: a built app shows the file name alone, because the path on the computer that built it says nothing on another one
 # known-signature[built]: stderr line 3: expected '  File "<cwd>/case.py", line 36, in <module>', got '  File "case.py", line 36, in <module>'
 # known-about[built]: traceback.format_exception
+# known-when[built]: something needs the full path of the source file
 import io
 import logging
 import sys

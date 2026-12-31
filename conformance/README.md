@@ -100,7 +100,7 @@ The header is the block of comment lines at the top of the file. Lines that are 
 | `modes` | `raw` | `raw`, `run`, `built`. The default is all |
 | `known-failure`, `known-signature` | | Written by `--record-known`. `known-failure[core]` limits it to a tag: a mode, a profile, `linux`, `macos` or `musl` (the static Linux release files). The reason has to be a sentence |
 | `known-about` | `builtins.oct, syntax.ClassDef` | The names that the reason is about. The default is the one name that the case claims |
-| `known-when` | `a __hash__ of your own returns -1` | What has to happen before a program meets the difference. `kipferl check` prints it after "This matters only when" and leaves the difference out of its short output. Without this line, `kipferl check` shows the difference for every use of the name, so write it for a rare one |
+| `known-when` | `a __hash__ of your own returns -1` | What has to happen before a program meets the difference. `kipferl check` prints it after "This matters only when". Its short output only counts the difference, unless the source shows that the program meets it. Without this line, `kipferl check` shows the difference for every use of the name, so write it for a rare one |
 | `known-words` | `autocommit` | Keywords or attributes that hint at the difference. A program with one of them gets it in the short output too. Needs `known-when` |
 
 How to name the symbol:
@@ -363,7 +363,8 @@ The command reads `status.json`, so run `status` first. It also updates STATUS.m
    deleted case runs again wherever it ran before. It has to pass where it passed, and take the same way through the program. Where it is a
    known failure, it has to fail as before or get a new reason. A combination of the matrix that matched has to match for ever. If the
    generator of the matrix changed, the old generator runs again on the new runtime. So nobody can weaken a case until it passes. The corpus and the harness may
-   not change together with the runtime.
+   not change together with the runtime. The same goes for `known-when` and `known-words` of a known failure that is there already, because
+   `kipferl check` warns less about a difference with a condition. A new known failure may bring its condition along.
 3. **Refused forms.** Kipferl refuses no [form of a call](#forms-of-a-call) without a reason in `REFUSED`.
 4. **Exception classes.** Each one has the bases and the identity of CPython, or a reason in `EXCEPTIONS`.
 5. **Special methods.** Each one is [called](#special-methods), or has a reason in `KNOWN`.

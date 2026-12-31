@@ -1,6 +1,7 @@
 # behaviour: builtins.vars.returns-something-that-works-like-a-dict
 # known-failure: vars() and __dict__ give a view of the names that works like a dict but is a class of its own
 # known-signature: the output matches, but the claimed symbol gives dict in CPython and object in Kipferl
+# known-when: the program compares the type of that view with dict
 class Options:
     def __init__(self, **options):
         self.__dict__.update(options)

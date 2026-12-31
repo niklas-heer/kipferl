@@ -1,6 +1,7 @@
 # behaviour: enum.Enum.mixes-with-str-and-int
 # known-failure: a class cannot extend int, str, list and most other built-in types
 # known-signature: TypeError: type 'str' is not an acceptable base type
+# known-when: an enum also extends str, int or another built-in class
 from enum import Enum
 
 
