@@ -427,7 +427,7 @@ words = ["dir_fd"]
 about = "for a format with a space, the error of a text speaks of a sign"
 effect = "message"
 example = ["format('a', ' ')", "ValueError: Space not allowed in string format specifier", "ValueError: Sign not allowed in string format specifier"]
-when = "the program compares the text of the error"
+when = "the program shows or compares the text of the error"
 
 [format-error-text.names]
 "builtins.format" = ["fuzzing: format('', ' ') raises an error with another type or text"]
@@ -707,7 +707,7 @@ example = ["import copy\ncopy.deepcopy(1, None, [])", "1", "TypeError: deepcopy(
 about = "random.shuffle() takes only a list"
 effect = "error"
 example = ["import collections, random\nrandom.shuffle(collections.deque([1, 2]))", "None", "TypeError: Kipferl can shuffle only a list"]
-when = "the argument is something else than a list"
+when = "the argument is something other than a list"
 
 [shuffle-only-lists.names]
 "random.Random.shuffle" = ["says itself that something is missing: TypeError: Kipferl can shuffle only a list"]
