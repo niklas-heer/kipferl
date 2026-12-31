@@ -1,0 +1,84 @@
+.chart {
+  --other: #8b9c94;
+}
+:global(.dark) .chart {
+  --other: #6f8379;
+}
+.bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 36px 56px;
+}
+.group dl {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.group dl > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+}
+.group dt {
+  font-size: 16px;
+  color: var(--muted);
+}
+.group dd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The longest bar leaves room for its number. */
+.group dd i {
+  flex: none;
+  width: calc((100% - 76px) * var(--share));
+  height: 22px;
+  border-radius: 0 5px 5px 0;
+  background: var(--other);
+}
+.own dt,
+.own dd {
+  color: var(--ink);
+  font-weight: 620;
+}
+.group .own dd i {
+  background: var(--accent);
+}
+.notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 56px;
+  margin-top: 38px;
+  color: var(--muted);
+}
+.notes strong {
+  color: var(--ink);
+  font-weight: 620;
+}
+.chart figcaption {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  max-width: 100%;
+  font-size: 15px;
+  color: var(--muted);
+}
+.chart figcaption a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 900px) {
+  .bars,
+  .notes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (forced-colors: active) {
+  .group dd i {
+    forced-color-adjust: none;
+  }
+}

@@ -24,7 +24,7 @@ export async function getLLMText(page: InferPageType<typeof source>) {
 
   return `# ${page.data.title}
 
-Documentation scope: the stable v${stableVersion} release and current source checkout. Homebrew installs v${stableVersion}; older v0.6.0 installations predate the project and package workflows. See /docs/getting-started/installation#stable-release for downloads and /docs/guides/packages#upgrade-to-0100 for upgrade notes.
+This page describes Kipferl v${stableVersion}, the latest stable release. Downloads: /docs/getting-started/installation#stable-release. Changes between versions: /docs/guides/upgrading.
 
 ${processed}`;
 }

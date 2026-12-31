@@ -4,10 +4,10 @@ import { baseOptions } from "@/lib/layout.shared";
 import { MobileSearch } from "./mobile-search";
 
 export const metadata: Metadata = {
-  title: { absolute: "Kipferl | From Python script to shipped tool" },
+  title: { absolute: "Kipferl | Turn a Python script into one executable" },
   alternates: { canonical: "https://www.kipferl.dev/" },
   description:
-    "Try a Python-style script and see how Kipferl packages it as a standalone command. Run the same examples on macOS and Linux.",
+    "Kipferl packs a Python command-line script and its runtime into one small file that people run on macOS or Linux without installing Python.",
 };
 
 export default function Layout({ children }: LayoutProps<"/">) {
