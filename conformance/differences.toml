@@ -519,7 +519,7 @@ effect = "error"
 example = ["int('9007199254740992', 16)", "10378291982571407762", "OverflowError: integer overflow: the result does not fit in a 64-bit int"]
 cases = ["language/big_integers", "struct/unsigned_beyond_64_bits", "uuid/int"]
 common = true
-when = "a whole number goes beyond 9,223,372,036,854,775,807"
+when = "a whole number goes beyond ±9,223,372,036,854,775,807"
 
 [long-int-text.names]
 "builtins.int" = ["fuzzing: int('9007199254740992', 16) raises an error"]
@@ -613,7 +613,7 @@ about = "the flags of re are int and not members of re.RegexFlag"
 effect = "result"
 example = ["import re\nstr(re.I)", "'re.IGNORECASE'", "'2'"]
 cases = ["re/syntax"]
-when = "the program prints the value or reads its name"
+when = "the program prints the value, checks its type or uses an attribute such as .name or .value"
 
 [plain-regex-flags.names]
 "re.A" = ["has type int, not RegexFlag"]
@@ -637,7 +637,7 @@ when = "the program prints the value or reads its name"
 about = "the numbers of signals are int and not members of signal.Signals"
 effect = "result"
 example = ["import signal\nrepr(signal.SIGINT)", "'<Signals.SIGINT: 2>'", "'2'"]
-when = "the program prints the value or reads its name"
+when = "the program prints the value, checks its type or uses an attribute such as .name or .value"
 
 [plain-signal-numbers.names]
 "signal.SIGABRT" = ["has type int, not Signals"]
