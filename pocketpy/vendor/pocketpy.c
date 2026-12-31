@@ -8096,6 +8096,13 @@ typedef struct StrFormatState {
 
 static bool pk_str_format_into(c11_sbuf* out, c11_sv tmpl, StrFormatState* st, int depth);
 
+static bool pk_str_format_isindex(c11_sv text) {
+    for(int i = 0; i < text.size; i++) {
+        if(!isdigit((unsigned char)text.data[i])) return false;
+    }
+    return text.size > 0;
+}
+
 static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st, int depth) {
     // field: name[.attr|[key]]*[!conv][:spec]
     const char* p = field.data;
@@ -8117,7 +8124,7 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
             goto __OUT;
         }
         *value = *py_tuple_getitem(st->args, st->auto_index++);
-    } else if(isdigit((unsigned char)name.data[0])) {
+    } else if(pk_str_format_isindex(name)) {
         if(st->auto_index > 0) {
             ValueError("cannot switch from automatic field numbering to manual field specification");
             goto __OUT;
@@ -8125,7 +8132,7 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
         st->manual = true;
         int64_t index;
         if(c11__parse_uint(name, &index, 10) != IntParsing_SUCCESS) {
-            ValueError("invalid field name %q", name);
+            ValueError("Too many decimal digits in format string");
             goto __OUT;
         }
         if(index >= py_tuple_len(st->args)) {
@@ -8151,6 +8158,10 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
             const char* attr = ++p;
             while(p < end && !k_is_one_of(*p, ".[!:"))
                 p++;
+            if(p == attr) {
+                ValueError("Empty attribute in format string");
+                goto __OUT;
+            }
             py_newstrv(key, (c11_sv){attr, (int)(p - attr)});
             if(!py_getattr(value, py_namev(py_tosv(key)))) goto __OUT;
         } else {
@@ -8163,13 +8174,29 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
             }
             c11_sv text = {item, (int)(p - item)};
             int64_t index;
-            if(text.size > 0 && c11__parse_uint(text, &index, 10) == IntParsing_SUCCESS) {
+            if(text.size == 0) {
+                ValueError("Empty attribute in format string");
+                goto __OUT;
+            }
+            if(pk_str_format_isindex(text)) {
+                if(c11__parse_uint(text, &index, 10) != IntParsing_SUCCESS) {
+                    ValueError("Too many decimal digits in format string");
+                    goto __OUT;
+                }
                 py_newint(key, index);
             } else {
                 py_newstrv(key, text);
             }
             p++;
+            if(!py_istype(value, tp_type) && !py_tpfindmagic(value->type, __getitem__)) {
+                TypeError("'%t' object is not subscriptable", value->type);
+                goto __OUT;
+            }
             if(!py_getitem(value, key)) goto __OUT;
+            if(p < end && !k_is_one_of(*p, ".[!:")) {
+                ValueError("Only '.' or '[' may follow ']' in format field specifier");
+                goto __OUT;
+            }
         }
         *value = *py_retval();
     }
@@ -8177,7 +8204,14 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
     if(p < end && *p == '!') {
         if(p + 1 >= end || !k_is_one_of(p[1], "rsa")) {
             if(p + 1 < end) {
-                ValueError("Unknown conversion specifier %c", p[1]);
+                int code = c11__u8_value(c11__u8_header((unsigned char)p[1], true), p + 1);
+                if(code < 128) {
+                    ValueError("Unknown conversion specifier %c", p[1]);
+                } else {
+                    char escaped[16];
+                    snprintf(escaped, sizeof(escaped), "\\x%x", (unsigned)code);
+                    ValueError("Unknown conversion specifier %s", escaped);
+                }
             } else {
                 ValueError("end of string while looking for conversion specifier");
             }
@@ -8235,27 +8269,45 @@ static bool pk_str_format_into(c11_sbuf* out, c11_sv tmpl, StrFormatState* st, i
                 p += 2;
                 continue;
             }
-            // the field ends at the matching brace; its spec may nest one level
+            // kipferl patch: a field ends where it ends in CPython, with the same errors
             const char* begin = ++p;
             if(begin == end) return ValueError("Single '{' encountered in format string");
-            int level = 1;
-            bool in_name = true;
+            char c = '\0';
             while(p < end) {
-                if(in_name && *p == '[') {
+                c = *p++;
+                if(c == '{') return ValueError("unexpected '{' in field name");
+                if(c == '}' || c == ':' || c == '!') break;
+                if(c == '[') {
                     // an item key may contain braces: "{0[}]}"
                     while(p < end && *p != ']')
                         p++;
-                    if(p >= end) break;
-                } else if(in_name && (*p == '!' || *p == ':')) {
-                    in_name = false;
-                } else if(*p == '{') {
-                    level++;
-                } else if(*p == '}' && --level == 0) {
-                    break;
                 }
-                p++;
             }
-            if(p >= end) return ValueError("expected '}' before end of string");
+            if(c == '!') {
+                if(p >= end) {
+                    return ValueError("end of string while looking for conversion specifier");
+                }
+                // the conversion is one character and can have several bytes
+                p += c11__u8_header((unsigned char)*p, true);
+                if(p < end) {
+                    c = *p++;
+                    if(c != '}' && c != ':') {
+                        return ValueError("expected ':' after conversion specifier");
+                    }
+                }
+            } else if(c != '}' && c != ':') {
+                return ValueError("expected '}' before end of string");
+            }
+            if(c != '}') {
+                int level = 1;
+                while(p < end && level > 0) {
+                    c = *p++;
+                    if(c == '{') level++;
+                    if(c == '}') level--;
+                }
+                if(level > 0) return ValueError("unmatched '{' in format spec");
+            }
+            p--;  // the closing brace
             if(!pk_str_format_field(out, (c11_sv){begin, (int)(p - begin)}, st, depth)) {
                 return false;
             }
