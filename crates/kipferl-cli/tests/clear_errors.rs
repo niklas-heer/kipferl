@@ -1,8 +1,9 @@
-//! Errors name the file they are about.
+//! Errors name the file they are about, and a closed pipe is no error.
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -116,4 +117,67 @@ fn files_that_cannot_be_read_are_named() {
             "{arguments:?}: {text}"
         );
     }
+}
+
+#[test]
+fn commands_end_quietly_when_nobody_reads() {
+    let work = Directory::new();
+    for arguments in [
+        &["--help"][..],
+        &["deps", "catalog"],
+        &["deps", "catalog", "--json"],
+        &["deps", "audit"],
+        &["completions", "bash"],
+        &["build", "--help"],
+        &["build", "app.py", "-o", "out", "-m", "single"],
+        &["check", "app.py"],
+        &["new", "tool"],
+        &["init"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = work
+            .command(arguments)
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(text, "", "{arguments:?}");
+        assert_eq!(output.status.code(), Some(141), "{arguments:?}");
+    }
+}
+
+#[test]
+fn both_streams_in_one_closed_pipe_are_no_crash() {
+    let work = Directory::new();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = work
+        .command(&["deps", "catalog"])
+        .stdout(writer.try_clone().unwrap())
+        .stderr(writer)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(141));
+}
+
+#[test]
+fn an_error_without_a_closed_pipe_still_has_its_message() {
+    let work = Directory::new();
+    let mut child = work
+        .command(&["build", "missing.py", "-o", "out"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut text = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    assert!(text.contains("Script not found: missing.py"), "{text}");
 }

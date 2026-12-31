@@ -15,6 +15,7 @@ mod build_command;
 mod builtin_modules;
 mod bundle;
 mod check;
+pub mod closed_pipe;
 pub mod color;
 mod completions;
 mod dependencies;
