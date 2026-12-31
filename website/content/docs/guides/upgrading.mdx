@@ -38,7 +38,7 @@ These changes can break a script:
 - **`SystemExit` from `sys.exit()` without a value has no `args[0]`.** Use `code`.
 - **`os.environ` refuses names that are not text**, also in `get()`, `pop()` and `in`.
 - **`tui.table` refuses a row that is not a list, a tuple or `None`.** It left the row
-  out. `term.cursor_up()` and the other moves refuse a number that is not an `int`.
+  out. `term.cursor_up()` and the other moves refuse a text or a `float`.
 - **`__abstractmethods__` is a `frozenset`.** Use `in` or a loop instead of `[0]`.
 
 ## Upgrade to 0.10.0
