@@ -210,7 +210,8 @@ def _names_in(table: matrix.Table, code: str, owner: str | None) -> set[str]:
         tree = ast.parse(matrix.function_source(matrix.Table(code, (), table.group)))
     except SyntaxError:
         return set()
-    return {f"builtins.{name}" for name in forms.called(tree, {"x": owner} if owner else {})}
+    read = {f"{owner}.{node.attr}" for node in ast.walk(tree) if owner and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "x"}
+    return {f"builtins.{name}" for name in forms.called(tree, {"x": owner} if owner else {}) | read}
 
 
 def measure(python: str, full: str, core: str | None, jobs: int) -> dict:
