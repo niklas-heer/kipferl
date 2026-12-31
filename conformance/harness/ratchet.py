@@ -121,6 +121,18 @@ def only_removes(before: bytes | None, after: bytes | None) -> bool:
     return all(key in old and until in {None, old[key]} for key, until in new.items())
 
 
+def weaker_warnings(before: bytes | None, after: bytes | None) -> list[str]:
+    """Tags of the known failures that got another condition. `kipferl check` warns less about a difference with one, so nobody may add it together
+    with a change of the runtime. A failure that is new or fails in another way brings its own, and a condition may go: then the check warns more."""
+    if before is None or after is None:
+        return []
+    try:
+        old, new = (parse(source, Path("case.py"), "case").known for source in (before, after))
+    except CaseError:
+        return []  # a case that nobody can read fails elsewhere
+    return [",".join(tags) or "all" for tags, known in new.items() if tags in old and known.signature == old[tags].signature and known.when and (known.when, known.words) != (old[tags].when, old[tags].words)]
+
+
 def check_judge(base: str) -> list[str]:
     """The program that judges the runtime may not change together with the runtime. A reviewer must see such a change alone.
 
@@ -133,16 +145,18 @@ def check_judge(base: str) -> list[str]:
         judge = {path for path in paths if path.startswith(JUDGE_PATHS)}
         if REVIEWED in judge and only_removes(show(old, REVIEWED), show(new, REVIEWED)):
             judge.remove(REVIEWED)
-        return bool(judge) and any(path.startswith(RUNTIME_PATHS) for path in paths)
+        if not any(path.startswith(RUNTIME_PATHS) for path in paths):
+            return False
+        return bool(judge) or any(weaker_warnings(show(old, path), show(new, path)) for path in paths if path.startswith(CASES_PATH))
 
     problems = []
-    for commit in git("log", "--no-merges", "--format=%H", f"{base}..HEAD", "--", *JUDGE_PATHS).decode().split():
+    for commit in git("log", "--no-merges", "--format=%H", f"{base}..HEAD", "--", *JUDGE_PATHS, CASES_PATH).decode().split():
         if both(git("show", "--format=", "--name-only", commit).decode().split(), f"{commit}^", commit):
-            problems.append(f"{commit[:10]} changes the conformance harness together with the runtime. Split it")
+            problems.append(f"{commit[:10]} changes the conformance harness, or the condition of a known failure, together with the runtime. Split it")
     if base != last_release():
         start = git("merge-base", base, "HEAD").decode().strip()
         if both(git("diff", "--name-only", start, "HEAD").decode().split(), start, "HEAD"):
-            problems.append("this branch changes the conformance harness and the runtime. Send the harness change on its own")
+            problems.append("this branch changes the conformance harness, or the condition of a known failure, and the runtime. Send that change on its own")
     return problems
 
 
