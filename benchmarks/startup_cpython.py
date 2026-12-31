@@ -142,6 +142,7 @@ def main():
     parser.add_argument("--python", required=True, help="CPython to compare with")
     parser.add_argument("--rounds", type=int, default=20, help="starts of each program per block (default: 20)")
     parser.add_argument("--blocks", type=int, default=16, help="blocks that have to count (default: 16)")
+    parser.add_argument("--machine", help="name of the computer in the result (default: its processor)")
     parser.add_argument("--max-others", type=float, default=0.05, help="share of the processor that other programs may use (default: 0.05)")
     parser.add_argument("--max-spread", type=float, default=0.03, help="allowed difference between both halves (default: 0.03)")
     parser.add_argument("--max-minutes", type=float, default=60, help="give up after this time (default: 60)")
@@ -176,7 +177,7 @@ def main():
         "date": datetime.date.today().isoformat(),
         "kipferl": output_of([kipferl, "--version"]).split()[-1].lstrip("v"),
         "python": platform_python(options.python),
-        "machine": {"processor": cpu_name(), "system": platform.system(), "architecture": platform.machine()},
+        "machine": {"processor": options.machine or cpu_name(), "system": platform.system(), "architecture": platform.machine()},
         "method": {
             "value": "median, from the start of the process to its end",
             "order": "each round starts every program once, in random order",
