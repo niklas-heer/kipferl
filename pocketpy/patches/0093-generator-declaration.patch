@@ -1,0 +1,12 @@
+diff --git i/pocketpy/vendor/pocketpy.c w/pocketpy/vendor/pocketpy.c
+index 93924ac..7529663 100644
+--- i/pocketpy/vendor/pocketpy.c
++++ w/pocketpy/vendor/pocketpy.c
+@@ -6464,6 +6464,7 @@ typedef struct Generator{
+     // kipferl patch
+     bool is_registered;  // in VM.suspended_generators
+     bool is_finalized;   // closed because nobody uses it, which happens once
++    FuncDecl_ decl;      // names the generator after its frame is gone
+ } Generator;
+ 
+ void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* end);

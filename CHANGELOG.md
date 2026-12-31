@@ -29,11 +29,16 @@ first documentation pages now run in our tests.
   Use `border="rounded"` and `border_color="cyan"`.
 - **Breaking: `sys.stdin` and `input()` keep the `\r` of lines that end with
   `\r\n`.** Use `line.rstrip()` for text that comes from Windows.
+- **Breaking: small differences in built-ins are gone.** `SystemExit` from
+  `sys.exit()` without a value has no `args[0]`, so use `code`. `os.environ`
+  refuses names that are not text, also in `get()`, `pop()` and `in`.
+  `__abstractmethods__` is a `frozenset`, so it has no `[0]`.
+- **Breaking: a wrong default of `input.select` or `input.multiselect` raises an
+  error.** It was ignored.
 - `tui`, `input`, `ansi`, `term` and `args` take their arguments by the names in
   the documentation.
 - `input.select` and `input.multiselect` replace the list with one line that shows
-  the answer. A default can be a text or an index, and a wrong default raises an
-  error.
+  the answer. A default can be a text or an index.
 - `kipferl check` explains each difference in a plain sentence. It no longer names
   basics such as `if` and `return` as untested. The JSON output has the new fields
   `condition` and `rare`.
@@ -58,8 +63,6 @@ first documentation pages now run in our tests.
   "unmatched '{' in format spec".
 - Errors for a wrong call name the function that you wrote, also with
   `functools.wraps`. They named the wrapper.
-- `sys.exit()` without a value raises `SystemExit` without arguments, `os.environ`
-  refuses names that are not text, and `__abstractmethods__` is a `frozenset`.
 - `kipferl check` shows the line of a syntax error, and it warns about `int()` of a
   whole hash, which is too large for Kipferl's integers.
 - `kipferl check` names a missing module even if the program handles that itself.

@@ -6464,6 +6464,7 @@ typedef struct Generator{
     // kipferl patch
     bool is_registered;  // in VM.suspended_generators
     bool is_finalized;   // closed because nobody uses it, which happens once
+    FuncDecl_ decl;      // names the generator after its frame is gone
 } Generator;
 
 void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* end);
@@ -8136,7 +8137,7 @@ static bool pk_str_format_field(c11_sbuf* out, c11_sv field, StrFormatState* st,
             goto __OUT;
         }
         if(index >= py_tuple_len(st->args)) {
-            IndexError("Replacement index %d out of range for positional args tuple", (int)index);
+            IndexError("Replacement index %i out of range for positional args tuple", index);
             goto __OUT;
         }
         *value = *py_tuple_getitem(st->args, (int)index);

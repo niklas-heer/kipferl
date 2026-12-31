@@ -1,9 +1,10 @@
 // Generators: iteration, send(), throw() and close(). Included by vendor/pocketpy.c.
 //
 // A suspended generator owns its frame, and slot 0 of the object holds the frame's part of the
-// value stack. Slot 1 holds the function, which names the generator also after its frame is gone.
-// Slots 2 and 3 hold `__name__` and `__qualname__` if a program assigned them, to the function before
-// the call or to the generator, and are nil otherwise.
+// value stack. Slots 1 and 2 hold `__name__` and `__qualname__` if a program assigned them, to the
+// function before the call or to the generator, and are nil otherwise. The generator keeps only the
+// declaration of its function for the names. The function itself would keep its closure alive, and
+// with it files and other generators, after the generator is done.
 
 enum {
     KG_CREATED,
@@ -12,7 +13,7 @@ enum {
     KG_RUNNING,
 };
 
-enum { KG_SLOT_STACK, KG_SLOT_FUNCTION, KG_SLOT_NAME, KG_SLOT_QUALNAME, KG_SLOT__COUNT };
+enum { KG_SLOT_STACK, KG_SLOT_NAME, KG_SLOT_QUALNAME, KG_SLOT__COUNT };
 
 void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* end) {
     // `out` may be a register that creating the list below would overwrite
@@ -22,9 +23,10 @@ void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* e
     ud->state = KG_CREATED;
     ud->is_registered = false;
     ud->is_finalized = false;
-    py_setslot(&generator, KG_SLOT_FUNCTION, begin);
     // a new name of the function does not change its generators
     const Function* fn = py_touserdata(begin);
+    ud->decl = fn->decl;
+    PK_INCREF(ud->decl);
     if(fn->extra) {
         py_setslot(&generator, KG_SLOT_NAME, &fn->extra[KFN_NAME]);
         py_setslot(&generator, KG_SLOT_QUALNAME, &fn->extra[KFN_QUALNAME]);
@@ -39,12 +41,13 @@ void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* e
 static const char* k_generator_qualname(py_Ref self) {
     py_Ref assigned = py_getslot(self, KG_SLOT_QUALNAME);
     if(!py_isnil(assigned)) return py_tostr(assigned);
-    const FuncDecl* decl = ((Function*)py_touserdata(py_getslot(self, KG_SLOT_FUNCTION)))->decl;
+    const FuncDecl* decl = ((Generator*)py_touserdata(self))->decl;
     return decl->qualname ? decl->qualname : decl->code.name->data;
 }
 
 void Generator__dtor(Generator* ud) {
     if(ud->frame) Frame__delete(ud->frame);
+    PK_DECREF(ud->decl);
 }
 
 // Whether close() has to run a `finally` or `with` block
@@ -467,8 +470,8 @@ static bool generator__name__(int argc, py_Ref argv) {
         py_assign(py_retval(), assigned);
         return true;
     }
-    const Function* fn = py_touserdata(py_getslot(argv, KG_SLOT_FUNCTION));
-    py_newstr(py_retval(), fn->decl->code.name->data);
+    const Generator* ud = py_touserdata(argv);
+    py_newstr(py_retval(), ud->decl->code.name->data);
     return true;
 }
 

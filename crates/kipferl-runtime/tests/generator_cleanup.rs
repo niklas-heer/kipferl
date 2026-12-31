@@ -204,3 +204,34 @@ print('end')
          collected\ncollected\nfinally finished\nend\nfinally kept\n"
     );
 }
+
+/// A generator keeps only names of its function, not the closure.
+#[test]
+fn a_finished_generator_releases_its_closure() {
+    let source = format!(
+        "{GENERATORS}
+import gc
+def rows_of(name):
+    reader = cleaning(name)
+    def rows():
+        yield next(reader)
+    return rows()
+closed, finished = rows_of('closed'), rows_of('finished')
+next(closed)
+closed.close()
+gc.collect()
+print('after close')
+list(finished)
+gc.collect()
+print('after the last value')
+print(closed.__name__, finished.__qualname__)
+"
+    );
+    let output = run(&source);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "finally closed\nafter close\nfinally finished\nafter the last value\n\
+         rows rows_of.<locals>.rows\n"
+    );
+}
