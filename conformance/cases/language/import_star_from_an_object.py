@@ -3,6 +3,7 @@
 # known-failure[built]: a built app needs every imported module when it is built, so kipferl build refuses one that only the program puts into sys.modules
 # known-signature[built]: kipferl build failed: Error: Build failed: case.py:21: unsupported import 'listed'. Add a local listed/__init__.py or listed.py, use 'kipferl add <distribution>' for a compatible PyPI package, or use
 # known-about[built]: sys.modules
+# known-when[built]: the program puts its own object into sys.modules
 import sys
 
 

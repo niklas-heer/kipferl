@@ -6,6 +6,7 @@
 # known-failure[built]: a built app shows the file name alone, because the path on the computer that built it says nothing on another one
 # known-signature[built]: stderr line 1: expected '<cwd>/case.py:15: UserWarning: careful', got 'case.py:15: UserWarning: careful'
 # known-about[built]: warnings.warn
+# known-when[built]: something needs the full path of the source file
 import sys
 import warnings
 

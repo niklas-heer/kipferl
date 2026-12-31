@@ -1,6 +1,7 @@
 # behaviour: operator.length_hint.of-iterators-that-are-generators
 # known-failure: an iterator over a bytearray, a deque, an array, an OrderedDict or a class with __getitem__ gives no length hint or another one
 # known-signature: stdout line 1: expected '2 [97, 98]', got '0 [97, 98]'
+# known-when: the iterator comes from a bytearray, deque, array, OrderedDict or a class with __getitem__
 import array
 import collections
 import operator

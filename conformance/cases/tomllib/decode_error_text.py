@@ -3,6 +3,7 @@
 # volatile: traceback
 # known-failure: the text of the error differs, it shows the line of the document
 # known-signature: tomllib.TOMLDecodeError: invalid TOML: TOML parse error at line 2, column 4
+# known-when: the program compares the text of the error
 import tomllib
 
 print(tomllib.loads("a = 1"))
