@@ -6,10 +6,10 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux-x86_64 | raw | core | 0.10.0 | `b1248a078c850b82` | 1190 | 58 | 166 |
-| linux-x86_64 | raw | full | 0.10.0 | `2c56a450d874f202` | 1339 | 74 | 1 |
-| linux-x86_64 | run | full | 0.10.0 | `93b5f73eb4f3cea6` | 1339 | 72 | 3 |
-| linux-x86_64 | built | full | 0.10.0 | `93b5f73eb4f3cea6` | 1310 | 98 | 6 |
+| linux-x86_64 | raw | core | 0.10.0 | `16fb6bd3d418a6f1` | 1190 | 58 | 166 |
+| linux-x86_64 | raw | full | 0.10.0 | `7c0866ea9e486d60` | 1339 | 74 | 1 |
+| linux-x86_64 | run | full | 0.10.0 | `c499ed262ee71b2a` | 1339 | 72 | 3 |
+| linux-x86_64 | built | full | 0.10.0 | `c499ed262ee71b2a` | 1310 | 98 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
@@ -21,7 +21,7 @@ have counts as a difference here.
 ## Summary
 
 - Behaviours that match CPython: 1314. Known to differ: 100.
-- Differences: 42 [give another result](#gives-another-result) without an error, 56 [raise an error](#not-supported-raises-an-error).
+- Differences: 42 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
 - Whole scripts that run unchanged with `kipferl run`: 37 of 50.
 - Public names of the listed modules and syntax nodes: 674 verified, 5,446 untested, 412 different, 184 unknown, 3,557 missing.
 - Random expressions with the same result: 2,933 of 3,000.
@@ -168,7 +168,6 @@ A program stops here with an error, and everything it printed before is right.
 | `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(0) `` |  |
 | a result that is far too large raises ValueError instead of MemoryError | `` 'a' * 2 ** 62 `` |  |
 | an object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` |  |
-| not explained yet | `` '{0[0]}'.format(5) `` |  |
 | `type(None)()` raises TypeError | `` type(None)() `` |  |
 | a slice cannot be hashed, so it cannot be a key of a dict | `` {slice(1): 2}[slice(1)] `` |  |
 | two slices cannot be ordered with < | `` slice(1) < slice(2) `` |  |
@@ -249,7 +248,6 @@ compares each combination with CPython. These are the causes of everything that 
 
 | What differs | Example | CPython | Kipferl | Case |
 | --- | --- | --- | --- | --- |
-| not explained yet | `` '{0[0]}'.format(5) `` | TypeError: `` 'int' object is not subscriptable `` | AttributeError: `` 'int' object has no attribute '__getitem__' `` |  |
 | an int has at most 64 bits, a larger result raises OverflowError | `` 2 ** 64 `` | `` 18446744073709551616 `` | OverflowError: `` integer overflow: the result does not fit in a 64-bit int `` | [big_integers](cases/language/big_integers.py) |
 | a class cannot extend int, float, complex, str, bytes, list, tuple or type | `` class Stack(list): pass ``<br>`` len(Stack([1, 2])) `` | `` 2 `` | TypeError: `` type 'list' is not an acceptable base type `` | [subclass_list](cases/builtins/subclass_list.py), [mixed_in_types](cases/enum/mixed_in_types.py) |
 | async def and await are not supported | `` async def main(): return 1 ``<br>`` main().close() `` | `` None `` | SyntaxError: `` 'async def' is not supported by Kipferl yet (<string>, line 2) `` | [async_function](cases/language/async_function.py) |
