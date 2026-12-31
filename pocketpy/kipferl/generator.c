@@ -1,7 +1,7 @@
 // Generators: iteration, send(), throw() and close(). Included by vendor/pocketpy.c.
 //
 // A suspended generator owns its frame, and slot 0 of the object holds the frame's part of the
-// value stack.
+// value stack. Slot 1 holds the function, which names the generator also after its frame is gone.
 
 enum {
     KG_CREATED,
@@ -13,16 +13,21 @@ enum {
 void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* end) {
     // `out` may be a register that creating the list below would overwrite
     py_TValue generator;
-    Generator* ud = py_newobject(&generator, tp_generator, 1, sizeof(Generator));
+    Generator* ud = py_newobject(&generator, tp_generator, 2, sizeof(Generator));
     ud->frame = frame;
     ud->state = KG_CREATED;
     ud->is_registered = false;
     ud->is_finalized = false;
+    py_setslot(&generator, 1, begin);
     py_Ref stack = py_getslot(&generator, 0);
     py_newlist(stack);
     for(py_TValue* p = begin; p != end; p++)
         py_list_append(stack, p);
     *out = generator;
+}
+
+static const char* k_generator_name(py_Ref self) {
+    return k_function_qualname(py_touserdata(py_getslot(self, 1)));
 }
 
 void Generator__dtor(Generator* ud) {
@@ -303,7 +308,7 @@ static void k_finalize_generator(PyObject* object) {
     if(ud->frame) {
         c11_sbuf buf;
         c11_sbuf__ctor(&buf);
-        pk_sprintf(&buf, "<generator object %s at %s>", ud->frame->co->name->data, address);
+        pk_sprintf(&buf, "<generator object %s at %s>", k_generator_name(&values[2]), address);
         name = c11_sbuf__submit(&buf);
     }
     if(!generator_close(1, &values[2]) && name) k_report_ignored(base + 3, name);
@@ -438,9 +443,7 @@ static KResume k_yield_from(VM* self) {
 
 static bool generator__repr__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
-    Generator* ud = py_touserdata(argv);
-    const char* name = ud->frame ? ud->frame->co->name->data : "generator";
-    py_newfstr(py_retval(), "<generator object %s at %p>", name, argv->_obj);
+    py_newfstr(py_retval(), "<generator object %s at %p>", k_generator_name(argv), argv->_obj);
     return true;
 }
 
