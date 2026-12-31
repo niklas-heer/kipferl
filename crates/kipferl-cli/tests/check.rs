@@ -171,8 +171,7 @@ fn a_question_about_common_code_stands_in_the_short_report() {
         text(&output.stdout),
         "\
 ✓ 1 file: nothing unsupported found
-  json.loads differs from Python if a whole number goes beyond 9,223,372,036,854,775,807, which the
-  source does not show
+  json.loads differs from Python if a whole number goes beyond 9,223,372,036,854,775,807, which the source does not show
 "
     );
 }
