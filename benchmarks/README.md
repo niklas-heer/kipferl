@@ -26,6 +26,21 @@ platform performance. Run benchmarks without competing builds or test suites;
 compare the same toolchain and host before attributing a difference to code.
 Criterion is a development-only dependency of the loader benchmark.
 
+## Start times on the homepage
+
+`startup_cpython.py` compares CPython with a published Kipferl on Linux. Both run
+the same files: hello world, a tool with argparse and json, and a long
+calculation. It writes `startup_cpython.json`, and
+[kipferl.dev](https://www.kipferl.dev) shows the numbers of that file:
+
+```console
+python3 benchmarks/startup_cpython.py --kipferl ./kipferl --python python3.12
+```
+
+The script waits until other programs leave the computer alone. It leaves out
+every block of runs in which they did not. Without other work it needs about a
+minute.
+
 ## Runtime startup and script execution
 
 Build and measure the fresh host runtime explicitly:
