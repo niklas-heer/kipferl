@@ -506,7 +506,8 @@ impl Document {
             explained.extend(reasons.iter().map(String::as_str));
             if !is_constant && reasons.iter().any(|reason| is_identity(reason)) {
                 entry.identity.push(cause.difference(key));
-            } else if key == evidence::OLD_SEEDS
+            // An option may still have a value that Kipferl accepts.
+            } else if !cause.words.is_empty()
                 || !reasons.iter().all(|reason| is_about_calls(reason))
             {
                 entry.reasons.push(cause.difference(key));

@@ -220,6 +220,18 @@ struct Checker<'a> {
     shows_toml_errors: bool,
 }
 
+/// Whether the code reads `.name` or `.value` of an object with this name.
+struct NamedReads<'n>(&'n str, bool);
+
+impl<'a> Visitor<'a> for NamedReads<'_> {
+    fn visit_expr(&mut self, expression: &'a Expr) {
+        self.1 |= matches!(expression, Expr::Attribute(attribute)
+            if matches!(attribute.attr.as_str(), "name" | "value")
+                && matches!(&*attribute.value, Expr::Name(name) if name.id == self.0));
+        visitor::walk_expr(self, expression);
+    }
+}
+
 impl<'a> Checker<'a> {
     fn report(
         &mut self,
@@ -359,6 +371,7 @@ impl<'a> Checker<'a> {
             self.support.is(module, "module")
                 && !matches!((self.origin)(module), Origin::Local | Origin::Unpacked)
         };
+        let is_unbound = self.is_unbound(call, name);
         let answers: Vec<_> = self
             .depending(name)
             .map(|difference| {
@@ -366,6 +379,7 @@ impl<'a> Checker<'a> {
                     call,
                     names: &self.names,
                     scope: self.scope,
+                    is_unbound,
                     in_class_body: self.body == Body::Class,
                     shows_toml_errors: self.shows_toml_errors,
                     is_library: &is_library,
@@ -377,20 +391,18 @@ impl<'a> Checker<'a> {
         for (difference, met) in answers {
             match met {
                 Met::Open | Met::Doubtful => {
-                    let question = (name.to_owned(), difference.key.clone());
                     if met == Met::Doubtful {
-                        self.doubtful.insert(question.clone());
+                        self.ask(name, &difference.key);
+                    } else {
+                        self.open.insert((name.to_owned(), difference.key.clone()));
                     }
-                    self.open.insert(question);
                     continue;
                 }
                 Met::No => {}
                 Met::Yes if difference.key == evidence::WHOLE_NUMBERS => {
                     self.large_number(call, name);
                 }
-                Met::Yes | Met::Likely => {
-                    self.proven(call.range(), name, difference, met == Met::Yes);
-                }
+                Met::Yes => self.proven(call.range(), name, difference, true),
             }
             self.settled(name, &difference.key, place(&call.func));
         }
@@ -400,7 +412,21 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Report `type(vars(object))`, which is not `dict`.
+    /// Whether a method gets its object as the first argument, or may do so.
+    fn is_unbound(&self, call: &ExprCall, name: &str) -> bool {
+        let is_method = name.rsplit_once('.').is_some_and(|(owner, _)| {
+            self.support.is(owner, "class") && !self.support.is(name, "class-method")
+        });
+        let is_bound = matches!(&*call.func, Expr::Attribute(method)
+        if match self.names.resolve(&method.value, self.scope) {
+            Value::Instance(_) => true,
+            Value::Named(object) => self.names.object(&object).is_some(),
+            Value::Unknown => false,
+        });
+        is_method && !is_bound
+    }
+
+    /// Ask about `type(vars(object))`, which is not `dict`.
     fn type_of_view(&mut self, call: &'a ExprCall) {
         let Some(Expr::Call(inner)) = call.arguments.args.first() else {
             return;
@@ -408,51 +434,67 @@ impl<'a> Checker<'a> {
         let Value::Named(name) = self.names.resolve(&inner.func, self.scope) else {
             return;
         };
-        let differences: Vec<_> = self
-            .depending(&name)
-            .filter(|difference| evidence::DICTIONARY_VIEWS.contains(&difference.key.as_str()))
-            .collect();
-        if let Some(difference) = differences.first() {
-            self.proven(call.range(), &name, difference, true);
-        }
-        for difference in differences {
-            self.settled(&name, &difference.key, place(&inner.func));
+        for difference in self.depending(&name) {
+            if evidence::DICTIONARY_VIEWS.contains(&difference.key.as_str()) {
+                self.ask(&name, &difference.key);
+            }
         }
     }
 
-    /// Report a compressed archive whose module Kipferl lacks.
+    /// Name the question about a difference in the short report.
+    fn ask(&mut self, name: &str, key: &str) {
+        let question = (name.to_owned(), key.to_owned());
+        self.open.insert(question.clone());
+        self.doubtful.insert(question);
+    }
+
+    /// Look at the compression of an archive, whose modules Kipferl may lack.
     fn compressed(&mut self, call: &'a ExprCall) {
-        let text = |name, position| {
-            let value = call.arguments.find_argument_value(name, position)?;
-            match evidence::constant(value, &self.names, self.scope)? {
-                evidence::Constant::Text(text) => Some(text),
-                _ => None,
+        let missing = |module: &str| {
+            self.support
+                .get(module)
+                .is_some_and(|entry| entry.status == Status::Missing)
+        };
+        let is_open = call.arguments.args.iter().any(Expr::is_starred_expr)
+            || call.arguments.keywords.iter().any(|one| one.arg.is_none());
+        let mode = call.arguments.find_argument_value("mode", 1);
+        let mode = match mode.map(|mode| evidence::constant(mode, &self.names, self.scope)) {
+            _ if is_open => None,
+            None => Some("r".to_owned()),
+            Some(Some(evidence::Constant::Text(mode))) => Some(mode),
+            Some(_) => None,
+        };
+        let compression = mode
+            .as_deref()
+            .and_then(|mode| mode.split_once([':', '|']))
+            .map(|(_, compression)| compression);
+        let module = match compression {
+            Some("bz2") => "bz2",
+            Some("xz") => "lzma",
+            _ => {
+                // Only the archive says how it is compressed, not its name.
+                let reads_any = mode
+                    .as_deref()
+                    .is_none_or(|mode| matches!(mode, "r" | "r:*" | "r|*"));
+                if reads_any && (missing("bz2") || missing("lzma")) {
+                    let difference = Difference {
+                        about: "Kipferl has no module for bzip2 and xz".to_owned(),
+                        when: Some("the archive is compressed with bzip2 or xz".to_owned()),
+                        words: Vec::new(),
+                        key: String::new(),
+                        is_common: true,
+                        fails: true,
+                    };
+                    let name = "tarfile.open";
+                    self.difference(call.range(), Kind::Name, name, name, &difference);
+                    if let Some(finding) = self.result.findings.last_mut() {
+                        finding.key = None;
+                    }
+                }
+                return;
             }
         };
-        let mode = text("mode", 1);
-        let reads = mode.as_deref().map_or_else(
-            || call.arguments.find_argument_value("mode", 1).is_none(),
-            |mode| matches!(mode, "r" | "r:*" | "r|*"),
-        );
-        let file = text("name", 0).filter(|_| reads);
-        let is_a = |mode_end: &str, endings: &[&str]| {
-            mode.as_deref().is_some_and(|mode| mode.ends_with(mode_end))
-                || file
-                    .as_deref()
-                    .is_some_and(|file| endings.iter().any(|ending| file.ends_with(ending)))
-        };
-        let module = if is_a("bz2", &[".bz2", ".tbz", ".tbz2"]) {
-            "bz2"
-        } else if is_a("xz", &[".xz", ".txz"]) {
-            "lzma"
-        } else {
-            return;
-        };
-        if self
-            .support
-            .get(module)
-            .is_some_and(|entry| entry.status == Status::Missing)
-        {
+        if missing(module) {
             self.known(module, Kind::Module, call.range());
         }
     }
@@ -550,12 +592,8 @@ impl<'a> Checker<'a> {
             .depending(constant)
             .filter(|difference| evidence::is_flag(&difference.key))
             .collect();
-        if flags.is_empty()
-            || self
-                .support
-                .get(&format!("builtins.int.{member}"))
-                .is_some()
-        {
+        // Everything else may be an attribute of the number as well.
+        if flags.is_empty() || !matches!(member, "name" | "value") {
             return;
         }
         self.report(
@@ -570,40 +608,34 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `for number in (signal.SIGINT, signal.SIGTERM): print(number.name)`.
+    /// Ask about `for number in (signal.SIGINT, signal.SIGTERM): print(number.name)`.
     fn flags_in_turn(&mut self, statement: &'a Stmt) {
-        struct Reads<'a>(&'a str, Vec<&'a ruff_python_ast::ExprAttribute>);
-        impl<'a> Visitor<'a> for Reads<'a> {
-            fn visit_expr(&mut self, expression: &'a Expr) {
-                if let Expr::Attribute(attribute) = expression
-                    && matches!(&*attribute.value, Expr::Name(name) if name.id == self.0)
-                {
-                    self.1.push(attribute);
-                }
-                visitor::walk_expr(self, expression);
-            }
-        }
         let Stmt::For(each) = statement else {
             return;
         };
-        let Expr::Name(target) = &*each.target else {
-            return;
-        };
-        let elements = match &*each.iter {
-            Expr::Tuple(tuple) => &tuple.elts,
-            Expr::List(list) => &list.elts,
-            _ => return,
-        };
-        let Some(Value::Named(first)) = elements
-            .first()
-            .map(|element| self.names.resolve(element, self.scope))
+        let (Expr::Name(target), Expr::Tuple(_) | Expr::List(_)) = (&*each.target, &*each.iter)
         else {
             return;
         };
-        let mut reads = Reads(target.id.as_str(), Vec::new());
+        let mut reads = NamedReads(target.id.as_str(), false);
         reads.visit_body(&each.body);
-        for read in reads.1 {
-            self.enum_member(&first, read);
+        if !reads.1 {
+            return;
+        }
+        let elements = match &*each.iter {
+            Expr::Tuple(tuple) => tuple.elts.as_slice(),
+            Expr::List(list) => list.elts.as_slice(),
+            _ => &[],
+        };
+        for element in elements {
+            let Value::Named(name) = self.names.resolve(element, self.scope) else {
+                continue;
+            };
+            for difference in self.depending(&name) {
+                if evidence::is_flag(&difference.key) {
+                    self.ask(&name, &difference.key);
+                }
+            }
         }
     }
 
@@ -662,7 +694,15 @@ impl<'a> Checker<'a> {
             })
             .collect();
         for difference in differences {
-            self.proven(whole.range(), name, difference, false);
+            if is_removed {
+                // It may be a module of the program.
+                self.difference(whole.range(), Kind::Name, name, name, difference);
+                if let Some(finding) = self.result.findings.last_mut() {
+                    finding.key = None;
+                }
+            } else {
+                self.proven(whole.range(), name, difference, false);
+            }
         }
     }
 
@@ -677,7 +717,9 @@ impl<'a> Checker<'a> {
             "pop" | "clear" => self.replaced_module(&method.value, range, true),
             _ => {}
         }
-        if let Some(first) = call.arguments.args.first() {
+        if method.attr.as_str() == "dict"
+            && let Some(first) = call.arguments.args.first()
+        {
             self.replaced_module(first, first, false);
         }
     }
@@ -818,7 +860,8 @@ impl<'a> Checker<'a> {
             let name = finding.name.clone();
             let is_settled = if imported.contains(&finding.range) {
                 let all = uses.get(&name).copied().unwrap_or(0);
-                counts.get(&(&name, &key)).copied().unwrap_or(0) >= all
+                // An imported name without a use may serve another file.
+                all > 0 && counts.get(&(&name, &key)).copied().unwrap_or(0) >= all
             } else {
                 settled.contains(&(name.clone(), key.clone(), finding.range))
             };
@@ -838,12 +881,13 @@ impl<'a> Checker<'a> {
                 return false;
             }
             let question = (name, key.clone());
-            if !hints.is_empty() && !is_hinted && !open.contains(&question) {
+            // Only a program that reads these attributes meets it.
+            if key == evidence::DATABASE_ERRORS && !is_hinted && !open.contains(&question) {
                 return false;
             }
-            if is_hinted || evidence::is_always_met(&key) {
+            if evidence::is_always_met(&key) || is_hinted && key == evidence::DATABASE_ERRORS {
                 finding.doubt = None;
-            } else if doubtful.contains(&question) {
+            } else if is_hinted || doubtful.contains(&question) {
                 finding.doubt = Some(Doubt::Common);
             }
             true
@@ -1362,6 +1406,9 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Call(call) => self.is_too_large(call),
+            Expr::UnaryOp(minus) if minus.op == UnaryOp::USub => {
+                evidence::whole(&minus.operand, &self.names, self.scope) == Some(i64::MIN)
+            }
             _ => false,
         };
         if too_large {
@@ -1390,6 +1437,7 @@ impl<'a> Checker<'a> {
                 }
                 _ => false,
             },
+            ("builtins.abs", [value]) => whole(value) == Some(i64::MIN),
             ("builtins.round" | "math.floor" | "math.ceil" | "math.trunc", [value]) => {
                 evidence::constant(value, &self.names, self.scope)
                     .is_some_and(|value| value.is_beyond_64_bits())
