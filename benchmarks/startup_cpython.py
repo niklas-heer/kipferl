@@ -123,6 +123,8 @@ def measure(commands, options):
         say(f"{len(blocks)} blocks, the halves differ by {found:.1%}")
         if found <= options.max_spread:
             return blocks
+        if time.monotonic() > deadline:
+            raise SystemExit(f"The results still differ by {found:.1%}. Nothing was written.")
 
 
 def cpu_name():
