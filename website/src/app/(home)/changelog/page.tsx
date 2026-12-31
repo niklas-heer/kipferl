@@ -5,6 +5,7 @@ import type { ListItem } from "mdast";
 import { toHast } from "mdast-util-to-hast";
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import {
   type Change,
@@ -66,8 +67,23 @@ function ReleaseDate({ date }: { date: string }) {
   return <time dateTime={date}>{dateFormat.format(new Date(date))}</time>;
 }
 
+/** A browser may break a line inside `--all`. Short code stays whole. */
+function Code({ children }: { children?: ReactNode }) {
+  const isShort = typeof children === "string" && children.length < 25;
+  return (
+    <code className={isShort ? "whitespace-nowrap" : undefined}>
+      {children}
+    </code>
+  );
+}
+
 function render(tree: HastNodes) {
-  return toJsxRuntime(tree, { Fragment, jsx, jsxs });
+  return toJsxRuntime(tree, {
+    Fragment,
+    jsx,
+    jsxs,
+    components: { code: Code },
+  });
 }
 
 function ItemText({ item }: { item: ListItem }) {

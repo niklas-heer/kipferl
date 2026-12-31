@@ -141,7 +141,12 @@ export function Bakery() {
         <div className={styles.board}>
           <div className={styles.ticket}>
             <div className={styles.head}>
-              <Image src="/kipferl-logo.png" alt="" width={38} height={38} />
+              <Image
+                src="/kipferl-logo-small.png"
+                alt=""
+                width={38}
+                height={38}
+              />
               <div>
                 <strong>Kipferl Bakery</strong>
                 <small>{order} pastries</small>

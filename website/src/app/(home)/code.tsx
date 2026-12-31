@@ -86,7 +86,7 @@ export function Terminal({
     >
       <section
         className={`${styles.output} ${styles[layout] ?? ""}`}
-        aria-label={`Output of ${commands[0].command}`}
+        aria-label={`Output of ${commands.map(({ command }) => command).join(", ")}`}
         tabIndex={layout === "text" ? undefined : 0}
       >
         {commands.map(({ command, output }) => (

@@ -54,7 +54,7 @@ kipferl build hello.py -o hello
   checksums, an install script and a Homebrew formula.
 
 [Documentation](https://kipferl.dev/docs) ·
-[See how it works on kipferl.dev](https://www.kipferl.dev) (a simulation in the browser) ·
+[Website](https://www.kipferl.dev) with examples, start times and a video ·
 [Changelog](CHANGELOG.md) · [Releases](https://github.com/niklas-heer/kipferl/releases)
 
 ## Does my script work?

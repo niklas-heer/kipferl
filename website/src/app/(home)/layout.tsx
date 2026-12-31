@@ -1,6 +1,7 @@
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import type { Metadata } from "next";
 import { baseOptions } from "@/lib/layout.shared";
+import { SkipLink } from "@/lib/skip-link";
 import { MobileSearch } from "./mobile-search";
 
 export const metadata: Metadata = {
@@ -13,12 +14,17 @@ export const metadata: Metadata = {
 export default function Layout({ children }: LayoutProps<"/">) {
   const { links, nav } = baseOptions();
   return (
-    <HomeLayout
-      nav={nav}
-      links={links}
-      searchToggle={{ components: { sm: <MobileSearch /> } }}
-    >
-      {children}
-    </HomeLayout>
+    <>
+      <SkipLink to="content" />
+      <HomeLayout
+        nav={nav}
+        links={links}
+        searchToggle={{ components: { sm: <MobileSearch /> } }}
+      >
+        <div id="content" className="flex flex-1 flex-col">
+          {children}
+        </div>
+      </HomeLayout>
+    </>
   );
 }

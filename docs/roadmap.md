@@ -29,7 +29,7 @@ available with `kipferl build --tiny` for people who prefer the smaller file.
 We agreed on this on 2026-12-30. The work has not started, and it will get its
 own plan with measured sizes and start times.
 
-Until then, 0.10.x releases fix bugs and improve what is there. We don't plan
+Until then, 0.11.x releases fix bugs and improve what is there. We don't plan
 large new parts of the standard library for today's engine.
 
 ## Ideas for later
@@ -40,7 +40,8 @@ We have not decided on any of these. Open an issue if one of them would help you
   state, columns, and cell alignment in tables
 - `input`: filter the choices of a menu by typing, and suggestions while you type
 - Windows as a build target
-- Text width that is right for every terminal in all `tui` functions
+- Text width for terminals that draw some emoji or old Asian characters wider or
+  narrower than the Unicode standard says
 - A complete example app in this repository that people use for real work
 
 ## What we leave out

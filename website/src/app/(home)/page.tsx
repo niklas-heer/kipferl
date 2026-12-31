@@ -391,7 +391,12 @@ export default function HomePage() {
       <footer className={`${styles.shell} ${styles.footer}`}>
         <div>
           <Link href="/" className={styles.footerBrand}>
-            <Image src="/kipferl-logo.png" alt="" width={28} height={28} />
+            <Image
+              src="/kipferl-logo-small.png"
+              alt=""
+              width={28}
+              height={28}
+            />
             Kipferl
           </Link>
           <nav aria-label="Footer">
