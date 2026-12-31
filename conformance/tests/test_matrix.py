@@ -141,6 +141,13 @@ class Section(HarnessTest):
         wrong = matrix_compare.Found(matrix.Row(0, 0), 0, "new", None)
         self.assertEqual(matrix_status.names({"builtins.abs": {}}, tables, python, [wrong]), {"builtins.abs": {"same": 0, "differ": 1}})
 
+    def test_names_count_attributes_that_nobody_calls(self):
+        receivers = tuple(matrix_values.RECEIVERS["int"])
+        tables = [matrix.Table("x.numerator", (receivers,), "methods")]
+        python = {matrix.Row(0, 0): ["R int: 1"] * len(receivers)}
+        found = matrix_status.names({"builtins.int.numerator": {}}, tables, python, [matrix_compare.Found(matrix.Row(0, 0), 0, "new", None)])
+        self.assertEqual(found, {"builtins.int.numerator": {"same": len(receivers) - 1, "differ": 1}})
+
     def test_worse(self):
         tables = [matrix.Table("x + y", (self.AXIS, self.AXIS), "operators"), matrix.Table("bool(x)", (self.AXIS,), "uses")]
         good = self.section(tables)

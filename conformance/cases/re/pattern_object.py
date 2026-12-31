@@ -4,7 +4,7 @@
 # known-failure: Pattern.groupindex is a dict that the program can change, not a read-only mapping
 # known-signature: the output matches, but the claimed symbol gives object in CPython and dict in Kipferl
 # known-about: re.Pattern.groupindex
-# known-when: the program changes the groupindex of a pattern
+# known-when: the program changes the groupindex of a pattern or checks its type
 import re
 
 pattern = re.compile(r"(?i)(?P<word>[a-z]+)(\d*)", re.MULTILINE)

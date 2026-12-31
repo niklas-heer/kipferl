@@ -178,6 +178,7 @@ class Files(unittest.TestCase):
             ("another file", both.replace(b"a.md", b"b.md"), False),
             ("another reason", both.replace(b"a reason", b"no reason"), False),
             ("a later version", both.replace(b"1.2.0", b"1.3.0"), False),
+            ("a broken file", b"[[reviewed]", False),
             ("a new `until`", both.replace(b'reason = "a reason"\nsentences = ["Two."]', b'until = "1.2.0"\nreason = "a reason"\nsentences = ["Two."]'), False),
         ):
             with self.subTest(name):
