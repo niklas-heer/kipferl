@@ -1,58 +1,67 @@
 #!/usr/bin/env bash
-# Record genuine stable CLI output; no terminal output is simulated or replaced.
+# Record the video on kipferl.dev from demo.tape. All output in it is real.
+# Usage: scripts/record_demo.sh PATH_TO_KIPFERL
+# Needs Podman or Docker, and python3. The recording runs in a Linux container,
+# so PATH_TO_KIPFERL is a Linux executable, also on a Mac.
 set -euo pipefail
+
+# VHS 2.0.1 for x86_64 and ARM64. It brings the browser, FFmpeg and the font.
+image=ghcr.io/charmbracelet/vhs@sha256:fa3ee7d3a83ff04336b62cb9071ba81ad6a8ef3f55942d15b3d3cc40252b961c
+
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
-cd "$repo_root"
-for tool in vhs ttyd ffmpeg ffprobe cwebp; do
-    command -v "$tool" >/dev/null || { echo "Install $tool before recording." >&2; exit 1; }
-done
-demo_cli=${KIPFERL_DEMO_CLI:-$repo_root/target/published-stable-verification/kipferl-macos-aarch64}
-[[ -x "$demo_cli" ]] || { echo "Set KIPFERL_DEMO_CLI to a published v0.9.0 executable for this host." >&2; exit 1; }
-case "$demo_cli" in /*) ;; *) demo_cli="$repo_root/$demo_cli" ;; esac
-version=$(NO_COLOR=1 "$demo_cli" --version | sed $'s/\033\\[[0-9;]*m//g')
-[[ "$version" == 'Kipferl v0.9.0' ]] || { echo "Expected published Kipferl v0.9.0, got: $version" >&2; exit 1; }
-DEMO_ROOT=$(mktemp -d /tmp/kipferl-demo.XXXXXX)
-export DEMO_ROOT
-trap 'rm -rf "$DEMO_ROOT"' EXIT
-mkdir -p "$DEMO_ROOT"/{bin,fixtures,dist,state/home,state/cache,state/config,state/runtime,state/tmp}
-ln -s "$demo_cli" "$DEMO_ROOT/bin/kipferl"
-cp scripts/demo/zones.py "$DEMO_ROOT/fixtures/zones.py"
-cat > "$DEMO_ROOT/environment" <<'ENVIRONMENT'
-export PATH="$DEMO_ROOT/bin:/usr/bin:/bin"
-export HOME="$DEMO_ROOT/state/home" TMPDIR="$DEMO_ROOT/state/tmp"
-export XDG_CACHE_HOME="$DEMO_ROOT/state/cache" XDG_CONFIG_HOME="$DEMO_ROOT/state/config"
-export KIPFERL_CACHE_DIR="$DEMO_ROOT/state/runtime"
-unset PYTHONPATH PYTHONHOME KIPFERL_PACKAGE_INDEX KIPFERL_NO_COLOR NO_COLOR
-export LANG=C LC_ALL=C PS1='$ '
-unset PROMPT_COMMAND
-set -E
-trap 'printf "%s\n" "$BASH_COMMAND" >> "$DEMO_ROOT/failed"' ERR
-cd "$DEMO_ROOT"
-clear
-ENVIRONMENT
-mkdir -p website/public/demos
-# Stage all outputs so a failed command never overwrites the published demo.
-sed "s|website/public/demos/kipferl-0.9.0|$DEMO_ROOT/kipferl-0.9.0|g" demo.tape > "$DEMO_ROOT/demo.tape"
-VHS_NO_SANDBOX=1 vhs "$DEMO_ROOT/demo.tape"
-if [[ -e "$DEMO_ROOT/failed" || ! -e "$DEMO_ROOT/complete" ]]; then
-    echo 'Recording failed; do not publish its media.' >&2
-    [[ ! -e "$DEMO_ROOT/failed" ]] || cat "$DEMO_ROOT/failed" >&2
+kipferl=${1:-${KIPFERL_DEMO_CLI:-}}
+if [[ ! -f "$kipferl" ]]; then
+    echo "Usage: $0 PATH_TO_KIPFERL (a Linux executable from a release)" >&2
     exit 1
 fi
-# Extract from the finished video: VHS screenshots can race the following clear.
-# Adjust this timestamp after a replay if network latency shifts the source view.
-ffmpeg -hide_banner -loglevel error -y -ss "${KIPFERL_DEMO_POSTER_SECOND:-29}" \
-    -i "$DEMO_ROOT/kipferl-0.9.0.mp4" -frames:v 1 "$DEMO_ROOT/kipferl-0.9.0.png"
-cwebp -quiet -lossless "$DEMO_ROOT/kipferl-0.9.0.png" -o "$DEMO_ROOT/kipferl-0.9.0.webp"
-ffmpeg -hide_banner -loglevel error -y -i "$DEMO_ROOT/kipferl-0.9.0.mp4" \
-    -c copy -movflags +faststart "$DEMO_ROOT/kipferl-0.9.0-stream.mp4"
-# Refresh the README/blog GIF from the same verified recording.
-ffmpeg -hide_banner -loglevel error -y -i "$DEMO_ROOT/kipferl-0.9.0.mp4" \
-    -filter_complex '[0:v]fps=10,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse' \
-    -loop 0 "$DEMO_ROOT/demo.gif"
-cp "$DEMO_ROOT/demo.gif" demo.gif
-cp "$DEMO_ROOT/demo.gif" website/public/demo.gif
-mv "$DEMO_ROOT/kipferl-0.9.0-stream.mp4" website/public/demos/kipferl-0.9.0.mp4
-mv "$DEMO_ROOT/kipferl-0.9.0.webp" website/public/demos/kipferl-0.9.0.webp
-ffprobe -v error -show_entries format=duration,size -show_entries stream=width,height \
-    -of json website/public/demos/kipferl-0.9.0.mp4
+kipferl=$(cd "$(dirname "$kipferl")" && pwd)/$(basename "$kipferl")
+
+engine=${KIPFERL_DEMO_ENGINE:-}
+if [[ -z "$engine" ]]; then
+    engine=$(command -v podman || command -v docker) || {
+        echo 'Install Podman or Docker first.' >&2
+        exit 1
+    }
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/kipferl-demo.XXXXXX")
+finish() {
+    status=$?
+    if ((status == 0)); then rm -rf "$work"; else echo "The files of this try are in $work" >&2; fi
+}
+trap finish EXIT
+
+# The recording needs no network: this proves that nothing is downloaded in it.
+run=("$engine" run --rm --network none --security-opt label=disable
+    -v "$kipferl:/usr/local/bin/kipferl:ro"
+    -v "$repo_root/demo.tape:/demo/demo.tape:ro"
+    -v "$repo_root/scripts/demo/split.py:/demo/split.py:ro"
+    -v "$repo_root/scripts/demo/container.sh:/demo/container.sh:ro"
+    -v "$work:/out")
+
+"$engine" image inspect "$image" >/dev/null 2>&1 || "$engine" pull "$image"
+version=$("${run[@]}" -e NO_COLOR=1 --entrypoint kipferl "$image" --version |
+    grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]*' | head -n 1)
+[[ -n "$version" ]] || { echo "$kipferl does not tell its version." >&2; exit 1; }
+case $("${run[@]}" --entrypoint uname "$image" -m) in
+    x86_64) target=linux-x86_64 ;;
+    aarch64) target=linux-aarch64 ;;
+    *) echo 'Kipferl has no executable for this processor.' >&2; exit 1 ;;
+esac
+
+echo "Recording Kipferl $version for $target. This takes about a minute."
+"${run[@]}" -e "TARGET=$target" --entrypoint bash "$image" /demo/container.sh
+poster=$(python3 "$repo_root/scripts/demo/chapters.py" "$repo_root/demo.tape" "$work" "$version")
+"${run[@]}" --entrypoint ffmpeg "$image" -hide_banner -loglevel error -y \
+    -ss "$poster" -i /out/kipferl-demo.mp4 -frames:v 1 \
+    -c:v libwebp -quality 90 /out/kipferl-demo.webp
+
+size=$(wc -c < "$work/kipferl-demo.mp4")
+((size < 1000000)) || { echo "The video has $size bytes. The limit is 1 MB." >&2; exit 1; }
+
+# Replace the published files only after everything worked.
+mkdir -p "$repo_root/website/public/demos"
+for name in kipferl-demo.mp4 kipferl-demo.webp kipferl-demo.json; do
+    cat "$work/$name" > "$repo_root/website/public/demos/$name"
+done
+cat "$repo_root/website/public/demos/kipferl-demo.json"

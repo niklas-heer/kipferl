@@ -1,0 +1,31 @@
+{
+  "version": "0.10.0",
+  "seconds": 39,
+  "chapters": [
+    {
+      "title": "Write a script",
+      "detail": "Plain Python with argparse and a table",
+      "time": 0.0
+    },
+    {
+      "title": "Check and run it",
+      "detail": "See what Kipferl supports before you build",
+      "time": 4.76
+    },
+    {
+      "title": "Build one file",
+      "detail": "The app and its runtime in one executable",
+      "time": 11.68
+    },
+    {
+      "title": "Run it without Python",
+      "detail": "An empty folder on a system without Python",
+      "time": 18.08
+    },
+    {
+      "title": "Release it",
+      "detail": "Archive, checksums, installer and Homebrew formula",
+      "time": 26.28
+    }
+  ]
+}
