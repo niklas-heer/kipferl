@@ -24,8 +24,11 @@ Apps from `--mode executable` or `--mode single` use the `pocketpy-kipferl` in
 These changes can break a script:
 
 - **An unknown border or colour name raises `ValueError`.** Earlier versions ignored
-  it. `ansi` also refuses colour numbers outside 0 to 255. Correct the name or the
-  number.
+  it. `ansi.fg` and `ansi.bg` also refuse colour numbers outside 0 to 255. Correct the
+  name or the number.
+- **The keywords of `tui.box` and `tui.rule` set what their names say.** In 0.10,
+  `border_color` set the border of a box and `padding` its colour, and `color` set the
+  character of a rule. Use `border`, `border_color` and `char` for them.
 - **`tui.box` has no `border_style` any more.** It never set the border. Use
   `border="rounded"` for the border and `border_color="cyan"` for its colour.
 - **`sys.stdin` and `input()` keep the `\r` of lines that end with `\r\n`**, as
@@ -34,6 +37,8 @@ These changes can break a script:
   text from the list or its index, which counts from 0.
 - **`SystemExit` from `sys.exit()` without a value has no `args[0]`.** Use `code`.
 - **`os.environ` refuses names that are not text**, also in `get()`, `pop()` and `in`.
+- **`tui.table` refuses a row that is not a list, a tuple or `None`.** It left the row
+  out. `term.cursor_up()` and the other moves refuse a number that is not an `int`.
 - **`__abstractmethods__` is a `frozenset`.** Use `in` or a loop instead of `[0]`.
 
 ## Upgrade to 0.10.0

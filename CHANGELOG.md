@@ -24,9 +24,16 @@ first documentation pages now run in our tests.
 ### Changed
 
 - **Breaking: an unknown border or colour name raises `ValueError`.** It was
-  ignored. `ansi` also refuses colour numbers outside 0 to 255.
+  ignored. `ansi.fg` and `ansi.bg` also refuse colour numbers outside 0 to 255.
+- **Breaking: the keywords of `tui.box` and `tui.rule` set what their names say.**
+  In `tui.box`, `border_color` set the border and `padding` the colour. In
+  `tui.rule`, `color` set the character.
 - **Breaking: `tui.box` has no `border_style` any more.** It never set the border.
   Use `border="rounded"` and `border_color="cyan"`.
+- **Breaking: `tui.table` refuses a row that is not a list, a tuple or `None`.** It
+  left the row out.
+- **Breaking: `term.cursor_up()` and the other moves refuse a number that is not an
+  `int`.** They moved by 1.
 - **Breaking: `sys.stdin` and `input()` keep the `\r` of lines that end with
   `\r\n`.** Use `line.rstrip()` for text that comes from Windows.
 - **Breaking: small differences in built-ins are gone.** `SystemExit` from
@@ -34,9 +41,12 @@ first documentation pages now run in our tests.
   refuses names that are not text, also in `get()`, `pop()` and `in`.
   `__abstractmethods__` is a `frozenset`, so it has no `[0]`.
 - **Breaking: a wrong default of `input.select` or `input.multiselect` raises an
-  error.** It was ignored.
+  error.** A text was ignored, and a wrong index started at the nearest choice.
 - `tui`, `input`, `ansi`, `term` and `args` take their arguments by the names in
   the documentation.
+- `tui.rule` puts its title where `align` says: left, middle or right. It was always
+  in the middle.
+- `tui.table` cuts cells with "…" when the terminal is too narrow to wrap them.
 - `input.select` and `input.multiselect` replace the list with one line that shows
   the answer. A default can be a text or an index.
 - `kipferl check` explains each difference in a plain sentence. It no longer names
@@ -58,7 +68,9 @@ first documentation pages now run in our tests.
 - `input.prompt` and `input.password` accept letters such as "ü" and up to 64 KiB
   of text. Arrow keys no longer cancel them.
 - `term.read_key()` returns one key at a time and knows more arrow, Home and End
-  keys.
+  keys. Arrow keys work over a slow connection, also in the prompts.
+- `tui`, `term` and `input` raise `OSError` when their output cannot be written, for
+  example on a full disk. Only a closed pipe stays quiet.
 - `str.format()` reports broken fields like CPython. `"{0:{1}".format(1, 2)` says
   "unmatched '{' in format spec".
 - Errors for a wrong call name the function that you wrote, also with
