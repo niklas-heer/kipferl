@@ -120,7 +120,7 @@ checks before opening a pull request.
 
 ## Maintain editor stubs
 
-The 27 canonical `stubs/*.pyi` files describe Kipferl's actual module surface.
+The canonical `stubs/*.pyi` files describe Kipferl's actual module surface.
 Check arguments, return types, and exported names against the runtime, including
 PocketPy's embedded Python definitions. Do not copy a complete CPython API into a
 stub when the runtime implements only a subset. `mise run stubs-check` validates
@@ -154,7 +154,7 @@ After refreshing the catalog, rebuild the CLI to embed the new records.
 The user-facing [compatibility guide](https://kipferl.dev/docs/guides/package-audit)
 reads `verified-packages.json`, separately from the compile-only report. Run
 `mise run package-verify -- --cli /path/to/kipferl --runtime /path/to/runtime`
-with the exact audited binaries after reviewing the 44 scenarios. A positive
+with the exact audited binaries after reviewing the scenarios. A positive
 workflow needs a passing CPython control, real installation, offline restoration,
 and detached standalone execution. Keep development results in a separate file
 with `--development --output ...`; do not give old binaries new release labels.
@@ -193,67 +193,7 @@ lock restoration, and standalone execution after source removal. Fetching real
 PyPI artifacts is an explicit catalog-maintenance or smoke-testing action, not
 part of every local test run.
 
-## Prepare a release candidate
+## Prepare a release
 
-Keep `VERSION`, the Cargo workspace version, and workspace lock entries aligned.
-`python3 scripts/check_release_version.py` validates them and, in a tag workflow,
-requires the tag to match. Both full and core runtimes expose `--version` for
-artifact verification.
-
-After pushing a prepared commit and obtaining green CI, dispatch the Release
-workflow on that branch to exercise the whole build without publishing:
-
-```sh
-gh workflow run release.yml --ref main
-```
-
-Manual runs build and check every platform but skip the release and Homebrew
-jobs. Once that exact commit passes both workflows, create and push its version
-tag. A tag containing `-rc.N` publishes a prerelease and leaves the stable latest
-release and Homebrew formula unchanged. Use curated notes under
-`.github/release-notes/<tag>.md` to explain upgrade behavior.
-
-To promote a candidate to stable, remove the `-rc.N` suffix from all version
-files and rebuild the components. Their bytes and package-lock identities can
-change even when language behavior does not. Generate fresh reviewed evidence
-for the final binaries; never relabel the candidate's hashes. A stable tag such
-as `v0.7.2` updates GitHub's latest release and the Homebrew formula. The formula
-updater downloads all four binaries and their checksum sidecars, verifies them,
-and replaces the formula only after every artifact matches. After publication,
-verify the public downloads, Homebrew version/checksums, and live documentation.
-
-The Homebrew tap requires pull requests. Its automation pushes a release branch
-and opens or reuses the corresponding PR; a maintainer merges it after the tap's
-review. The workflow never merges its own PR, and its summary links the pending
-PR instead of claiming the formula is live. The job runs in the `homebrew-tap`
-environment, whose `HOMEBREW_APP_PRIVATE_KEY` secret is readable only from `v*`
-tag runs, and mints a short-lived GitHub App token (app client ID in the
-`HOMEBREW_APP_CLIENT_ID` repository variable) with Contents: write and Pull
-requests: write on the tap only.
-
-Each component job generates fresh catalog evidence from the reviewed wheel
-pins against its final full runtime. macOS keeps the behavior hook sandbox;
-Linux requires explicit disposable GitHub Actions execution. Only the pinned,
-reviewed tzdata hook executes. Each native job also reruns the pinned 1,000-package
-source audit against that final runtime. Metadata pins are reused to hold the
-selected releases and artifacts constant; old compilation results are never
-copied to a new runtime hash. These broad checks compile source without running
-package imports or behavior.
-
-Release assets include `popularity-audit-<target>.json`, its CSV export, and
-`popularity-catalog-<target>.json`, with checksums. The syntax catalog contains
-only exact verified compiler failures. Compilation-complete packages remain
-unverified and do not gain behavioral approval.
-
-Before building a CLI, `prepare_release_assets.py` checks the complete set of
-12 components, four reviewed catalogs, and four complete broad audits with their
-syntax catalogs and CSV exports. It verifies checksums, matching runtime hashes,
-targets, ranking and release pins, tested evidence, and generated export
-consistency, then restores executable permissions. Each CLI embeds the report
-and syntax catalog for its own target. Missing files cannot silently fall back
-to tracked assets. `check_release_packages.py` then uses isolated project and
-cache directories to test installation, missing-cache failure, locked offline
-restoration, and a standalone app after deleting the project and caches. Reports
-record exact artifact hashes and whether offline checks used OS network denial
-(macOS) or the CLI offline flag (Linux). CI and releases share executable size
-budgets through `check_release_sizes.py`.
+[Release Kipferl](releasing.md) has the steps, from the pull request to the
+website.

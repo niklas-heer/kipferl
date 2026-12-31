@@ -4,9 +4,7 @@ description: Read and write JSON, YAML, TOML, KDL, XML, CSV, and INI files with 
 ---
 
 
-Kipferl includes the common formats needed by standalone CLI applications. No
-pip package or external shared library is required. YAML, TOML, and KDL are
-parsed by Rust libraries compiled into the Kipferl runtime.
+Kipferl reads and writes the usual formats. You don't need to install a package.
 
 | Format | Import | String API | File API |
 |---|---|---|---|
@@ -18,13 +16,12 @@ parsed by Rust libraries compiled into the Kipferl runtime.
 | CSV | `import csv` | iterable-based `reader` / `writer` | pass an open file |
 | INI / CFG | `import configparser` | `read_string`, `write` | `read`, `write` |
 
-`load` and `dump` accept either a path or an open file object in Kipferl. The
-string variants never access the filesystem.
+`yaml`, `toml`, `tomllib` and `kdl` take a path or an open file in `load` and `dump`.
+`json` follows Python and takes an open file only.
 
 ## JSON, YAML, and TOML
 
-These formats return normal dictionaries, lists, strings, numbers, booleans,
-and `None` where the format permits it.
+You get ordinary dictionaries, lists, strings, numbers, booleans and `None`.
 
 ```python
 import json
@@ -39,18 +36,17 @@ yaml.dump(settings, "settings.yaml")
 package = tomllib.load("pyproject.toml")
 toml.dump(package, "pyproject.copy.toml")
 
-json.dump({"status": "ready"}, "status.json", indent=2)
+with open("status.json", "w") as target:
+    json.dump({"status": "ready"}, target, indent=2)
 ```
 
-`tomllib` deliberately follows CPython and only reads TOML. Use `toml` when an
-application also needs to write it. YAML uses YAML 1.2 scalar rules. JSON,
-YAML, and TOML serialization accepts JSON-compatible values; TOML rejects
-`None` because TOML has no null value.
+`tomllib` only reads, as in Python. Use `toml` to write. YAML follows version 1.2, so
+`yes` and `no` are text. TOML has no empty value and rejects `None`.
 
 ## KDL
 
-KDL is ordered and node-oriented, so flattening it into a dictionary would
-lose information. `kdl.loads` instead returns a list of node dictionaries:
+[KDL](https://kdl.dev) is a format of nodes in a fixed order. `kdl.loads` returns a
+list with one dictionary for each node:
 
 ```python
 {
@@ -89,13 +85,12 @@ assert kdl.load("package.kdl") == document
 ```
 
 KDL entry values are scalars: strings, signed 64-bit integers, finite floats,
-booleans, or `None`. Lists and dictionaries belong in child nodes. Kipferl
-targets KDL 2.0 and does not enable the larger KDL 1 compatibility parser.
+booleans, or `None`. Lists and dictionaries belong in child nodes. Kipferl reads
+KDL 2.0. Files in the older KDL 1 syntax can fail.
 
 ## XML, CSV, and INI
 
-These modules provide focused, CLI-oriented compatibility rather than every
-CPython dialect or extension hook.
+One example with all three:
 
 ```python
 import configparser
@@ -121,11 +116,7 @@ Kipferl does not have, such as `iso-8859-15`, raise `LookupError`.
 `csv` has dialects, a delimiter of your choice and records over several lines.
 `configparser` has default values and fills in references such as `%(home)s`.
 
-## Development watcher
+## Restart when a data file changes
 
-`kipferl dev app.py` automatically restarts for `.json`, `.yaml`, `.yml`,
-`.toml`, `.kdl`, `.xml`, `.csv`, `.ini`, `.cfg`, and `.conf` changes beneath
-the script's directory. Use `--watch <path>` for a different extension or an
-external configuration directory. The complete default file list, ignored
-paths, and watch behavior are documented in the
-[`kipferl dev` reference](/docs/commands/dev).
+[`kipferl dev`](/docs/commands/dev) also restarts your program when one of these files
+changes in the folder of the script. Use `--watch <path>` for files elsewhere.

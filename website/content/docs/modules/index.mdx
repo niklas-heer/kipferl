@@ -1,111 +1,84 @@
 ---
 title: Modules
-description: Overview of all kipferl runtime modules
+description: Every module that a Kipferl program can import without installing anything
 ---
 
+These modules are part of Kipferl. You import them as in Python and install nothing.
+Most have the names and functions of the Python standard library. A few are made for
+Kipferl.
 
-Kipferl has more than 60 modules. Most have the names and functions of the Python
-standard library. Some are its own, for output, prompts and data formats.
+## Made for Kipferl
 
-Standalone builds include the common core directly and add the complete runtime
-when imports need an optional capability. The module APIs do not change between
-profiles. See [Tree-shaken builds](/docs/commands/build#runtime-profiles) for the
-profile assigned to each module group.
-
-## TUI Components
-
-| Module | Description |
+| Module | Use it for |
 |--------|-------------|
-| [tui](/docs/modules/tui) | Boxes, tables, progress bars, spinners, status messages |
-| [input](/docs/modules/input) | Interactive prompts: select, multiselect, confirm, password |
-| [term](/docs/modules/term) | Terminal control: size, cursor, raw mode |
-| [ansi](/docs/modules/ansi) | ANSI escape codes for colors and styles |
+| [tui](/docs/modules/tui) | Boxes, tables, progress bars, spinners and status messages |
+| [input](/docs/modules/input) | Questions: text, passwords, yes or no, and menus |
+| [term](/docs/modules/term) | The terminal itself: size, cursor and single keys |
+| [ansi](/docs/modules/ansi) | Codes for colours and styles |
+| [args](https://github.com/niklas-heer/kipferl/blob/main/stubs/args.pyi) | A small parser for arguments. `argparse` works too |
+| [yaml, toml, kdl](/docs/modules/data-formats) | Reading and writing these formats |
 
-## Networking
+## Which module for which job
 
-| Module | Description |
+| Job | Modules |
 |--------|-------------|
-| http.client | HTTP/HTTPS client with built-in Rustls certificate verification |
+| Arguments of a command | `argparse` |
+| Files and folders | `pathlib`, `os`, `shutil`, `glob`, `tempfile` |
+| [Data files](/docs/modules/data-formats) | `json`, `csv`, `yaml`, `toml`, `tomllib`, `kdl`, `configparser`, `xml.etree.ElementTree` |
+| Archives | `zipfile`, `tarfile`, `gzip` |
+| Other programs | `subprocess`, `shlex`, `signal` |
+| HTTP and HTTPS | `http.client`, `urllib.parse` |
+| A database in a file | `sqlite3` |
+| Checksums and secrets | `hashlib`, `hmac`, `secrets`, `base64`, `uuid` |
+| Text | `re`, `string`, `textwrap`, `difflib`, `unicodedata` |
+| Dates and times | `datetime`, `time`, `zoneinfo`, `calendar` |
+| Messages for the log | `logging` |
+| Tests | `unittest`, or plain `assert` with [`kipferl test`](/docs/commands/projects) |
 
-## Data Formats
+## Fetch something over HTTP
 
-| Module | Description |
-|--------|-------------|
-| [Data format guide](/docs/modules/data-formats) | Complete APIs, examples, and compatibility boundaries |
-| json | JSON file/string reading and writing |
-| yaml | YAML 1.2 file/string reading and writing |
-| toml / tomllib | TOML reading and writing (`tomllib` is read-only) |
-| kdl | KDL 2.0 file/string reading and writing |
-| xml.etree.ElementTree | Focused XML tree parsing and writing |
-| csv | Focused CSV reading and writing |
-| configparser | Focused INI/CFG reading and writing |
+Kipferl has `http.client`. It has no `requests` and no `urllib.request`.
 
-## File System
+```python
+import http.client
+import json
 
-| Module | Description |
-|--------|-------------|
-| os | OS interface (environ, path operations) |
-| pathlib | Object-oriented paths |
-| glob | Pathname pattern expansion |
-| shutil | Shell utilities (copy, move, rmtree) |
-| tempfile | Temporary files and directories |
-| zipfile | ZIP archive handling |
-| tarfile | TAR archive handling |
-| gzip | GZIP compression |
+connection = http.client.HTTPSConnection("api.github.com", timeout=10)
+connection.request("GET", "/zen", headers={"User-Agent": "kipferl-example"})
+response = connection.getresponse()
+print(response.status, response.read().decode())
+```
 
-## Text Processing
+The [JSON API recipe](/docs/guides/recipes#json-api-client) handles errors too.
 
-| Module | Description |
-|--------|-------------|
-| re | Regular expressions |
-| textwrap | Text wrapping and filling |
-| string | String constants |
+## All modules
 
-## System
+Every app can import these:
 
-| Module | Description |
-|--------|-------------|
-| subprocess | Process spawning |
-| signal | Signal handling |
-| argparse | Argument parsing |
-| logging | Logging framework |
-| datetime | Date and time |
-| time | Time functions |
+{/* modules: core */}
+`abc`, `ansi`, `argparse`, `args`, `array`, `atexit`, `base64`, `binascii`, `bisect`,
+`collections`, `collections.abc`, `configparser`, `contextlib`, `copy`, `copyreg`,
+`csv`, `dataclasses`, `datetime`, `difflib`, `dis`, `enum`, `errno`, `fnmatch`,
+`functools`, `gc`, `glob`, `heapq`, `importlib`, `inspect`, `io`, `itertools`, `json`,
+`keyword`, `linecache`, `logging`, `math`, `operator`, `os`, `os.path`, `pathlib`,
+`pickle`, `random`, `re`, `reprlib`, `secrets`, `shlex`, `shutil`, `signal`, `stat`,
+`statistics`, `string`, `struct`, `subprocess`, `sys`, `tempfile`, `term`, `textwrap`,
+`time`, `traceback`, `tui`, `types`, `typing`, `unittest`, `urllib.parse`, `uuid`,
+`warnings`, `xml.etree.ElementTree`, `zoneinfo`.
+{/* /modules */}
 
-## Data Structures
+These need the larger runtime. `kipferl build`
+[takes it by itself](/docs/commands/build#runtime-profiles) when your program imports
+one of them:
 
-| Module | Description |
-|--------|-------------|
-| collections | Specialized containers |
-| heapq | Heap queue |
-| itertools | Iterator tools |
-| functools | Functional utilities |
+{/* modules: full */}
+`calendar`, `cmath`, `fileinput`, `getopt`, `grp`, `gzip`, `hashlib`, `hmac`,
+`http.client`, `input`, `kdl`, `optparse`, `pprint`, `pwd`, `sqlite3`, `tarfile`,
+`toml`, `tomllib`, `unicodedata`, `yaml`, `zipfile`.
+{/* /modules */}
 
-## Security
-
-| Module | Description |
-|--------|-------------|
-| hashlib | Hashes such as SHA-256 |
-| hmac | HMAC message authentication |
-| secrets | Secure random generation |
-| base64 | Base64 encoding |
-
-## Database
-
-| Module | Description |
-|--------|-------------|
-| sqlite3 | SQLite database |
-
-## Other
-
-| Module | Description |
-|--------|-------------|
-| math | Mathematical functions |
-| random | Random number generation |
-| statistics | Statistical functions |
-| uuid | UUID generation |
-| dataclasses | Data classes |
-| typing | Type hints |
+`threading`, `asyncio`, `socket`, `ctypes` and `urllib.request` are missing. For
+packages from PyPI see [PyPI packages](/docs/guides/packages).
 
 ## Compatibility and limits
 
@@ -121,6 +94,3 @@ Kipferl also has limits that CPython does not have:
 | Integers | An `int` has 64 bits. A larger result, such as `2**63` or `math.factorial(21)`, raises `OverflowError`. |
 | `bytearray(n)` | At most 64 MiB. More raises `ValueError`. |
 | `http.client` | A response can have at most 8 MiB. |
-
-For file iteration, exception syntax, third-party dependencies, and actionable
-failure messages, see [Debugging and dependencies](/docs/guides/troubleshooting).
