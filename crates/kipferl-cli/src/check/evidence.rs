@@ -3,6 +3,10 @@
 //! `int(text, 16)` fails for a number over 64 bits. The source shows that for
 //! `int("f" * 16, 16)`, rules it out for `int("ff", 16)`, and says nothing about
 //! `int(input(), 16)`. Only the last answer leaves the reader with a question.
+//!
+//! A proof has to read everything that decides the result: the whole call with
+//! all its arguments, and constants for what matters. Whatever this file does not
+//! read, such as `*values`, leaves the question open.
 use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::{Expr, ExprCall, ExprSlice, Number, Operator, UnaryOp};
 
@@ -25,8 +29,6 @@ pub const DICTIONARY_VIEWS: &[&str] = &[
 pub const TOML_ERRORS: &str = "tomllib/decode_error_text";
 pub const DATABASE_ERRORS: &str = "sqlite3/error_codes";
 pub const BUILTIN_ATTRIBUTES: &str = "builtins/attribute_of_a_builtin_class";
-/// The suite says this as a refused option, but only one of its values is.
-pub const OLD_SEEDS: &str = "old-random-seeds";
 const RELOADED: &str = "importlib/reload_library_module";
 const SHUFFLED: &str = "shuffle-only-lists";
 const COMBINING_SIGNS: &str = "builtins/str_combining_signs";
@@ -45,6 +47,8 @@ const FLAGS: &[&str] = &[
     "re/syntax",
     "pickle/flags_and_signals",
 ];
+/// Names of archives that Kipferl cannot unpack.
+const ENDINGS: &[&str] = &[".tar.bz2", ".tbz2", ".tar.xz", ".txz"];
 /// Changes of `sys.modules`.
 const REPLACED_MODULES: &[&str] = &[
     "language/import_asks_sys_modules",
@@ -66,7 +70,6 @@ pub fn keys() -> Vec<&'static str> {
         TOML_ERRORS,
         DATABASE_ERRORS,
         BUILTIN_ATTRIBUTES,
-        OLD_SEEDS,
         RELOADED,
         SHUFFLED,
         COMBINING_SIGNS,
@@ -85,8 +88,6 @@ pub fn keys() -> Vec<&'static str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Met {
     Yes,
-    /// Only a value that the source does not show can save it.
-    Likely,
     No,
     /// It depends on something that only a run shows.
     Open,
@@ -98,6 +99,11 @@ impl Met {
     const fn when(met: bool) -> Self {
         if met { Self::Yes } else { Self::No }
     }
+
+    /// `None` stands for a value that the source does not decide.
+    fn known(met: Option<bool>) -> Self {
+        met.map_or(Self::Open, Self::when)
+    }
 }
 
 /// One call and what surrounds it.
@@ -106,6 +112,8 @@ pub struct Site<'s, 'a> {
     pub call: &'a ExprCall,
     pub names: &'s Names<'a>,
     pub scope: usize,
+    /// `random.Random.seed(generator, 2)`, where the object is an argument.
+    pub is_unbound: bool,
     /// The call stands directly in the body of a class.
     pub in_class_body: bool,
     /// The file shows the text of an error of `tomllib`.
@@ -116,35 +124,29 @@ pub struct Site<'s, 'a> {
 
 /// Decide about one call. `words` are the hints of the difference.
 pub fn of_call(key: &str, name: &str, words: &[String], site: Site<'_, '_>) -> Met {
+    if site.is_unbound {
+        return Met::Open;
+    }
     match key {
         WHOLE_NUMBERS => site.whole_number(name),
         UNSIGNED => site.unsigned(name),
         ARCHIVES => site.archive(name, words),
-        ALIASES if name.starts_with("typing.get_") => match site.argument(0) {
-            // `get_args(Optional[int])` and `get_args(int | None)` work.
-            Some(Expr::Subscript(alias)) => Met::when(!matches!(
-                site.resolve(&alias.value),
-                Value::Named(name) if matches!(name.as_str(), "typing.Optional" | "typing.Union")
-            )),
-            _ => Met::Open,
-        },
+        ALIASES if name.starts_with("typing.get_") => site.parts_of_alias(),
         TOML_ERRORS if site.shows_toml_errors => Met::Yes,
         RELOADED => site.reload(),
-        SHUFFLED => match site.argument(0).map(|value| site.resolve(value)) {
-            Some(Value::Instance(class)) => Met::when(!matches!(
-                class.as_str(),
-                "builtins.list" | "builtins.str" | "builtins.tuple"
-            )),
+        SHUFFLED => site.shuffle(),
+        COMBINING_SIGNS => site.letters(),
+        CHINESE_NUMERALS => match site.text() {
+            // The first numerals that only Python knows are U+3405 and U+3483.
+            Some(text) if text.chars().all(|sign| sign < '\u{3400}') => Met::No,
             _ => Met::Open,
         },
-        COMBINING_SIGNS => site.text_has(is_combining_letter),
-        CHINESE_NUMERALS => site.text_has(|character| matches!(character, '\u{4e00}'..='\u{9fff}')),
         NESTED_JSON if !site.has_option("indent") => Met::No,
         GROUP_CONDITIONS => match site.argument(0).and_then(|pattern| site.constant(pattern)) {
             Some(Constant::Text(pattern)) if !pattern.contains("(?(") => Met::No,
             _ => Met::Open,
         },
-        CLASS_BODIES if site.in_class_body => Met::Likely,
+        CLASS_BODIES if site.in_class_body => Met::Doubtful,
         CLASS_BODIES => Met::No,
         DATABASE_ERRORS => Met::Open,
         _ if !words.is_empty() => site.options(name, words),
@@ -156,7 +158,6 @@ pub fn of_call(key: &str, name: &str, words: &[String], site: Site<'_, '_>) -> M
 pub fn needed_methods(key: &str) -> &'static [&'static str] {
     match key {
         "builtins/reversed_length_hint" => &["__len__", "__length_hint__"],
-        "builtins/hash_of_minus_one" => &["__hash__"],
         "datetime/subclasses" => &["utcoffset"],
         _ => &[],
     }
@@ -208,7 +209,8 @@ pub enum Constant {
 impl Constant {
     /// Whether a whole number for this value needs more than 64 bits.
     pub fn is_beyond_64_bits(&self) -> bool {
-        matches!(self, Self::Real(value) if *value >= TWO_TO_63 || *value < -TWO_TO_63)
+        matches!(self, Self::Real(value)
+            if value.is_finite() && (*value >= TWO_TO_63 || *value < -TWO_TO_63))
     }
 }
 
@@ -328,6 +330,8 @@ pub fn calculated(left: i64, operator: Operator, right: i64) -> Option<Option<i6
             .ok()
             .and_then(|places| i128::from(left).checked_mul(2_i128.checked_pow(places)?))
             .and_then(|value| i64::try_from(value).ok()),
+        // Only the smallest number divided by -1 leaves the range.
+        Operator::FloorDiv if right == -1 => left.checked_neg(),
         _ => return None,
     })
 }
@@ -356,6 +360,33 @@ impl<'a> Site<'_, 'a> {
             .any(|keyword| keyword.arg.is_none())
     }
 
+    /// All arguments of the call in the order of these parameters, of which only
+    /// the first ones may stand without a name. `None` means that the call has
+    /// something else, or hides what it passes behind `*` or `**`.
+    fn arguments<const COUNT: usize>(
+        &self,
+        positional: usize,
+        parameters: [&str; COUNT],
+    ) -> Option<[Option<&'a Expr>; COUNT]> {
+        let arguments = &self.call.arguments;
+        if arguments.args.len() > positional || arguments.args.iter().any(Expr::is_starred_expr) {
+            return None;
+        }
+        let mut found = [None; COUNT];
+        for (place, argument) in found.iter_mut().zip(&arguments.args) {
+            *place = Some(argument);
+        }
+        for keyword in &arguments.keywords {
+            let name = keyword.arg.as_ref()?.as_str();
+            let index = parameters.iter().position(|known| *known == name)?;
+            let place = found.get_mut(index)?;
+            if place.replace(&keyword.value).is_some() {
+                return None;
+            }
+        }
+        Some(found)
+    }
+
     fn has_option(&self, name: &str) -> bool {
         self.keyword(name).is_some() || self.has_open_options()
     }
@@ -382,22 +413,7 @@ impl<'a> Site<'_, 'a> {
         match name {
             "builtins.int" => self.int(),
             "builtins.int.from_bytes" => self.bytes_as_number(),
-            "json.loads"
-            | "json.load"
-            | "json.JSONDecoder.decode"
-            | "tomllib.loads"
-            | "tomllib.load" => {
-                // `parse_int=float` gives another kind of number.
-                if self.keyword("parse_int").is_some() {
-                    return Met::No;
-                }
-                match self.argument(0).and_then(|text| self.constant(text)) {
-                    Some(Constant::Text(text)) if !matches!(name, "json.load" | "tomllib.load") => {
-                        Met::when(has_large_number(&text))
-                    }
-                    _ => Met::Open,
-                }
-            }
+            "json.loads" | "json.load" => self.json(name == "json.loads"),
             "random.getrandbits" | "random.Random.getrandbits" => match numbers().as_deref() {
                 Some([bits]) => Met::when(*bits > 63),
                 _ => Met::Open,
@@ -414,86 +430,111 @@ impl<'a> Site<'_, 'a> {
         }
     }
 
+    fn json(&self, is_text: bool) -> Met {
+        let Some([Some(text), number]) = self.arguments(1, ["", "parse_int"]) else {
+            return Met::Open;
+        };
+        match number {
+            None | Some(Expr::NoneLiteral(_)) => {}
+            // The function gets the text of the number.
+            Some(function)
+                if matches!(self.resolve(function), Value::Named(name)
+                    if matches!(name.as_str(), "builtins.float" | "builtins.str" | "decimal.Decimal")) =>
+            {
+                return Met::No;
+            }
+            Some(_) => return Met::Open,
+        }
+        match self.constant(text) {
+            Some(Constant::Text(text)) if is_text => Met::known(has_large_number(&text)),
+            _ => Met::Open,
+        }
+    }
+
     fn int(&self) -> Met {
-        let Some(value) = self.argument(0) else {
+        let Some([value, base]) = self.arguments(2, ["", "base"]) else {
+            return Met::Open;
+        };
+        let Some(value) = value else {
             return Met::when(false);
         };
-        if self.is_hash(value) {
-            return Met::Yes;
-        }
-        let base = self.argument(1).or_else(|| self.keyword("base"));
-        let base = match base.map(|base| self.whole(base)) {
+        let whole = match base.map(|base| self.whole(base)) {
             None => 10,
             Some(Some(base)) => base,
             Some(None) => return Met::Open,
         };
+        if whole == 16 && self.is_hash(value, "hexdigest") {
+            return Met::Yes;
+        }
         match self.constant(value) {
-            Some(Constant::Whole(_)) => Met::No,
-            Some(value @ Constant::Real(_)) => Met::when(value.is_beyond_64_bits()),
-            Some(Constant::Text(text)) => Met::when(is_large(&text, base)),
-            Some(Constant::Bytes(bytes)) => {
-                Met::when(is_large(&String::from_utf8_lossy(&bytes), base))
+            Some(Constant::Whole(_)) if base.is_none() => Met::No,
+            Some(number @ Constant::Real(_)) if base.is_none() => {
+                Met::when(number.is_beyond_64_bits())
             }
-            // `int(text[:15], 16)` has room for every digit.
-            None if base == 16 && self.length(value).is_some_and(|length| length <= 15) => Met::No,
-            None => Met::Open,
+            Some(Constant::Text(text)) => Met::known(is_large(&text, whole)),
+            // `int(digest[:15], 16)` has room for every digit.
+            None if whole == 16 && self.length(value).is_some_and(|length| length <= 15) => Met::No,
+            _ => Met::Open,
         }
     }
 
     fn bytes_as_number(&self) -> Met {
-        let Some(value) = self.argument(0) else {
+        let Some([Some(value), order, signed]) =
+            self.arguments(2, ["bytes", "byteorder", "signed"])
+        else {
             return Met::Open;
         };
-        if self.is_hash(value) {
-            return Met::Yes;
-        }
-        let is_signed = match self.keyword("signed") {
+        let is_signed = match signed {
             None => false,
             Some(Expr::BooleanLiteral(literal)) => literal.value,
             Some(_) => return Met::Open,
         };
-        let Some(Constant::Bytes(mut bytes)) = self.constant(value) else {
-            let room = if is_signed { 8 } else { 7 };
-            return if self.length(value).is_some_and(|length| length <= room) {
-                Met::No
-            } else {
-                Met::Open
-            };
-        };
-        let order = self.argument(1).or_else(|| self.keyword("byteorder"));
-        match order.map(|order| self.constant(order)) {
-            None => {}
-            Some(Some(Constant::Text(order))) if order == "big" => {}
-            Some(Some(Constant::Text(order))) if order == "little" => bytes.reverse(),
+        let is_little = match order.map(|order| self.constant(order)) {
+            None => false,
+            Some(Some(Constant::Text(order))) if order == "big" => false,
+            Some(Some(Constant::Text(order))) if order == "little" => true,
             Some(_) => return Met::Open,
+        };
+        if self.is_hash(value, "digest") {
+            return Met::Yes;
         }
-        Met::when(is_wide(&bytes, is_signed))
+        if let Some(Constant::Bytes(mut bytes)) = self.constant(value) {
+            if is_little {
+                bytes.reverse();
+            }
+            return Met::when(is_wide(&bytes, is_signed));
+        }
+        let room = if is_signed { 8 } else { 7 };
+        if self.length(value).is_some_and(|length| length <= room) {
+            Met::No
+        } else {
+            Met::Open
+        }
     }
 
     fn unsigned(&self, name: &str) -> Met {
-        let is_struct = name.starts_with("struct.Struct.");
-        let (format, data) = if is_struct {
-            (self.format_of_receiver(), self.argument(0))
+        let format = if name.starts_with("struct.Struct.") {
+            self.format_of_receiver()
         } else {
-            (self.argument(0), self.argument(1))
+            self.argument(0)
         };
-        let format = match format.and_then(|format| self.constant(format)) {
-            Some(Constant::Text(format)) => format,
-            Some(Constant::Bytes(format)) => String::from_utf8_lossy(&format).into_owned(),
-            _ => return Met::Open,
+        let Some(Constant::Text(format)) = format.and_then(|format| self.constant(format)) else {
+            return Met::Open;
         };
         let is_native = !format.starts_with(['<', '>', '=', '!']);
-        let has_wide = format.contains(['Q', 'N', 'P']) || is_native && format.contains('L');
-        if !has_wide {
+        let is_wide = format.contains(['Q', 'N', 'P']) || is_native && format.contains('L');
+        if !is_wide {
             return Met::No;
         }
+        // The other functions read a part of the data, or read it later.
+        let data = match name {
+            "struct.unpack" => self.arguments(2, ["", ""]).and_then(|[_, data]| data),
+            "struct.Struct.unpack" => self.arguments(1, [""]).and_then(|[data]| data),
+            _ => None,
+        };
         match data.and_then(|data| self.constant(data)) {
             Some(Constant::Bytes(data)) if !is_native => {
-                unpacked(&format, &data).map_or(Met::Open, Met::when)
-            }
-            // The only number is the whole data.
-            Some(Constant::Bytes(data)) if matches!(format.as_str(), "Q" | "N" | "P" | "L") => {
-                Met::when(data.last().is_some_and(|last| *last > 127))
+                unpacked(&format, &data).map_or(Met::Doubtful, Met::when)
             }
             _ => Met::Doubtful,
         }
@@ -509,7 +550,12 @@ impl<'a> Site<'_, 'a> {
             other => other,
         };
         match made {
-            Expr::Call(call) => call.arguments.args.first(),
+            Expr::Call(call) if call.arguments.keywords.is_empty() => {
+                match (self.resolve(&call.func), &*call.arguments.args) {
+                    (Value::Named(name), [format]) if name == "struct.Struct" => Some(format),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -519,37 +565,101 @@ impl<'a> Site<'_, 'a> {
             Some(Constant::Text(text)) => Some(text),
             _ => None,
         };
-        let by_format = |index| {
-            let format = self.argument(index).or_else(|| self.keyword("format"))?;
-            Some(text(format).map_or(Met::Open, |format| Met::when(words.contains(&format))))
-        };
         match name {
-            "shutil.make_archive" => by_format(1).unwrap_or(Met::Open),
-            "shutil.unpack_archive" => by_format(2).unwrap_or_else(|| {
-                let file = self.argument(0).and_then(text);
-                file.map_or(Met::Open, |file| {
-                    let endings = [".tar.bz2", ".tbz2", ".tar.xz", ".txz"];
-                    Met::when(endings.iter().any(|ending| file.ends_with(ending)))
-                })
-            }),
+            "shutil.make_archive" => {
+                match self.arguments(4, ["base_name", "format", "root_dir", "base_dir"]) {
+                    Some([_, Some(format), ..]) => {
+                        Met::known(text(format).map(|format| words.contains(&format)))
+                    }
+                    _ => Met::Open,
+                }
+            }
+            "shutil.unpack_archive" => {
+                match self.arguments(3, ["filename", "extract_dir", "format"]) {
+                    // Python looks into a .tar file, so its name says little.
+                    Some([_, _, Some(format)]) => match text(format) {
+                        Some(format) if words.contains(&format) => Met::Yes,
+                        Some(format) if format == "zip" => Met::No,
+                        _ => Met::Open,
+                    },
+                    Some([Some(file), _, None]) => match text(file) {
+                        Some(file) if ENDINGS.iter().any(|ending| file.ends_with(ending)) => {
+                            Met::Doubtful
+                        }
+                        _ => Met::Open,
+                    },
+                    _ => Met::Open,
+                }
+            }
             _ => Met::Open,
         }
     }
 
     fn reload(&self) -> Met {
-        match self.argument(0).map(|module| self.resolve(module)) {
-            Some(Value::Named(module)) => Met::when((self.is_library)(&module)),
+        match self.arguments(1, ["module"]) {
+            Some([Some(module)]) => match self.resolve(module) {
+                Value::Named(module) if (self.is_library)(&module) => Met::Yes,
+                _ => Met::Open,
+            },
             _ => Met::Open,
         }
     }
 
-    /// Whether the text before `.isalpha()` has a character of this kind.
-    fn text_has(&self, is_met: impl Fn(char) -> bool) -> Met {
-        let Expr::Attribute(method) = &*self.call.func else {
+    fn shuffle(&self) -> Met {
+        match self.arguments(1, ["x"]) {
+            Some([Some(values)]) => match self.resolve(values) {
+                Value::Instance(class) if class == "builtins.list" => Met::No,
+                Value::Instance(class)
+                    if matches!(class.as_str(), "collections.deque" | "builtins.bytearray") =>
+                {
+                    Met::Yes
+                }
+                _ => Met::Open,
+            },
+            _ => Met::Open,
+        }
+    }
+
+    /// `get_args(List[int])` gives nothing.
+    fn parts_of_alias(&self) -> Met {
+        let Some([Some(Expr::Subscript(alias))]) = self.arguments(1, ["tp"]) else {
             return Met::Open;
         };
-        match self.constant(&method.value) {
-            Some(Constant::Text(text)) => Met::when(text.chars().any(is_met)),
+        match self.resolve(&alias.value) {
+            Value::Named(name)
+                if matches!(
+                    name.as_str(),
+                    "typing.List" | "typing.Dict" | "builtins.list" | "builtins.dict"
+                ) =>
+            {
+                Met::Yes
+            }
+            _ => Met::Open,
+        }
+    }
+
+    /// The text before `.isalpha()`, if the source has it.
+    fn text(&self) -> Option<String> {
+        let Expr::Attribute(method) = &*self.call.func else {
+            return None;
+        };
+        match self.constant(&method.value)? {
+            Constant::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Whether `isalpha()` takes a combining sign for a letter. All other
+    /// characters have to be letters, or the answer is no in both programs.
+    fn letters(&self) -> Met {
+        match self.text() {
+            Some(text) if text.chars().all(|sign| sign < '\u{300}') => Met::No,
+            Some(text)
+                if text.chars().all(char::is_alphabetic)
+                    && text.chars().any(is_combining_letter) =>
+            {
+                Met::Yes
+            }
             _ => Met::Open,
         }
     }
@@ -568,58 +678,81 @@ impl<'a> Site<'_, 'a> {
                 met = Met::Open;
             }
             let value = self.keyword(word).or_else(|| self.argument(position?));
-            match value {
-                None => {}
-                Some(value) if is_default(word, value, self.whole(value)) => {}
+            match value.map(|value| self.is_default(word, value)) {
+                None | Some(Some(true)) => {}
+                Some(Some(false)) => return Met::Yes,
                 // A value from elsewhere may still be the default.
-                Some(value)
-                    if self.constant(value).is_none() && self.resolve(value) == Value::Unknown =>
-                {
-                    return Met::Likely;
-                }
-                Some(_) => return Met::Yes,
+                Some(None) => met = Met::Doubtful,
             }
         }
         met
     }
 
-    /// Whether this is `digest()` or `hexdigest()` of a hash as a whole. The
-    /// shortest one in `hashlib` has 128 bits.
-    fn is_hash(&self, expression: &Expr) -> bool {
-        let digest = match expression {
-            Expr::Name(_) => self
-                .names
-                .definition(expression, self.scope)
-                .map(|(value, _)| value),
-            other => Some(other),
+    /// Whether the value asks for what the function does anyway, or `None` if the
+    /// source does not show that.
+    fn is_default(&self, option: &str, value: &Expr) -> Option<bool> {
+        let whole = match value {
+            Expr::BooleanLiteral(literal) => Some(i64::from(literal.value)),
+            _ => self.whole(value),
         };
-        let Some(Expr::Call(call)) = digest else {
-            return false;
-        };
-        call.arguments.is_empty()
-            && matches!(self.resolve(&call.func), Value::Named(method)
-            if matches!(
-                method.as_str(),
-                "hashlib.HASH.digest"
-                    | "hashlib.HASH.hexdigest"
-                    | "hmac.HMAC.digest"
-                    | "hmac.HMAC.hexdigest"
-            ))
+        match option {
+            "detect_types" => Some(whole? == 0),
+            "version" => Some(whole? == 2),
+            "autocommit" => Some(whole? == -1),
+            _ if value.is_none_literal_expr() => Some(true),
+            _ if value.is_tuple_expr() || whole.is_some() || self.constant(value).is_some() => {
+                Some(false)
+            }
+            _ => None,
+        }
     }
 
-    /// The largest length that `file.read(4)`, `data[2:6]` or `data[i:i + 4]`
-    /// can have.
+    /// The value of a name, or the expression itself.
+    fn made(&self, expression: &'a Expr) -> Option<&'a Expr> {
+        match expression {
+            Expr::Name(_) => {
+                let (value, _) = self.names.definition(expression, self.scope)?;
+                Some(value)
+            }
+            other => Some(other),
+        }
+    }
+
+    /// Whether this is `digest()` or `hexdigest()` as a whole, of a hash with a
+    /// fixed length. The shortest one has 128 bits.
+    fn is_hash(&self, expression: &'a Expr, digest: &str) -> bool {
+        let Some(Expr::Call(call)) = self.made(expression) else {
+            return false;
+        };
+        let Expr::Attribute(method) = &*call.func else {
+            return false;
+        };
+        if method.attr.as_str() != digest || !call.arguments.is_empty() {
+            return false;
+        }
+        let Some(Expr::Call(hash)) = self.made(&method.value) else {
+            return false;
+        };
+        matches!(self.resolve(&hash.func), Value::Named(name) if matches!(
+            name.as_str(),
+            "hashlib.md5" | "hashlib.sha1" | "hashlib.sha224" | "hashlib.sha256"
+                | "hashlib.sha384" | "hashlib.sha512"
+        ))
+    }
+
+    /// The largest length that `text[2:6]` or `text[i:i + 4]` can have. Only the
+    /// text or bytes of Python promise that, and not every object.
     fn length(&self, expression: &Expr) -> Option<usize> {
         let length = match expression {
-            Expr::Call(call) => {
-                let is_read = matches!(&*call.func, Expr::Attribute(method)
-                    if method.attr.as_str() == "read");
-                self.whole(call.arguments.args.first().filter(|_| is_read)?)?
+            Expr::Subscript(part)
+                if matches!(self.resolve(&part.value), Value::Instance(class)
+                    if matches!(class.as_str(), "builtins.str" | "builtins.bytes")) =>
+            {
+                match &*part.slice {
+                    Expr::Slice(slice) => self.length_of_slice(slice)?,
+                    _ => return None,
+                }
             }
-            Expr::Subscript(part) => match &*part.slice {
-                Expr::Slice(slice) => self.length_of_slice(slice)?,
-                _ => return None,
-            },
             _ => return None,
         };
         usize::try_from(length).ok()
@@ -643,6 +776,7 @@ impl<'a> Site<'_, 'a> {
         match &**upper {
             Expr::BinOp(sum)
                 if sum.op == Operator::Add
+                    && lower.is_name_expr()
                     && ComparableExpr::from(&*sum.left) == ComparableExpr::from(&**lower) =>
             {
                 self.whole(&sum.right)
@@ -662,23 +796,14 @@ pub fn position_of(name: &str, option: &str) -> Option<usize> {
     }
 }
 
-/// Whether the value asks for what the function does anyway.
-fn is_default(option: &str, value: &Expr, whole: Option<i64>) -> bool {
-    match option {
-        "detect_types" => whole == Some(0),
-        "version" => whole == Some(2),
-        "autocommit" => {
-            whole == Some(-1)
-                || matches!(value, Expr::Attribute(constant)
-                    if constant.attr.as_str() == "LEGACY_TRANSACTION_CONTROL")
-        }
-        _ => value.is_none_literal_expr(),
-    }
-}
-
 /// Whether Python reads this text as a number that needs more than 64 bits. A
-/// text that is no number fails everywhere in the same way.
-fn is_large(text: &str, base: i64) -> bool {
+/// text that is no number fails everywhere in the same way. `None` stands for
+/// rare spellings, such as digits of other scripts.
+fn is_large(text: &str, base: i64) -> Option<bool> {
+    let has_odd_zero = base == 0 && text.trim().trim_start_matches(['+', '-']).starts_with('0');
+    if !text.is_ascii() || text.contains('_') || has_odd_zero || !matches!(base, 0 | 2..=36) {
+        return None;
+    }
     let text = text.trim().to_ascii_lowercase();
     let (is_negative, digits) = text
         .strip_prefix(['+', '-'])
@@ -694,10 +819,10 @@ fn is_large(text: &str, base: i64) -> bool {
     let limit = if is_negative { 1 << 63 } else { (1 << 63) - 1 };
     let mut value = 0_i128;
     let mut is_beyond = false;
-    for digit in digits.chars().filter(|digit| *digit != '_') {
+    for digit in digits.chars() {
         let digit = digit.to_digit(36).map(i64::from);
         let Some(digit) = digit.filter(|digit| *digit < base) else {
-            return false;
+            return Some(false);
         };
         if !is_beyond {
             value = value
@@ -706,7 +831,7 @@ fn is_large(text: &str, base: i64) -> bool {
             is_beyond = value > limit;
         }
     }
-    is_beyond
+    Some(is_beyond)
 }
 
 /// Whether bytes with the largest place first need more than 64 bits.
@@ -728,36 +853,17 @@ fn is_wide(bytes: &[u8], is_signed: bool) -> bool {
     }
 }
 
-/// Whether JSON or TOML has a whole number beyond 64 bits outside its texts.
-fn has_large_number(text: &str) -> bool {
-    let mut characters = text.chars().peekable();
-    let mut quote = None;
-    while let Some(character) = characters.next() {
-        match character {
-            '\\' if quote.is_some() => {
-                characters.next();
-            }
-            '"' | '\'' if quote.is_none() => quote = Some(character),
-            _ if quote.is_some() => {
-                if quote == Some(character) {
-                    quote = None;
-                }
-            }
-            '-' | '0'..='9' => {
-                let mut number = String::from(character);
-                while let Some(next) = characters
-                    .next_if(|next| matches!(next, '0'..='9' | '.' | 'e' | 'E' | '+' | '-'))
-                {
-                    number.push(next);
-                }
-                if !number.contains(['.', 'e', 'E']) && is_large(&number, 10) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
+/// Whether a JSON text has a whole number beyond 64 bits. `None` means that the
+/// text is no JSON, so something else may fail first.
+fn has_large_number(text: &str) -> Option<bool> {
+    serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+    // Every second part is a text of the document.
+    let text = text.replace("\\\\", "").replace("\\\"", "");
+    let numbers = text.split('"').step_by(2).flat_map(|part| {
+        part.split(|sign: char| !matches!(sign, '0'..='9' | '.' | 'e' | 'E' | '+' | '-'))
+    });
+    let mut whole = numbers.filter(|number| !number.contains(['.', 'e', 'E']));
+    Some(whole.any(|number| is_large(number, 10) == Some(true)))
 }
 
 /// Whether the number of ways to choose needs more than 64 bits.
@@ -791,6 +897,7 @@ fn unpacked(format: &str, data: &[u8]) -> Option<bool> {
     let is_little =
         format.starts_with('<') || format.starts_with('=') && cfg!(target_endian = "little");
     let mut place = 0_usize;
+    let mut is_beyond = false;
     let mut count = None::<usize>;
     for code in format.chars().skip(1).filter(|code| !code.is_whitespace()) {
         if let Some(digit) = code.to_digit(10) {
@@ -813,13 +920,12 @@ fn unpacked(format: &str, data: &[u8]) -> Option<bool> {
             } else {
                 number.first()
             };
-            if code == 'Q' && *highest? > 127 {
-                return Some(true);
-            }
+            is_beyond |= code == 'Q' && *highest? > 127;
             place = end;
         }
     }
-    Some(false)
+    // Data that is left over is an error of its own.
+    (place == data.len() && count.is_none()).then_some(is_beyond)
 }
 
 /// Kipferl counts these signs as letters, and Python does not. No word can
@@ -827,6 +933,8 @@ fn unpacked(format: &str, data: &[u8]) -> Option<bool> {
 fn is_combining_letter(character: char) -> bool {
     !character.is_ascii()
         && character.is_alphabetic()
+        // These are letters that cannot start a name.
+        && !matches!(character, '\u{37a}' | '\u{e33}' | '\u{eb3}' | '\u{2e2f}' | '\u{fb50}'..='\u{ffff}')
         && ruff_python_parser::parse_expression(character.encode_utf8(&mut [0; 4])).is_err()
 }
 
@@ -841,14 +949,21 @@ mod tests {
             ("9223372036854775808", 10, true),
             ("-9223372036854775808", 10, false),
             ("-9223372036854775809", 10, true),
-            (" 7fff_ffff_ffff_ffff ", 16, false),
+            (" 7fffffffffffffff ", 16, false),
             ("0xffffffffffffffff", 16, true),
-            ("0xffffffffffffffff", 0, true),
-            ("0b1010", 0, false),
             ("99999999999999999999 apples", 10, false),
             ("", 10, false),
+            ("9".repeat(400).as_str(), 10, true),
         ] {
-            assert_eq!(is_large(text, base), large, "{text}");
+            assert_eq!(is_large(text, base), Some(large), "{text}");
+        }
+        for (text, base) in [
+            ("1__999999999999999999999", 10),
+            ("0999", 0),
+            ("\u{ff19}", 10),
+            ("9", 1),
+        ] {
+            assert_eq!(is_large(text, base), None, "{text}");
         }
     }
 
@@ -864,14 +979,19 @@ mod tests {
 
     #[test]
     fn json_numbers_count_only_outside_of_texts_and_without_a_fraction() {
-        assert!(has_large_number(r#"{"id": 12345678901234567890}"#));
-        assert!(has_large_number("[-9223372036854775809]"));
+        assert_eq!(
+            has_large_number(r#"{"id": 12345678901234567890}"#),
+            Some(true)
+        );
+        assert_eq!(has_large_number("[-9223372036854775809]"), Some(true));
+        assert_eq!(has_large_number("[12345678901234567890"), None);
         for text in [
             r#"{"12345678901234567890": "a \" 12345678901234567890"}"#,
+            r#"{"a\\": 1, "b": "\\\" 12345678901234567890"}"#,
             "[1e30, 12345678901234567890.5]",
             "[9223372036854775807]",
         ] {
-            assert!(!has_large_number(text), "{text}");
+            assert_eq!(has_large_number(text), Some(false), "{text}");
         }
     }
 
@@ -883,7 +1003,7 @@ mod tests {
         assert_eq!(unpacked(">HQ", &data), Some(true));
         assert_eq!(unpacked(">H8B", &data), Some(false));
         assert_eq!(unpacked(">2sq", &data), Some(false));
-        assert_eq!(unpacked(">HQQ", &data), Some(true));
+        assert_eq!(unpacked(">HQQ", &data), None);
         assert_eq!(unpacked(">QQ", &data), None);
     }
 

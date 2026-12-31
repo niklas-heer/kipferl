@@ -340,9 +340,14 @@ fn result_of(name: &str) -> Option<&'static str> {
         | "pathlib.Path.stem"
         | "pathlib.Path.suffix"
         | "pathlib.Path.read_text"
+        | "hashlib.HASH.hexdigest"
+        | "hmac.HMAC.hexdigest"
         | "json.dumps" => "builtins.str",
         "builtins.str.split" | "builtins.str.splitlines" | "builtins.sorted" => "builtins.list",
-        "builtins.str.encode" | "pathlib.Path.read_bytes" => "builtins.bytes",
+        "builtins.str.encode"
+        | "hashlib.HASH.digest"
+        | "hmac.HMAC.digest"
+        | "pathlib.Path.read_bytes" => "builtins.bytes",
         _ => return None,
     })
 }

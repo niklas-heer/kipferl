@@ -2,7 +2,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use serde_json::Value;
 
@@ -194,6 +194,83 @@ fn strict_fails_on_a_difference_that_the_source_shows() {
             text(&output.stdout)
         );
     }
+}
+
+/// Short calls with the verdict of the check and what `CPython` 3.12 prints.
+/// Kipferl runs each one, so a wrong verdict fails here:
+///
+/// - `fails`: the check says unsupported, and Kipferl stops with an error.
+/// - `differs`: the check shows a difference, and Kipferl prints something else.
+/// - `silent`: the check says nothing, and Kipferl prints the same.
+/// - `open`: the check asks or counts, and claims nothing.
+#[test]
+fn the_verdict_on_a_call_is_what_the_engine_does() {
+    let calls: Vec<(String, String, String)> =
+        serde_json::from_str(include_str!("fixtures/check-verdicts.json")).expect("calls");
+    let fixture = Fixture::new();
+    for (index, (_, source, _)) in calls.iter().enumerate() {
+        fixture.write(&format!("app/{index}.py"), source);
+    }
+    let checked = fixture.plain("app", &[".", "--json"]);
+    let report: Value = serde_json::from_slice(&checked.stdout).expect("JSON");
+    let findings = report["findings"].as_array().expect("findings");
+    let problem = |index: usize| {
+        let (verdict, source, expected) = calls.get(index)?;
+        let file = format!("{index}.py");
+        let mut said = findings.iter().filter(|finding| finding["file"] == file);
+        let is_open = said.clone().all(|finding| finding["rare"] == true);
+        let ran = Command::new(env!("CARGO_BIN_EXE_kipferl"))
+            .args(["run", &file])
+            .current_dir(fixture.0.join("app"))
+            .env("KIPFERL_CACHE_DIR", fixture.0.join(".cache"))
+            .output()
+            .expect("kipferl run");
+        let is_same = ran.status.success() && text(&ran.stdout) == *expected;
+        let is_right = match verdict.as_str() {
+            "fails" => {
+                !ran.status.success() && said.any(|finding| finding["status"] == "unsupported")
+            }
+            "differs" => {
+                ran.status.success()
+                    && !is_same
+                    && !is_open
+                    && said.all(|finding| finding["status"] == "different")
+            }
+            "silent" => is_same && said.next().is_none(),
+            "open" => is_open && said.next().is_some(),
+            _ => false,
+        };
+        (!is_right).then(|| {
+            let said: Vec<_> = findings
+                .iter()
+                .filter(|finding| finding["file"] == file)
+                .map(|finding| (&finding["status"], &finding["name"], &finding["rare"]))
+                .collect();
+            format!(
+                "{verdict}: {source}\n  the check: {said:?}\n  Kipferl: {}{}",
+                text(&ran.stdout),
+                text(&ran.stderr).lines().last().unwrap_or_default()
+            )
+        })
+    };
+    let next = AtomicUsize::new(0);
+    let problems: Vec<_> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed))
+                        .take_while(|index| *index < calls.len())
+                        .filter_map(problem)
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("worker"))
+            .collect()
+    });
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 #[test]

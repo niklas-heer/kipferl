@@ -916,9 +916,12 @@ fn a_difference_with_a_condition_is_rare_until_a_call_shows_it() {
         ),
         [cut]
     );
-    for hint in [
-        "glob.open('a', safe=True)",
-        "glob.open('a', **{'safe': True})",
+    for (hint, option) in [
+        ("glob.open('a', safe=True)", option),
+        (
+            "glob.open('a', **{'safe': True})",
+            "it refuses the option safe (rare)",
+        ),
     ] {
         let mut differences = differences(&format!("import glob\n{hint}\n"));
         differences.sort();
@@ -1174,10 +1177,6 @@ fn a_difference_that_the_source_shows_is_never_hidden() {
         (
             "import signal\nprint(signal.SIGTERM.name)",
             "signal.SIGTERM",
-        ),
-        (
-            "import signal\nfor number in (signal.SIGINT, signal.SIGTERM):\n    print(number.name)",
-            "signal.SIGINT",
         ),
         (
             "import json\njson.loads('{\"id\": 12345678901234567890}')",
