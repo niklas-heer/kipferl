@@ -143,19 +143,29 @@
   color: var(--accent);
 }
 .page:has(input[value="added"]:checked)
-  :is([data-kinds]:not([data-kinds~="added"]), .group:not([data-kind="added"])),
+  :is(
+    [data-kinds]:not([data-kinds~="added"]),
+    [data-kind]:not(label):not([data-kind="added"])
+  ),
 .page:has(input[value="changed"]:checked)
   :is(
     [data-kinds]:not([data-kinds~="changed"]),
-    .group:not([data-kind="changed"])
+    [data-kind]:not(label):not([data-kind="changed"])
   ),
 .page:has(input[value="fixed"]:checked)
-  :is([data-kinds]:not([data-kinds~="fixed"]), .group:not([data-kind="fixed"])),
+  :is(
+    [data-kinds]:not([data-kinds~="fixed"]),
+    [data-kind]:not(label):not([data-kind="fixed"])
+  ),
 .page:has(input[value="security"]:checked)
   :is(
     [data-kinds]:not([data-kinds~="security"]),
-    .group:not([data-kind="security"])
+    [data-kind]:not(label):not([data-kind="security"])
   ) {
+  display: none;
+}
+/* These numbers count all entries, so they are wrong for a part of them */
+.page:not(:has(input[value="all"]:checked)) .breaking .count {
   display: none;
 }
 
@@ -250,21 +260,152 @@
   line-height: 1.7;
 }
 .intro {
-  margin-bottom: 28px;
+  margin-bottom: 24px;
   color: var(--muted);
+}
+.release:has(.highlights) .intro {
+  margin-bottom: 18px;
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 1.6;
+}
+.highlights {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 32px;
+}
+.highlights li {
+  padding-left: 16px;
+  border-left: 2px solid var(--accent);
 }
 .changes p + p,
 .intro p + p {
   margin-top: 12px;
 }
-.group + .group {
-  margin-top: 36px;
+
+/* What can break a script, one line for each change */
+.breaking {
+  margin-bottom: 32px;
+  padding: 18px 20px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fixed) 9%, transparent);
+  scroll-margin-top: 128px;
+}
+.breaking h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.breaking .count {
+  min-width: 26px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--fixed);
+  color: var(--paper);
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+.breaking li[data-kind] {
+  border-top: 1px solid color-mix(in srgb, var(--fixed) 20%, transparent);
+  overflow-wrap: anywhere;
+}
+.breakingTitle {
+  padding: 9px 0;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.breakingBody {
+  padding: 0 0 14px 24px;
+  scroll-margin-top: 176px;
+}
+.breakingBody ul {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding-left: 18px;
+  list-style: disc;
+}
+.breakingLink {
+  display: block;
+  width: fit-content;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.breakingLink:hover {
+  color: var(--accent);
+}
+
+/* Folded parts share one arrow */
+.releaseBody summary {
+  display: flex;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+.releaseBody summary::-webkit-details-marker {
+  display: none;
+}
+.releaseBody summary > svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--muted);
+  transition: transform 0.2s;
+}
+.releaseBody details[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.releaseBody summary:hover {
+  color: var(--accent);
+}
+.group {
+  margin-top: 28px;
+}
+.releaseBody > .group:first-child {
+  margin-top: 0;
+}
+details.group {
+  margin-top: 0;
+  border-top: 1px solid var(--line);
+}
+.group:not(details) + details.group {
+  margin-top: 28px;
+}
+details.group:last-child {
+  border-bottom: 1px solid var(--line);
+}
+details.group > summary {
+  padding: 13px 0;
+}
+.folded {
+  padding: 4px 0 26px;
 }
 .group h3 {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.group:not(details) h3 {
   margin-bottom: 14px;
+}
+.topic + .topic {
+  margin-top: 26px;
+}
+.topic h4 {
+  margin-bottom: 10px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.above {
+  margin-top: 14px;
+  font-size: 14px;
 }
 .group[data-kind="added"] {
   --kind: var(--added);
@@ -303,23 +444,35 @@
   padding-left: 20px;
   overflow-wrap: anywhere;
 }
-.changes > li::before {
+.changes > li {
+  scroll-margin-top: 136px;
+}
+.changes > li:target {
+  border-radius: 4px;
+  background: var(--tint);
+  box-shadow: 0 0 0 8px var(--tint);
+}
+/* The dot in front of an entry is its link */
+.permalink {
+  position: absolute;
+  top: 0;
+  left: -6px;
+  width: 24px;
+  height: 1.7em;
+}
+.permalink::before {
   content: "";
   position: absolute;
   top: 0.75em;
-  left: 3px;
+  left: 9px;
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--kind);
+  transition: transform 0.2s;
 }
-.changes > .breaking {
-  padding: 14px 18px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--fixed) 11%, transparent);
-}
-.changes > .breaking::before {
-  display: none;
+.permalink:hover::before {
+  transform: scale(1.8);
 }
 .changes ul,
 .changes ol {
@@ -352,49 +505,13 @@
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-.releaseBody :is(.changes, .intro) a {
+.releaseBody
+  :is(.changes, .intro, .highlights, .breakingBody, .above)
+  a:not(.permalink, .breakingLink) {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.more[open] > .changes {
-  margin-top: 14px;
-}
-.changes + .more {
-  margin-top: 14px;
-}
-.more summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 12px 5px 9px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 20px;
-  cursor: pointer;
-  list-style: none;
-  transition: background 0.2s;
-}
-.more summary::-webkit-details-marker {
-  display: none;
-}
-.more summary:hover {
-  background: var(--tint);
-}
-.more summary svg {
-  transition: transform 0.2s;
-}
-.more[open] summary svg {
-  transform: rotate(180deg);
-}
-.more[open] .whenClosed,
-.more:not([open]) .whenOpen {
-  display: none;
-}
-
 /* Security updates and website or packaging releases stay short and quiet */
 .release[data-weight="small"] {
   padding: 26px 0;
@@ -410,7 +527,7 @@
 .release[data-weight="small"] .releaseBody {
   font-size: 14px;
 }
-.release[data-weight="small"] .group {
+.release[data-weight="small"] .group:not(details) {
   display: grid;
   grid-template-columns: 92px minmax(0, 1fr);
   align-items: start;
@@ -421,7 +538,7 @@
 .release[data-weight="small"] .changes > li:only-child {
   padding-left: 0;
 }
-.release[data-weight="small"] .changes > li:only-child::before,
+.release[data-weight="small"] .changes > li:only-child > .permalink,
 .release[data-weight="small"] .count {
   display: none;
 }
@@ -444,9 +561,19 @@
     padding: 10px 19px;
     margin-inline: -28px;
     overflow: auto hidden;
+    background: var(--paper);
+    scrollbar-width: none;
+  }
+  .toolbar {
+    position: static;
+    border-bottom: 0;
   }
   .versions {
-    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 56px;
+    z-index: 10;
+    border-block: 1px solid var(--line);
+    background: var(--paper);
   }
   .versions a {
     padding: 8px 9px;
@@ -478,7 +605,7 @@
     margin-inline: -20px;
   }
   .release,
-  .release[data-weight="small"] .group {
+  .release[data-weight="small"] .group:not(details) {
     display: block;
   }
   .release {

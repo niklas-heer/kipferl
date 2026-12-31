@@ -22,7 +22,8 @@ sentences = [
 file = "CHANGELOG.md"
 reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
 sentences = [
-    "Kipferl now follows CPython 3.12 much more closely, and tests that check this with every change.",
+    "Kipferl now follows CPython 3.12 much more closely, and tests check this with every change.",
+    "Much more of Python works, and a public list shows what matches CPython, what differs and what nobody has tested yet.",
     "tarfile has the extraction filters of CPython 3.12.",
     "As in CPython 3.12, extraction without a filter trusts the archive, which can then write outside the target folder.",
     "Tests against CPython 3.12 for the modules and built-ins that Kipferl offers.",
@@ -35,8 +36,8 @@ sentences = [
     "Breaking: pickle uses CPython's format.",
     "Kipferl and CPython can read each other's pickles of the standard data types.",
     "Breaking: exceptions have CPython's hierarchy.",
-    "Breaking: re matches like CPython, with lookaround, backreferences and atomic groups.",
-    "Breaking: random.seed() gives the numbers of CPython 3.12, so seeded programs give other numbers than before.",
+    "Breaking: re matches like CPython.",
+    "Breaking: random.seed() gives the numbers of CPython 3.12.",
     "Breaking: the smaller modules follow CPython too.",
     "cmath gives the results of CPython. cmath.log10(-1), for example, was wrong, and cmath.sqrt(4) returned a float.",
     "operator follows CPython. operator.abs() calls __abs__, countOf() and indexOf() accept every iterable, concat() accepts tuples, and length_hint() works for sets, dicts, bytes and ranges.",
