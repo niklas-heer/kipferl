@@ -1,9 +1,9 @@
 {
   "date": "2026-12-31",
-  "kipferl": "0.10.0",
+  "kipferl": "0.11.0",
   "python": "3.12.16",
   "machine": {
-    "processor": "GitHub runner, AMD EPYC 7763",
+    "processor": "GitHub runner, INTEL(R) XEON(R) PLATINUM 8573C",
     "system": "Linux",
     "architecture": "x86_64"
   },
@@ -17,26 +17,26 @@
     {
       "script": "benchmarks/startup_hi.py",
       "title": "Hello world",
-      "cpython_ms": 11.42,
-      "kipferl_ms": 1.62,
-      "app_bytes": 2829833,
+      "cpython_ms": 10.58,
+      "kipferl_ms": 1.89,
+      "app_bytes": 2866697,
       "starts": 320
     },
     {
       "script": "benchmarks/startup_cli.py",
       "title": "A tool with argparse and json",
-      "cpython_ms": 36.52,
-      "kipferl_ms": 3.62,
-      "app_bytes": 2830504,
+      "cpython_ms": 34.08,
+      "kipferl_ms": 4.02,
+      "app_bytes": 2867368,
       "starts": 320
     }
   ],
   "calculation": {
     "script": "benchmarks/fib.py",
     "title": "A recursive fib(30)",
-    "cpython_ms": 120.17,
-    "kipferl_ms": 383.95,
-    "app_bytes": 2830634,
+    "cpython_ms": 94.52,
+    "kipferl_ms": 316.14,
+    "app_bytes": 2867498,
     "starts": 64
   }
 }

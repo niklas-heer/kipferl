@@ -6,10 +6,10 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux-x86_64 | raw | core | 0.11.0 | `fd4fae55128f7815` | 1375 | 61 | 183 |
-| linux-x86_64 | raw | full | 0.11.0 | `77b3aed92413d800` | 1541 | 77 | 1 |
-| linux-x86_64 | run | full | 0.11.0 | `e0ed87299fec019d` | 1541 | 75 | 3 |
-| linux-x86_64 | built | full | 0.11.0 | `e0ed87299fec019d` | 1512 | 101 | 6 |
+| linux-x86_64 | raw | core | 0.11.0 | `601b713dae7a4ac7` | 1378 | 60 | 183 |
+| linux-x86_64 | raw | full | 0.11.0 | `db8c3ad7f3a73704` | 1544 | 76 | 1 |
+| linux-x86_64 | run | full | 0.11.0 | `01b450603c1dcd31` | 1544 | 74 | 3 |
+| linux-x86_64 | built | full | 0.11.0 | `01b450603c1dcd31` | 1515 | 100 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
@@ -20,14 +20,14 @@ have counts as a difference here.
 
 ## Summary
 
-- Behaviours that match CPython: 1516. Known to differ: 103.
-- Differences: 43 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
+- Behaviours that match CPython: 1519. Known to differ: 102.
+- Differences: 42 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
 - Whole scripts that run unchanged with `kipferl run`: 37 of 50.
-- Public names of the listed modules and syntax nodes: 845 verified, 5,275 untested, 412 different, 184 unknown, 3,557 missing.
+- Public names of the listed modules and syntax nodes: 846 verified, 5,276 untested, 410 different, 184 unknown, 3,557 missing.
 - Random expressions with the same result: 2,933 of 3,000.
 
 A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves
-the listed behaviours only. `untested` means that it exists and that no case checks what it does. The [matrix](#the-core-of-the-language) compares 234 of these names with CPython.
+the listed behaviours only. `untested` means that it exists and that no case checks what it does. The [matrix](#the-core-of-the-language) compares 250 of these names with CPython.
 
 ## Gives another result
 
@@ -66,7 +66,6 @@ These raise no error: a program goes on with another value than under CPython. R
 | `list()` does not ask for the length first, so a `__len__` or `__length_hint__` that does more than count does not run | `` stdout line 3: expected 'length', got 'item 1' `` | [reversed_length_hint](cases/builtins/reversed_length_hint.py) |
 | about 80 Chinese numerals do not count as numeric | `` stdout line 1: expected '19968 True False True', got '19968 False False True' `` | [str_chinese_numerals](cases/builtins/str_chinese_numerals.py) |
 | about 1,300 combining signs count as letters | `` stdout line 1: expected '3633 False False False', got '3633 True True True' `` | [str_combining_signs](cases/builtins/str_combining_signs.py) |
-| `str()` and `timestamp()` ask a tzinfo in another order: `utcoffset()` again where CPython calls `dst()` | `` the output matches, but Kipferl takes another path: step 9 is line 15, function dst in CPython and line 12, fu `` | [subclasses](cases/datetime/subclasses.py) |
 | a member can be replaced or deleted through the class, because the class of an enum has no `__setattr__` and `__delattr__` of its own | `` stdout line 1: expected "AttributeError cannot reassign member 'RED'", got 'replaced' `` | [replace_a_member](cases/enum/replace_a_member.py) |
 | `json.dumps` with indent stops at 9997 levels, whatever the recursion limit is | `` stdout line 1: expected 'RecursionError maximum recursion depth exceeded', got '3601 4401' `` | [indent_recursion](cases/json/indent_recursion.py) |
 | with the future statement, an annotation in double quotes keeps them, and CPython shows single quotes | `` stdout line 1: expected '1 {\'value\': "\'Text\'", \'return\': \'None\'}', got '1 {\'value\': \'"Text"\', \'re `` | [future_quoted_annotation](cases/language/future_quoted_annotation.py) |
@@ -85,7 +84,7 @@ These raise no error: a program goes on with another value than under CPython. R
 | `tomllib.load()` also takes a path, CPython only an open file | `` stdout line 1: expected "AttributeError 'str' object has no attribute 'read'", got "{'x': 1}" `` | [load_of_a_path](cases/tomllib/load_of_a_path.py) |
 | a built app shows the file name alone, because the path on the computer that built it says nothing on another one (only built) | `` stdout line 5: expected 'True True', got 'True False' `` | [traceback_objects](cases/traceback/traceback_objects.py) |
 | `types.ModuleType` has no text in `__doc__` | `` stdout line 1: expected 'Create a module object.', got 'None' `` | [module_type_text](cases/types/module_type_text.py) |
-| a module without `__name__` still shows its old name | `` stdout line 2: expected "<module '?'>", got "<module 'a'>" `` | [module_without_a_name](cases/types/module_without_a_name.py) |
+| a module without `__name__`, or with one that is not a string, still shows its old name | `` stdout line 2: expected "<module '?'>", got "<module 'a'>" `` | [module_without_a_name](cases/types/module_without_a_name.py) |
 
 ### The core of the language
 
@@ -239,7 +238,7 @@ The harness could not decide whether these names are the same. Each group has a 
 | `optparse.OptionContainer` is an abstract class. `optparse.OptionGroup` and `optparse.OptionParser` have the same methods and are compared | `optparse.OptionContainer.add_option`, `optparse.OptionContainer.add_options`, `optparse.OptionContainer.destroy` and 9 more |  |
 | nobody can make a `pathlib.WindowsPath` outside Windows, not even CPython, so there is nothing to compare | `pathlib.WindowsPath.absolute`, `pathlib.WindowsPath.as_posix`, `pathlib.WindowsPath.as_uri` and 47 more |  |
 
-412 names are `different`. 43 of them only because of a behaviour above, the others have a cause in [differences.toml](differences.toml).
+410 names are `different`. 41 of them only because of a behaviour above, the others have a cause in [differences.toml](differences.toml).
 
 ## The core of the language
 
@@ -308,7 +307,7 @@ The text of an error does not count as a difference above, but it differs in 116
 
 A form is a number of arguments, such as `dir()` and `dir(value)`, or a keyword, such as `sorted(values, key=...)`. The matrix calls every
 built-in function and method in every form that CPython takes. For the modules, a form counts as tested when a case that is written for
-the name calls it that way and its output needs the keyword: 1,144 forms are tested, 6,592 are not. A case passes 37 more
+the name calls it that way and its output needs the keyword: 1,145 forms are tested, 6,591 are not. A case passes 37 more
 keywords, but its output is the same without them. `python3 conformance/run.py forms json` lists all of them for a module. A tested form
 stays tested, so the list grows only when Kipferl gets a new name.
 
@@ -375,7 +374,7 @@ The other way round, 259 names also accept a call that CPython refuses. A script
 | `copyreg` | 4 | 0 | 12 |
 | `csv` | 21 | 0 | 27 |
 | `dataclasses` | 15 | 0 | 50 |
-| `datetime` | 51 | 1 | 109 |
+| `datetime` | 52 | 1 | 108 |
 | `difflib` | 12 | 2 | 138 |
 | `dis` | 0 | 0 | 1 |
 | `enum` | 4 | 0 | 370 |
@@ -958,7 +957,7 @@ and the object.
 - `dataclasses.dataclass` (verified): [call-errors-name-the-class](cases/functools/wraps_call_errors.py), [calls-post-init-with-initvars](cases/dataclasses/post_init.py), [field-with-a-descriptor](cases/dataclasses/descriptor_field.py), [frozen-class-with-subclasses-and-hooks](cases/dataclasses/frozen_subclass.py), [frozen-instances-refuse-changes](cases/dataclasses/frozen.py), [generates-init-repr-and-eq](cases/dataclasses/basics.py), [inherits-fields](cases/dataclasses/inheritance.py), [names-the-class-in-errors](cases/dataclasses/name_in_errors.py), [orders-and-hashes-instances](cases/dataclasses/order_and_hash.py), [prints-recursive-instances](cases/dataclasses/recursive_repr.py), [rejects-wrong-definitions](cases/dataclasses/definition_errors.py). Parameters without a test: init, kw_only, match_args, repr, slots, weakref_slot.
 - `dataclasses.field` (verified): [default_factory-makes-a-new-value](cases/dataclasses/field_factory.py), [supports-every-option](cases/dataclasses/field_options.py). Parameters without a test: hash, init, kw_only.
 - `dataclasses.replace` (verified): [copies-with-changes](cases/dataclasses/convert.py).
-- `datetime.date` (verified): [a-subclass-can-use-any-attribute](cases/datetime/attributes_of_a_subclass.py), [adds-days-and-compares-by-calendar-order](cases/datetime/date_arithmetic.py), [is-built-from-a-pickled-state](cases/datetime/pickled_state.py), [validates-prints-and-names-days](cases/datetime/date_basics.py).
+- `datetime.date` (verified): [a-subclass-can-use-any-attribute](cases/datetime/attributes_of_a_subclass.py), [adds-days-and-compares-by-calendar-order](cases/datetime/date_arithmetic.py), [is-built-from-a-pickled-state](cases/datetime/pickled_state.py), [subclasses-keep-their-type](cases/datetime/subclasses.py), [validates-prints-and-names-days](cases/datetime/date_basics.py).
 - `datetime.date.fromisoformat` (verified): [reads-a-day](cases/datetime/everyday_dates.py).
 - `datetime.date.isocalendar` (verified): [gives-a-tuple](cases/datetime/isocalendar_is_a_tuple.py), [numbers-weeks-like-iso-8601](cases/datetime/date_iso_calendar.py).
 - `datetime.date.isoformat` (verified): [writes-four-digit-years](cases/datetime/everyday_dates.py).
@@ -974,11 +973,12 @@ and the object.
 - `datetime.datetime.isoweekday` (verified): [counts-from-monday](cases/datetime/everyday_dates.py).
 - `datetime.datetime.now` (verified): [returns-the-current-moment](cases/datetime/current_time.py).
 - `datetime.datetime.replace` (verified): [changes-single-parts](cases/datetime/everyday_dates.py).
-- `datetime.datetime.strftime` (verified): [fills-every-directive](cases/datetime/strftime.py).
+- `datetime.datetime.strftime` (verified): [asks-the-tzinfo-in-the-order-of-the-format](cases/datetime/strftime_asks_the_time_zone.py), [fills-every-directive](cases/datetime/strftime.py).
 - `datetime.datetime.strptime` (verified): [explains-what-does-not-match](cases/datetime/strptime_errors.py), [parses-common-log-and-date-formats](cases/datetime/strptime.py).
 - `datetime.datetime.timetuple` (verified): [gives-a-struct-time](cases/datetime/timetuple.py).
 - `datetime.time` (verified): [holds-a-time-of-day](cases/datetime/time_values.py), [is-built-from-a-pickled-state](cases/datetime/pickled_state.py), [keeps-fold-in-copies-and-pickles](cases/datetime/pickled_state.py).
 - `datetime.time.min` (verified): [is-midnight](cases/datetime/time_zones_of_a_moment.py).
+- `datetime.time.strftime` (verified): [asks-the-tzinfo-in-the-order-of-the-format](cases/datetime/strftime_asks_the_time_zone.py).
 - `datetime.timedelta` (verified): [normalizes-and-calculates-exactly](cases/datetime/timedelta_arithmetic.py), [str-shows-days-and-clock](cases/datetime/timedelta_text.py).
 - `datetime.timedelta.total_seconds` (verified): [counts-days-and-fractions](cases/datetime/everyday_dates.py).
 - `datetime.timezone` (verified): [converts-between-fixed-offsets](cases/datetime/timezones.py).
@@ -1625,7 +1625,7 @@ and the object.
 | `copyreg` | 5 | 1 | 0 | 2 | 0 |
 | `csv` | 16 | 55 | 1 | 0 | 0 |
 | `dataclasses` | 5 | 24 | 0 | 0 | 0 |
-| `datetime` | 25 | 142 | 2 | 0 | 7 |
+| `datetime` | 26 | 143 | 0 | 0 | 7 |
 | `difflib` | 6 | 40 | 0 | 0 | 1 |
 | `dis` | 0 | 0 | 1 | 0 | 56 |
 | `enum` | 4 | 342 | 7 | 0 | 25 |
