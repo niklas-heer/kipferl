@@ -79,7 +79,7 @@ def progress(
     label: Optional[str] = None,
     width: int = 40,
     color: Optional[str] = None,
-    elapsed: Optional[float] = None,
+    elapsed: Union[float, str, None] = None,
 ) -> None:
     """
     Draw a progress bar over the current line. Call progress_done() at the end.
@@ -90,7 +90,7 @@ def progress(
         label: Text before the bar
         width: Columns of the bar
         color: Color of the bar
-        elapsed: Seconds to show behind the percentage
+        elapsed: Seconds to show behind the percentage, or your own text
     """
     ...
 

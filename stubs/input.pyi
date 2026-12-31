@@ -3,7 +3,7 @@
 The user cancels with Escape or Ctrl+C.
 """
 
-from typing import List, Optional, Sequence, TypeVar, Union
+from typing import Any, List, Optional, Sequence, TypeVar, Union
 
 T = TypeVar("T")
 
@@ -17,7 +17,8 @@ def select(
     prompt: str, choices: Sequence[T], default: Union[int, str] = 0
 ) -> Optional[T]:
     """
-    Let the user pick one choice. Cancelling gives None.
+    Let the user pick one choice. Cancelling gives None. Without choices there is
+    no question: the result is None, and the default does not matter.
 
     Args:
         prompt: The question
@@ -33,6 +34,8 @@ def multiselect(
 ) -> List[T]:
     """
     Let the user pick any number of choices. Cancelling gives an empty list.
+    Without choices there is no question: the result is an empty list, and the
+    defaults do not matter.
 
     Args:
         prompt: The question
@@ -41,9 +44,10 @@ def multiselect(
     """
     ...
 
-def prompt(message: str, default: Optional[str] = None) -> str:
+def prompt(message: str, default: Any = None) -> str:
     """
     Ask for a line of text. Cancelling gives the default, or "" without one.
+    The default can be any value, and the result is its text.
     """
     ...
 

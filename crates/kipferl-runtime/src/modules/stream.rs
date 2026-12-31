@@ -465,7 +465,7 @@ pub mod console {
     const FULLY_BUFFERED: c_int = 0;
 
     /// The `errno` of a failed flush and the file it wrote to.
-    type LostOutput = (c_int, Option<(u64, u64)>);
+    pub type LostOutput = (c_int, Option<(u64, u64)>);
 
     /// The last failed flush.
     static BROKEN: Mutex<Option<LostOutput>> = Mutex::new(None);
@@ -523,6 +523,24 @@ pub mod console {
             *broken = Some((errno, identity(libc::STDOUT_FILENO)));
         }
         Err(fail)
+    }
+
+    /// The last failed flush so far, for `forget_closed_pipe`.
+    pub fn remembered() -> Option<LostOutput> {
+        BROKEN.lock().ok().and_then(|broken| *broken)
+    }
+
+    /// Forget a closed pipe that was found after `before`, and drop what it did
+    /// not take. For output that may get lost without a word.
+    pub fn forget_closed_pipe(before: Option<LostOutput>) {
+        let found = remembered();
+        if found != before && matches!(found, Some((libc::EPIPE, _))) {
+            // SAFETY: the stream is open.
+            unsafe { __fpurge(handle()) };
+            if let Ok(mut broken) = BROKEN.lock() {
+                *broken = before;
+            }
+        }
     }
 
     fn report() -> Fail {

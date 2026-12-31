@@ -51,7 +51,9 @@ After the answer, one line with the question and the answer takes its place.
 ### Returns
 
 - The selected choice
-- `None` - If cancelled (Escape or Ctrl+C)
+- `None` - If cancelled (Escape or Ctrl+C), or if `choices` is empty
+
+An empty list asks no question, so `default` does not matter then.
 
 ### Navigation
 
@@ -99,7 +101,9 @@ The user sees this list:
 ### Returns
 
 - `list` - List of selected choices
-- Empty list `[]` - If cancelled
+- Empty list `[]` - If cancelled, or if `choices` is empty
+
+An empty list of choices asks no question, so `defaults` does not matter then.
 
 ### Navigation
 
@@ -166,7 +170,7 @@ Creating my-app...
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `message` | str | required | Prompt message |
-| `default` | str | None | Default value (shown and used if Enter pressed) |
+| `default` | any | None | Default value (shown and used if Enter pressed). The result is its text, so `8080` gives `"8080"` |
 
 ### Returns
 

@@ -165,6 +165,22 @@ fn the_parts_of_a_key_belong_together() {
     assert!(child.wait().expect("wait for runtime").success());
 }
 
+// The buffer of standard input has 8 KiB, and a key can cross its end.
+#[test]
+fn a_key_can_start_anywhere_in_what_arrives() {
+    let source = "import term\nkeys = []\nwhile key := term.read_key(): keys.append(key)\nprint(len(keys), keys[-3:])";
+    for before in (0..10_usize).chain(8_188..8_194) {
+        let output = run(
+            source,
+            format!("{}\x1b[Bé\r", "j".repeat(before)).as_bytes(),
+        );
+        assert_eq!(
+            text(&output.stdout),
+            format!("{} ['down', 'é', 'enter']\n", before.saturating_add(3))
+        );
+    }
+}
+
 #[test]
 fn a_cursor_moves_by_one_without_a_number() {
     let output = run("import term; term.cursor_up(None); term.cursor_up()", b"");

@@ -411,19 +411,24 @@ callback!(progress, |arguments| {
     let elapsed = arguments
         .some(5)
         .map(|value| {
-            value.value().number().ok_or_else(|| {
-                type_error(&format!(
-                    "elapsed must be a number or None, not {}",
-                    value.type_name()
-                ))
-            })
+            value
+                .value()
+                .number()
+                .map(tui_core::elapsed)
+                .or_else(|| characters(value).map(|text| one_line(&text, None)))
+                .ok_or_else(|| {
+                    type_error(&format!(
+                        "elapsed must be a number, a string or None, not {}",
+                        value.type_name()
+                    ))
+                })
         })
         .transpose()?;
 
     let mut behind = format!(" {}", tui_core::percent(current, total));
     if let Some(elapsed) = elapsed {
         behind.push_str("  ");
-        behind.push_str(&tui_core::elapsed(elapsed));
+        behind.push_str(&elapsed);
     }
     let room = status_columns().map(|columns| columns.saturating_sub(width(&behind)));
     let mut before = String::new();
