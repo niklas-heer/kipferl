@@ -6,10 +6,10 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux-x86_64 | raw | core | 0.10.0 | `b1248a078c850b82` | 1190 | 58 | 166 |
-| linux-x86_64 | raw | full | 0.10.0 | `2c56a450d874f202` | 1339 | 74 | 1 |
-| linux-x86_64 | run | full | 0.10.0 | `93b5f73eb4f3cea6` | 1339 | 72 | 3 |
-| linux-x86_64 | built | full | 0.10.0 | `93b5f73eb4f3cea6` | 1310 | 98 | 6 |
+| linux-x86_64 | raw | core | 0.10.0 | `222e0e178f2ce82d` | 1374 | 61 | 183 |
+| linux-x86_64 | raw | full | 0.10.0 | `737e8d04539207eb` | 1540 | 77 | 1 |
+| linux-x86_64 | run | full | 0.10.0 | `91ac90d523278dad` | 1540 | 75 | 3 |
+| linux-x86_64 | built | full | 0.10.0 | `91ac90d523278dad` | 1511 | 101 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
@@ -20,14 +20,14 @@ have counts as a difference here.
 
 ## Summary
 
-- Behaviours that match CPython: 1314. Known to differ: 100.
-- Differences: 42 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
+- Behaviours that match CPython: 1515. Known to differ: 103.
+- Differences: 43 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
 - Whole scripts that run unchanged with `kipferl run`: 37 of 50.
-- Public names of the listed modules and syntax nodes: 674 verified, 5,446 untested, 412 different, 184 unknown, 3,557 missing.
+- Public names of the listed modules and syntax nodes: 845 verified, 5,275 untested, 412 different, 184 unknown, 3,557 missing.
 - Random expressions with the same result: 2,933 of 3,000.
 
 A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves
-the listed behaviours only. `untested` means that it exists and nobody checked what it does.
+the listed behaviours only. `untested` means that it exists and that no case checks what it does. The [matrix](#the-core-of-the-language) compares 234 of these names with CPython.
 
 ## Gives another result
 
@@ -45,7 +45,7 @@ These raise no error: a program goes on with another value than under CPython. R
 
 | What differs | Names | Case |
 | --- | --- | --- |
-| a constant has another value or type that hardly any script reads | `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more. `tempfile.TMP_MAX` gives `10000` instead of `238328` |  |
+| the constant has another value or type than in CPython | `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more. `tempfile.TMP_MAX` gives `10000` instead of `238328` |  |
 | a function stands in for the class, so `type(x)` is something else, and `isinstance(x, zip)` raises TypeError | `abc.abstractclassmethod`, `abc.abstractproperty`, `abc.abstractstaticmethod` and 10 more. `type(map(len, [])) is map` gives `False` instead of `True` |  |
 | `signal.Handlers` is a class of its own and no IntEnum | `signal.Handlers`. `isinstance(signal.SIG_DFL, int)` gives `False` instead of `True` |  |
 | the base classes of io have the names of their private counterparts | `io.BufferedIOBase`, `io.IOBase`, `io.RawIOBase` and 1 more. `repr(io.IOBase)` gives `"<class '_io._IOBase'>"` instead of `"<class 'io.IOBase'>"` |  |
@@ -69,6 +69,7 @@ These raise no error: a program goes on with another value than under CPython. R
 | `str()` and `timestamp()` ask a tzinfo in another order: `utcoffset()` again where CPython calls `dst()` | `` the output matches, but Kipferl takes another path: step 9 is line 15, function dst in CPython and line 12, fu `` | [subclasses](cases/datetime/subclasses.py) |
 | a member can be replaced or deleted through the class, because the class of an enum has no `__setattr__` and `__delattr__` of its own | `` stdout line 1: expected "AttributeError cannot reassign member 'RED'", got 'replaced' `` | [replace_a_member](cases/enum/replace_a_member.py) |
 | `json.dumps` with indent stops at 9997 levels, whatever the recursion limit is | `` stdout line 1: expected 'RecursionError maximum recursion depth exceeded', got '3601 4401' `` | [indent_recursion](cases/json/indent_recursion.py) |
+| with the future statement, an annotation in double quotes keeps them, and CPython shows single quotes | `` stdout line 1: expected '1 {\'value\': "\'Text\'", \'return\': \'None\'}', got '1 {\'value\': \'"Text"\', \'re `` | [future_quoted_annotation](cases/language/future_quoted_annotation.py) |
 | A built-in module gets the real built-in modules while it loads, whatever is in `sys.modules` | `` stdout line 1: expected 'ModuleNotFoundError import of locale halted; None in sys.modules', got 'calendar' `` | [import_fake_inside_the_library](cases/language/import_fake_inside_the_library.py) |
 | A built-in module removed from `sys.modules` comes back as the same object, not as a new one | `` stdout line 3: expected 'False', got 'True' `` | [import_removed_library_module](cases/language/import_removed_library_module.py) |
 | a module of the standard library wins over a file of the same name next to the script | `` stdout line 1: expected 'my own choice', got 'an option' `` | [import_shadows_library](cases/language/import_shadows_library.py) |
@@ -135,10 +136,11 @@ A program stops here with an error, and everything it printed before is right.
 | a class cannot extend int, str, list and most other built-in types | `` TypeError: type 'list' is not an acceptable base type `` | [subclass_list](cases/builtins/subclass_list.py), [mixed_in_types](cases/enum/mixed_in_types.py) |
 | there are no locales, so LocaleTextCalendar and LocaleHTMLCalendar are missing | `` AttributeError: module 'calendar' has no attribute 'LocaleTextCalendar' `` | [locale_names](cases/calendar/locale_names.py) |
 | repr and == of these classes are Python code, which stops at the recursion limit | `` RecursionError: maximum recursion depth exceeded `` | [nested_containers](cases/collections/nested_containers.py) |
-| native functions want a real str | `` TypeError: expected 'str', got 'Status' `` | [str_enum_keys](cases/enum/str_enum_keys.py) |
+| functions that want text, such as `str.join` and `str.replace`, refuse a member with TypeError. Pass `member.value` instead | `` TypeError: expected 'str', got 'Status' `` | [str_enum_keys](cases/enum/str_enum_keys.py) |
 | Kipferl cannot choose the local address of a connection, so it refuses `source_address` with an error | `` NotImplementedError: Kipferl does not support source_address: the system chooses the local address of a connec `` | [local_address](cases/http/local_address.py) |
 | `importlib.reload()` does not load a built-in module again and raises ImportError | `` ImportError: Kipferl cannot reload the built-in module 'json' `` | [reload_library_module](cases/importlib/reload_library_module.py) |
 | `importlib.reload()` refuses an object whose class extends `types.ModuleType` | `` TypeError: reload() argument must be a module `` | [reload_module_subclass](cases/importlib/reload_module_subclass.py) |
+| an int has at most 64 bits, so a larger whole number in the text raises OverflowError | `` OverflowError: integer overflow: the result does not fit in a 64-bit int `` | [numbers_over_64_bits](cases/json/numbers_over_64_bits.py) |
 | a built app needs every imported module when it is built, so kipferl build refuses one that only the program puts into `sys.modules` (only built) | `` kipferl build failed: Error: Build failed: case.py:14: unsupported import 'missing'. Add a local missing/__ini `` | [import_asks_sys_modules](cases/language/import_asks_sys_modules.py), [import_of_none_in_sys_modules](cases/language/import_of_none_in_sys_modules.py), [import_star_from_an_object](cases/language/import_star_from_an_object.py) |
 | a folder without `__init__.py` is not a package | `` ModuleNotFoundError: No module named 'plain' `` | [import_folder_without_init](cases/language/import_folder_without_init.py) |
 | `\N{NAME}` escapes are not supported | `` SyntaxError: \N{...} escapes are not supported by Kipferl yet; use \u or \U instead `` | [unicode_escapes](cases/language/unicode_escapes.py) |
@@ -165,7 +167,6 @@ A program stops here with an error, and everything it printed before is right.
 | `issubclass(5, ())` raises TypeError instead of giving False | `` issubclass(5, ()) `` |  |
 | `pop()` of an empty dict hashes the key, CPython does not | `` {}.pop([], None) `` |  |
 | `except*` and ExceptionGroup are not supported | `` try: raise KeyError(1) ``<br>`` except* KeyError: pass ``<br>`` 'caught' `` |  |
-| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` |  |
 | a result that is far too large raises ValueError instead of MemoryError | `` 'a' * 2 ** 62 `` |  |
 | an object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` |  |
 | `type(None)()` raises TypeError | `` type(None)() `` |  |
@@ -195,6 +196,7 @@ The program does the same. A warning or a traceback reads differently.
 | an octal escape above \377 gets the warning for an unknown escape | `` stderr line 1: expected "<cwd>/case.py:3: SyntaxWarning: invalid octal escape sequence '\\777'", got "<cwd>/ca `` | [octal_escape_warning](cases/builtins/octal_escape_warning.py) |
 | a built app shows the file name alone, because the path on the computer that built it says nothing on another one (only built) | `` stderr line 2: expected '  File "<cwd>/case.py", line 10, in convert', got '  File "case.py", line 10, in conv `` | [traceback_chain](cases/builtins/traceback_chain.py), [traceback_frames](cases/builtins/traceback_frames.py), [traceback_markers](cases/builtins/traceback_markers.py), [chained_exceptions](cases/traceback/chained_exceptions.py), [format_functions](cases/traceback/format_functions.py), [warn](cases/warnings/warn.py) |
 | a traceback does not mark the part of the line that failed | `` stderr line 4: expected '          ^^^^^^^^^', got '  File "<cwd>/case.py", line 4, in total' `` | [traceback_markers](cases/builtins/traceback_markers.py) |
+| unpacking an object that is no iterable gives the error text of a for loop | `` TypeError: 'int' object is not iterable `` | [unpack_a_number](cases/language/unpack_a_number.py) |
 | the text of the error differs, it shows the line of the document | `` tomllib.TOMLDecodeError: invalid TOML: TOML parse error at line 2, column 4 `` | [decode_error_text](cases/tomllib/decode_error_text.py) |
 | another text says that the `__dict__` of a module cannot be replaced | `` AttributeError: property '__dict__' of 'module' object has no setter `` | [module_names_are_fixed](cases/types/module_names_are_fixed.py) |
 
@@ -264,7 +266,6 @@ compares each combination with CPython. These are the causes of everything that 
 
 | What differs | Example | CPython | Kipferl | Case |
 | --- | --- | --- | --- | --- |
-| '{0[0]}'.format(5) raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` | TypeError: `` 'int' object is not subscriptable `` | AttributeError: `` 'int' object has no attribute '__getitem__' `` |  |
 | memoryview is missing | `` memoryview(b'ab')[0] `` | `` 97 `` | NameError: `` name 'memoryview' is not defined `` |  |
 | functions and classes have no __type_params__ | `` def f[T](x: T): return x ``<br>`` len(f.__type_params__) `` | `` 1 `` | AttributeError: `` 'function' object has no attribute '__type_params__' `` |  |
 | '__annotations__' is missing if only attributes have an annotation, such as 'point.x: int = 1' | `` class A: pass ``<br>`` A.x: int = 1 ``<br>`` __annotations__ `` | `` dict{} `` | NameError: `` name '__annotations__' is not defined `` |  |
@@ -298,16 +299,16 @@ compares each combination with CPython. These are the causes of everything that 
 | an object with only one of __setitem__ and __delitem__ raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` | AttributeError: `` __delitem__ `` | TypeError: `` 'A' object does not support item deletion `` |  |
 | 'data[::0] = 7' of a bytearray raises TypeError for the value, CPython ValueError for the step | `` data = bytearray(b'abc') ``<br>`` data[::0] = 7 ``<br>`` data `` | ValueError: `` slice step cannot be zero `` | TypeError: `` can assign only bytes, buffers, or iterables of ints in range(0, 256) `` |  |
 
-For background: 578,603 combinations, 47,182 differ. The number is no score, because one missing type counts in every combination
+For background: 578,603 combinations, 47,062 differ. The number is no score, because one missing type counts in every combination
 that contains it. The order inside a table is a judgement of people, not a measurement.
 
-The text of an error does not count as a difference above, but it differs in 116,423 of the 446,913 combinations that raise the right type of exception: `` x = '' ``<br>`` y = 0 ``<br>`` z = 0 ``<br>`` w = 0 ``<br>`` result = x.rsplit(y, z, sep=w) ``<br>`` [result, x] `` gives `` TypeError: rsplit() takes at most 2 arguments (3 given) `` in CPython and `` TypeError: rsplit() got multiple values for argument 'sep' `` in Kipferl.
+The text of an error does not count as a difference above, but it differs in 116,426 of the 447,027 combinations that raise the right type of exception: `` x = '' ``<br>`` y = 0 ``<br>`` z = 0 ``<br>`` w = 0 ``<br>`` result = x.rsplit(y, z, sep=w) ``<br>`` [result, x] `` gives `` TypeError: rsplit() takes at most 2 arguments (3 given) `` in CPython and `` TypeError: rsplit() got multiple values for argument 'sep' `` in Kipferl.
 
 ## Forms of a call
 
 A form is a number of arguments, such as `dir()` and `dir(value)`, or a keyword, such as `sorted(values, key=...)`. The matrix calls every
 built-in function and method in every form that CPython takes. For the modules, a form counts as tested when a case that is written for
-the name calls it that way and its output needs the keyword: 1,028 forms are tested, 6,710 are not. A case passes 35 more
+the name calls it that way and its output needs the keyword: 1,144 forms are tested, 6,592 are not. A case passes 37 more
 keywords, but its output is the same without them. `python3 conformance/run.py forms json` lists all of them for a module. A tested form
 stays tested, so the list grows only when Kipferl gets a new name.
 
@@ -356,8 +357,8 @@ The other way round, 259 names also accept a call that CPython refuses. A script
 
 | Module | Tested | Passed without effect | Not tested |
 | --- | --- | --- | --- |
-| `abc` | 6 | 2 | 14 |
-| `argparse` | 21 | 2 | 242 |
+| `abc` | 7 | 2 | 13 |
+| `argparse` | 32 | 2 | 231 |
 | `array` | 2 | 0 | 18 |
 | `atexit` | 1 | 0 | 3 |
 | `base64` | 13 | 0 | 1 |
@@ -366,27 +367,27 @@ The other way round, 259 names also accept a call that CPython refuses. A script
 | `builtins` | 0 | 0 | 54 |
 | `calendar` | 15 | 0 | 285 |
 | `cmath` | 19 | 0 | 9 |
-| `collections` | 26 | 0 | 292 |
+| `collections` | 31 | 0 | 287 |
 | `collections.abc` | 0 | 0 | 137 |
-| `configparser` | 23 | 1 | 367 |
+| `configparser` | 25 | 1 | 365 |
 | `contextlib` | 11 | 1 | 16 |
 | `copy` | 4 | 0 | 6 |
 | `copyreg` | 4 | 0 | 12 |
-| `csv` | 15 | 0 | 33 |
+| `csv` | 21 | 0 | 27 |
 | `dataclasses` | 15 | 0 | 50 |
-| `datetime` | 37 | 1 | 123 |
-| `difflib` | 9 | 1 | 142 |
+| `datetime` | 51 | 1 | 109 |
+| `difflib` | 12 | 2 | 138 |
 | `dis` | 0 | 0 | 1 |
 | `enum` | 4 | 0 | 370 |
-| `fileinput` | 7 | 4 | 37 |
+| `fileinput` | 9 | 4 | 35 |
 | `fnmatch` | 2 | 0 | 9 |
-| `functools` | 7 | 0 | 34 |
+| `functools` | 9 | 0 | 32 |
 | `gc` | 2 | 0 | 5 |
 | `getopt` | 4 | 0 | 14 |
 | `glob` | 3 | 0 | 9 |
 | `grp` | 3 | 0 | 8 |
 | `gzip` | 11 | 1 | 54 |
-| `hashlib` | 5 | 4 | 15 |
+| `hashlib` | 7 | 4 | 13 |
 | `heapq` | 9 | 0 | 6 |
 | `hmac` | 1 | 0 | 17 |
 | `http.client` | 8 | 3 | 74 |
@@ -397,39 +398,39 @@ The other way round, 259 names also accept a call that CPython refuses. A script
 | `json` | 25 | 0 | 48 |
 | `keyword` | 2 | 0 | 0 |
 | `linecache` | 0 | 0 | 12 |
-| `logging` | 10 | 2 | 343 |
+| `logging` | 16 | 2 | 337 |
 | `math` | 45 | 0 | 26 |
-| `operator` | 4 | 0 | 55 |
-| `optparse` | 5 | 0 | 298 |
-| `os` | 40 | 0 | 367 |
-| `os.path` | 28 | 0 | 41 |
-| `pathlib` | 29 | 2 | 431 |
+| `operator` | 18 | 0 | 41 |
+| `optparse` | 6 | 0 | 297 |
+| `os` | 48 | 1 | 358 |
+| `os.path` | 32 | 0 | 37 |
+| `pathlib` | 36 | 2 | 424 |
 | `pickle` | 15 | 1 | 38 |
 | `posixpath` | 23 | 0 | 46 |
 | `pprint` | 16 | 0 | 43 |
 | `pwd` | 3 | 0 | 6 |
-| `random` | 21 | 0 | 60 |
-| `re` | 26 | 0 | 97 |
+| `random` | 22 | 0 | 59 |
+| `re` | 38 | 0 | 85 |
 | `reprlib` | 15 | 0 | 39 |
 | `secrets` | 1 | 0 | 12 |
-| `shlex` | 6 | 0 | 29 |
-| `shutil` | 18 | 1 | 116 |
+| `shlex` | 7 | 0 | 28 |
+| `shutil` | 20 | 1 | 114 |
 | `signal` | 10 | 0 | 11 |
-| `sqlite3` | 10 | 3 | 84 |
+| `sqlite3` | 13 | 3 | 81 |
 | `stat` | 0 | 0 | 13 |
 | `statistics` | 24 | 0 | 54 |
 | `string` | 2 | 0 | 38 |
 | `struct` | 7 | 0 | 21 |
 | `subprocess` | 26 | 0 | 161 |
-| `sys` | 3 | 0 | 40 |
-| `tarfile` | 22 | 0 | 235 |
+| `sys` | 4 | 0 | 39 |
+| `tarfile` | 23 | 0 | 234 |
 | `tempfile` | 5 | 3 | 115 |
-| `textwrap` | 0 | 0 | 44 |
+| `textwrap` | 5 | 0 | 39 |
 | `time` | 7 | 0 | 26 |
 | `tomllib` | 4 | 0 | 4 |
 | `traceback` | 23 | 0 | 22 |
 | `types` | 7 | 0 | 46 |
-| `typing` | 18 | 0 | 211 |
+| `typing` | 20 | 0 | 209 |
 | `unicodedata` | 6 | 0 | 0 |
 | `unittest` | 35 | 0 | 90 |
 | `urllib.parse` | 31 | 1 | 157 |
@@ -473,6 +474,7 @@ and the object.
 - [`calendar.calendar.text-of-a-year`](cases/calendar/calendar_text.py): not in raw core
 - [`calendar.day_name.names-as-a-sequence`](cases/calendar/names.py): not in raw core
 - [`calendar.month.text-of-a-month`](cases/calendar/month_text.py): not in raw core
+- [`calendar.month_abbr.starts-with-an-empty-name`](cases/calendar/short_month_names.py): not in raw core
 - [`calendar.month_name.names-as-a-sequence`](cases/calendar/names.py): not in raw core
 - [`calendar.monthrange.first-weekday-and-length`](cases/calendar/dates.py): not in raw core
 - [`calendar.setfirstweekday.changes-later-calendars`](cases/calendar/setfirstweekday_state.py): not in raw core
@@ -496,11 +498,14 @@ and the object.
 - [`cmath.tanh.keeps-small-numbers`](cases/cmath/small_numbers.py): not in raw core
 - [`fileinput.FileInput.nextfile-and-readline`](cases/fileinput/file_input_methods.py): not in raw core
 - [`fileinput.FileInput.wrong-options`](cases/fileinput/input_errors.py): not in raw core
+- [`fileinput.filename.is-the-file-of-the-last-line`](cases/fileinput/which_file.py): not in raw core
 - [`fileinput.hook_compressed.opens-gzip-files`](cases/fileinput/hook_compressed.py): not in raw core
 - [`fileinput.input.changes-files-in-place`](cases/fileinput/input_inplace.py): not in raw core
 - [`fileinput.input.lines-and-positions`](cases/fileinput/input_positions.py): not in raw core
 - [`fileinput.input.standard-input`](cases/fileinput/input_stdin.py): not in raw core
+- [`fileinput.isstdin.is-true-for-a-dash`](cases/fileinput/which_file.py): not in raw core
 - [`getopt.GetoptError.message-and-option`](cases/getopt/getopt_errors.py): not in raw core
+- [`getopt.error.is-another-name-of-the-exception`](cases/getopt/error_class.py): not in raw core
 - [`getopt.getopt.short-and-long-options`](cases/getopt/getopt_options.py): not in raw core
 - [`getopt.gnu_getopt.options-after-arguments`](cases/getopt/gnu_getopt_mixed.py): not in raw core
 - [`grp.getgrall.lists-the-groups`](cases/grp/groups.py): not in raw core
@@ -516,6 +521,8 @@ and the object.
 - [`gzip.open.rejects-wrong-arguments`](cases/gzip/open_errors.py): not in raw core
 - [`gzip.open.reports-damaged-files`](cases/gzip/open_errors.py): not in raw core
 - [`gzip.open.returns-the-data-before-a-damaged-end`](cases/gzip/damaged_end.py): not in raw core
+- [`hashlib.HASH.hexdigest.writes-the-digest-as-text`](cases/hashlib/digests_in_parts.py): not in raw core
+- [`hashlib.HASH.update.adds-to-what-came-before`](cases/hashlib/digests_in_parts.py): not in raw core
 - [`hashlib.md5.takes-its-argument-by-name`](cases/hashlib/arguments_by_name.py): not in raw core
 - [`hashlib.sha1.takes-its-argument-by-name`](cases/hashlib/arguments_by_name.py): not in raw core
 - [`hashlib.sha256.accepts-only-bytes`](cases/hashlib/input.py): not in raw core
@@ -532,6 +539,7 @@ and the object.
 - [`http.client.HTTPSConnection.uses-the-context-of-the-caller`](cases/http/own_context.py): not in raw core
 - [`optparse.Option.own-types`](cases/optparse/own_type.py): not in raw core
 - [`optparse.OptionError.wrong-definitions`](cases/optparse/option_errors.py): not in raw core
+- [`optparse.OptionParser.add_option.takes-names-actions-and-defaults`](cases/optparse/add_options.py): not in raw core
 - [`optparse.OptionParser.callback-gets-the-parser`](cases/optparse/callback.py): not in raw core
 - [`optparse.OptionParser.help-option-ends-the-program`](cases/optparse/help_option.py): not in raw core
 - [`optparse.OptionParser.message-of-each-mistake`](cases/optparse/parse_errors.py): not in raw core
@@ -564,14 +572,17 @@ and the object.
 - [`shutil.make_archive.writes-a-zip-file`](cases/shutil/make_archive_zip.py): not in raw core
 - [`shutil.unpack_archive.reads-a-zip-file`](cases/shutil/make_archive_zip.py): not in raw core
 - [`sqlite3.Connection.close.discards-uncommitted-changes`](cases/sqlite3/close.py): not in raw core
+- [`sqlite3.Connection.cursor.gives-independent-cursors`](cases/sqlite3/run_statements.py): not in raw core
 - [`sqlite3.Connection.execute.opens-a-transaction-before-changes`](cases/sqlite3/transactions.py): not in raw core
 - [`sqlite3.Connection.execute.raises-the-database-errors`](cases/sqlite3/errors.py): not in raw core
 - [`sqlite3.Connection.executemany.uses-one-transaction`](cases/sqlite3/executemany.py): not in raw core
 - [`sqlite3.Connection.executescript.commits-first`](cases/sqlite3/executescript.py): not in raw core
 - [`sqlite3.Connection.isolation_level.none-means-autocommit`](cases/sqlite3/isolation_level.py): not in raw core
 - [`sqlite3.Connection.rollback.discards-uncommitted-changes`](cases/sqlite3/transactions.py): not in raw core
+- [`sqlite3.Cursor.execute.fills-in-parameters`](cases/sqlite3/run_statements.py): not in raw core
 - [`sqlite3.Cursor.fetchmany.shares-its-position-with-the-other-ways-to-read`](cases/sqlite3/cursor.py): not in raw core
 - [`sqlite3.Error.has-the-code-of-sqlite`](cases/sqlite3/error_codes.py): not in raw core
+- [`sqlite3.IntegrityError.is-raised-for-broken-rules`](cases/sqlite3/run_statements.py): not in raw core
 - [`sqlite3.Row.reads-columns-by-index-and-by-name`](cases/sqlite3/row.py): not in raw core
 - [`sqlite3.connect.attaches-a-shared-database-in-memory`](cases/sqlite3/attach_shared_cache.py): not in raw core
 - [`sqlite3.connect.autocommit-option-controls-transactions`](cases/sqlite3/autocommit_option.py): not in raw core
@@ -596,7 +607,13 @@ and the object.
 - [`tarfile.TarFile.getnames.lists-every-member`](cases/tarfile/members.py): not in raw core
 - [`tarfile.TarFile.gettarinfo.reads-owner-and-times`](cases/tarfile/add_a_tree.py): not in raw core
 - [`tarfile.TarInfo.frombuf.checks-the-header`](cases/tarfile/damaged_archives.py): not in raw core
+- [`tarfile.TarInfo.gid.is-stored`](cases/tarfile/facts_about_a_member.py): not in raw core
+- [`tarfile.TarInfo.gname.is-stored`](cases/tarfile/facts_about_a_member.py): not in raw core
+- [`tarfile.TarInfo.isfile.is-false-for-folders-and-links`](cases/tarfile/facts_about_a_member.py): not in raw core
+- [`tarfile.TarInfo.name.is-the-path-in-the-archive`](cases/tarfile/facts_about_a_member.py): not in raw core
 - [`tarfile.TarInfo.tobuf.reports-what-a-format-cannot-hold`](cases/tarfile/formats.py): not in raw core
+- [`tarfile.TarInfo.uid.is-stored`](cases/tarfile/facts_about_a_member.py): not in raw core
+- [`tarfile.TarInfo.uname.is-stored`](cases/tarfile/facts_about_a_member.py): not in raw core
 - [`tarfile.data_filter.cleans-the-metadata`](cases/tarfile/extract_with_filters.py): not in raw core
 - [`tarfile.fully_trusted_filter.extracts-everything`](cases/tarfile/links_through_links.py): not in raw core
 - [`tarfile.is_tarfile.recognizes-archives`](cases/tarfile/compressed_modes.py): not in raw core
@@ -606,6 +623,7 @@ and the object.
 - [`tarfile.open.reports-damaged-archives`](cases/tarfile/damaged_archives.py): not in raw core
 - [`tarfile.open.writes-an-archive`](cases/tarfile/create.py): not in raw core
 - [`tarfile.tar_filter.refuses-members-that-leave-the-target`](cases/tarfile/links_through_links.py): not in raw core
+- [`tomllib.TOMLDecodeError.is-a-value-error`](cases/tomllib/broken_document.py): not in raw core
 - [`tomllib.load.hands-floats-to-a-function`](cases/tomllib/parse_float.py): not in raw core
 - [`tomllib.load.needs-a-binary-file`](cases/tomllib/values.py): not in raw core
 - [`tomllib.load.takes-no-path`](cases/tomllib/load_of_a_path.py): not in raw core
@@ -637,21 +655,37 @@ and the object.
 
 ## Behaviours that match CPython
 
-- `__future__.annotations` (missing): [defers-evaluation](cases/language/future_annotations.py).
-- `abc.ABC` (different): [refuses-classes-with-missing-methods](cases/abc/abstract_methods.py), [register-counts-in-nested-tuples](cases/abc/nested_tuples.py), [register-makes-virtual-subclasses](cases/abc/register.py).
+- `__future__.annotations` (missing): [defers-evaluation](cases/language/future_annotations.py), [keeps-annotations-as-text](cases/language/future_statements.py).
+- `abc.ABC` (different): [register-counts-in-nested-tuples](cases/abc/nested_tuples.py), [register-makes-virtual-subclasses](cases/abc/register.py).
+- `abc.abstractmethod` (verified): [keeps-a-class-from-being-made](cases/abc/abstract_methods.py).
 - `abc.abstractproperty` (different): [without-a-getter](cases/abc/abstract_properties.py).
 - `argparse.Action` (verified): [subclass-with-call](cases/argparse/custom_action.py). Parameters without a test: choices, const, default, dest, help, metavar, nargs, option_strings, required, type.
-- `argparse.ArgumentParser.add_argument` (verified): [built-in-actions](cases/argparse/actions.py), [converts-with-a-class-method](cases/argparse/type_methods.py), [nargs-in-every-form](cases/argparse/nargs_forms.py), [nargs-question-mark-is-optional](cases/argparse/optional_positional.py), [rejects-bad-definitions](cases/argparse/invalid_definitions.py).
+- `argparse.ArgumentGroup.add_argument` (verified): [shows-options-under-their-own-title](cases/argparse/layout_and_exit.py).
+- `argparse.ArgumentParser.add_argument` (verified): [built-in-actions](cases/argparse/actions.py), [converts-and-checks-values](cases/argparse/parse_arguments.py), [converts-with-a-class-method](cases/argparse/type_methods.py), [nargs-in-every-form](cases/argparse/nargs_forms.py), [nargs-question-mark-is-optional](cases/argparse/optional_positional.py), [rejects-bad-definitions](cases/argparse/invalid_definitions.py).
 - `argparse.ArgumentParser.add_argument_group` (verified): [deprecated-calls-warn-and-still-work](cases/argparse/deprecated_calls.py), [help-and-mutual-exclusion](cases/argparse/groups.py).
+- `argparse.ArgumentParser.add_mutually_exclusive_group` (verified): [refuses-two-options-at-once](cases/argparse/layout_and_exit.py).
 - `argparse.ArgumentParser.add_subparsers` (verified): [runs-commands](cases/argparse/subparsers.py).
 - `argparse.ArgumentParser.error` (verified): [text-and-exit-status](cases/argparse/errors.py).
 - `argparse.ArgumentParser` (verified): [exit-on-error-false](cases/argparse/exit_on_error.py), [fromfile-prefix-and-file-type](cases/argparse/file_type_and_prefix.py), [parents-defaults-and-abbreviations](cases/argparse/parents_defaults.py), [replaced-matcher-attributes](cases/argparse/replaced_matchers.py). Parameters without a test: description, epilog, formatter_class, usage.
+- `argparse.ArgumentParser.exit` (verified): [prints-the-message-and-sets-the-status](cases/argparse/layout_and_exit.py).
 - `argparse.ArgumentParser.format_help` (verified): [uses-a-replaced-terminal-size](cases/argparse/replaced_terminal_size.py).
 - `argparse.ArgumentParser.format_usage` (verified): [wraps-long-usage](cases/argparse/usage_wrapping.py).
+- `argparse.ArgumentParser.parse_args` (verified): [fills-a-namespace-from-argv](cases/argparse/parse_arguments.py), [stops-at-wrong-input-with-status-2](cases/argparse/parse_arguments.py), [takes-every-way-to-write-an-option](cases/argparse/parse_arguments.py).
+- `argparse.ArgumentParser.parse_intermixed_args` (verified): [takes-options-between-the-files](cases/argparse/special_values.py). Parameters without a test: namespace.
 - `argparse.ArgumentParser.parse_known_args` (verified): [and-intermixed](cases/argparse/known_args.py). Parameters without a test: namespace.
 - `argparse.ArgumentParser.print_help` (verified): [layout-and-wrapping](cases/argparse/help_output.py). Parameters without a test: file.
+- `argparse.ArgumentParser.prog` (verified): [names-the-program-in-every-message](cases/argparse/layout_and_exit.py).
+- `argparse.ArgumentParser.set_defaults` (verified): [connects-a-command-with-its-function](cases/argparse/commands_with_defaults.py), [replaces-the-default-of-an-argument](cases/argparse/commands_with_defaults.py).
+- `argparse.ArgumentTypeError` (verified): [gives-the-message-of-the-type](cases/argparse/special_values.py).
+- `argparse.BooleanOptionalAction` (verified): [adds-a-no-form](cases/argparse/special_values.py). Parameters without a test: choices, default, dest, help, metavar, option_strings, required, type.
+- `argparse.FileType` (verified): [opens-the-named-file](cases/argparse/file_type_open.py). Parameters without a test: encoding, errors.
 - `argparse.HelpFormatter` (verified): [every-formatter-class](cases/argparse/formatters.py). Parameters without a test: indent_increment.
 - `argparse.Namespace` (verified): [repr-equality-and-membership](cases/argparse/namespace.py).
+- `argparse.REMAINDER` (verified): [takes-everything-that-follows](cases/argparse/special_values.py).
+- `argparse.RawDescriptionHelpFormatter` (verified): [keeps-the-lines-of-the-description](cases/argparse/layout_and_exit.py). Parameters without a test: indent_increment, max_help_position, prog, width.
+- `argparse.RawTextHelpFormatter` (verified): [keeps-the-lines-of-every-text](cases/argparse/layout_and_exit.py). Parameters without a test: indent_increment, max_help_position, prog, width.
+- `argparse.SUPPRESS` (verified): [hides-help-and-leaves-the-name-out](cases/argparse/special_values.py).
+- `argparse.SubParsersAction.add_parser` (verified): [gives-each-command-its-own-arguments](cases/argparse/commands_with_defaults.py).
 - `array._array_reconstructor` (unknown): [checks-its-arguments](cases/array/pickled_state.py), [reads-every-machine-format](cases/array/pickled_state.py).
 - `array.array` (verified): [can-be-joined-and-searched-as-bytes](cases/array/used_as_bytes.py), [copies-are-plain-arrays](cases/array/pickled_state.py), [has-the-state-of-cpython-in-a-pickle](cases/array/pickled_state.py), [holds-characters](cases/array/unicode_items.py), [is-written-to-a-file-as-its-memory](cases/array/used_as_bytes.py), [reads-bytes-as-machine-values](cases/array/bytes.py), [rejects-integers-that-do-not-fit](cases/array/integer_limits.py), [rounds-f-items-to-32-bits](cases/array/float_items.py), [shows-its-type-and-contents](cases/array/repr.py).
 - `array.array.frombytes` (unknown): [appends-machine-values](cases/array/bytes.py).
@@ -688,6 +722,7 @@ and the object.
 - `builtins.IndentationError` (verified): [fields-from-the-second-argument](cases/builtins/syntax_error_fields.py).
 - `builtins.ModuleNotFoundError.name` (verified): [is-the-missing-module](cases/builtins/import_error_names.py).
 - `builtins.NameError` (verified): [name-of-the-variable](cases/builtins/name_error_name.py).
+- `builtins.NotImplemented` (verified): [lets-the-other-operand-answer](cases/builtins/not_implemented_value.py).
 - `builtins.OSError` (verified): [args-without-a-file-name](cases/builtins/os_error_without_a_file.py), [fields-that-a-program-sets](cases/builtins/oserror_fields.py), [takes-any-number-of-positional-arguments-only](cases/builtins/oserror_arguments.py).
 - `builtins.RecursionError` (verified): [deeply-nested-containers](cases/builtins/deep_nesting.py), [nested-c-calls-have-their-own-limit](cases/builtins/nested_call_limit.py), [ordering-nested-sequences](cases/builtins/nested_order_limit.py).
 - `builtins.SyntaxError` (verified): [fields-from-the-second-argument](cases/builtins/syntax_error_fields.py), [filled-by-the-compiler](cases/builtins/syntax_error_of_the_compiler.py).
@@ -742,7 +777,7 @@ and the object.
 - `builtins.hash` (different): [nested-containers-have-no-depth-limit](cases/builtins/hash_nested.py), [whole-float-equals-int](cases/builtins/hash_of_whole_floats.py).
 - `builtins.hex` (verified): [takes-every-index](cases/builtins/number_digits.py).
 - `builtins.id` (verified): [stable-for-the-same-object](cases/builtins/id_of_a_value.py).
-- `builtins.input` (unknown): [end-of-the-input](cases/builtins/input.py), [prompt-and-line](cases/builtins/input.py).
+- `builtins.input` (unknown): [end-of-the-input](cases/builtins/input.py), [ends-with-eoferror](cases/builtins/input_line_by_line.py), [prompt-and-line](cases/builtins/input.py), [reads-one-line-and-shows-the-prompt](cases/builtins/input_line_by_line.py).
 - `builtins.int` (different): [accepts-the-base-by-name](cases/builtins/base_argument.py), [takes-only-the-base-by-name](cases/builtins/keyword_arguments.py).
 - `builtins.int.as_integer_ratio` (verified): [gives-the-number-over-one](cases/builtins/int_methods.py).
 - `builtins.int.bit_count` (verified): [counts-the-ones-of-the-absolute-value](cases/builtins/int_methods.py).
@@ -792,7 +827,7 @@ and the object.
 - `builtins.str.endswith` (verified): [limits-and-tuples](cases/builtins/str_endswith.py).
 - `builtins.str.expandtabs` (verified): [columns-in-characters](cases/builtins/str_expandtabs.py).
 - `builtins.str.find` (verified): [position-in-characters](cases/builtins/str_find.py).
-- `builtins.str.format` (verified): [nul-in-names-and-specs](cases/language/nul_characters_in_text.py), [refuses-a-format-for-objects-without-one](cases/builtins/format_of_objects.py).
+- `builtins.str.format` (verified): [errors-for-broken-fields](cases/builtins/format_field_errors.py), [nul-in-names-and-specs](cases/language/nul_characters_in_text.py), [refuses-a-format-for-objects-without-one](cases/builtins/format_of_objects.py).
 - `builtins.str.index` (verified): [position-or-error](cases/builtins/str_index.py).
 - `builtins.str.isprintable` (verified): [agrees-with-repr](cases/builtins/repr_of_every_character.py).
 - `builtins.str.ljust` (verified): [width-in-characters](cases/builtins/str_ljust.py).
@@ -824,6 +859,7 @@ and the object.
 - `calendar.calendar` (verified): [text-of-a-year](cases/calendar/calendar_text.py).
 - `calendar.day_name` (verified): [names-as-a-sequence](cases/calendar/names.py).
 - `calendar.month` (verified): [text-of-a-month](cases/calendar/month_text.py).
+- `calendar.month_abbr` (verified): [starts-with-an-empty-name](cases/calendar/short_month_names.py).
 - `calendar.month_name` (verified): [names-as-a-sequence](cases/calendar/names.py).
 - `calendar.monthrange` (verified): [first-weekday-and-length](cases/calendar/dates.py).
 - `calendar.setfirstweekday` (verified): [changes-later-calendars](cases/calendar/setfirstweekday_state.py).
@@ -846,6 +882,8 @@ and the object.
 - `cmath.tanh` (verified): [keeps-small-numbers](cases/cmath/small_numbers.py).
 - `collections.ChainMap` (verified): [looks-up-in-order-and-writes-to-the-first](cases/collections/chain_map.py), [pops-only-from-the-first-mapping](cases/collections/chain_map_pop.py).
 - `collections.Counter` (verified): [counts-ranks-and-combines](cases/collections/counter.py).
+- `collections.Counter.items` (verified): [keeps-the-order-of-first-meeting](cases/collections/counts_and_defaults.py).
+- `collections.Counter.keys` (verified): [works-like-a-set](cases/collections/counts_and_defaults.py).
 - `collections.Counter.most_common` (verified): [ties-keep-first-seen-order](cases/collections/most_common_ties.py).
 - `collections.OrderedDict` (different): [moves-and-compares-in-order](cases/collections/ordered_dict.py).
 - `collections.OrderedDict.pop` (verified): [takes-its-arguments-by-name](cases/collections/ordered_dict_pop.py).
@@ -857,9 +895,12 @@ and the object.
 - `collections.abc.Reversible` (different): [knows-the-built-in-types](cases/collections_abc/kinds_of_builtin_types.py).
 - `collections.abc.Sequence` (different): [adds-methods-to-small-containers](cases/collections_abc/mixins.py).
 - `collections.defaultdict` (verified): [creates-missing-values](cases/collections/defaultdict.py).
+- `collections.defaultdict.get` (verified): [does-not-make-a-value](cases/collections/counts_and_defaults.py).
+- `collections.defaultdict.values` (verified): [shows-the-made-values](cases/collections/counts_and_defaults.py).
 - `collections.deque` (verified): [attributes-of-a-subclass-are-its-own](cases/language/attributes_with_internal_names.py), [keeps-order-in-long-queues](cases/collections/deque_window.py), [self-containing-repr](cases/collections/self_containing_deque.py), [works-at-both-ends](cases/collections/deque.py).
 - `collections.deque.index` (verified): [with-start-and-stop](cases/collections/deque_index_range.py).
 - `collections.namedtuple` (verified): [gives-fields-names-and-defaults](cases/collections/namedtuple.py), [makes-real-tuples](cases/collections/namedtuple_is_tuple.py), [values-for-percent-format](cases/collections/namedtuple_percent_format.py). Parameters without a test: module.
+- `configparser.BasicInterpolation` (verified): [fills-in-other-options](cases/configparser/sections_and_plain_values.py).
 - `configparser.ConfigParser` (verified): [accepts-repeats-when-not-strict](cases/configparser/duplicate_option.py), [can-keep-the-case-of-options](cases/configparser/syntax_options.py), [default-section-fills-the-others](cases/configparser/default_section.py), [reads-comments-and-continued-lines](cases/configparser/syntax_options.py), [takes-other-delimiters-and-prefixes](cases/configparser/syntax_options.py), [works-like-a-mapping](cases/configparser/sections_as_mappings.py). Parameters without a test: dict_type, interpolation.
 - `configparser.ConfigParser.add_section` (verified): [rejects-a-repeated-section](cases/configparser/duplicate_section.py).
 - `configparser.ConfigParser.get` (verified): [expands-references](cases/configparser/interpolation.py), [rejects-a-lone-percent-sign](cases/configparser/lone_percent.py), [reports-missing-names](cases/configparser/errors.py), [reports-unknown-names-and-loops](cases/configparser/interpolation_errors.py). Parameters without a test: fallback.
@@ -869,6 +910,7 @@ and the object.
 - `configparser.ConfigParser.read_dict` (verified): [turns-values-into-text](cases/configparser/read_and_write.py). Parameters without a test: source.
 - `configparser.ConfigParser.read_file` (verified): [takes-lines](cases/configparser/read_and_write.py). Parameters without a test: source.
 - `configparser.ConfigParser.read_string` (verified): [adds-to-earlier-values](cases/configparser/reads_again.py), [rejects-a-repeated-option](cases/configparser/duplicate_option.py), [rejects-a-repeated-section](cases/configparser/duplicate_section.py), [reports-lines-it-cannot-read](cases/configparser/errors.py).
+- `configparser.ConfigParser.sections` (verified): [leaves-out-the-default](cases/configparser/sections_and_plain_values.py).
 - `configparser.ConfigParser.write` (verified): [keeps-sections-and-long-values](cases/configparser/read_and_write.py).
 - `configparser.Error` (verified): [is-the-base-of-all-errors](cases/configparser/errors.py). Parameters without a test: msg.
 - `configparser.ExtendedInterpolation` (verified): [reads-other-sections](cases/configparser/extended_interpolation.py), [reports-bad-references](cases/configparser/extended_interpolation.py).
@@ -896,33 +938,55 @@ and the object.
 - `copyreg.pickle` (verified): [registers-a-function-for-a-class](cases/copyreg/registry.py).
 - `copyreg.remove_extension` (verified): [forgets-a-number](cases/copyreg/extensions.py).
 - `csv.Dialect` (verified): [can-be-subclassed](cases/csv/dialects.py).
+- `csv.DictReader.fieldnames` (verified): [comes-from-the-first-row](cases/csv/rows_of_names.py).
 - `csv.DictReader` (verified): [handles-short-and-long-rows](cases/csv/reader.py), [options-as-keywords](cases/csv/dict_options.py).
 - `csv.DictWriter` (verified): [accepts-an-iterator-of-field-names](cases/csv/dict_options.py), [extrasaction-ignores-case](cases/csv/dict_options.py), [options-as-keywords](cases/csv/dict_options.py), [rejects-unknown-fields](cases/csv/writer.py).
+- `csv.DictWriter.writeheader` (verified): [writes-the-names-once](cases/csv/rows_of_names.py).
+- `csv.DictWriter.writerow` (verified): [refuses-unknown-names](cases/csv/rows_of_names.py).
+- `csv.Error` (verified): [is-raised-for-wrong-input](cases/csv/rows_of_names.py).
+- `csv.Reader.__next__` (verified): [gives-one-row-at-a-time](cases/csv/rows_of_names.py).
 - `csv.Sniffer` (verified): [finds-a-header](cases/csv/sniffer.py), [finds-the-dialect](cases/csv/sniffer.py).
+- `csv.Sniffer.sniff` (verified): [finds-the-delimiter](cases/csv/guess_the_format.py).
+- `csv.Writer.writerow` (verified): [quotes-only-what-needs-it](cases/csv/rows_of_names.py).
+- `csv.Writer.writerows` (verified): [writes-every-row](cases/csv/rows_of_names.py).
 - `csv.field_size_limit` (verified): [limits-a-field](cases/csv/data_errors.py).
 - `csv.reader` (verified): [options-as-keywords](cases/csv/formatting_options.py), [rejects-invalid-options](cases/csv/option_errors.py), [removes-line-ends-and-joins-quoted-lines](cases/csv/reader.py), [strict-reports-bad-input](cases/csv/data_errors.py).
 - `csv.register_dialect` (verified): [names-a-set-of-options](cases/csv/dialects.py).
 - `csv.writer` (verified): [options-as-keywords](cases/csv/formatting_options.py), [rejects-invalid-options](cases/csv/option_errors.py), [reports-values-it-cannot-write](cases/csv/data_errors.py), [writes-none-as-an-empty-field](cases/csv/writer.py).
 - `dataclasses.asdict` (verified): [converts-nested-values](cases/dataclasses/convert.py).
 - `dataclasses.astuple` (verified): [converts-nested-values](cases/dataclasses/convert.py).
-- `dataclasses.dataclass` (verified): [calls-post-init-with-initvars](cases/dataclasses/post_init.py), [field-with-a-descriptor](cases/dataclasses/descriptor_field.py), [frozen-class-with-subclasses-and-hooks](cases/dataclasses/frozen_subclass.py), [frozen-instances-refuse-changes](cases/dataclasses/frozen.py), [generates-init-repr-and-eq](cases/dataclasses/basics.py), [inherits-fields](cases/dataclasses/inheritance.py), [orders-and-hashes-instances](cases/dataclasses/order_and_hash.py), [prints-recursive-instances](cases/dataclasses/recursive_repr.py), [rejects-wrong-definitions](cases/dataclasses/definition_errors.py). Parameters without a test: init, kw_only, match_args, repr, slots, weakref_slot.
+- `dataclasses.dataclass` (verified): [call-errors-name-the-class](cases/functools/wraps_call_errors.py), [calls-post-init-with-initvars](cases/dataclasses/post_init.py), [field-with-a-descriptor](cases/dataclasses/descriptor_field.py), [frozen-class-with-subclasses-and-hooks](cases/dataclasses/frozen_subclass.py), [frozen-instances-refuse-changes](cases/dataclasses/frozen.py), [generates-init-repr-and-eq](cases/dataclasses/basics.py), [inherits-fields](cases/dataclasses/inheritance.py), [names-the-class-in-errors](cases/dataclasses/name_in_errors.py), [orders-and-hashes-instances](cases/dataclasses/order_and_hash.py), [prints-recursive-instances](cases/dataclasses/recursive_repr.py), [rejects-wrong-definitions](cases/dataclasses/definition_errors.py). Parameters without a test: init, kw_only, match_args, repr, slots, weakref_slot.
 - `dataclasses.field` (verified): [default_factory-makes-a-new-value](cases/dataclasses/field_factory.py), [supports-every-option](cases/dataclasses/field_options.py). Parameters without a test: hash, init, kw_only.
 - `dataclasses.replace` (verified): [copies-with-changes](cases/dataclasses/convert.py).
 - `datetime.date` (verified): [a-subclass-can-use-any-attribute](cases/datetime/attributes_of_a_subclass.py), [adds-days-and-compares-by-calendar-order](cases/datetime/date_arithmetic.py), [is-built-from-a-pickled-state](cases/datetime/pickled_state.py), [validates-prints-and-names-days](cases/datetime/date_basics.py).
+- `datetime.date.fromisoformat` (verified): [reads-a-day](cases/datetime/everyday_dates.py).
 - `datetime.date.isocalendar` (verified): [gives-a-tuple](cases/datetime/isocalendar_is_a_tuple.py), [numbers-weeks-like-iso-8601](cases/datetime/date_iso_calendar.py).
+- `datetime.date.isoformat` (verified): [writes-four-digit-years](cases/datetime/everyday_dates.py).
+- `datetime.date.today` (verified): [is-the-day-of-the-clock](cases/datetime/today.py).
 - `datetime.datetime` (verified): [adds-subtracts-and-orders](cases/datetime/datetime_arithmetic.py), [is-built-from-a-pickled-state](cases/datetime/pickled_state.py), [keeps-fold-in-copies-and-pickles](cases/datetime/pickled_state.py), [takes-year-month-day](cases/datetime/construct.py).
+- `datetime.datetime.astimezone` (verified): [keeps-the-moment-and-moves-the-clock](cases/datetime/time_zones_of_a_moment.py).
+- `datetime.datetime.combine` (verified): [joins-a-day-and-a-time](cases/datetime/everyday_dates.py).
+- `datetime.datetime.date` (verified): [drops-the-time](cases/datetime/everyday_dates.py).
+- `datetime.datetime.day` (verified): [is-a-number](cases/datetime/everyday_dates.py).
 - `datetime.datetime.fromisoformat` (verified): [reads-iso-8601-variants](cases/datetime/fromisoformat.py).
 - `datetime.datetime.fromtimestamp` (verified): [converts-both-ways-in-utc](cases/datetime/timestamps.py).
 - `datetime.datetime.isoformat` (verified): [honours-separator-and-timespec](cases/datetime/isoformat.py).
+- `datetime.datetime.isoweekday` (verified): [counts-from-monday](cases/datetime/everyday_dates.py).
 - `datetime.datetime.now` (verified): [returns-the-current-moment](cases/datetime/current_time.py).
+- `datetime.datetime.replace` (verified): [changes-single-parts](cases/datetime/everyday_dates.py).
 - `datetime.datetime.strftime` (verified): [fills-every-directive](cases/datetime/strftime.py).
 - `datetime.datetime.strptime` (verified): [explains-what-does-not-match](cases/datetime/strptime_errors.py), [parses-common-log-and-date-formats](cases/datetime/strptime.py).
 - `datetime.datetime.timetuple` (verified): [gives-a-struct-time](cases/datetime/timetuple.py).
 - `datetime.time` (verified): [holds-a-time-of-day](cases/datetime/time_values.py), [is-built-from-a-pickled-state](cases/datetime/pickled_state.py), [keeps-fold-in-copies-and-pickles](cases/datetime/pickled_state.py).
+- `datetime.time.min` (verified): [is-midnight](cases/datetime/time_zones_of_a_moment.py).
 - `datetime.timedelta` (verified): [normalizes-and-calculates-exactly](cases/datetime/timedelta_arithmetic.py), [str-shows-days-and-clock](cases/datetime/timedelta_text.py).
+- `datetime.timedelta.total_seconds` (verified): [counts-days-and-fractions](cases/datetime/everyday_dates.py).
 - `datetime.timezone` (verified): [converts-between-fixed-offsets](cases/datetime/timezones.py).
+- `datetime.timezone.utc` (verified): [is-the-zone-without-an-offset](cases/datetime/time_zones_of_a_moment.py).
 - `difflib.HtmlDiff` (verified): [builds-a-side-by-side-table](cases/difflib/html_diff.py). Parameters without a test: charjunk, linejunk.
+- `difflib.HtmlDiff.make_file` (verified): [is-a-whole-page](cases/difflib/changes_with_context.py). Parameters without a test: charset, context, numlines.
 - `difflib.SequenceMatcher` (verified): [finds-matching-blocks](cases/difflib/sequence_matcher.py).
+- `difflib.context_diff` (verified): [marks-changes-with-context](cases/difflib/changes_with_context.py).
 - `difflib.ndiff` (verified): [marks-changes-inside-lines](cases/difflib/ndiff.py). Parameters without a test: charjunk, linejunk.
 - `difflib.unified_diff` (verified): [shows-changed-hunks](cases/difflib/unified_diff.py).
 - `enum.Enum` (different): [asks-missing-for-unknown-values](cases/enum/missing_hook.py), [cannot-extend-a-class-with-members](cases/enum/nothing_to_extend.py), [descriptors-and-setattr-in-the-class](cases/enum/attribute_hooks.py), [is-callable-to-make-a-new-class](cases/enum/functional.py), [leaves-other-classes-alone](cases/enum/other_classes.py), [other-classes-lack-its-methods](cases/enum/methods_of_enum_classes_only.py), [passes-tuples-to-the-constructor](cases/enum/constructor.py), [turns-class-attributes-into-members](cases/enum/members.py), [works-with-dataclasses-argparse-and-match](cases/enum/in_programs.py). Parameters without a test: boundary, module, qualname, type.
@@ -934,8 +998,10 @@ and the object.
 - `enum.unique` (verified): [refuses-aliases](cases/enum/unique_values.py).
 - `errno.errorcode` (verified): [names-every-common-error](cases/errno/names.py).
 - `fileinput.FileInput` (verified): [nextfile-and-readline](cases/fileinput/file_input_methods.py), [wrong-options](cases/fileinput/input_errors.py). Parameters without a test: backup, errors.
+- `fileinput.filename` (verified): [is-the-file-of-the-last-line](cases/fileinput/which_file.py).
 - `fileinput.hook_compressed` (verified): [opens-gzip-files](cases/fileinput/hook_compressed.py).
 - `fileinput.input` (verified): [changes-files-in-place](cases/fileinput/input_inplace.py), [lines-and-positions](cases/fileinput/input_positions.py), [standard-input](cases/fileinput/input_stdin.py). Parameters without a test: errors, mode, openhook.
+- `fileinput.isstdin` (verified): [is-true-for-a-dash](cases/fileinput/which_file.py).
 - `fnmatch.filter` (verified): [keeps-matching-names](cases/fnmatch/match.py), [refuses-names-of-another-type](cases/fnmatch/argument_errors.py).
 - `fnmatch.fnmatch` (verified): [follows-shell-patterns](cases/fnmatch/match.py).
 - `fnmatch.fnmatchcase` (verified): [refuses-arguments-of-another-type](cases/fnmatch/argument_errors.py).
@@ -943,11 +1009,13 @@ and the object.
 - `functools.cached_property` (verified): [computes-once-per-instance](cases/functools/cached_property.py), [is-a-descriptor-with-a-name](cases/functools/cached_property_class.py).
 - `functools.lru_cache` (verified): [remembers-recent-results](cases/functools/lru_cache.py). Parameters without a test: typed.
 - `functools.partial` (verified): [binds-arguments-early](cases/functools/partial.py), [binds-keywords-of-builtins](cases/functools/partial_builtin.py).
+- `functools.reduce` (verified): [goes-from-left-to-right](cases/operator/more_operators_as_functions.py).
 - `functools.singledispatch` (verified): [picks-by-the-first-argument](cases/functools/singledispatch.py).
 - `functools.total_ordering` (verified): [fills-in-comparisons](cases/functools/total_ordering.py).
-- `functools.wraps` (verified): [keeps-the-name-of-the-wrapped-function](cases/functools/wraps_and_reduce.py). Parameters without a test: assigned, updated.
+- `functools.wraps` (verified): [call-errors-name-the-wrapped-function](cases/functools/wraps_call_errors.py), [keeps-the-name-of-the-wrapped-function](cases/functools/wraps_and_reduce.py). Parameters without a test: assigned, updated.
 - `gc.collect` (verified): [checks-the-generation](cases/gc/generations.py).
 - `getopt.GetoptError` (verified): [message-and-option](cases/getopt/getopt_errors.py). Parameters without a test: msg, opt.
+- `getopt.error` (verified): [is-another-name-of-the-exception](cases/getopt/error_class.py). Parameters without a test: msg, opt.
 - `getopt.getopt` (verified): [short-and-long-options](cases/getopt/getopt_options.py).
 - `getopt.gnu_getopt` (verified): [options-after-arguments](cases/getopt/gnu_getopt_mixed.py).
 - `glob.glob` (different): [expands-patterns](cases/glob/patterns.py). Parameters without a test: dir_fd, include_hidden.
@@ -958,6 +1026,8 @@ and the object.
 - `gzip.compress` (verified): [accepts-compresslevel-and-mtime](cases/gzip/file_objects.py).
 - `gzip.decompress` (verified): [names-the-damage](cases/gzip/malformed.py), [reads-every-member](cases/gzip/members.py).
 - `gzip.open` (verified): [accepts-compresslevel](cases/gzip/open_files.py), [reads-and-writes-bytes-and-text](cases/gzip/open_files.py), [rejects-wrong-arguments](cases/gzip/open_errors.py), [reports-damaged-files](cases/gzip/open_errors.py), [returns-the-data-before-a-damaged-end](cases/gzip/damaged_end.py). Parameters without a test: errors.
+- `hashlib.HASH.hexdigest` (verified): [writes-the-digest-as-text](cases/hashlib/digests_in_parts.py).
+- `hashlib.HASH.update` (verified): [adds-to-what-came-before](cases/hashlib/digests_in_parts.py).
 - `hashlib.md5` (verified): [takes-its-argument-by-name](cases/hashlib/arguments_by_name.py).
 - `hashlib.sha1` (verified): [takes-its-argument-by-name](cases/hashlib/arguments_by_name.py).
 - `hashlib.sha256` (verified): [accepts-only-bytes](cases/hashlib/input.py), [takes-its-argument-by-name](cases/hashlib/arguments_by_name.py).
@@ -1007,12 +1077,19 @@ and the object.
 - `keyword.iskeyword` (verified): [accepts-only-hard-keywords](cases/keyword/keywords.py).
 - `keyword.issoftkeyword` (verified): [accepts-only-soft-keywords](cases/keyword/keywords.py).
 - `keyword.kwlist` (verified): [lists-the-keywords-of-python](cases/keyword/keywords.py).
+- `logging.DEBUG` (verified): [is-the-lowest-level](cases/logging/levels_of_a_logger.py).
 - `logging.FileHandler` (verified): [writes-what-its-level-allows](cases/logging/handlers_and_files.py). Parameters without a test: delay, encoding, errors, filename, mode.
 - `logging.Formatter.converter` (verified): [can-be-replaced-for-all-formatters](cases/logging/converter_of_the_class.py), [is-called-with-the-seconds-alone](cases/logging/formatter_converter.py).
 - `logging.Formatter` (verified): [names-the-place-of-the-call](cases/logging/caller_fields.py). Parameters without a test: datefmt, defaults, fmt, style, validate.
 - `logging.Handler` (verified): [emits-records-of-a-subclass](cases/logging/custom_handler.py). Parameters without a test: level.
+- `logging.INFO` (verified): [hides-debug-messages](cases/logging/levels_of_a_logger.py).
+- `logging.Logger.debug` (verified): [is-silent-above-its-level](cases/logging/levels_of_a_logger.py). Parameters without a test: msg.
+- `logging.Logger.error` (verified): [goes-to-the-handlers](cases/logging/levels_of_a_logger.py). Parameters without a test: msg.
 - `logging.Logger` (verified): [findcaller-gives-the-line-and-the-function](cases/logging/stacklevel.py), [stacklevel-names-an-outer-call](cases/logging/stacklevel.py). Parameters without a test: level, name.
+- `logging.Logger.info` (verified): [fills-in-its-arguments](cases/logging/levels_of_a_logger.py). Parameters without a test: msg.
+- `logging.Logger.warning` (verified): [is-shown-by-default](cases/logging/levels_of_a_logger.py). Parameters without a test: msg.
 - `logging.LoggerAdapter` (verified): [names-the-place-of-the-call](cases/logging/adapter_caller.py). Parameters without a test: extra, logger.
+- `logging.WARNING` (verified): [hides-info-messages](cases/logging/levels_of_a_logger.py).
 - `logging.basicConfig` (verified): [sets-level-format-and-stream](cases/logging/basic_config.py).
 - `logging.exception` (verified): [adds-the-traceback](cases/logging/exception_info.py). Parameters without a test: exc_info, msg.
 - `logging.getLogger` (verified): [builds-a-tree-of-loggers](cases/logging/hierarchy_and_filters.py), [stack-info-lists-the-calls](cases/logging/stack_info.py). Parameters without a test: name.
@@ -1052,33 +1129,60 @@ and the object.
 - `math.trunc` (verified): [asks-the-object](cases/math/parts_of_numbers.py).
 - `math.ulp` (verified): [known-values](cases/math/next_floats.py).
 - `operator.abs` (verified): [asks-the-object-like-the-operators](cases/operator/objects_with_methods.py).
+- `operator.add` (verified): [joins-or-adds](cases/operator/operators_as_functions.py).
+- `operator.attrgetter` (verified): [follows-dots-and-takes-several-names](cases/operator/more_operators_as_functions.py).
+- `operator.eq` (verified): [compares-values](cases/operator/operators_as_functions.py).
+- `operator.ge` (verified): [orders-values](cases/operator/operators_as_functions.py).
+- `operator.gt` (verified): [orders-values](cases/operator/more_operators_as_functions.py).
 - `operator.index` (verified): [binds-the-method-of-the-class](cases/operator/special_methods_of_a_class.py).
+- `operator.is_` (verified): [compares-identity](cases/operator/operators_as_functions.py).
 - `operator.itemgetter` (verified): [getters-print-copy-and-check-their-arguments](cases/operator/getters.py). Parameters without a test: item.
+- `operator.le` (verified): [orders-values](cases/operator/more_operators_as_functions.py).
 - `operator.length_hint` (different): [asks-the-object](cases/operator/length_hint_method.py), [binds-the-method-of-the-class](cases/operator/special_methods_of_a_class.py), [checks-the-answers](cases/operator/length_hint_errors.py), [of-iterators-of-built-in-containers](cases/operator/length_hint_of_iterators.py), [uses-the-length](cases/operator/length_hint_of_containers.py).
+- `operator.lt` (verified): [orders-values](cases/operator/operators_as_functions.py).
+- `operator.mul` (verified): [repeats-or-multiplies](cases/operator/operators_as_functions.py).
+- `operator.ne` (verified): [is-true-for-different-values](cases/operator/more_operators_as_functions.py).
+- `operator.not_` (verified): [gives-a-bool](cases/operator/operators_as_functions.py).
+- `operator.sub` (verified): [takes-away](cases/operator/more_operators_as_functions.py).
+- `operator.truediv` (verified): [always-gives-a-fraction](cases/operator/operators_as_functions.py).
 - `optparse.Option` (verified): [own-types](cases/optparse/own_type.py).
 - `optparse.OptionError` (verified): [wrong-definitions](cases/optparse/option_errors.py). Parameters without a test: msg, option.
+- `optparse.OptionParser.add_option` (verified): [takes-names-actions-and-defaults](cases/optparse/add_options.py).
 - `optparse.OptionParser` (verified): [callback-gets-the-parser](cases/optparse/callback.py), [help-option-ends-the-program](cases/optparse/help_option.py), [message-of-each-mistake](cases/optparse/parse_errors.py), [status-after-a-mistake](cases/optparse/usage_error.py), [version-option-ends-the-program](cases/optparse/version_option.py). Parameters without a test: add_help_option, conflict_handler, description, epilog, formatter, option_class, option_list.
 - `optparse.OptionParser.parse_args` (verified): [actions-and-types](cases/optparse/parse_values.py). Parameters without a test: values.
 - `optparse.OptionParser.print_help` (verified): [layout-of-the-text](cases/optparse/help_text.py). Parameters without a test: file.
+- `os.DirEntry.is_symlink` (verified): [sees-a-link](cases/os/folder_entries.py).
+- `os.DirEntry.name` (verified): [is-the-name-alone](cases/os/folder_entries.py).
+- `os.DirEntry.path` (verified): [starts-with-the-given-folder](cases/os/folder_entries.py).
+- `os.Environ.get` (verified): [gives-a-default-for-a-missing-name](cases/pathlib/home_folder.py).
+- `os.Environ.items` (verified): [lists-names-and-values](cases/pathlib/home_folder.py).
 - `os.O_ACCMODE` (verified): [masks-the-access-mode](cases/os/access_mode_mask.py).
 - `os.PathLike` (different): [accepts-any-class-with-fspath](cases/os/path_like.py).
 - `os.closerange` (unknown): [closes-and-ignores-the-rest](cases/os/without_a_child.py).
+- `os.cpu_count` (verified): [is-a-positive-number](cases/os/names_and_descriptors.py).
+- `os.curdir` (verified): [is-a-dot](cases/os/names_and_descriptors.py).
 - `os.environ` (verified): [is-a-mutable-mapping](cases/os/environ_mapping.py), [reaches-child-processes](cases/os/environ_children.py).
+- `os.fdopen` (verified): [makes-a-file-from-a-number](cases/os/names_and_descriptors.py). Parameters without a test: buffering.
 - `os.fspath` (verified): [accepts-path-like-objects](cases/os/path_objects.py), [binds-the-method-of-the-class](cases/operator/special_methods_of_a_class.py).
 - `os.get_terminal_size` (verified): [fails-without-a-terminal](cases/os/terminal_size.py).
 - `os.link` (different): [of-a-symbolic-link](cases/os/link.py).
+- `os.listdir` (verified): [names-everything-but-the-folder-itself](cases/os/folder_entries.py).
 - `os.major` (verified): [reads-a-device-number](cases/os/device_numbers.py).
 - `os.makedev` (verified): [joins-the-major-and-minor-number](cases/os/device_numbers.py).
 - `os.makedirs` (verified): [creates-parents](cases/os/makedirs.py). Parameters without a test: mode.
 - `os.minor` (verified): [reads-a-device-number](cases/os/device_numbers.py).
 - `os.mknod` (different): [creates-a-named-pipe-or-a-file](cases/os/device_numbers.py). Parameters without a test: device, dir_fd.
 - `os.path.ALLOW_MISSING` (different): [lets-realpath-raise-all-but-a-missing-file](cases/os/realpath_errors.py).
+- `os.path.abspath` (verified): [starts-at-the-current-folder](cases/os/names_and_descriptors.py).
 - `os.path.basename` (verified): [accepts-a-path-object](cases/pathlib/basename_of_path.py), [by-parameter-name](cases/os/path_parts_by_name.py).
 - `os.path.commonpath` (verified): [finds-the-shared-directory](cases/os/path_functions.py).
 - `os.path.commonprefix` (verified): [by-parameter-name](cases/os/path_tests_by_name.py).
 - `os.path.dirname` (verified): [by-parameter-name](cases/os/path_parts_by_name.py).
+- `os.path.getsize` (verified): [counts-bytes](cases/os/folder_entries.py).
 - `os.path.isabs` (verified): [by-parameter-name](cases/os/path_tests_by_name.py).
 - `os.path.isdir` (verified): [by-parameter-name](cases/os/path_tests_by_name.py).
+- `os.path.isfile` (verified): [follows-links](cases/os/folder_entries.py).
+- `os.path.islink` (verified): [sees-a-broken-link](cases/os/folder_entries.py).
 - `os.path.join` (verified): [by-parameter-name](cases/os/path_tests_by_name.py).
 - `os.path.normcase` (verified): [by-parameter-name](cases/os/path_tests_by_name.py).
 - `os.path.normpath` (verified): [collapses-dots](cases/os/path_functions.py).
@@ -1108,18 +1212,29 @@ and the object.
 - `os.wait` (unknown): [no-child](cases/os/without_a_child.py).
 - `os.waitpid` (unknown): [no-child](cases/os/without_a_child.py).
 - `os.walk` (verified): [skips-removed-directories](cases/os/walk_prune.py), [yields-directories-and-files](cases/os/walk_top_down.py). Parameters without a test: followlinks, onerror.
+- `pathlib.Path.as_posix` (verified): [writes-slashes](cases/pathlib/parts_of_a_name.py).
+- `pathlib.Path.exists` (verified): [follows-a-link](cases/pathlib/kind_of_file.py). Parameters without a test: follow_symlinks.
 - `pathlib.Path.glob` (verified): [matches-patterns](cases/pathlib/glob.py). Parameters without a test: case_sensitive.
+- `pathlib.Path.home` (verified): [reads-the-environment](cases/pathlib/home_folder.py).
 - `pathlib.Path` (verified): [is-a-pure-path](cases/pathlib/kinds_of_paths.py).
 - `pathlib.Path.is_dir` (verified): [uses-the-names-of-its-module](cases/pathlib/replaced_modules.py).
+- `pathlib.Path.is_file` (verified): [is-false-for-folders-and-missing-files](cases/pathlib/kind_of_file.py).
+- `pathlib.Path.is_symlink` (verified): [sees-a-broken-link](cases/pathlib/kind_of_file.py).
 - `pathlib.Path.iterdir` (verified): [yields-children](cases/pathlib/iterdir.py).
 - `pathlib.Path.joinpath` (verified): [joins-relative-parts](cases/pathlib/basic_join.py).
+- `pathlib.Path.match` (verified): [compares-from-the-right](cases/pathlib/match_a_pattern.py). Parameters without a test: case_sensitive.
 - `pathlib.Path.mkdir` (verified): [honours-parents-and-exist-ok](cases/pathlib/mkdir.py). Parameters without a test: mode.
+- `pathlib.Path.name` (verified): [is-the-last-part](cases/pathlib/parts_of_a_name.py).
 - `pathlib.Path.open` (verified): [works-as-a-context-manager](cases/pathlib/open.py). Parameters without a test: buffering, encoding, errors, newline.
+- `pathlib.Path.parent` (verified): [goes-up-by-text](cases/pathlib/parts_of_a_name.py).
+- `pathlib.Path.read_bytes` (verified): [gives-the-raw-content](cases/pathlib/kind_of_file.py).
 - `pathlib.Path.read_text` (verified): [returns-decoded-content](cases/pathlib/read_text.py). Parameters without a test: errors.
 - `pathlib.Path.rename` (verified): [returns-the-new-path](cases/pathlib/rename.py).
 - `pathlib.Path.resolve` (verified): [follows-links](cases/pathlib/resolve.py).
 - `pathlib.Path.rglob` (verified): [finds-files-at-any-depth](cases/pathlib/rglob.py). Parameters without a test: case_sensitive.
 - `pathlib.Path.stat` (verified): [reports-size-and-mode](cases/pathlib/stat.py). Parameters without a test: follow_symlinks.
+- `pathlib.Path.stem` (verified): [drops-the-last-suffix](cases/pathlib/parts_of_a_name.py).
+- `pathlib.Path.suffix` (verified): [starts-at-the-last-dot](cases/pathlib/parts_of_a_name.py).
 - `pathlib.Path.unlink` (verified): [honours-missing-ok](cases/pathlib/unlink.py).
 - `pathlib.Path.write_bytes` (verified): [returns-the-number-of-bytes](cases/pathlib/write_text.py).
 - `pathlib.Path.write_text` (verified): [returns-the-number-of-characters](cases/pathlib/write_text.py). Parameters without a test: errors, newline.
@@ -1174,11 +1289,19 @@ and the object.
 - `random.seed` (different): [accepts-floats-and-bytearrays](cases/random/float_and_bytearray_seeds.py), [accepts-text-bytes-and-large-numbers](cases/random/seed_types.py), [gives-the-same-numbers-as-cpython](cases/random/seeded_values.py), [rejects-other-types](cases/random/float_and_bytearray_seeds.py), [repeats-every-function](cases/random/seed.py). Parameters without a test: version.
 - `random.setstate` (verified): [goes-back-to-a-place](cases/random/state.py).
 - `random.shuffle` (verified): [takes-its-argument-by-name](cases/random/sample_with_counts.py).
+- `random.uniform` (verified): [stays-between-the-ends](cases/random/uniform_numbers.py).
 - `re.Match.expand` (verified): [fills-a-template](cases/re/match_object.py).
 - `re.Match.group` (verified): [accepts-a-name](cases/re/named_groups.py), [accepts-numbers-and-names](cases/re/match_object.py).
 - `re.Match.groupdict` (verified): [returns-named-groups](cases/re/named_groups.py).
 - `re.Match.groups` (verified): [reports-every-group](cases/re/match_object.py).
+- `re.Match` (verified): [shows-place-and-text](cases/re/compiled_pattern_methods.py).
 - `re.Match.span` (verified): [reports-character-positions](cases/re/match_object.py).
+- `re.Pattern.findall` (verified): [gives-groups-instead-of-matches](cases/re/compiled_pattern_methods.py). Parameters without a test: endpos, pos.
+- `re.Pattern.finditer` (verified): [gives-every-match-with-its-place](cases/re/compiled_pattern_methods.py). Parameters without a test: endpos, pos.
+- `re.Pattern.fullmatch` (verified): [needs-the-whole-text](cases/re/compiled_pattern_methods.py).
+- `re.Pattern.match` (verified): [looks-only-at-the-start](cases/re/compiled_pattern_methods.py). Parameters without a test: endpos.
+- `re.Pattern.search` (verified): [finds-the-first-place](cases/re/compiled_pattern_methods.py).
+- `re.Pattern.sub` (verified): [replaces-with-text-or-a-function](cases/re/compiled_pattern_methods.py).
 - `re.compile` (verified): [classes-with-many-characters](cases/re/large_class.py), [match-positions-in-characters](cases/re/match_positions.py), [rejects-invalid-patterns](cases/re/errors.py), [warns-about-nested-sets](cases/re/nested_set_warning.py). Parameters without a test: flags.
 - `re.error` (verified): [describes-the-problem](cases/re/errors.py).
 - `re.escape` (verified): [quotes-special-characters](cases/re/escape.py).
@@ -1196,10 +1319,12 @@ and the object.
 - `runtime.imports` (verified): [added-folder-wins-by-its-position](cases/language/import_order_of_added_folders.py), [atexit-callback-imports-local-module](cases/atexit/import_local_and_cwd.py), [empty-entry-is-the-current-folder](cases/language/import_empty_entry.py), [module-getattr](cases/language/module_getattr.py), [never-from-the-current-folder](cases/language/import_ignores_current_folder.py), [script-folder-is-first-in-sys-path](cases/language/import_from_script_folder.py), [searches-added-folders-in-order](cases/language/import_from_added_folders.py).
 - `runtime.signals` (verified): [sigterm-ends-the-program](cases/signal/default_action.py), [uncaught-sigint-ends-by-sigint](cases/signal/uncaught_sigint.py).
 - `secrets.choice` (verified): [takes-its-argument-by-name](cases/secrets/choice_by_name.py).
+- `shlex.join` (verified): [quotes-only-what-needs-it](cases/shlex/join_a_command.py).
 - `shlex.shlex` (verified): [reads-tokens-with-punctuation](cases/shlex/lexer.py). Parameters without a test: infile.
 - `shlex.split` (verified): [follows-shell-quoting-rules](cases/shlex/split_and_quote.py).
 - `shutil.copy` (verified): [copies-content-and-mode](cases/shutil/copy.py). Parameters without a test: follow_symlinks.
 - `shutil.copy2` (verified): [keeps-the-modification-time](cases/shutil/copy2.py). Parameters without a test: follow_symlinks.
+- `shutil.copyfile` (verified): [copies-the-content-alone](cases/shutil/copy_the_content.py).
 - `shutil.copytree` (verified): [copies-the-whole-tree](cases/shutil/copytree.py). Parameters without a test: copy_function, ignore_dangling_symlinks, symlinks.
 - `shutil.get_terminal_size` (verified): [prefers-the-environment](cases/shutil/terminal_size.py).
 - `shutil.ignore_patterns` (verified): [skips-matching-names](cases/shutil/copytree.py).
@@ -1220,14 +1345,22 @@ and the object.
 - `signal.signal` (verified): [runs-the-handler](cases/signal/handler.py).
 - `signal.strsignal` (verified): [every-signal-of-linux](cases/signal/strsignal_every.py).
 - `sqlite3.Connection.close` (verified): [discards-uncommitted-changes](cases/sqlite3/close.py).
+- `sqlite3.Connection.cursor` (verified): [gives-independent-cursors](cases/sqlite3/run_statements.py).
 - `sqlite3.Connection.execute` (verified): [opens-a-transaction-before-changes](cases/sqlite3/transactions.py), [raises-the-database-errors](cases/sqlite3/errors.py).
 - `sqlite3.Connection.executemany` (verified): [uses-one-transaction](cases/sqlite3/executemany.py).
 - `sqlite3.Connection.executescript` (verified): [commits-first](cases/sqlite3/executescript.py).
 - `sqlite3.Connection.isolation_level` (verified): [none-means-autocommit](cases/sqlite3/isolation_level.py).
 - `sqlite3.Connection.rollback` (verified): [discards-uncommitted-changes](cases/sqlite3/transactions.py).
+- `sqlite3.Cursor.execute` (verified): [fills-in-parameters](cases/sqlite3/run_statements.py).
 - `sqlite3.Cursor.fetchmany` (verified): [shares-its-position-with-the-other-ways-to-read](cases/sqlite3/cursor.py).
+- `sqlite3.IntegrityError` (verified): [is-raised-for-broken-rules](cases/sqlite3/run_statements.py).
 - `sqlite3.Row` (verified): [reads-columns-by-index-and-by-name](cases/sqlite3/row.py).
 - `sqlite3.connect` (different): [attaches-a-shared-database-in-memory](cases/sqlite3/attach_shared_cache.py), [drops-a-shared-database-with-its-last-connection](cases/sqlite3/shared_cache_locks.py), [leaves-foreign-keys-off](cases/sqlite3/foreign_keys.py), [locks-tables-of-a-shared-database](cases/sqlite3/shared_cache_locks.py), [reads-a-uri-only-when-asked](cases/sqlite3/names.py), [shares-a-database-in-memory](cases/sqlite3/shared_cache.py), [stores-a-bytearray-as-a-blob](cases/sqlite3/bytearray_values.py), [with-commits-or-rolls-back](cases/sqlite3/with_connection.py).
+- `stat.S_IRGRP` (verified): [lets-the-group-read](cases/stat/permission_bits.py).
+- `stat.S_IROTH` (verified): [lets-everybody-read](cases/stat/permission_bits.py).
+- `stat.S_IRUSR` (verified): [lets-the-owner-read](cases/stat/permission_bits.py).
+- `stat.S_IWUSR` (verified): [lets-the-owner-write](cases/stat/permission_bits.py).
+- `stat.S_IXUSR` (verified): [lets-the-owner-run](cases/stat/permission_bits.py).
 - `statistics.NormalDist` (verified): [draws-repeatable-samples](cases/statistics/normal_distribution.py), [has-density-and-quantiles](cases/statistics/normal_distribution.py), [supports-arithmetic](cases/statistics/normal_distribution.py). Parameters without a test: mu, sigma.
 - `statistics.StatisticsError` (verified): [is-a-value-error](cases/statistics/errors.py).
 - `statistics.correlation` (verified): [supports-ranks](cases/statistics/relations.py).
@@ -1247,58 +1380,101 @@ and the object.
 - `statistics.variance` (verified): [adds-up-infinities](cases/statistics/spread_with_center.py), [takes-a-known-mean](cases/statistics/spread_with_center.py).
 - `string.Formatter` (verified): [can-be-extended](cases/string/formatter.py), [converts-with-ascii](cases/string/formatter_ascii.py).
 - `string.Template` (verified): [substitutes-names](cases/string/constants_and_template.py).
+- `string.ascii_lowercase` (verified): [has-26-letters](cases/string/letters_and_digits.py).
+- `string.digits` (verified): [has-10-digits](cases/string/letters_and_digits.py).
+- `string.punctuation` (verified): [has-32-signs](cases/string/letters_and_digits.py).
 - `struct.Struct` (verified): [reads-and-writes-buffers](cases/struct/buffers.py), [refuses-copies-and-pickles](cases/struct/refuses_copies.py).
 - `struct.calcsize` (verified): [follows-native-and-standard-sizes](cases/struct/sizes.py).
 - `struct.iter_unpack` (verified): [yields-every-record](cases/struct/buffers.py).
 - `struct.pack` (verified): [aligns-native-values](cases/struct/sizes.py), [reports-wrong-values-and-formats](cases/struct/errors.py), [supports-text-characters-booleans-and-half-floats](cases/struct/text_and_other_formats.py).
 - `struct.unpack` (different): [reports-a-wrong-size](cases/struct/errors.py), [supports-text-characters-booleans-and-half-floats](cases/struct/text_and_other_formats.py).
 - `subprocess.CalledProcessError` (verified): [uses-the-signal-name-of-its-module](cases/subprocess/replaced_modules.py). Parameters without a test: output, stderr.
+- `subprocess.CompletedProcess.returncode` (verified): [is-the-status-or-the-signal](cases/subprocess/finished_process.py).
+- `subprocess.CompletedProcess.stderr` (verified): [is-none-unless-asked-for](cases/subprocess/finished_process.py).
 - `subprocess.CompletedProcess.stdout` (verified): [holds-captured-bytes](cases/subprocess/completed_process_stdout.py).
+- `subprocess.PIPE` (verified): [keeps-the-output-for-the-caller](cases/subprocess/finished_process.py).
 - `subprocess.Popen.communicate` (verified): [moves-large-data-both-ways](cases/subprocess/large_output.py). Parameters without a test: timeout.
 - `subprocess.Popen` (different): [stdout-feeds-another-process](cases/subprocess/pipeline.py), [stdout-yields-lines-while-running](cases/subprocess/popen_streaming.py). Parameters without a test: close_fds, creationflags, cwd, encoding, env, errors, executable, extra_groups, group, pass_fds, pipesize, preexec_fn, process_group, restore_signals, shell, start_new_session, startupinfo, stderr, umask, universal_newlines, user.
+- `subprocess.Popen.stdout` (verified): [can-be-read-line-by-line](cases/subprocess/finished_process.py).
 - `subprocess.Popen.terminate` (verified): [gives-a-negative-returncode](cases/subprocess/signals.py).
+- `subprocess.TimeoutExpired` (verified): [names-the-command-and-the-limit](cases/subprocess/finished_process.py). Parameters without a test: cmd, output, stderr, timeout.
 - `subprocess.check_call` (different): [raises-on-failure](cases/subprocess/check_output.py).
 - `subprocess.check_output` (different): [returns-stdout](cases/subprocess/check_output.py). Parameters without a test: timeout.
 - `subprocess.getoutput` (verified): [strips-one-newline](cases/subprocess/check_output.py). Parameters without a test: encoding, errors.
 - `subprocess.run` (different): [accepts-files-and-stdout-for-stderr](cases/subprocess/redirect.py), [check-raises-on-failure](cases/subprocess/run_check.py), [child-inherits-stdin-and-stdout](cases/subprocess/run_inherits_streams.py), [env-replaces-the-environment](cases/subprocess/environment.py), [input-reaches-stdin](cases/subprocess/input.py), [names-the-missing-program](cases/subprocess/missing_program.py), [stops-a-late-process-when-imports-are-blocked](cases/subprocess/replaced_modules.py), [text-decodes-output](cases/subprocess/run_text.py), [text-translates-line-ends](cases/subprocess/newlines.py), [timeout-kills-the-child](cases/subprocess/timeout.py).
 - `syntax.AnnAssign` (verified): [union-with-none](cases/language/union_annotations.py).
+- `syntax.Assert` (verified): [makes-the-message-only-on-failure](cases/language/assertions.py), [raises-with-the-message](cases/language/assertions.py).
+- `syntax.Assign` (verified): [evaluates-the-value-before-the-targets](cases/language/assignment.py), [unpacks-nested-and-starred-targets](cases/language/assignment.py).
 - `syntax.Attribute` (different): [calls-get-of-a-descriptor](cases/language/descriptor_without_set.py), [calls-get-set-and-delete-of-a-descriptor](cases/language/descriptors.py), [data-descriptor-before-instance-before-plain-descriptor](cases/language/descriptor_order.py), [descriptor-gets-none-and-the-class](cases/language/descriptor_on_class.py), [descriptor-with-set-name-validates-values](cases/language/descriptor_validates.py), [dict-of-an-instance-iterates-over-names](cases/language/iterate_names.py), [functions-and-properties-have-a-get-method](cases/language/descriptor_from_builtins.py), [getattr-method-runs-after-attribute-errors-only](cases/language/descriptor_getattr_fallback.py), [hooks-are-inherited-and-can-come-later](cases/language/attribute_hooks_inherited.py), [instance-attribute-hides-a-method-of-the-class](cases/language/instance_attribute_over_method.py), [mro-of-a-class-lists-its-bases](cases/language/class_mro_attribute.py).
 - `syntax.AugAssign` (verified): [names-the-operator-in-errors](cases/language/assignment_operator_errors.py).
 - `syntax.BinOp` (verified): [names-the-operand-types](cases/builtins/operand_type_errors.py), [takes-a-bool-as-a-number](cases/builtins/number_operators_with_bool.py).
 - `syntax.BitAnd` (unknown): [calls-rand-of-the-right-operand](cases/language/reflected_operators.py).
 - `syntax.BitOr` (unknown): [calls-ror-of-the-right-operand](cases/language/reflected_operators.py).
 - `syntax.BitXor` (unknown): [calls-rxor-of-the-right-operand](cases/language/reflected_operators.py).
+- `syntax.BoolOp` (verified): [gives-the-deciding-operand](cases/language/boolean_operators.py), [stops-at-the-deciding-operand](cases/language/boolean_operators.py).
+- `syntax.Break` (verified): [leaves-the-innermost-loop](cases/language/loops.py).
 - `syntax.Call` (verified): [method-of-type-on-a-class](cases/language/methods_of_type.py), [returns-the-new-object-whatever-init-does-with-self](cases/language/init_result.py), [special-methods-may-be-any-callable](cases/language/special_method_callables.py), [takes-any-number-of-keyword-names](cases/language/many_keywords.py), [unpacks-a-single-star-argument-after-the-keywords](cases/language/call_unpacks_star_last.py).
 - `syntax.ClassDef` (different): [error-in-set-name-has-a-note](cases/language/descriptor_set_name_error.py), [leaves-a-builtin-function-unbound](cases/language/builtin_function_as_class_attribute.py), [special-method-can-be-a-descriptor](cases/language/descriptor_special_methods.py).
 - `syntax.Compare` (verified): [exact-for-large-numbers](cases/builtins/exact_large_numbers.py).
 - `syntax.Constant` (different): [raw-string-keeps-an-escaped-quote](cases/language/raw_string_quote.py).
+- `syntax.Continue` (verified): [goes-on-with-the-next-round](cases/language/loops.py).
+- `syntax.Delete` (verified): [removes-names-items-and-attributes](cases/language/lambda_scope.py).
+- `syntax.Dict` (verified): [later-keys-replace-earlier-ones](cases/language/list_and_slices.py).
+- `syntax.DictComp` (verified): [last-value-of-a-key-wins](cases/language/comprehensions.py).
 - `syntax.Eq` (unknown): [bool-is-the-number-it-stands-for](cases/builtins/bool_equals_int.py).
-- `syntax.For` (verified): [leaves-a-stopped-generator-open](cases/language/generator_not_closed_by_the_loop.py).
+- `syntax.ExceptHandler` (verified): [first-matching-class-wins](cases/language/try_blocks.py), [name-is-gone-after-the-block](cases/language/try_blocks.py).
+- `syntax.Expr` (verified): [is-evaluated-and-its-value-dropped](cases/language/return_values.py).
+- `syntax.For` (verified): [keeps-its-variable-and-runs-else](cases/language/loops.py), [leaves-a-stopped-generator-open](cases/language/generator_not_closed_by_the_loop.py).
 - `syntax.FormattedValue` (verified): [equals-sign-shows-expression](cases/language/fstring_debug.py).
-- `syntax.FunctionDef` (verified): [union-with-none-in-annotations](cases/language/union_annotations.py).
+- `syntax.FunctionDef` (verified): [defaults-are-made-once](cases/language/return_values.py), [union-with-none-in-annotations](cases/language/union_annotations.py).
+- `syntax.GeneratorExp` (verified): [runs-only-as-far-as-somebody-asks](cases/language/comprehensions.py), [takes-the-first-iterable-at-once](cases/language/comprehensions.py).
+- `syntax.Global` (verified): [binds-the-name-of-the-module](cases/language/lambda_scope.py).
+- `syntax.If` (verified): [asks-the-truth-of-any-object](cases/language/if_chains.py), [takes-the-first-true-branch-only](cases/language/if_chains.py).
+- `syntax.IfExp` (verified): [evaluates-one-side-only](cases/language/if_chains.py).
 - `syntax.ImportFrom` (verified): [missing-name-in-a-module](cases/language/import_of_a_missing_name.py).
 - `syntax.In` (unknown): [compares-behind-a-nul](cases/language/nul_characters_in_text.py).
 - `syntax.Is` (unknown): [long-and-short-strings-differ](cases/language/identity_of_strings.py).
+- `syntax.JoinedStr` (verified): [applies-nested-format-specs](cases/language/fstrings.py), [evaluates-expressions-from-left-to-right](cases/language/fstrings.py), [joins-with-plain-text-around-it](cases/language/fstrings.py).
 - `syntax.LShift` (unknown): [calls-rlshift-of-the-right-operand](cases/language/reflected_operators.py).
+- `syntax.Lambda` (verified): [reads-names-when-it-is-called](cases/language/lambda_scope.py), [takes-every-kind-of-parameter](cases/language/lambda_scope.py).
+- `syntax.List` (verified): [is-a-new-object-each-time](cases/language/list_and_slices.py), [unpacks-any-iterable](cases/language/list_and_slices.py).
+- `syntax.ListComp` (verified): [has-names-of-its-own](cases/language/comprehensions.py), [nests-loops-and-conditions-from-left-to-right](cases/language/comprehensions.py).
 - `syntax.MatMult` (verified): [calls-rmatmul-of-the-right-operand](cases/language/reflected_operators.py).
 - `syntax.Match` (verified): [recognises-sequences-and-mappings-by-their-type](cases/language/match_by_real_type.py).
+- `syntax.MatchAs` (verified): [binds-the-matched-part](cases/language/match_statement.py).
 - `syntax.MatchClass` (verified): [knows-virtual-subclasses](cases/language/match_class_patterns.py).
 - `syntax.MatchMapping` (verified): [captures-values](cases/language/match_mapping.py).
+- `syntax.MatchOr` (verified): [tries-each-alternative](cases/language/match_statement.py).
+- `syntax.MatchSequence` (verified): [takes-lists-and-tuples-but-no-text](cases/language/match_statement.py).
+- `syntax.MatchStar` (verified): [takes-the-rest](cases/language/match_statement.py).
+- `syntax.MatchValue` (verified): [compares-with-equality](cases/language/match_statement.py).
 - `syntax.Name` (unknown): [debug-is-a-constant](cases/language/debug_constant.py), [match-case-and-type-are-ordinary-names](cases/language/match_as_a_name.py).
 - `syntax.NamedExpr` (verified): [names-the-subject-of-a-match](cases/language/subject_with_walrus.py).
 - `syntax.Nonlocal` (verified): [rebinds-enclosing-name](cases/language/nonlocal_rebinds.py).
 - `syntax.NotEq` (unknown): [inverts-the-eq-of-the-class](cases/language/not_equal_uses_eq.py).
 - `syntax.RShift` (unknown): [calls-rrshift-of-the-right-operand](cases/language/reflected_operators.py).
+- `syntax.Raise` (verified): [keeps-cause-and-context](cases/language/try_blocks.py).
+- `syntax.Return` (verified): [leaves-loops-and-gives-none-without-a-value](cases/language/return_values.py), [packs-several-values](cases/language/return_values.py).
+- `syntax.Set` (verified): [drops-equal-values](cases/language/list_and_slices.py).
+- `syntax.SetComp` (verified): [keeps-each-value-once](cases/language/comprehensions.py).
+- `syntax.Slice` (verified): [assigns-and-deletes-a-part](cases/language/list_and_slices.py), [counts-from-both-ends-and-never-fails](cases/language/list_and_slices.py).
+- `syntax.Starred` (verified): [collects-the-rest-as-a-list](cases/language/assignment.py).
 - `syntax.Subscript` (verified): [names-of-a-class-cannot-be-changed](cases/language/class_names_are_read_only.py).
+- `syntax.Try` (verified): [finally-runs-before-the-return](cases/language/try_blocks.py), [runs-else-and-finally-in-order](cases/language/try_blocks.py).
+- `syntax.Tuple` (verified): [keeps-identity-and-order-of-its-items](cases/language/assignment.py).
+- `syntax.UnaryOp` (verified): [asks-the-object](cases/language/boolean_operators.py), [not-binds-weaker-than-comparisons](cases/language/boolean_operators.py).
+- `syntax.While` (verified): [runs-else-unless-it-breaks](cases/language/loops.py).
 - `syntax.With` (verified): [finds-both-methods-before-the-block-runs](cases/language/with_needs_both_methods.py).
-- `syntax.Yield` (verified): [runs-the-blocks-of-a-suspended-generator-at-the-end](cases/language/generator_cleanup_at_exit.py).
+- `syntax.Yield` (verified): [a-generator-has-a-name-that-can-change](cases/language/generator_names.py), [repr-has-the-qualified-name](cases/language/generator_repr.py), [runs-the-blocks-of-a-suspended-generator-at-the-end](cases/language/generator_cleanup_at_exit.py).
 - `syntax.YieldFrom` (verified): [gives-the-first-argument-of-stopiteration](cases/language/yield_from_stop_value.py).
+- `sys.TextIO.buffer` (verified): [takes-and-gives-bytes](cases/sys/raw_streams.py).
 - `sys.argv` (verified): [starts-with-the-name-as-typed](cases/sys/script_name.py).
 - `sys.exc_info` (verified): [gives-the-exception-that-is-handled](cases/traceback/handled_exception.py).
-- `sys.exit` (unknown): [message-goes-to-stderr](cases/sys/exit.py).
+- `sys.exit` (unknown): [message-goes-to-stderr](cases/sys/exit.py), [prints-text-and-ends-with-1](cases/sys/exit_status_from_text.py).
 - `sys.float_info` (verified): [is-a-tuple](cases/sys/records_are_tuples.py).
 - `sys.modules` (different): [blocking-a-name-keeps-argparse-working](cases/argparse/replaced_matchers.py), [blocking-a-name-keeps-pathlib-working](cases/pathlib/replaced_modules.py), [blocking-a-name-keeps-subprocess-working](cases/subprocess/replaced_modules.py), [decides-what-reload-gives](cases/importlib/reload_asks_sys_modules.py), [keeps-the-real-module-beside-a-made-one](cases/types/module_lifetime.py), [lets-a-module-replace-itself](cases/language/import_replaces_itself.py), [loads-a-removed-module-again](cases/language/import_after_removal.py), [stays-in-use-after-an-assignment](cases/language/import_with_another_sys_modules.py), [takes-a-made-module](cases/types/module_objects.py), [takes-a-module-with-a-class](cases/types/module_subclass.py).
 - `sys.setrecursionlimit` (verified): [deep-calls-with-many-variables](cases/sys/deep_calls.py).
+- `sys.stderr` (verified): [stays-apart-from-the-output](cases/sys/exit_status_from_text.py).
 - `sys.stdin` (verified): [buffer-reads-bytes](cases/sys/stdin_bytes.py), [yields-lines](cases/sys/streams.py).
 - `sys.stdout` (verified): [buffer-shares-the-stream](cases/sys/streams.py), [reports-lost-output-at-exit](cases/sys/lost_output.py).
 - `sys.version_info` (verified): [is-a-tuple](cases/sys/records_are_tuples.py).
@@ -1310,7 +1486,13 @@ and the object.
 - `tarfile.TarFile.getnames` (verified): [lists-every-member](cases/tarfile/members.py).
 - `tarfile.TarFile.gettarinfo` (verified): [reads-owner-and-times](cases/tarfile/add_a_tree.py). Parameters without a test: arcname, fileobj.
 - `tarfile.TarInfo.frombuf` (verified): [checks-the-header](cases/tarfile/damaged_archives.py).
+- `tarfile.TarInfo.gid` (verified): [is-stored](cases/tarfile/facts_about_a_member.py).
+- `tarfile.TarInfo.gname` (verified): [is-stored](cases/tarfile/facts_about_a_member.py).
+- `tarfile.TarInfo.isfile` (verified): [is-false-for-folders-and-links](cases/tarfile/facts_about_a_member.py).
+- `tarfile.TarInfo.name` (verified): [is-the-path-in-the-archive](cases/tarfile/facts_about_a_member.py).
 - `tarfile.TarInfo.tobuf` (verified): [reports-what-a-format-cannot-hold](cases/tarfile/formats.py). Parameters without a test: encoding, errors.
+- `tarfile.TarInfo.uid` (verified): [is-stored](cases/tarfile/facts_about_a_member.py).
+- `tarfile.TarInfo.uname` (verified): [is-stored](cases/tarfile/facts_about_a_member.py).
 - `tarfile.data_filter` (verified): [cleans-the-metadata](cases/tarfile/extract_with_filters.py).
 - `tarfile.fully_trusted_filter` (verified): [extracts-everything](cases/tarfile/links_through_links.py).
 - `tarfile.is_tarfile` (verified): [recognizes-archives](cases/tarfile/compressed_modes.py).
@@ -1319,6 +1501,9 @@ and the object.
 - `tempfile.NamedTemporaryFile` (verified): [exists-until-closed](cases/tempfile/named_file.py). Parameters without a test: buffering, delete_on_close, encoding, errors, newline, prefix.
 - `tempfile.TemporaryDirectory` (verified): [is-removed-at-exit](cases/tempfile/exit_cleanup.py), [removes-itself](cases/tempfile/directory.py). Parameters without a test: delete, ignore_cleanup_errors, suffix.
 - `tempfile.mkstemp` (verified): [returns-descriptor-and-path](cases/tempfile/mkstemp.py). Parameters without a test: text.
+- `textwrap.dedent` (verified): [removes-the-common-margin](cases/textwrap/indent_and_wrap.py).
+- `textwrap.indent` (verified): [skips-empty-lines](cases/textwrap/indent_and_wrap.py).
+- `textwrap.wrap` (verified): [breaks-between-words](cases/textwrap/indent_and_wrap.py).
 - `time.asctime` (verified): [formats-like-c](cases/time/strftime.py).
 - `time.gmtime` (verified): [gives-a-tuple](cases/time/struct_time_is_a_tuple.py), [returns-named-fields](cases/time/struct_time.py).
 - `time.localtime` (verified): [gives-a-tuple](cases/time/struct_time_is_a_tuple.py), [uses-the-time-zone](cases/time/struct_time.py).
@@ -1326,6 +1511,7 @@ and the object.
 - `time.strftime` (verified): [formats-a-time-tuple](cases/time/strftime.py).
 - `time.strptime` (verified): [parses-text](cases/time/strptime.py).
 - `time.struct_time` (verified): [is-a-tuple](cases/time/struct_time_is_a_tuple.py).
+- `tomllib.TOMLDecodeError` (verified): [is-a-value-error](cases/tomllib/broken_document.py).
 - `tomllib.load` (different): [hands-floats-to-a-function](cases/tomllib/parse_float.py), [needs-a-binary-file](cases/tomllib/values.py).
 - `tomllib.loads` (different): [hands-floats-to-a-function](cases/tomllib/parse_float.py), [keeps-the-order-of-the-keys](cases/tomllib/key_order.py), [raises-tomldecodeerror](cases/tomllib/decode_error.py), [returns-dates-and-special-floats](cases/tomllib/values.py).
 - `traceback.format_exc` (verified): [finds-the-exception-that-is-handled](cases/traceback/handled_exception.py), [names-the-module-of-the-exception](cases/traceback/names_of_exceptions.py), [shows-the-notes-after-the-message](cases/builtins/exception_notes_in_traceback.py), [takes-limit-and-chain](cases/traceback/limit_and_chain.py). Parameters without a test: chain, limit.
@@ -1338,9 +1524,12 @@ and the object.
 - `types.ModuleType` (different): [can-be-a-base-class](cases/types/module_subclass.py), [cannot-be-copied-or-pickled](cases/copy/module_objects.py), [keeps-attributes-like-a-loaded-module](cases/types/module_objects.py), [leaves-a-real-module-alone](cases/types/module_lifetime.py), [makes-a-module-that-no-list-has](cases/types/module_objects.py), [refuses-wrong-arguments](cases/types/module_arguments.py), [stays-alive-while-something-needs-it](cases/types/module_lifetime.py).
 - `types.SimpleNamespace` (verified): [holds-attributes](cases/types/namespaces.py).
 - `types.UnionType` (verified): [equal-in-any-order](cases/types/union_type.py), [members-and-text](cases/types/union_type.py), [refuses-other-operands](cases/types/union_type.py).
+- `typing.ClassVar` (verified): [keeps-a-field-out-of-a-dataclass](cases/typing/names_for_annotations.py).
 - `typing.Generic` (verified): [can-stand-before-the-real-base-class](cases/typing/generic_before_the_base.py).
 - `typing.NamedTuple` (verified): [makes-a-class-of-namedtuple](cases/typing/named_tuples.py).
 - `typing.Optional` (different): [members-and-text](cases/typing/unions.py).
+- `typing.Tuple` (verified): [stands-in-annotations](cases/typing/names_for_annotations.py).
+- `typing.TypeVar` (verified): [has-a-name](cases/typing/names_for_annotations.py).
 - `typing.TypedDict` (verified): [collects-the-keys-of-all-its-bases](cases/typing/typed_dict_bases.py), [made-by-a-call](cases/typing/functional_typed_dict.py), [warns-about-fields-as-keywords](cases/typing/typed_dict_by_keywords.py).
 - `typing.Union` (different): [members-and-text](cases/typing/unions.py).
 - `typing.cast` (verified): [returns-the-value](cases/typing/decorators.py).
@@ -1417,39 +1606,39 @@ and the object.
 
 | Module | Verified | Untested | Different | Unknown | Missing |
 | --- | --- | --- | --- | --- | --- |
-| `syntax` | 19 | 39 | 4 | 10 | 5 |
-| `abc` | 0 | 11 | 4 | 0 | 8 |
-| `argparse` | 12 | 131 | 0 | 0 | 0 |
+| `syntax` | 52 | 6 | 4 | 10 | 5 |
+| `abc` | 1 | 10 | 4 | 0 | 8 |
+| `argparse` | 27 | 116 | 0 | 0 | 0 |
 | `array` | 1 | 29 | 0 | 4 | 10 |
 | `atexit` | 1 | 1 | 0 | 0 | 0 |
 | `base64` | 4 | 0 | 0 | 0 | 16 |
 | `binascii` | 9 | 0 | 0 | 0 | 5 |
 | `bisect` | 6 | 0 | 0 | 0 | 0 |
-| `builtins` | 118 | 714 | 56 | 9 | 133 |
-| `calendar` | 12 | 229 | 1 | 0 | 59 |
+| `builtins` | 119 | 713 | 56 | 9 | 133 |
+| `calendar` | 13 | 228 | 1 | 0 | 59 |
 | `cmath` | 16 | 14 | 0 | 0 | 0 |
-| `collections` | 9 | 269 | 2 | 0 | 10 |
+| `collections` | 13 | 265 | 2 | 0 | 10 |
 | `collections.abc` | 1 | 159 | 22 | 3 | 1 |
-| `configparser` | 15 | 171 | 0 | 0 | 0 |
+| `configparser` | 17 | 169 | 0 | 0 | 0 |
 | `contextlib` | 8 | 29 | 2 | 0 | 22 |
 | `copy` | 2 | 0 | 1 | 0 | 0 |
 | `copyreg` | 5 | 1 | 0 | 2 | 0 |
-| `csv` | 8 | 63 | 1 | 0 | 0 |
+| `csv` | 16 | 55 | 1 | 0 | 0 |
 | `dataclasses` | 5 | 24 | 0 | 0 | 0 |
-| `datetime` | 13 | 154 | 2 | 0 | 7 |
-| `difflib` | 4 | 42 | 0 | 0 | 1 |
+| `datetime` | 25 | 142 | 2 | 0 | 7 |
+| `difflib` | 6 | 40 | 0 | 0 | 1 |
 | `dis` | 0 | 0 | 1 | 0 | 56 |
 | `enum` | 4 | 342 | 7 | 0 | 25 |
 | `errno` | 1 | 133 | 0 | 0 | 0 |
-| `fileinput` | 3 | 22 | 0 | 0 | 0 |
+| `fileinput` | 5 | 20 | 0 | 0 | 0 |
 | `fnmatch` | 4 | 0 | 0 | 0 | 0 |
-| `functools` | 6 | 15 | 3 | 0 | 3 |
+| `functools` | 7 | 14 | 3 | 0 | 3 |
 | `gc` | 1 | 4 | 0 | 0 | 20 |
-| `getopt` | 3 | 4 | 0 | 0 | 0 |
+| `getopt` | 4 | 3 | 0 | 0 | 0 |
 | `glob` | 0 | 1 | 2 | 0 | 0 |
 | `grp` | 3 | 24 | 0 | 0 | 1 |
 | `gzip` | 4 | 37 | 2 | 0 | 6 |
-| `hashlib` | 4 | 10 | 0 | 0 | 35 |
+| `hashlib` | 6 | 8 | 0 | 0 | 35 |
 | `heapq` | 2 | 5 | 0 | 0 | 1 |
 | `hmac` | 2 | 7 | 0 | 0 | 6 |
 | `http` | 0 | 0 | 0 | 0 | 194 |
@@ -1461,39 +1650,39 @@ and the object.
 | `json` | 5 | 25 | 2 | 0 | 4 |
 | `keyword` | 3 | 1 | 0 | 0 | 0 |
 | `linecache` | 0 | 4 | 0 | 0 | 0 |
-| `logging` | 10 | 207 | 1 | 1 | 0 |
+| `logging` | 17 | 200 | 1 | 1 | 0 |
 | `math` | 32 | 28 | 1 | 0 | 0 |
-| `operator` | 3 | 56 | 1 | 0 | 1 |
-| `optparse` | 5 | 197 | 0 | 12 | 0 |
-| `os` | 20 | 343 | 27 | 9 | 193 |
-| `os.path` | 15 | 25 | 1 | 0 | 0 |
-| `pathlib` | 28 | 246 | 0 | 62 | 0 |
+| `operator` | 16 | 43 | 1 | 0 | 1 |
+| `optparse` | 6 | 196 | 0 | 12 | 0 |
+| `os` | 29 | 334 | 27 | 9 | 193 |
+| `os.path` | 19 | 21 | 1 | 0 | 0 |
+| `pathlib` | 39 | 235 | 0 | 62 | 0 |
 | `pickle` | 6 | 11 | 0 | 0 | 78 |
 | `posixpath` | 11 | 29 | 1 | 0 | 0 |
 | `pprint` | 5 | 7 | 0 | 0 | 0 |
 | `pwd` | 3 | 27 | 0 | 0 | 1 |
-| `random` | 12 | 14 | 2 | 0 | 49 |
-| `re` | 15 | 29 | 18 | 0 | 70 |
+| `random` | 13 | 13 | 2 | 0 | 49 |
+| `re` | 22 | 22 | 18 | 0 | 70 |
 | `reprlib` | 3 | 25 | 0 | 0 | 0 |
 | `secrets` | 1 | 4 | 0 | 0 | 3 |
-| `shlex` | 2 | 30 | 0 | 0 | 0 |
-| `shutil` | 9 | 41 | 2 | 0 | 5 |
+| `shlex` | 3 | 29 | 0 | 0 | 0 |
+| `shutil` | 10 | 40 | 2 | 0 | 5 |
 | `signal` | 7 | 80 | 32 | 2 | 184 |
-| `sqlite3` | 8 | 45 | 2 | 0 | 235 |
-| `stat` | 0 | 52 | 0 | 0 | 29 |
+| `sqlite3` | 11 | 42 | 2 | 0 | 235 |
+| `stat` | 5 | 47 | 0 | 0 | 29 |
 | `statistics` | 17 | 28 | 0 | 0 | 0 |
-| `string` | 2 | 28 | 0 | 0 | 0 |
+| `string` | 5 | 25 | 0 | 0 | 0 |
 | `struct` | 4 | 10 | 1 | 0 | 0 |
-| `subprocess` | 5 | 43 | 5 | 0 | 0 |
-| `sys` | 7 | 51 | 16 | 3 | 30 |
-| `tarfile` | 14 | 90 | 0 | 0 | 1 |
+| `subprocess` | 10 | 38 | 5 | 0 | 0 |
+| `sys` | 9 | 49 | 16 | 3 | 30 |
+| `tarfile` | 20 | 84 | 0 | 0 | 1 |
 | `tempfile` | 3 | 47 | 5 | 0 | 0 |
-| `textwrap` | 0 | 24 | 0 | 0 | 0 |
+| `textwrap` | 3 | 21 | 0 | 0 | 0 |
 | `time` | 7 | 56 | 0 | 0 | 5 |
-| `tomllib` | 0 | 1 | 2 | 0 | 0 |
+| `tomllib` | 1 | 0 | 2 | 0 | 0 |
 | `traceback` | 3 | 3 | 1 | 0 | 65 |
 | `types` | 5 | 87 | 8 | 0 | 141 |
-| `typing` | 11 | 47 | 29 | 65 | 56 |
+| `typing` | 14 | 44 | 29 | 65 | 56 |
 | `unicodedata` | 6 | 1 | 0 | 0 | 23 |
 | `unittest` | 10 | 28 | 3 | 0 | 241 |
 | `urllib.parse` | 15 | 156 | 0 | 0 | 6 |

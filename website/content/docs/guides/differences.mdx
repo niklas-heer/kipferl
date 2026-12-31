@@ -57,13 +57,14 @@ The language and its built-in types:
 - `list()` does not ask for the length first, so a `__len__` or `__length_hint__` that does more than count does not run.
 - The type of an iterator has another name: zip, map, filter and enumerate give a generator, and reversed often gives a `list_iterator`.
 - `vars()` and `__dict__` give a view of the names that works like a dict but is a class of its own.
+- With the future statement, an annotation in double quotes keeps them, and CPython shows single quotes.
 
 Modules:
 
 - `abc.abstractclassmethod`, `abc.abstractproperty`, `abc.abstractstaticmethod` and 10 more: a function stands in for the class, so `type(x)` is something else, and `isinstance(x, zip)` raises TypeError.
 - `calendar.IllegalMonthError`, `io.UnsupportedOperation`: a class has only one base, so the second base of CPython is missing.
 - `contextlib.nullcontext`, `enum.IntFlag`, `enum.property` and 4 more: the class works, but an abstract or a private base of CPython is missing.
-- `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more: a constant has another value or type that hardly any script reads.
+- `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more: the constant has another value or type than in CPython.
 - `datetime`: `str()` and `timestamp()` ask a tzinfo in another order: `utcoffset()` again where CPython calls `dst()`.
 - `enum`: a member can be replaced or deleted through the class, because the class of an enum has no `__setattr__` and `__delattr__` of its own.
 - `io.BufferedIOBase`, `io.IOBase`, `io.RawIOBase` and 1 more: the base classes of io have the names of their private counterparts.
@@ -109,7 +110,6 @@ Special methods:
 
 The language and its built-in types:
 
-- `'{0[0]}'.format(5)` raises AttributeError instead of TypeError.
 - == of a set is Python code, which stops at the recursion limit.
 - `\N{NAME}` escapes are not supported.
 - `__annotations__` is missing if only attributes have an annotation, such as `point.x: int = 1`.
@@ -137,12 +137,13 @@ Modules:
 - `calendar`: there are no locales, so LocaleTextCalendar and LocaleHTMLCalendar are missing.
 - `collections`: repr and == of these classes are Python code, which stops at the recursion limit.
 - `compile`, `copy.deepcopy`, `dis.dis` and 22 more: Kipferl refuses a form of the call and raises TypeError. [Forms of a call](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md#forms-of-a-call) lists them.
-- `enum`: native functions want a real str.
+- `enum`: functions that want text, such as `str.join` and `str.replace`, refuse a member with TypeError. Pass `member.value` instead.
 - `glob.glob`, `glob.iglob`, `shutil.rmtree`: glob and `shutil.rmtree` take no `dir_fd`, so a path cannot start at an open folder.
 - `http.client.HTTPResponse`, `http.client.HTTPSConnection`: `http.client` reads a response only from its own connection and takes no SSL context.
 - `http`: Kipferl cannot choose the local address of a connection, so it refuses `source_address` with an error.
 - `importlib`: `importlib.reload()` does not load a built-in module again and raises ImportError.
 - `importlib`: `importlib.reload()` refuses an object whose class extends `types.ModuleType`.
+- `json`: an int has at most 64 bits, so a larger whole number in the text raises OverflowError.
 - `pathlib.PureWindowsPath`, `pathlib.PureWindowsPath.as_posix`, `pathlib.PureWindowsPath.as_uri` and 10 more: Kipferl has no paths of Windows. `pathlib.PureWindowsPath` raises NotImplementedError, so nobody can call its methods.
 - `random.Random.seed`, `random.seed`: `random.seed()` has no `version=1`, which gives the numbers of Python 3.1 and older.
 - `random.Random.shuffle`, `random.shuffle`: `random.shuffle()` takes only a list.
