@@ -81,9 +81,9 @@ export default function RustMigrationPage() {
         <p className="mb-10 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-5 py-4 text-sm text-gray-800 dark:text-gray-200">
           <strong>Correction, December 2026:</strong> the score of 1,669 out of
           1,669 in this article does not show that Kipferl behaves like CPython.
-          It came from tests we had adapted to Kipferl, and some of them accepted
-          results that differ from CPython. Many ordinary scripts failed. We now
-          compare Kipferl with CPython directly and publish{" "}
+          It came from tests we had adapted to Kipferl, and some of them
+          accepted results that differ from CPython. Many ordinary scripts
+          failed. We now compare Kipferl with CPython directly and publish{" "}
           <Link
             className="text-cyan-600 dark:text-cyan-400 underline"
             href="https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md"
