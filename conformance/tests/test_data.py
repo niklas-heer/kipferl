@@ -3,6 +3,7 @@
 import ast
 import json
 import random
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -330,6 +331,23 @@ class Claims(unittest.TestCase):
     def test_an_excuse_must_still_be_needed(self):
         excuse = {"file": "README.md", "text": "text that is long gone", "reason": "x"}
         self.assertIn("text that is gone", claims.check_text("README.md", "nothing", STATUS, [excuse])[0])
+
+    def test_a_line_may_wait_for_its_text_until_a_version(self):
+        path = Path(tempfile.mkdtemp()) / "reviewed.toml"
+        self.addCleanup(shutil.rmtree, path.parent)
+        path.write_text('[[reviewed]]\nfile = "a.md"\nreason = "a person has checked this"\nsentences = ["Kipferl follows CPython."]\n[[reviewed]]\nfile = "a.md"\nuntil = "0.11.0"\nreason = "a person has checked this"\nsentences = ["Kipferl differs from CPython."]\n')
+        self.assertEqual(claims.moving("0.10.9", path), {("a.md", "Kipferl differs from CPython.")})
+        self.assertEqual(claims.moving("0.11.0", path), set())
+        self.assertEqual(len(claims.reviewed(path)["a.md"]), 2)
+        known, needless = claims.reviewed(path)["a.md"], {"Kipferl differs from CPython."}
+        check = lambda text, **options: claims.check_sentences("a.md", text, {"symbols": {}}, known, **options)
+        self.assertEqual(check("Kipferl follows CPython.", needless=needless), [])
+        self.assertEqual(check("Kipferl follows CPython. Kipferl differs from CPython.", needless=needless), [])
+        self.assertIn("no longer says this", check("Kipferl follows CPython.")[0])
+        self.assertIn("no longer says this", check("Kipferl differs from CPython.", needless=needless)[0])
+        path.write_text('[[reviewed]]\nfile = "a.md"\nuntil = "soon"\nreason = "a person has checked this"\nsentences = ["Kipferl follows CPython."]\n')
+        with self.assertRaises(SystemExit):
+            claims.moving("0.10.0", path)
 
     def test_a_record_needs_its_correction(self):
         claim, correction = "Kipferl passes 1,669/1,669 compatibility checks.", "These old numbers are wrong, see the status."

@@ -14,6 +14,7 @@ import json
 import re
 import subprocess
 import tomllib
+from collections.abc import Collection
 from pathlib import Path
 
 from . import differences, effects, public_text
@@ -149,7 +150,7 @@ def reviewed(path: Path = REVIEWED) -> dict[str, dict[str, str]]:
     """For each file, the sentences that a person has checked, with the reason why each is true."""
     found: dict[str, dict[str, str]] = {}
     for entry in tomllib.loads(path.read_text()).get("reviewed", []):
-        if set(entry) != {"file", "reason", "sentences"} or not entry["sentences"] or not sentence(entry["reason"]):
+        if set(entry) - {"until"} != {"file", "reason", "sentences"} or not entry["sentences"] or not sentence(entry["reason"]):
             raise SystemExit(f"{path.name}: each entry needs file, sentences, and a reason in words: {entry}")
         for text in entry["sentences"]:
             if text in found.setdefault(entry["file"], {}):
@@ -158,8 +159,28 @@ def reviewed(path: Path = REVIEWED) -> dict[str, dict[str, str]]:
     return found
 
 
-def check_sentences(name: str, text: str, status: dict, known: dict[str, str], whole: bool = True) -> list[str]:
-    """Every sentence about compatibility that nobody has checked. With `whole`, also the checked ones that are gone."""
+def moving(version: str, path: Path = REVIEWED) -> set[tuple[str, str]]:
+    """File and sentence of the lines that may be needless for now, because their text comes or goes in a pull request of its own.
+
+    The harness and the runtime never change together, so a new message of the CLI and its line here cannot arrive at the same time.
+    From the version in `until` on, these lines count like all others. Nobody can forget to clean them up.
+    """
+    entries = [entry for entry in tomllib.loads(path.read_text()).get("reviewed", []) if "until" in entry]
+    return {(entry["file"], text) for entry in entries if _number(version) < _number(entry["until"]) for text in entry["sentences"]}
+
+
+def _number(version: str) -> tuple[int, ...]:
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise SystemExit(f"{REVIEWED.name}: `until` needs a version such as 1.2.3, and not {version!r}")
+    return tuple(map(int, version.split(".")))
+
+
+def this_version() -> str:
+    return tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"].partition("-")[0]
+
+
+def check_sentences(name: str, text: str, status: dict, known: dict[str, str], whole: bool = True, needless: Collection[str] = ()) -> list[str]:
+    """Every sentence about compatibility that nobody has checked. With `whole`, also the checked ones that are gone, except the `needless` ones."""
     modules = [module for module, entry in status["symbols"].items() if entry.get("kind") == "module"]
     missing = {module for module in modules if status["symbols"][module]["status"] == "missing"}
     present = [found for found in public_text.sentences(name, BLOCK.sub("\n\n", text)) if public_text.about_compatibility(found, modules)]
@@ -170,17 +191,18 @@ def check_sentences(name: str, text: str, status: dict, known: dict[str, str], w
         elif found not in known:
             problems.append(f"{name}: nobody has checked this sentence about compatibility. If it is true, add it to {REVIEWED.name} under file = {json.dumps(name)}, with the reason:\n    {json.dumps(found, ensure_ascii=False)},")
     if whole:
-        problems += [f"{REVIEWED.name}: {name} no longer says this, remove it: {json.dumps(text, ensure_ascii=False)}" for text in known if text not in present]
+        problems += [f"{REVIEWED.name}: {name} no longer says this, remove it: {json.dumps(text, ensure_ascii=False)}" for text in known if text not in present and text not in needless]
     return problems
 
 
 def check(status: dict) -> list[str]:
-    exceptions, records, known = allowed(), corrected(), reviewed()
+    exceptions, records, known, needless = allowed(), corrected(), reviewed(), moving(this_version())
     problems = []
     public = {path.relative_to(ROOT).as_posix(): path for path in public_text.paths()}
     for name, path in public.items():
-        problems += check_sentences(name, path.read_text(encoding="utf-8", errors="replace"), status, known.get(name, {}))
-    problems += [f"{REVIEWED.name} names a file that nobody checks: {name}" for name in known if name not in public]
+        found = {text for file, text in needless if file == name}
+        problems += check_sentences(name, path.read_text(encoding="utf-8", errors="replace"), status, known.get(name, {}), needless=found)
+    problems += [f"{REVIEWED.name} names a file that nobody checks: {name}" for name, texts in known.items() if name not in public and any((name, text) not in needless for text in texts)]
     for path in files():
         name = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
