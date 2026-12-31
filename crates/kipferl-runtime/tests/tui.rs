@@ -242,6 +242,12 @@ fn a_narrow_box_keeps_flags_and_joined_emoji_whole() {
 }
 
 #[test]
+fn progress_shows_a_time_that_the_program_wrote_itself() {
+    let output = plain("import tui; tui.progress(2, 5, width=5, elapsed='2 min')");
+    assert_eq!(stdout(&output), "\r██░░░ 40%  2 min\x1b[K");
+}
+
+#[test]
 fn a_rule_puts_its_title_where_align_says() {
     let output = plain(
         "import tui\n\
@@ -407,8 +413,8 @@ fn preserves_empty_results_and_argument_errors() {
             "TypeError: current must be int, not str",
         ),
         (
-            "progress(1, 2, elapsed='1')",
-            "TypeError: elapsed must be a number or None, not str",
+            "progress(1, 2, elapsed=[])",
+            "TypeError: elapsed must be a number, a string or None, not list",
         ),
         (
             "spinner_frame('1')",
