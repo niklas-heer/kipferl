@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::analysis::is_located;
+use super::evidence;
 use crate::builtin_modules;
 
 include!(concat!(env!("OUT_DIR"), "/cpython_modules.rs"));
@@ -48,9 +49,70 @@ pub struct Difference {
     /// What has to happen before a program meets it. `None` means that any use
     /// of the name can.
     pub when: Option<String>,
-    /// Keywords and attributes without which a program cannot meet it.
+    /// Keywords and attributes that hint at it.
     pub words: Vec<String>,
+    /// The case or the cause that says so. `evidence` looks for some of them.
+    pub key: String,
+    /// An ordinary program can meet it.
+    pub is_common: bool,
+    /// It raises an error where `CPython` gives a result.
+    pub fails: bool,
 }
+
+/// Differences that other names have as well. The suite counts a name as the
+/// same when it agrees for ordinary values, and lists the limit only once.
+const SHARED: &[(&str, &[&str])] = &[
+    (
+        evidence::WHOLE_NUMBERS,
+        &[
+            "builtins.int.from_bytes",
+            "json.load",
+            "json.loads",
+            "json.JSONDecoder.decode",
+            "math.comb",
+            "math.factorial",
+            "math.perm",
+            "random.getrandbits",
+            "random.Random.getrandbits",
+            "tomllib.load",
+            "tomllib.loads",
+        ],
+    ),
+    (
+        evidence::UNSIGNED,
+        &[
+            "struct.unpack_from",
+            "struct.iter_unpack",
+            "struct.Struct.unpack",
+            "struct.Struct.unpack_from",
+            "struct.Struct.iter_unpack",
+        ],
+    ),
+    (
+        evidence::ARCHIVES,
+        &["shutil.make_archive", "shutil.unpack_archive"],
+    ),
+    (evidence::ALIASES, &["typing.get_args", "typing.get_origin"]),
+    (evidence::TOML_ERRORS, &["tomllib.load"]),
+    (
+        evidence::CLASS_BODIES,
+        &[
+            "logging.debug",
+            "logging.warning",
+            "logging.error",
+            "logging.critical",
+        ],
+    ),
+    (
+        evidence::DATABASE_ERRORS,
+        &[
+            "sqlite3.DatabaseError",
+            "sqlite3.IntegrityError",
+            "sqlite3.OperationalError",
+            "sqlite3.ProgrammingError",
+        ],
+    ),
+];
 
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -92,6 +154,10 @@ struct Cause {
     when: Option<String>,
     #[serde(default)]
     words: Vec<String>,
+    #[serde(default)]
+    common: bool,
+    #[serde(default)]
+    effect: String,
     /// The reasons that this cause explains, for each name.
     names: BTreeMap<String, Vec<String>>,
 }
@@ -134,17 +200,38 @@ struct KnownFailure {
     when: Option<String>,
     #[serde(default)]
     words: Vec<String>,
+    #[serde(default)]
+    effect: String,
 }
 
 impl KnownFailure {
-    fn difference(&self) -> Difference {
+    fn difference(&self, case: &str) -> Difference {
         Difference {
             about: self.reason.clone(),
             when: self.when.clone(),
             words: self.words.clone(),
+            key: case.to_owned(),
+            is_common: false,
+            fails: self.effect == FAILS,
         }
     }
 }
+
+impl Cause {
+    fn difference(&self, key: &str) -> Difference {
+        Difference {
+            about: self.about.clone(),
+            when: self.when.clone(),
+            words: self.words.clone(),
+            key: key.to_owned(),
+            is_common: self.common,
+            fails: self.effect == FAILS,
+        }
+    }
+}
+
+/// The effect of a difference that raises an error.
+const FAILS: &str = "error";
 
 #[derive(Debug, Default)]
 pub struct Support {
@@ -183,6 +270,18 @@ impl Support {
                     (name.clone(), document.entry(name, symbol, kind))
                 })
                 .collect();
+            for (key, names) in SHARED {
+                let Some(difference) = document.difference(key) else {
+                    continue;
+                };
+                for name in *names {
+                    if let Some(entry) = support.symbols.get_mut(*name)
+                        && entry.status != Status::Missing
+                    {
+                        add(&mut entry.reasons, difference.clone());
+                    }
+                }
+            }
             for (name, behaviour) in &document.behaviours {
                 let case = document.cases.get(&behaviour.case);
                 let failure = case.and_then(|case| case.known_failures.values().next());
@@ -370,7 +469,20 @@ impl Support {
 }
 
 impl Document {
+    /// What a cause or a case says about every name it concerns.
+    fn difference(&self, key: &str) -> Option<Difference> {
+        self.causes.get(key).map_or_else(
+            || {
+                let failures = &self.cases.get(key)?.known_failures;
+                Some(failures.values().next()?.difference(key))
+            },
+            |cause| Some(cause.difference(key)),
+        )
+    }
+
     fn entry(&self, name: &str, symbol: &Symbol, kind: String) -> Entry {
+        // The type of a constant shows in everything that a program does with it.
+        let is_constant = kind == "constant";
         let mut entry = Entry {
             kind,
             status: symbol.status,
@@ -386,21 +498,18 @@ impl Document {
         // A person explained most differences of the suite. The two kinds that
         // matter only to some calls have a fixed form and need no words.
         let mut explained = BTreeSet::new();
-        for (cause, reasons) in self
+        for (key, cause, reasons) in self
             .causes
-            .values()
-            .filter_map(|cause| Some((cause, cause.names.get(name)?)))
+            .iter()
+            .filter_map(|(key, cause)| Some((key, cause, cause.names.get(name)?)))
         {
             explained.extend(reasons.iter().map(String::as_str));
-            let difference = || Difference {
-                about: cause.about.clone(),
-                when: cause.when.clone(),
-                words: cause.words.clone(),
-            };
-            if reasons.iter().any(|reason| is_identity(reason)) {
-                entry.identity.push(difference());
-            } else if !reasons.iter().all(|reason| is_about_calls(reason)) {
-                entry.reasons.push(difference());
+            if !is_constant && reasons.iter().any(|reason| is_identity(reason)) {
+                entry.identity.push(cause.difference(key));
+            } else if key == evidence::OLD_SEEDS
+                || !reasons.iter().all(|reason| is_about_calls(reason))
+            {
+                entry.reasons.push(cause.difference(key));
             }
         }
         // For other states, the reasons say what the suite could not find out.
@@ -420,7 +529,7 @@ impl Document {
                 && reason != NO_REASON
             {
                 let known = self.known(name, reason);
-                if is_identity(reason) {
+                if is_identity(reason) && !is_constant {
                     entry.identity.push(known);
                 } else {
                     entry.reasons.push(known);
@@ -428,10 +537,10 @@ impl Document {
             }
         }
         for behaviour in symbol.failing.iter().filter(|name| !is_located(name)) {
-            let Some(case) = self
+            let Some((key, case)) = self
                 .behaviours
                 .get(behaviour)
-                .and_then(|behaviour| self.cases.get(&behaviour.case))
+                .and_then(|behaviour| self.cases.get_key_value(&behaviour.case))
             else {
                 continue;
             };
@@ -444,8 +553,15 @@ impl Document {
                 )
             };
             for failure in case.known_failures.values().filter(is_about) {
-                add(&mut entry.reasons, failure.difference());
+                add(&mut entry.reasons, failure.difference(key));
             }
+        }
+        // The cause says the same about every number, not only those in JSON.
+        let has_cause = |known: &Difference| known.key == evidence::WHOLE_NUMBERS;
+        if entry.reasons.iter().any(has_cause) {
+            entry
+                .reasons
+                .retain(|known| known.key != evidence::NUMBERS_IN_JSON);
         }
         entry
     }
@@ -453,9 +569,9 @@ impl Document {
     /// A reason of the suite, with the condition from the case it comes from.
     fn known(&self, name: &str, reason: &str) -> Difference {
         self.cases
-            .values()
-            .flat_map(|case| case.known_failures.values())
-            .find(|failure| {
+            .iter()
+            .flat_map(|(key, case)| case.known_failures.values().map(move |known| (key, known)))
+            .find(|(_, failure)| {
                 failure.reason == reason
                     && failure
                         .about
@@ -467,8 +583,11 @@ impl Document {
                     about: reason.to_owned(),
                     when: None,
                     words: Vec::new(),
+                    key: String::new(),
+                    is_common: false,
+                    fails: false,
                 },
-                KnownFailure::difference,
+                |(key, failure)| failure.difference(key),
             )
     }
 }

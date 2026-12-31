@@ -29,8 +29,9 @@ HEAD = """# Why names are different, by cause. harness/differences.py explains i
 #            of an error differs), unknown (nobody could compare the names)
 # `example`  a line of Python, its result in CPython and its result in Kipferl. `run.py examples` runs it in both and checks the effect.
 #            Lines with an import may stand before it. Only the effect `unknown` needs none
-# `common`   true if an ordinary script can meet it. The list of differences then has it first
-# `when`     what has to happen before a program meets it. `kipferl check` prints "This matters only when ..." and hides it from the short output
+# `common`   true if an ordinary script can meet it. The list of differences then has it first, and `kipferl check` always names it
+# `when`     what has to happen before a program meets it. `kipferl check` prints "This matters only when ...". The short output
+#            only counts it, unless the source shows that the program meets it. harness/differences.py and check/evidence.rs share the names
 # `words`    keywords or attributes that hint at it. With one of them in the program, the short output of `kipferl check` shows it too
 # `cases`    known failures that show the same, so that the list of differences has it only once
 """
@@ -114,7 +115,7 @@ def section(status: dict, causes: dict[str, Cause]) -> dict[str, dict]:
     for key, cause in causes.items():
         names = {name: left for name, reasons in cause.names.items() if (left := [reason for reason in reasons if reason in found.get(name, [])])}
         if names and cause.effect in (RESULT, ERROR, MESSAGE):
-            told[key] = {"about": cause.about, "effect": cause.effect, "names": names} | ({"when": cause.when} if cause.when else {}) | ({"words": list(cause.words)} if cause.words else {})
+            told[key] = {"about": cause.about, "effect": cause.effect, "names": names} | ({"common": True} if cause.common else {}) | ({"when": cause.when} if cause.when else {}) | ({"words": list(cause.words)} if cause.words else {})
     return told
 
 

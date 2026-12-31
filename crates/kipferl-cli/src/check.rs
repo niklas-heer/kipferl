@@ -6,6 +6,7 @@ mod analysis;
 mod classes;
 mod compiler;
 mod conditions;
+mod evidence;
 mod ignored;
 mod names;
 pub mod needs;
@@ -24,7 +25,7 @@ use serde::Serialize;
 
 use crate::bundle::{self, Problem, Resolver};
 use crate::{arguments, project_config, run_command};
-use analysis::{Finding, Kind, Origin, Verdict};
+use analysis::{Doubt, Finding, Kind, Origin, Verdict};
 pub use ignored::CLEAN_UP;
 use needs::Need;
 pub use support::Support;
@@ -66,6 +67,7 @@ struct Report {
 struct Summary {
     invalid: usize,
     unsupported: usize,
+    /// All known differences, with the rare ones.
     different: usize,
     unknown: usize,
     guarded: usize,
@@ -88,8 +90,11 @@ struct Located {
     guarded: bool,
     /// What has to happen before a difference shows.
     condition: Option<String>,
-    /// Nothing in the file hints at the condition.
+    /// The source does not show whether that happens.
     rare: bool,
+    /// An ordinary program can meet it, so the text names it in any case.
+    #[serde(skip)]
+    common: bool,
     #[serde(skip)]
     about: Option<String>,
     /// The line of an error in the syntax.
@@ -179,7 +184,7 @@ pub fn execute(
     let mut problems = summary.invalid.saturating_add(summary.unsupported);
     if options.strict {
         problems = problems
-            .saturating_add(summary.different)
+            .saturating_add(summary.different.saturating_sub(summary.rare))
             .saturating_add(summary.unknown);
     }
     Ok(if problems == 0 { 0 } else { FAILED })
@@ -409,7 +414,7 @@ fn summarize(report: &Report) -> Summary {
         report
             .findings
             .iter()
-            .filter(|finding| finding.status == verdict && !finding.guarded && !finding.rare)
+            .filter(|finding| finding.status == verdict && !finding.guarded)
             .count()
     };
     Summary {
@@ -513,6 +518,7 @@ fn add_compiler_findings(
                 guarded: false,
                 condition: None,
                 rare: false,
+                common: false,
                 about: None,
                 source,
                 treatment: Treatment::Report,
@@ -560,6 +566,7 @@ fn add_import_problem(problem: &Problem, program: &Program, findings: &mut Vec<L
         guarded: problem.need.is_optional(),
         condition: None,
         rare: false,
+        common: false,
         about: None,
         source: None,
         treatment: Treatment::told_by_build(problem.need == Need::Later),
@@ -760,7 +767,8 @@ impl<'a> Lines<'a> {
             suggestion: finding.suggestion,
             guarded: finding.guarded,
             condition: finding.condition,
-            rare: finding.rare,
+            rare: finding.doubt.is_some(),
+            common: finding.doubt == Some(Doubt::Common),
             about: finding.about,
             source: (finding.verdict == Verdict::Invalid)
                 .then(|| self.source.lines().nth(line.saturating_sub(1)))
@@ -778,7 +786,7 @@ impl<'a> Lines<'a> {
 
 pub fn help() -> String {
     format!(
-        "{BOLD}Kipferl check{RESET} - Find what Kipferl does not support, without running the app\n\n{DIM}USAGE:{RESET}\n    kipferl check [file.py | directory] [OPTIONS]\n\n{DIM}ARGUMENTS:{RESET}\n    [file.py]        Check a script and the local files it imports\n    [directory]      Check every Python file in it\n                     (default: the project around the current directory)\n\n{DIM}OPTIONS:{RESET}\n    --json           Print the result as JSON, for tools and coding agents\n    --schema         Print the JSON Schema of that output\n    --all            List rare differences and untested names too\n    --strict         Fail on differences and unknowns too, except rare ones\n    --status <file>  Use another conformance status file (Kipferl development)\n    -h, --help       Show this help\n\n{DIM}RESULTS:{RESET}\n    unsupported      Fails in Kipferl\n    different        Works, with a known difference from Python\n    unknown          Cannot be decided by reading the source\n    invalid          Not valid Python 3.12\n\n{DIM}EXIT STATUS:{RESET}\n    0  nothing unsupported found\n    1  something is unsupported or invalid\n    2  the check could not run\n\n{DIM}EXAMPLES:{RESET}\n    kipferl check\n    kipferl check app.py\n    kipferl check --json\n"
+        "{BOLD}Kipferl check{RESET} - Find what Kipferl does not support, without running the app\n\n{DIM}USAGE:{RESET}\n    kipferl check [file.py | directory] [OPTIONS]\n\n{DIM}ARGUMENTS:{RESET}\n    [file.py]        Check a script and the local files it imports\n    [directory]      Check every Python file in it\n                     (default: the project around the current directory)\n\n{DIM}OPTIONS:{RESET}\n    --json           Print the result as JSON, for tools and coding agents\n    --schema         Print the JSON Schema of that output\n    --all            List open differences and untested names too\n    --strict         Fail on unknowns and listed differences too\n    --status <file>  Use another conformance status file (Kipferl development)\n    -h, --help       Show this help\n\n{DIM}RESULTS:{RESET}\n    unsupported      Fails in Kipferl\n    different        Works, with a known difference from Python\n    unknown          Cannot be decided by reading the source\n    invalid          Not valid Python 3.12\n\n{DIM}EXIT STATUS:{RESET}\n    0  nothing unsupported found\n    1  something is unsupported or invalid\n    2  the check could not run\n\n{DIM}EXAMPLES:{RESET}\n    kipferl check\n    kipferl check app.py\n    kipferl check --json\n"
     )
 }
 

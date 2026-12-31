@@ -18,7 +18,7 @@
     },
     "summary": {
       "type": "object",
-      "description": "Number of findings by status. Guarded findings count only in guarded, and rare ones only in rare. The exit status is 1 when invalid or unsupported is not 0",
+      "description": "Number of findings by status. Guarded findings count only in guarded. rare is the part of different that the source neither proves nor rules out. The exit status is 1 when invalid or unsupported is not 0",
       "required": ["invalid", "unsupported", "different", "unknown", "guarded", "rare", "untested"],
       "additionalProperties": { "type": "integer", "minimum": 0 }
     },
@@ -54,11 +54,11 @@
           },
           "condition": {
             "type": ["string", "null"],
-            "description": "When a difference matters, to be read after: This matters only when. null: any use of the name can meet it. Since 0.11.0"
+            "description": "When a difference matters, to be read after: This matters only when. null: any use of the name can meet it, or the source shows that this one fails. Since 0.11.0"
           },
           "rare": {
             "type": "boolean",
-            "description": "true: the difference has a condition, and nothing in the file hints at it. Since 0.11.0"
+            "description": "true: the difference has a condition, and the source does not show whether the program meets it. Since 0.11.0"
           }
         }
       }

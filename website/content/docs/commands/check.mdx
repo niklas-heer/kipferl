@@ -64,20 +64,26 @@ Kipferl. The next section explains how the check shows that.
 
 ## Differences from Python
 
-Some functions work, with a known difference from CPython, the standard Python. The
-check lists a difference under "Known differences from Python" if every use of the
-function can meet it, or if your file contains the option that leads to it.
+Some functions work, with a known difference from CPython, the standard Python. Many
+differences need a condition, such as a very large number. The check looks for an answer
+in your source:
 
-Most differences need a rare condition. The check only counts those. Save this script
-as `draw.py`:
+- **Your source shows the condition.** The check lists the difference under "Known
+  differences from Python", or as `unsupported` if the call fails.
+- **Your source rules it out.** The check says nothing.
+- **Your source doesn't show it.** The check names the question if ordinary programs can
+  meet it. It only counts the other differences.
+
+Save this script as `draw.py`:
 
 {/* docs: file draw.py */}
 ```python
 import random
+import sys
 
-names = ["Ada", "Grace", "Linus"]
+names = sys.stdin.read().split()
 random.shuffle(names)
-print(names[0])
+print(names[:int(sys.argv[1])])
 ```
 
 {/* docs: run */}
@@ -88,10 +94,12 @@ kipferl check draw.py
 {/* docs: output */}
 ```text
 ✓ 1 file: nothing unsupported found
-  1 known difference from Python matters only in rare cases (list with --all)
+  int differs from Python if a whole number goes beyond 9,223,372,036,854,775,807, which the source does not show
+  1 known difference from Python depends on what the source does not show (list with --all)
 ```
 
-`--all` lists them, and says when they matter:
+Only you know which number the script gets. `--all` lists every difference that your
+source leaves open, with each place and its condition:
 
 {/* docs: run */}
 ```bash
@@ -100,13 +108,14 @@ kipferl check --all draw.py
 
 {/* docs: output */}
 ```text
-Differences that matter only in rare cases:
-  draw.py:4 random.shuffle: random.shuffle() takes only a list. This matters only when the argument is something other than a list.
+Differences that depend on what the source does not show:
+  draw.py:5 random.shuffle: random.shuffle() takes only a list. This matters only when the argument is something other than a list.
+  draw.py:6 int: an int has at most 64 bits. A larger one raises OverflowError, also in struct and uuid. This matters only when a whole number goes beyond 9,223,372,036,854,775,807.
 
 ✓ 1 file: nothing unsupported found
 ```
 
-`draw.py` shuffles a list, so nothing changes for it.
+`draw.py` shuffles a list, so the first difference changes nothing for it.
 [Differences from CPython](/docs/guides/differences) has all known differences.
 
 ## Names without a test
@@ -128,7 +137,7 @@ statement, `contextlib.closing` or `atexit` instead. A `__del__` that contains o
 
 The exit status is 0 if nothing is unsupported or invalid, 1 if something is,
 and 2 if the check could not run. With `--strict`, unknown results and listed
-differences also give 1. Rare differences don't.
+differences also give 1. A difference that your source leaves open doesn't.
 
 `kipferl check --json` prints the result as JSON, with every finding. `kipferl check
 --schema` prints the JSON Schema that describes it. These fields help you to filter:
@@ -136,6 +145,9 @@ differences also give 1. Rare differences don't.
 | Field | Meaning |
 | --- | --- |
 | `guarded` | `true`: the program handles the problem itself |
-| `rare` | `true`: a difference that the check only counts |
+| `rare` | `true`: your source does not show whether the difference matters |
 | `condition` | When the difference matters |
 | `untested` | The names that no test compares yet |
+
+In `summary`, `different` counts all known differences, and `rare` says how many of them
+your source leaves open.

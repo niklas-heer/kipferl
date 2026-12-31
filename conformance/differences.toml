@@ -6,8 +6,9 @@
 #            of an error differs), unknown (nobody could compare the names)
 # `example`  a line of Python, its result in CPython and its result in Kipferl. `run.py examples` runs it in both and checks the effect.
 #            Lines with an import may stand before it. Only the effect `unknown` needs none
-# `common`   true if an ordinary script can meet it. The list of differences then has it first
-# `when`     what has to happen before a program meets it. `kipferl check` prints "This matters only when ..." and hides it from the short output
+# `common`   true if an ordinary script can meet it. The list of differences then has it first, and `kipferl check` always names it
+# `when`     what has to happen before a program meets it. `kipferl check` prints "This matters only when ...". The short output
+#            only counts it, unless the source shows that the program meets it. harness/differences.py and check/evidence.rs share the names
 # `words`    keywords or attributes that hint at it. With one of them in the program, the short output of `kipferl check` shows it too
 # `cases`    known failures that show the same, so that the list of differences has it only once
 

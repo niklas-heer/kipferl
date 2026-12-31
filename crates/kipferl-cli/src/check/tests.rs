@@ -1,6 +1,7 @@
 use super::Lines;
-use super::analysis::{Kind, Origin, Verdict, analyze};
+use super::analysis::{Doubt, Kind, Origin, Verdict, analyze};
 use super::compiler::{Rejected, parse_error, rejected};
+use super::evidence;
 use super::support::{Difference, Support};
 
 const STATUS: &[u8] = include_bytes!("../../tests/fixtures/conformance-status.json");
@@ -893,14 +894,18 @@ fn differences(source: &str) -> Vec<String> {
         .into_iter()
         .filter(|finding| finding.verdict == Verdict::Different)
         .map(|finding| {
-            let rare = if finding.rare { " (rare)" } else { "" };
+            let rare = if finding.doubt.is_some() {
+                " (rare)"
+            } else {
+                ""
+            };
             format!("{}{rare}", finding.about.unwrap_or_default())
         })
         .collect()
 }
 
 #[test]
-fn a_difference_with_a_condition_is_rare_until_the_file_hints_at_it() {
+fn a_difference_with_a_condition_is_rare_until_a_call_shows_it() {
     let cut = "a long text is cut (rare)";
     let option = "it refuses the option safe";
     assert_eq!(
@@ -909,18 +914,15 @@ fn a_difference_with_a_condition_is_rare_until_the_file_hints_at_it() {
                 .replace("json", "glob")
                 .as_str()
         ),
-        [cut, "it refuses the option safe (rare)"]
+        [cut]
     );
     for hint in [
         "glob.open('a', safe=True)",
         "glob.open('a', **{'safe': True})",
-        "glob.open('a').safe",
     ] {
-        assert_eq!(
-            differences(&format!("import glob\n{hint}\n")),
-            [cut, option],
-            "{hint}"
-        );
+        let mut differences = differences(&format!("import glob\n{hint}\n"));
+        differences.sort();
+        assert_eq!(differences, [cut, option], "{hint}");
     }
 }
 
@@ -963,22 +965,22 @@ fn a_name_that_was_compared_without_a_case_is_not_called_untested() {
 
 #[test]
 fn a_whole_digest_as_a_number_needs_more_than_64_bits() {
-    let start = "\nh = make()\n";
-    for source in [
-        "int(h.hexdigest(), 16)",
-        "int.from_bytes(h.digest(), 'big')",
+    let digest = "import hashlib\nh = hashlib.md5()\n";
+    let fails = "unsupported builtins.int.keeps-values-over-64-bits";
+    for (source, is_beyond) in [
+        ("int(h.hexdigest(), 16)", true),
+        ("int.from_bytes(h.digest(), 'big')", true),
+        ("int(h.hexdigest()[:8], 16)", false),
+        ("int(h.digest_size)", false),
+        ("int()", false),
+        // The program can have a method with this name.
+        ("int(make().hexdigest(), 16)", false),
     ] {
+        let answers = answers(&format!("{digest}{source}\n"));
         assert_eq!(
-            check(&format!("{start}{source}\n")),
-            ["3:1 unsupported builtins.int.keeps-values-over-64-bits"],
-            "{source}"
-        );
-    }
-    for source in ["int(h.hexdigest()[:8], 16)", "int(h.name)", "int()"] {
-        assert_eq!(
-            check(&format!("{start}{source}\n")),
-            Vec::<String>::new(),
-            "{source}"
+            answers.iter().any(|answer| answer == fails),
+            is_beyond,
+            "{source}: {answers:?}"
         );
     }
 }
@@ -1119,4 +1121,150 @@ fn slots_are_a_difference_where_python_refuses_other_attributes() {
     ] {
         assert_eq!(ignored(source), Vec::<String>::new(), "{source}");
     }
+}
+
+/// What the check says with the data of this version: `different name` or
+/// `unsupported name` for what it shows, `asks name` for a question in the short
+/// report, and `counts name` for the rest.
+fn answers(source: &str) -> Vec<String> {
+    let support = super::embedded().expect("embedded data");
+    let mut answers: Vec<_> = analyze(source, &support, &|_| Origin::Elsewhere)
+        .findings
+        .iter()
+        .filter(|finding| !finding.guarded)
+        .map(|finding| {
+            let status = match (finding.doubt, finding.verdict) {
+                (Some(Doubt::Common), _) => "asks",
+                (Some(Doubt::Rare), _) => "counts",
+                (None, Verdict::Different) => "different",
+                (None, Verdict::Unsupported) => "unsupported",
+                (None, _) => "other",
+            };
+            format!("{status} {}", finding.name)
+        })
+        .collect();
+    answers.dedup();
+    answers
+}
+
+#[test]
+fn a_difference_that_the_source_shows_is_never_hidden() {
+    for (source, expected) in [
+        (
+            "import sqlite3\nsqlite3.connect(':memory:', 5.0, 1)",
+            "sqlite3.connect",
+        ),
+        ("int('ffffffffffffffff', 16)", "builtins.int"),
+        ("int('9' * 30)", "builtins.int"),
+        ("int.from_bytes(b'\\xff' * 8, 'big')", "builtins.int"),
+        (
+            "import struct\nstruct.unpack('>Q', b'\\xff' * 8)",
+            "struct.unpack",
+        ),
+        (
+            "import struct\nFORMAT = '>4sQ'\nstruct.unpack(FORMAT, b'KIPF' + b'\\xff' * 8)",
+            "struct.unpack",
+        ),
+        (
+            "import importlib, math\nimportlib.reload(math)",
+            "importlib.reload",
+        ),
+        ("import re\nre.I.name", "re.I"),
+        ("import re\nprint(re.IGNORECASE.name)", "re.IGNORECASE"),
+        (
+            "import signal\nprint(signal.SIGTERM.name)",
+            "signal.SIGTERM",
+        ),
+        (
+            "import signal\nfor number in (signal.SIGINT, signal.SIGTERM):\n    print(number.name)",
+            "signal.SIGINT",
+        ),
+        (
+            "import json\njson.loads('{\"id\": 12345678901234567890}')",
+            "builtins.int",
+        ),
+        (
+            "from json import loads\nTEXT = '[12345678901234567890]'\nloads(TEXT)",
+            "builtins.int",
+        ),
+        ("'\u{915}\u{93e}'.isalpha()", "builtins.str.isalpha"),
+        (
+            "import hashlib\nint(hashlib.sha256(b'a').hexdigest(), 16)",
+            "builtins.int",
+        ),
+        ("import math\nmath.factorial(25)", "builtins.int"),
+        (
+            "import shutil\nshutil.make_archive('out', 'xztar', 'd')",
+            "shutil.make_archive",
+        ),
+    ] {
+        let answers = answers(source);
+        assert!(
+            answers.iter().any(|answer| {
+                let shown = answer
+                    .strip_prefix("different ")
+                    .or_else(|| answer.strip_prefix("unsupported "));
+                shown.is_some_and(|name| name.starts_with(expected))
+            }) && !answers.iter().any(|answer| answer.starts_with("asks ")),
+            "{source}: {answers:?}"
+        );
+    }
+}
+
+#[test]
+fn a_difference_that_the_source_rules_out_is_not_mentioned() {
+    for source in [
+        "import sqlite3\nsqlite3.connect(':memory:')",
+        "import sqlite3\nsqlite3.connect(':memory:', 5.0, isolation_level=None)",
+        "int('ff', 16)",
+        "int('9223372036854775807')",
+        "int.from_bytes(b'\\x01\\x02', 'big')",
+        "import struct\nstruct.unpack('>HH', data)",
+        "import json\njson.loads('{\"id\": 1234567890, \"name\": \"12345678901234567890\"}')",
+        "import re\nre.sub('a', 'b', 'A', flags=re.I | re.M)",
+        "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_DFL)",
+        "import hashlib\nint(hashlib.sha256(b'a').hexdigest()[:8], 16)",
+        "import hashlib\nint.from_bytes(hashlib.sha256(b'a').digest()[:4], 'big')",
+        "import math\nmath.factorial(5)",
+        "'K\u{e4}se'.isalpha()",
+    ] {
+        assert_eq!(answers(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn an_open_question_about_common_code_is_asked() {
+    for (source, expected) in [
+        ("int(input())", "asks builtins.int"),
+        ("import json\njson.load(open('a'))", "asks json.load"),
+        (
+            "class Checksum:\n    def hexdigest(self):\n        return 'ff'\nint(Checksum().hexdigest(), 16)",
+            "asks builtins.int",
+        ),
+        (
+            "result = 1\nfor number in range(30):\n    result *= number",
+            "asks builtins.int",
+        ),
+    ] {
+        assert_eq!(answers(source), [expected], "{source}");
+    }
+    assert_eq!(
+        answers("total = 0\nfor number in range(9):\n    total += number"),
+        Vec::<String>::new()
+    );
+}
+
+/// The check decides about some differences by the name of their case or cause.
+/// A renamed one would lose its answer in silence.
+#[test]
+fn every_difference_with_its_own_rule_is_in_the_data() {
+    let status: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../../conformance/status.json"))
+            .expect("conformance/status.json");
+    let missing: Vec<_> = evidence::keys()
+        .into_iter()
+        .filter(|key| status["causes"].get(key).is_none())
+        .filter(|key| status["cases"][key].get("known_failures").is_none())
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
 }

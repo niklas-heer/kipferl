@@ -36,16 +36,21 @@ impl Fixture {
         fs::write(path, source).unwrap();
     }
 
-    fn check_in(&self, directory: &str, arguments: &[&str]) -> Output {
+    /// The check with the data of this version, as people run it.
+    fn plain(&self, directory: &str, arguments: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_kipferl"))
             .current_dir(self.0.join(directory))
             .env("KIPFERL_CACHE_DIR", self.0.join(".cache"))
             .env_remove("CLICOLOR_FORCE")
             .env_remove("FORCE_COLOR")
-            .args(["check", "--status", STATUS])
+            .arg("check")
             .args(arguments)
             .output()
             .unwrap()
+    }
+
+    fn check_in(&self, directory: &str, arguments: &[&str]) -> Output {
+        self.plain(directory, &[&["--status", STATUS], arguments].concat())
     }
 
     fn check(&self, arguments: &[&str]) -> Output {
@@ -90,6 +95,7 @@ app.py:5:24 unsupported Kipferl's subprocess.run does not accept the argument te
 
 Known differences from Python:
   app.py:9 os.path.basename: rejects a Path.
+    Also on line 10
 
 ✗ 1 file: 4 unsupported
   1 known difference from Python listed above
@@ -125,7 +131,7 @@ fn what_matters_rarely_is_counted_and_listed_on_request() {
         "\
 ✓ 1 file: nothing unsupported found
   rich is not available, but the program handles that itself
-  1 known difference from Python matters only in rare cases (list with --all)
+  1 known difference from Python depends on what the source does not show (list with --all)
   No test compares os.a, os.b, os.c and 1 more with Python yet (list with --all)
 "
     );
@@ -133,7 +139,7 @@ fn what_matters_rarely_is_counted_and_listed_on_request() {
     assert_eq!(
         text(&output.stdout),
         "\
-Differences that matter only in rare cases:
+Differences that depend on what the source does not show:
   app.py:6 os.getcwd and os.getpid: a long text is cut. This matters only when a text has over 99 letters.
 
 Handled by the program itself:
@@ -146,13 +152,68 @@ No test compares these with Python yet:
 "
     );
     let report = fixture.json(&["app.py", "--status", "rare.json"]);
-    assert_eq!(report["summary"]["different"], 0);
+    assert_eq!(report["summary"]["different"], 3);
     assert_eq!(report["summary"]["rare"], 3);
     assert_eq!(
         report["findings"][1]["condition"],
         "a text has over 99 letters"
     );
     assert_eq!(report["findings"][1]["rare"], true);
+}
+
+#[test]
+fn a_question_about_common_code_stands_in_the_short_report() {
+    let fixture = Fixture::new();
+    fixture.write("app.py", "import json\nprint(json.loads(input()))\n");
+    let output = fixture.plain("", &["app.py", "--strict"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "\
+✓ 1 file: nothing unsupported found
+  json.loads differs from Python if a whole number goes beyond 9,223,372,036,854,775,807, which the source does not show
+"
+    );
+}
+
+#[test]
+fn strict_fails_on_a_difference_that_the_source_shows() {
+    let fixture = Fixture::new();
+    fixture.write("flag.py", "import re\nprint(re.IGNORECASE.name)\n");
+    fixture.write("text.py", "import re\nprint(re.IGNORECASE)\n");
+    for (file, arguments, code) in [
+        ("flag.py", &["--strict"][..], 1),
+        ("text.py", &[], 0),
+        ("text.py", &["--strict"], 1),
+    ] {
+        let output = fixture.plain("", &[&[file], arguments].concat());
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{file} {arguments:?}: {}",
+            text(&output.stdout)
+        );
+    }
+}
+
+#[test]
+fn every_file_with_the_same_difference_is_named() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "a.py",
+        "import re\nprint(re.I)\nprint(re.I)\nint(input())\n",
+    );
+    fixture.write("b.py", "import re\nprint(re.I)\nint(input())\n");
+    let output = fixture.plain("", &[".", "--all"]);
+    let shown = text(&output.stdout);
+    for expected in [
+        "  a.py:2 re.I: ",
+        "    Also in a.py:3, b.py:2\n",
+        "  a.py:4 int: ",
+        "    Also in b.py:3\n",
+    ] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
 }
 
 #[test]
