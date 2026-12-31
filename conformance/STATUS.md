@@ -21,13 +21,13 @@ have counts as a difference here.
 ## Summary
 
 - Behaviours that match CPython: 1314. Known to differ: 100.
-- Differences: 42 [give another result](#gives-another-result) without an error, 55 [raise an error](#not-supported-raises-an-error).
+- Differences: 42 [give another result](#gives-another-result) without an error, 56 [raise an error](#not-supported-raises-an-error).
 - Whole scripts that run unchanged with `kipferl run`: 37 of 50.
 - Public names of the listed modules and syntax nodes: 674 verified, 5,446 untested, 412 different, 184 unknown, 3,557 missing.
 - Random expressions with the same result: 2,933 of 3,000.
 
 A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves
-the listed behaviours only. `untested` means that it exists and nobody checked what it does.
+the listed behaviours only. `untested` means that it exists and that no case checks what it does. The [matrix](#the-core-of-the-language) compares 267 of these names with CPython.
 
 ## Gives another result
 
@@ -45,7 +45,7 @@ These raise no error: a program goes on with another value than under CPython. R
 
 | What differs | Names | Case |
 | --- | --- | --- |
-| a constant has another value or type that hardly any script reads | `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more. `tempfile.TMP_MAX` gives `10000` instead of `238328` |  |
+| the constant has another value or type than in CPython | `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more. `tempfile.TMP_MAX` gives `10000` instead of `238328` |  |
 | a function stands in for the class, so `type(x)` is something else, and `isinstance(x, zip)` raises TypeError | `abc.abstractclassmethod`, `abc.abstractproperty`, `abc.abstractstaticmethod` and 10 more. `type(map(len, [])) is map` gives `False` instead of `True` |  |
 | `signal.Handlers` is a class of its own and no IntEnum | `signal.Handlers`. `isinstance(signal.SIG_DFL, int)` gives `False` instead of `True` |  |
 | the base classes of io have the names of their private counterparts | `io.BufferedIOBase`, `io.IOBase`, `io.RawIOBase` and 1 more. `repr(io.IOBase)` gives `"<class '_io._IOBase'>"` instead of `"<class 'io.IOBase'>"` |  |
@@ -165,9 +165,10 @@ A program stops here with an error, and everything it printed before is right.
 | `issubclass(5, ())` raises TypeError instead of giving False | `` issubclass(5, ()) `` |  |
 | `pop()` of an empty dict hashes the key, CPython does not | `` {}.pop([], None) `` |  |
 | `except*` and ExceptionGroup are not supported | `` try: raise KeyError(1) ``<br>`` except* KeyError: pass ``<br>`` 'caught' `` |  |
-| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` |  |
+| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(0) `` |  |
 | a result that is far too large raises ValueError instead of MemoryError | `` 'a' * 2 ** 62 `` |  |
 | an object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` |  |
+| not explained yet | `` '{0[0]}'.format(5) `` |  |
 | `type(None)()` raises TypeError | `` type(None)() `` |  |
 | a slice cannot be hashed, so it cannot be a key of a dict | `` {slice(1): 2}[slice(1)] `` |  |
 | two slices cannot be ordered with < | `` slice(1) < slice(2) `` |  |
@@ -248,6 +249,7 @@ compares each combination with CPython. These are the causes of everything that 
 
 | What differs | Example | CPython | Kipferl | Case |
 | --- | --- | --- | --- | --- |
+| not explained yet | `` '{0[0]}'.format(5) `` | TypeError: `` 'int' object is not subscriptable `` | AttributeError: `` 'int' object has no attribute '__getitem__' `` |  |
 | an int has at most 64 bits, a larger result raises OverflowError | `` 2 ** 64 `` | `` 18446744073709551616 `` | OverflowError: `` integer overflow: the result does not fit in a 64-bit int `` | [big_integers](cases/language/big_integers.py) |
 | a class cannot extend int, float, complex, str, bytes, list, tuple or type | `` class Stack(list): pass ``<br>`` len(Stack([1, 2])) `` | `` 2 `` | TypeError: `` type 'list' is not an acceptable base type `` | [subclass_list](cases/builtins/subclass_list.py), [mixed_in_types](cases/enum/mixed_in_types.py) |
 | async def and await are not supported | `` async def main(): return 1 ``<br>`` main().close() `` | `` None `` | SyntaxError: `` 'async def' is not supported by Kipferl yet (<string>, line 2) `` | [async_function](cases/language/async_function.py) |
@@ -264,7 +266,7 @@ compares each combination with CPython. These are the causes of everything that 
 
 | What differs | Example | CPython | Kipferl | Case |
 | --- | --- | --- | --- | --- |
-| '{0[0]}'.format(5) raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` | TypeError: `` 'int' object is not subscriptable `` | AttributeError: `` 'int' object has no attribute '__getitem__' `` |  |
+| '{0[0]}'.format(5) raises AttributeError instead of TypeError | `` '{0[0]}'.format(0) `` | TypeError: `` 'int' object is not subscriptable `` | AttributeError: `` 'int' object has no attribute '__getitem__' `` |  |
 | memoryview is missing | `` memoryview(b'ab')[0] `` | `` 97 `` | NameError: `` name 'memoryview' is not defined `` |  |
 | functions and classes have no __type_params__ | `` def f[T](x: T): return x ``<br>`` len(f.__type_params__) `` | `` 1 `` | AttributeError: `` 'function' object has no attribute '__type_params__' `` |  |
 | '__annotations__' is missing if only attributes have an annotation, such as 'point.x: int = 1' | `` class A: pass ``<br>`` A.x: int = 1 ``<br>`` __annotations__ `` | `` dict{} `` | NameError: `` name '__annotations__' is not defined `` |  |

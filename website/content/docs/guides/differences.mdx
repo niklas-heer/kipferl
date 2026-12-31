@@ -63,7 +63,7 @@ Modules:
 - `abc.abstractclassmethod`, `abc.abstractproperty`, `abc.abstractstaticmethod` and 10 more: a function stands in for the class, so `type(x)` is something else, and `isinstance(x, zip)` raises TypeError.
 - `calendar.IllegalMonthError`, `io.UnsupportedOperation`: a class has only one base, so the second base of CPython is missing.
 - `contextlib.nullcontext`, `enum.IntFlag`, `enum.property` and 4 more: the class works, but an abstract or a private base of CPython is missing.
-- `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more: a constant has another value or type that hardly any script reads.
+- `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more: the constant has another value or type than in CPython.
 - `datetime`: `str()` and `timestamp()` ask a tzinfo in another order: `utcoffset()` again where CPython calls `dst()`.
 - `enum`: a member can be replaced or deleted through the class, because the class of an enum has no `__setattr__` and `__delattr__` of its own.
 - `io.BufferedIOBase`, `io.IOBase`, `io.RawIOBase` and 1 more: the base classes of io have the names of their private counterparts.
@@ -95,6 +95,7 @@ What an ordinary script can meet:
 - A class has only one base class.
 - `int`: an int has at most 64 bits. A larger one raises OverflowError, also in struct and uuid.
 - `io.BufferedRandom`, `io.BufferedReader`, `io.BufferedWriter`: these classes work only over a file that `io.FileIO` opened, not over `io.BytesIO` or a stream class of your own.
+- Not explained yet.
 
 Special methods:
 
