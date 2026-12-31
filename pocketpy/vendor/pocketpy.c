@@ -16822,8 +16822,7 @@ static int FuncDecl__ordinal(const FuncDecl* decl, int index) {
 // kipferl patch: the name of a function in the error for a wrong call. The `__init__` of a type made
 // in C has the name of the type.
 static const char* k_call_name(const Function* fn, py_Ref argv, int given) {
-    if(fn->decl->qualname) return fn->decl->qualname;
-    const char* name = fn->decl->code.name->data;
+    const char* name = k_function_qualname(fn);
     if(fn->cfunc && given > 0 && strcmp(name, "__init__") == 0) return py_tpname(argv->type);
     return name;
 }
