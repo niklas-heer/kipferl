@@ -100,7 +100,7 @@ depends = ["build"]
 run = "target/release/kipferl run examples/simple_cli.py"
 
 [tasks.demo-gif]
-description = "Record the published v0.9.0 workflow as homepage MP4 and poster (requires VHS)"
+description = "Record the homepage video: mise run demo-gif PATH_TO_KIPFERL (needs Podman or Docker)"
 run = "bash scripts/record_demo.sh"
 
 [tasks.bindings]
