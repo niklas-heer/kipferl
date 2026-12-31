@@ -2,6 +2,8 @@
 //
 // A suspended generator owns its frame, and slot 0 of the object holds the frame's part of the
 // value stack. Slot 1 holds the function, which names the generator also after its frame is gone.
+// Slots 2 and 3 hold `__name__` and `__qualname__` if a program assigned them, to the function before
+// the call or to the generator, and are nil otherwise.
 
 enum {
     KG_CREATED,
@@ -10,24 +12,35 @@ enum {
     KG_RUNNING,
 };
 
+enum { KG_SLOT_STACK, KG_SLOT_FUNCTION, KG_SLOT_NAME, KG_SLOT_QUALNAME, KG_SLOT__COUNT };
+
 void pk_newgenerator(py_Ref out, py_Frame* frame, py_TValue* begin, py_TValue* end) {
     // `out` may be a register that creating the list below would overwrite
     py_TValue generator;
-    Generator* ud = py_newobject(&generator, tp_generator, 2, sizeof(Generator));
+    Generator* ud = py_newobject(&generator, tp_generator, KG_SLOT__COUNT, sizeof(Generator));
     ud->frame = frame;
     ud->state = KG_CREATED;
     ud->is_registered = false;
     ud->is_finalized = false;
-    py_setslot(&generator, 1, begin);
-    py_Ref stack = py_getslot(&generator, 0);
+    py_setslot(&generator, KG_SLOT_FUNCTION, begin);
+    // a new name of the function does not change its generators
+    const Function* fn = py_touserdata(begin);
+    if(fn->extra) {
+        py_setslot(&generator, KG_SLOT_NAME, &fn->extra[KFN_NAME]);
+        py_setslot(&generator, KG_SLOT_QUALNAME, &fn->extra[KFN_QUALNAME]);
+    }
+    py_Ref stack = py_getslot(&generator, KG_SLOT_STACK);
     py_newlist(stack);
     for(py_TValue* p = begin; p != end; p++)
         py_list_append(stack, p);
     *out = generator;
 }
 
-static const char* k_generator_name(py_Ref self) {
-    return k_function_qualname(py_touserdata(py_getslot(self, 1)));
+static const char* k_generator_qualname(py_Ref self) {
+    py_Ref assigned = py_getslot(self, KG_SLOT_QUALNAME);
+    if(!py_isnil(assigned)) return py_tostr(assigned);
+    const FuncDecl* decl = ((Function*)py_touserdata(py_getslot(self, KG_SLOT_FUNCTION)))->decl;
+    return decl->qualname ? decl->qualname : decl->code.name->data;
 }
 
 void Generator__dtor(Generator* ud) {
@@ -51,7 +64,7 @@ static KResume k_generator_resume(py_Ref self, py_Ref sent, bool skip_yield_from
     py_newnil(&vm->unhandled_exc);
 
     // the frame moves to the top of the value stack
-    py_Ref backup = py_getslot(self, 0);
+    py_Ref backup = py_getslot(self, KG_SLOT_STACK);
     int length = py_list_len(backup);
     if(vm->stack.sp + length + PK_MAX_CO_VARNAMES > vm->stack.end + PK_MAX_CO_VARNAMES) {
         return py_exception(tp_RecursionError, "maximum recursion depth exceeded"), KR_ERROR;
@@ -121,7 +134,7 @@ static py_Ref k_generator_delegate(py_Ref self) {
     if(ud->state != KG_SUSPENDED) return NULL;
     const Bytecode* next = c11__at(Bytecode, &ud->frame->co->codes, ud->frame->ip + 1);
     if(next->op != OP_YIELD_FROM) return NULL;
-    py_Ref backup = py_getslot(self, 0);
+    py_Ref backup = py_getslot(self, KG_SLOT_STACK);
     return py_list_getitem(backup, py_list_len(backup) - 1);
 }
 
@@ -215,7 +228,7 @@ static KResume k_generator_throw(py_Ref self, py_Ref exception) {
         ud->state = KG_FINISHED;
         Frame__delete(ud->frame);
         ud->frame = NULL;
-        py_list_clear(py_getslot(self, 0));
+        py_list_clear(py_getslot(self, KG_SLOT_STACK));
     }
     if(ud->state == KG_FINISHED) return KR_ERROR;
     return k_generator_resume(self, NULL, false);
@@ -308,7 +321,7 @@ static void k_finalize_generator(PyObject* object) {
     if(ud->frame) {
         c11_sbuf buf;
         c11_sbuf__ctor(&buf);
-        pk_sprintf(&buf, "<generator object %s at %s>", k_generator_name(&values[2]), address);
+        pk_sprintf(&buf, "<generator object %s at %s>", k_generator_qualname(&values[2]), address);
         name = c11_sbuf__submit(&buf);
     }
     if(!generator_close(1, &values[2]) && name) k_report_ignored(base + 3, name);
@@ -350,7 +363,7 @@ static bool k_is_held(const PyObject* object, py_Ref batch) {
     for(int i = 0; i < py_list_len(batch); i++) {
         py_Ref other = py_list_getitem(batch, i);
         if(other->_obj == object || !k_needs_close(py_touserdata(other))) continue;
-        py_Ref values = py_getslot(other, 0);
+        py_Ref values = py_getslot(other, KG_SLOT_STACK);
         for(int j = 0; j < py_list_len(values); j++) {
             py_Ref value = py_list_getitem(values, j);
             if(value->type == tp_generator && value->_obj == object) return true;
@@ -443,7 +456,43 @@ static KResume k_yield_from(VM* self) {
 
 static bool generator__repr__(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
-    py_newfstr(py_retval(), "<generator object %s at %p>", k_generator_name(argv), argv->_obj);
+    py_newfstr(py_retval(), "<generator object %s at %p>", k_generator_qualname(argv), argv->_obj);
+    return true;
+}
+
+static bool generator__name__(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    py_Ref assigned = py_getslot(argv, KG_SLOT_NAME);
+    if(!py_isnil(assigned)) {
+        py_assign(py_retval(), assigned);
+        return true;
+    }
+    const Function* fn = py_touserdata(py_getslot(argv, KG_SLOT_FUNCTION));
+    py_newstr(py_retval(), fn->decl->code.name->data);
+    return true;
+}
+
+static bool generator__name__set(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(2);
+    if(!py_isstr(&argv[1])) return TypeError("__name__ must be set to a string object");
+    py_setslot(argv, KG_SLOT_NAME, &argv[1]);
+    py_newnone(py_retval());
+    return true;
+}
+
+static bool generator__qualname__(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    py_Ref assigned = py_getslot(argv, KG_SLOT_QUALNAME);
+    if(!py_isnil(assigned)) py_assign(py_retval(), assigned);
+    else py_newstr(py_retval(), k_generator_qualname(argv));
+    return true;
+}
+
+static bool generator__qualname__set(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(2);
+    if(!py_isstr(&argv[1])) return TypeError("__qualname__ must be set to a string object");
+    py_setslot(argv, KG_SLOT_QUALNAME, &argv[1]);
+    py_newnone(py_retval());
     return true;
 }
 
@@ -452,6 +501,8 @@ py_Type pk_generator__register() {
     py_bindmagic(type, __iter__, pk_wrapper__self);
     py_bindmagic(type, __next__, generator__next__);
     py_bindmagic(type, __repr__, generator__repr__);
+    py_bindproperty(type, "__name__", generator__name__, generator__name__set);
+    py_bindproperty(type, "__qualname__", generator__qualname__, generator__qualname__set);
     py_bindmethod(type, "send", generator_send);
     py_bindmethod(type, "throw", generator_throw);
     py_bindmethod(type, "close", generator_close);
