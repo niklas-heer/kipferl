@@ -5,6 +5,9 @@
 # name = "subprocess.run.returns-a-dict"      # or "corpus/tree_view"
 # since = "0.10.0"
 # reason = "CPython returns CompletedProcess, and so does Kipferl now"
+#
+# A corpus script that only changes also gets the sha256 of its new version from corpus.lock.json. Then the entry accepts that
+# version alone, and the script must still pass. Without a sha256, the script may change again and may fail.
 
 [[retired]]
 name = "corpus/validate.py"
@@ -13,5 +16,6 @@ reason = "Only the text that explains a failed run changed, and comments. What a
 
 [[retired]]
 name = "corpus/precommit_requirements_fixer"
+sha256 = "87bfed1e0d75017f6a02e6af64cffad77dd783c1911c0519ad3b6670118be9d9"
 since = "0.12.0"
 reason = "The example requirements.txt names Flask 3.1.3, because 3.0.0 has a known vulnerability. The script and what a run compares are the same"

@@ -340,6 +340,33 @@ print(done.stdout if hasattr(done, "stdout") else done["stdout"])
         self.commit("silent")
         self.assertIn("differs from corpus.lock.json: hello", self.ratchet())
 
+    def test_accept_one_version_of_a_corpus_script(self):
+        script = self.root / "conformance/corpus/hello/script.py"
+        script.write_text('print("newer")\n')
+        self.run_tool("ratchet", "--lock-corpus")
+        digest = json.loads((self.root / "conformance/corpus.lock.json").read_text())["scripts"]["hello"]
+        (self.root / "conformance/retired.toml").write_text(f'[[retired]]\nname = "corpus/hello"\nsince = "1"\nsha256 = "{digest}"\nreason = "the script names a newer version"\n')
+        self.commit("newer")
+        self.assertIn("nothing was lost", self.ratchet())
+        with self.subTest("the script must still pass"):
+            self.status["corpus"]["hello"]["passes"] = False
+            self.git("reset", "-q", "--soft", "main~1")
+            self.commit("broken")
+            self.assertIn("corpus script hello passed", self.ratchet())
+        with self.subTest("another version needs its own reason"):
+            self.status["corpus"]["hello"]["passes"] = True
+            script.write_text('print("easier")\n')
+            self.run_tool("ratchet", "--lock-corpus")
+            self.git("reset", "-q", "--soft", "main~1")
+            self.commit("easier")
+            self.assertIn("corpus/hello changed since main~1 without a reason", self.ratchet())
+
+    def test_only_a_corpus_script_has_accepted_versions(self):
+        (self.root / "conformance/retired.toml").write_text('[[retired]]\nname = "pathlib.Path.joinpath"\nsince = "1"\nsha256 = "x"\nreason = "we agreed to drop this"\n')
+        self.commit("retire")
+        done = self.run_tool("ratchet", "--base", "main~1", "--no-cache", "--runtime", self.runtime.source, "--kipferl", self.cli)
+        self.assertIn("only a corpus script can have a sha256", done.stderr)
+
     def test_change_the_corpus_together_with_the_runtime(self):
         (self.root / "conformance/corpus/hello/script.py").write_text('print("easier")\n')
         (self.root / "crates/lib.rs").write_text("// two\n")

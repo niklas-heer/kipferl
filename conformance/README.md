@@ -393,7 +393,8 @@ Take the static files from the CI job that builds them for a release (`musl-gcc`
 as Zig, rounds the last digit of `exp` and `gamma` differently, and its status is not that of the published files.
 
 The only way to give something up is an entry in [retired.toml](retired.toml) with a public reason. A corpus script also needs
-`run.py ratchet --lock-corpus`.
+`run.py ratchet --lock-corpus`. If the script only changes, add its new `sha256` from `corpus.lock.json` to the entry. The entry then
+accepts that version alone, and the script must still pass.
 
 The nightly job fuzzes with a new seed and many more expressions, writes each new difference as a case file, runs every case in every mode
 on the full and the core runtime, and runs `control`.

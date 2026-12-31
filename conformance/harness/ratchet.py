@@ -53,15 +53,26 @@ def last_release() -> str:
     return ""
 
 
-def retired() -> dict[str, str]:
-    """Behaviours and corpus scripts that people agreed to give up or change, each with a reason."""
+def _retired_entries() -> list[dict[str, str]]:
     if not RETIRED.exists():
-        return {}
+        return []
     entries = tomllib.loads(RETIRED.read_text()).get("retired", [])
     for entry in entries:
-        if set(entry) != {"name", "reason", "since"} or not sentence(entry["reason"]):
+        if set(entry) - {"sha256"} != {"name", "reason", "since"} or not sentence(entry["reason"]):
             raise SystemExit(f"{RETIRED.name}: each entry needs name, since and a reason in words: {entry}")
-    return {entry["name"]: entry["reason"] for entry in entries}
+        if "sha256" in entry and not entry["name"].startswith("corpus/"):
+            raise SystemExit(f"{RETIRED.name}: only a corpus script can have a sha256: {entry}")
+    return entries
+
+
+def retired() -> dict[str, str]:
+    """Behaviours and corpus scripts that people agreed to give up or change, each with a reason."""
+    return {entry["name"]: entry["reason"] for entry in _retired_entries() if "sha256" not in entry}
+
+
+def accepted_versions() -> set[tuple[str, str]]:
+    """Corpus scripts that may change to exactly this content. They must still pass, and the next change needs its own reason."""
+    return {(entry["name"], entry["sha256"]) for entry in _retired_entries() if "sha256" in entry}
 
 
 def lock() -> dict:
@@ -81,7 +92,13 @@ def _lock_changes(old: dict, new: dict) -> list[str]:
     return names + (["validate.py"] if old["validate.py"] != new["validate.py"] else [])
 
 
-def check_corpus(base: str, waivers: dict[str, str]) -> list[str]:
+def _unexplained(changed: list[str], new: dict, waivers: dict[str, str], accepted: set[tuple[str, str]]) -> list[str]:
+    """The changed scripts that no entry of retired.toml covers."""
+    digests = {**new.get("scripts", {}), "validate.py": new.get("validate.py")}
+    return [name for name in changed if f"corpus/{name}" not in waivers and (f"corpus/{name}", digests.get(name)) not in accepted]
+
+
+def check_corpus(base: str, waivers: dict[str, str], accepted: set[tuple[str, str]]) -> list[str]:
     if not LOCK.exists():
         return ["conformance/corpus.lock.json is missing"]
     locked, actual = lock(), fresh_lock()
@@ -95,16 +112,17 @@ def check_corpus(base: str, waivers: dict[str, str]) -> list[str]:
         before, after = show(f"{commit}^", "conformance/corpus.lock.json"), show(commit, "conformance/corpus.lock.json")
         if before is None:
             continue
-        changed = _lock_changes(json.loads(before), json.loads(after)) if after else ["the lock file"]
+        new = json.loads(after) if after else {}
+        changed = _lock_changes(json.loads(before), new) if after else ["the lock file"]
         if changed:
             touched = git("show", "--format=", "--name-only", commit).decode().split()
             if any(path.startswith(RUNTIME_PATHS) for path in touched):
                 problems.append(f"{commit[:10]} changes the corpus ({', '.join(changed)}) together with the runtime")
-            problems += [f"{commit[:10]} changes {name} without a reason in retired.toml" for name in changed if f"corpus/{name}" not in waivers]
+            problems += [f"{commit[:10]} changes {name} without a reason in retired.toml" for name in _unexplained(changed, new, waivers, accepted)]
     before = show(base, "conformance/corpus.lock.json") if base else None
     if before:
         changed = _lock_changes(json.loads(before), actual)
-        problems += [f"corpus/{name} changed since {base} without a reason in retired.toml" for name in changed if f"corpus/{name}" not in waivers]
+        problems += [f"corpus/{name} changed since {base} without a reason in retired.toml" for name in _unexplained(changed, actual, waivers, accepted)]
         if changed and any(path.startswith(RUNTIME_PATHS) for path in git("diff", "--name-only", f"{base}...HEAD").decode().split()) and base != last_release():
             problems.append("this branch changes the corpus and the runtime. Send the corpus change on its own")
     return problems
@@ -237,7 +255,7 @@ class Runtimes:
 def check(base: str, current: dict, runtimes: Runtimes, baseline: runner.Baseline, jobs: int) -> list[str]:
     """Return everything that is worse than at the base."""
     waivers = retired()
-    problems = check_corpus(base, waivers)
+    problems = check_corpus(base, waivers, accepted_versions())
     stored = show(base, "conformance/status.json") if base else None
     if stored is None:
         return problems
