@@ -14,7 +14,11 @@ const LINES: usize = 10;
 struct Group<'a> {
     first: &'a Located,
     about: &'a str,
+    /// An ordinary program can meet it, so its question is always shown.
+    is_common: bool,
     names: BTreeSet<&'a str>,
+    /// Every place after the first one, as file and line.
+    more: Vec<(&'a str, usize)>,
 }
 
 /// `all` lists what the summary otherwise only counts.
@@ -37,16 +41,27 @@ pub fn write(report: &Report, all: bool, stdout: &mut dyn Write) -> io::Result<(
     let differences = grouped(&differences);
     let rare = grouped(&rare);
     write_problems(&problems, stdout)?;
-    write_differences("Known differences from Python:", &differences, stdout)?;
+    let places = if all { usize::MAX } else { LINES };
+    write_differences(
+        "Known differences from Python:",
+        &differences,
+        places,
+        stdout,
+    )?;
     if all {
-        write_differences("Differences that matter only in rare cases:", &rare, stdout)?;
+        write_differences(
+            "Differences that depend on what the source does not show:",
+            &rare,
+            places,
+            stdout,
+        )?;
         write_guarded(&guarded, stdout)?;
         write_untested(&report.untested, stdout)?;
     }
     write_result(report, stdout)?;
     write_counts(report, differences.len(), stdout)?;
     if !all {
-        write_hidden(report, rare.len(), &guarded, stdout)?;
+        write_hidden(report, &rare, &guarded, stdout)?;
     }
     Ok(())
 }
@@ -124,7 +139,7 @@ fn write_problem(finding: &Located, more: &[usize], stdout: &mut dyn Write) -> i
     Ok(())
 }
 
-/// One entry for each cause in each file, in the order of the first use.
+/// One entry for each cause, in the order of the first use.
 fn grouped<'a>(findings: &[&'a Located]) -> Vec<Group<'a>> {
     let mut groups: Vec<Group<'a>> = Vec::new();
     for finding in findings {
@@ -137,18 +152,32 @@ fn grouped<'a>(findings: &[&'a Located]) -> Vec<Group<'a>> {
         });
         if let Some(group) = known {
             group.names.insert(name);
+            group.is_common |= finding.common;
+            let place = (finding.file.as_str(), finding.line);
+            if place != (group.first.file.as_str(), group.first.line)
+                && !group.more.contains(&place)
+            {
+                group.more.push(place);
+            }
         } else {
             groups.push(Group {
                 first: finding,
                 about,
+                is_common: finding.common,
                 names: BTreeSet::from([name]),
+                more: Vec::new(),
             });
         }
     }
     groups
 }
 
-fn write_differences(title: &str, groups: &[Group<'_>], stdout: &mut dyn Write) -> io::Result<()> {
+fn write_differences(
+    title: &str,
+    groups: &[Group<'_>],
+    places: usize,
+    stdout: &mut dyn Write,
+) -> io::Result<()> {
     if groups.is_empty() {
         return Ok(());
     }
@@ -171,8 +200,46 @@ fn write_differences(title: &str, groups: &[Group<'_>], stdout: &mut dyn Write) 
             4,
             &format!("{names}{}.{when}", group.about.trim_end_matches('.')),
         )?;
+        if !group.more.is_empty() {
+            layout::line(
+                stdout,
+                &format!("    {DIM}"),
+                4,
+                &format!(
+                    "{}{RESET}",
+                    listed_places(&group.first.file, &group.more, places)
+                ),
+            )?;
+        }
     }
     writeln!(stdout)
+}
+
+/// "Also on line 7" in the same file, or "Also in a.py:3, 7, b.py:2".
+fn listed_places(first: &str, places: &[(&str, usize)], limit: usize) -> String {
+    let is_one_file = places.iter().all(|(file, _)| *file == first);
+    let mut text = if is_one_file {
+        "Also on line "
+    } else {
+        "Also in "
+    }
+    .to_owned();
+    let mut last = None;
+    for (file, line) in places.iter().take(limit) {
+        if last.is_some() {
+            text.push_str(", ");
+        }
+        if !is_one_file && last != Some(file) {
+            text.push_str(file);
+            text.push(':');
+        }
+        text.push_str(&line.to_string());
+        last = Some(file);
+    }
+    if places.len() > limit {
+        text.push_str(" and more");
+    }
+    text
 }
 
 fn write_guarded(findings: &[&Located], stdout: &mut dyn Write) -> io::Result<()> {
@@ -273,7 +340,7 @@ fn write_counts(report: &Report, differences: usize, stdout: &mut dyn Write) -> 
 /// Say what is not shown, and how to see it.
 fn write_hidden(
     report: &Report,
-    rare: usize,
+    rare: &[Group<'_>],
     guarded: &[&Located],
     stdout: &mut dyn Write,
 ) -> io::Result<()> {
@@ -290,13 +357,28 @@ fn write_hidden(
             listed(&missing, NAMED)
         ));
     }
-    if rare > 0 {
+    // An ordinary program can meet these, so their question stands here.
+    for group in rare.iter().filter(|group| group.is_common) {
+        if let Some(when) = &group.first.condition {
+            let verb = if group.names.len() == 1 {
+                "differs"
+            } else {
+                "differ"
+            };
+            notes.push(format!(
+                "{} {verb} from Python if {when}, which the source does not show",
+                listed(&group.names, NAMED)
+            ));
+        }
+    }
+    let others = rare.iter().filter(|group| !group.is_common).count();
+    if others > 0 {
         notes.push(format!(
-            "{} only in rare cases (list with --all)",
+            "{} on what the source does not show (list with --all)",
             plural(
-                rare,
-                "known difference from Python matters",
-                "known differences from Python matter"
+                others,
+                "known difference from Python depends",
+                "known differences from Python depend"
             )
         ));
     }

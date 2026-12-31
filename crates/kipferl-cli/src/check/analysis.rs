@@ -1,11 +1,11 @@
 //! Walks one parsed file and compares what it uses with what Kipferl supports.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{
-    Alias, Arguments, Comprehension, ExceptHandler, Expr, ExprCall, ExprContext,
-    InterpolatedStringElement, Mod, Number, Operator, Pattern, PythonVersion, Stmt, StmtClassDef,
-    StmtIf, StmtImportFrom, TypeParam, UnaryOp,
+    Alias, Arguments, Comprehension, ConversionFlag, ExceptHandler, Expr, ExprBinOp, ExprCall,
+    ExprContext, InterpolatedStringElement, Mod, Number, Operator, Pattern, PythonVersion, Stmt,
+    StmtClassDef, StmtFunctionDef, StmtIf, StmtImportFrom, StmtTry, TypeParam, UnaryOp,
 };
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ruff_text_size::{Ranged, TextRange};
@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::advice;
 use super::classes::{self, Bases, Classes};
 use super::conditions::{self, Condition};
+use super::evidence::{self, Met, Site};
 use super::ignored;
 use super::names::{Names, Value, defined_members};
 use super::needs::{self, Needs};
@@ -43,6 +44,15 @@ pub enum Kind {
     Dynamic,
 }
 
+/// A difference that the source neither proves nor rules out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doubt {
+    /// Few programs meet it, so the report counts it.
+    Rare,
+    /// An ordinary program can meet it, so the report asks about it.
+    Common,
+}
+
 #[derive(Debug, Clone)]
 pub struct Finding {
     pub range: TextRange,
@@ -54,8 +64,10 @@ pub struct Finding {
     pub suggestion: Option<String>,
     /// What has to happen before the difference shows, if the suite knows.
     pub condition: Option<String>,
-    /// Nothing in the file hints at that condition.
-    pub rare: bool,
+    /// Set while the source does not show whether that happens.
+    pub doubt: Option<Doubt>,
+    /// The case or cause behind a difference with a condition.
+    pub key: Option<String>,
     /// What differs, without the name. Several names can share it.
     pub about: Option<String>,
     /// The program checks for this itself, for example with `except ImportError`.
@@ -115,7 +127,8 @@ pub fn analyze(source: &str, support: &Support, origin: &dyn Fn(&str) -> Origin)
                 suggestion: advice::for_invalid(source, range.start().to_usize())
                     .map(str::to_owned),
                 condition: None,
-                rare: false,
+                doubt: None,
+                key: None,
                 about: None,
                 guarded: false,
                 from_example: false,
@@ -135,16 +148,34 @@ pub fn analyze(source: &str, support: &Support, origin: &dyn Fn(&str) -> Origin)
         result: Analysis::default(),
         scope: 0,
         guards: 0,
+        attempts: 0,
         unsupported_async: 0,
-        in_function: false,
+        body: Body::Module,
         keeps_annotations: keeps_annotations(&module.body),
+        uses: BTreeMap::new(),
+        settled: HashSet::new(),
+        open: BTreeSet::new(),
+        doubtful: BTreeSet::new(),
+        imported: HashSet::new(),
+        importing: false,
+        annotations: 0,
+        loops: 0,
+        shows_toml_errors: false,
     };
+    checker.shows_toml_errors = checker.shows_toml_errors(&module.body);
     checker.visit_body(&module.body);
-    let mut result = checker.result;
+    let mut result = checker.settle();
     result
         .findings
         .sort_by_key(|finding| (finding.range.start(), finding.verdict, finding.name.clone()));
     result
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Body {
+    Module,
+    Function,
+    Class,
 }
 
 struct Checker<'a> {
@@ -161,12 +192,32 @@ struct Checker<'a> {
     scope: usize,
     /// How many surrounding statements handle a missing feature.
     guards: usize,
+    /// How many of them are `try` statements.
+    attempts: usize,
     /// How many surrounding functions are already reported as `async def`.
     unsupported_async: usize,
-    /// Whether the current statements belong to a function, not to a class in it.
-    in_function: bool,
+    /// What the current statements belong to.
+    body: Body,
     /// Whether annotations stay text because of `from __future__ import annotations`.
     keeps_annotations: bool,
+    /// How often the file uses a name that has differences with a condition.
+    uses: BTreeMap<String, usize>,
+    /// Uses for which the source answers the question of the condition, as the
+    /// name, the key of the difference and the place.
+    settled: HashSet<(String, String, TextRange)>,
+    /// Names and keys with a call that leaves the question open.
+    open: BTreeSet<(String, String)>,
+    /// The ones among them that an ordinary program can meet.
+    doubtful: BTreeSet<(String, String)>,
+    /// Where names were imported. Their uses are elsewhere in the file.
+    imported: HashSet<TextRange>,
+    importing: bool,
+    /// How many annotations surround the current expression.
+    annotations: usize,
+    /// How many loops surround it in its function.
+    loops: usize,
+    /// Whether the file shows the text of an error of `tomllib`.
+    shows_toml_errors: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -188,7 +239,8 @@ impl<'a> Checker<'a> {
                 .flatten(),
             reason,
             condition: None,
-            rare: false,
+            doubt: None,
+            key: None,
             about: None,
             guarded: self.guards > 0,
             from_example: kind == Kind::Syntax && !name.contains('-'),
@@ -205,25 +257,598 @@ impl<'a> Checker<'a> {
         what: &str,
         differences: &[Difference],
     ) {
+        if self.importing {
+            self.imported.insert(range);
+        }
         for difference in differences {
-            let is_hinted = difference
-                .words
-                .iter()
-                .any(|word| self.words.contains(word.as_str()));
-            self.result.findings.push(Finding {
-                range,
-                verdict: Verdict::Different,
-                kind,
-                name: name.to_owned(),
-                reason: format!("{what} differs from Python: {}.", difference.about),
-                suggestion: None,
-                condition: difference.when.clone(),
-                rare: difference.when.is_some() && !is_hinted,
-                about: Some(difference.about.clone()),
-                guarded: self.guards > 0,
-                from_example: false,
+            self.difference(range, kind, name, what, difference);
+        }
+    }
+
+    fn difference(
+        &mut self,
+        range: TextRange,
+        kind: Kind,
+        name: &str,
+        what: &str,
+        difference: &Difference,
+    ) {
+        self.result.findings.push(Finding {
+            range,
+            verdict: Verdict::Different,
+            kind,
+            name: name.to_owned(),
+            reason: format!("{what} differs from Python: {}.", difference.about),
+            suggestion: None,
+            condition: difference.when.clone(),
+            doubt: difference.when.as_ref().map(|_| {
+                if difference.is_common {
+                    Doubt::Common
+                } else {
+                    Doubt::Rare
+                }
+            }),
+            key: difference.when.as_ref().map(|_| difference.key.clone()),
+            about: Some(difference.about.clone()),
+            // No error leads to the handler, or not the one that CPython has.
+            guarded: self.guards > self.attempts,
+            from_example: false,
+        });
+    }
+
+    /// Report a difference that the source proves.
+    fn proven(&mut self, range: TextRange, name: &str, difference: &Difference, is_sure: bool) {
+        let what = self
+            .support
+            .get(name)
+            .map_or_else(|| name.to_owned(), |entry| describe(name, &entry.kind));
+        self.difference(range, Kind::Name, name, &what, difference);
+        let Some(finding) = self.result.findings.last_mut() else {
+            return;
+        };
+        finding.doubt = None;
+        finding.key = None;
+        if is_sure && difference.fails {
+            finding.verdict = Verdict::Unsupported;
+            finding.kind = Kind::Argument;
+            finding.reason = format!(
+                "Kipferl does not support this use of {what} yet: {}.",
+                difference.about
+            );
+            finding.condition = None;
+            finding.about = None;
+            finding.guarded = self.guards > 0;
+        }
+    }
+
+    /// Remember that the source answers the question for one use of a name.
+    fn settled(&mut self, name: &str, key: &str, range: TextRange) {
+        self.settled
+            .insert((name.to_owned(), key.to_owned(), range));
+    }
+
+    /// Differences of a name that depend on something else.
+    fn depending(&self, name: &str) -> impl Iterator<Item = &'a Difference> + use<'a> {
+        let entry = self.support.get(name);
+        entry
+            .into_iter()
+            .flat_map(|entry| &entry.reasons)
+            .filter(|difference| difference.when.is_some())
+    }
+
+    /// Count a use of a name, wherever it was imported.
+    fn count(&mut self, expression: &'a Expr) {
+        let Value::Named(name) = self.names.resolve(expression, self.scope) else {
+            return;
+        };
+        if self.depending(&name).next().is_none() {
+            return;
+        }
+        if self.annotations > 0 {
+            for difference in self.depending(&name) {
+                self.settled(&name, &difference.key, place(expression));
+            }
+        }
+        let count = self.uses.entry(name).or_default();
+        *count = count.saturating_add(1);
+    }
+
+    /// Ask each difference with a condition whether this call meets it.
+    fn evidence(&mut self, call: &'a ExprCall, name: &str) {
+        let is_library = |module: &str| {
+            self.support.is(module, "module")
+                && !matches!((self.origin)(module), Origin::Local | Origin::Unpacked)
+        };
+        let answers: Vec<_> = self
+            .depending(name)
+            .map(|difference| {
+                let site = Site {
+                    call,
+                    names: &self.names,
+                    scope: self.scope,
+                    in_class_body: self.body == Body::Class,
+                    shows_toml_errors: self.shows_toml_errors,
+                    is_library: &is_library,
+                };
+                let met = evidence::of_call(&difference.key, name, &difference.words, site);
+                (difference, met)
+            })
+            .collect();
+        for (difference, met) in answers {
+            match met {
+                Met::Open | Met::Doubtful => {
+                    let question = (name.to_owned(), difference.key.clone());
+                    if met == Met::Doubtful {
+                        self.doubtful.insert(question.clone());
+                    }
+                    self.open.insert(question);
+                    continue;
+                }
+                Met::No => {}
+                Met::Yes if difference.key == evidence::WHOLE_NUMBERS => {
+                    self.large_number(call, name);
+                }
+                Met::Yes | Met::Likely => {
+                    self.proven(call.range(), name, difference, met == Met::Yes);
+                }
+            }
+            self.settled(name, &difference.key, place(&call.func));
+        }
+        self.shown(call, name);
+        if name == "builtins.type" {
+            self.type_of_view(call);
+        }
+    }
+
+    /// Report `type(vars(object))`, which is not `dict`.
+    fn type_of_view(&mut self, call: &'a ExprCall) {
+        let Some(Expr::Call(inner)) = call.arguments.args.first() else {
+            return;
+        };
+        let Value::Named(name) = self.names.resolve(&inner.func, self.scope) else {
+            return;
+        };
+        let differences: Vec<_> = self
+            .depending(&name)
+            .filter(|difference| evidence::DICTIONARY_VIEWS.contains(&difference.key.as_str()))
+            .collect();
+        if let Some(difference) = differences.first() {
+            self.proven(call.range(), &name, difference, true);
+        }
+        for difference in differences {
+            self.settled(&name, &difference.key, place(&inner.func));
+        }
+    }
+
+    /// Report a compressed archive whose module Kipferl lacks.
+    fn compressed(&mut self, call: &'a ExprCall) {
+        let text = |name, position| {
+            let value = call.arguments.find_argument_value(name, position)?;
+            match evidence::constant(value, &self.names, self.scope)? {
+                evidence::Constant::Text(text) => Some(text),
+                _ => None,
+            }
+        };
+        let mode = text("mode", 1);
+        let reads = mode.as_deref().map_or_else(
+            || call.arguments.find_argument_value("mode", 1).is_none(),
+            |mode| matches!(mode, "r" | "r:*" | "r|*"),
+        );
+        let file = text("name", 0).filter(|_| reads);
+        let is_a = |mode_end: &str, endings: &[&str]| {
+            mode.as_deref().is_some_and(|mode| mode.ends_with(mode_end))
+                || file
+                    .as_deref()
+                    .is_some_and(|file| endings.iter().any(|ending| file.ends_with(ending)))
+        };
+        let module = if is_a("bz2", &[".bz2", ".tbz", ".tbz2"]) {
+            "bz2"
+        } else if is_a("xz", &[".xz", ".txz"]) {
+            "lzma"
+        } else {
+            return;
+        };
+        if self
+            .support
+            .get(module)
+            .is_some_and(|entry| entry.status == Status::Missing)
+        {
+            self.known(module, Kind::Module, call.range());
+        }
+    }
+
+    /// Report a call whose result is a number beyond 64 bits.
+    fn large_number(&mut self, call: &'a ExprCall, name: &str) {
+        let is_digest = matches!(call.arguments.args.first(), Some(argument)
+            if matches!(name, "builtins.int" | "builtins.int.from_bytes")
+                && evidence::constant(argument, &self.names, self.scope).is_none());
+        if is_digest {
+            self.long_digest(call.range());
+        } else {
+            self.behaviour(BIG_INTEGERS, "whole numbers over 64 bits", call.range());
+        }
+    }
+
+    /// Look at values whose text the program shows, as in `print(re.I)`. Other
+    /// functions of the same module only pass a flag on.
+    fn shown(&mut self, call: &'a ExprCall, name: &str) {
+        let is_shown = matches!(
+            name,
+            "builtins.print" | "builtins.repr" | "builtins.str" | "builtins.ascii"
+        );
+        let takes_flags = ["re.", "signal.", "os.kill", "subprocess.Popen."]
+            .iter()
+            .any(|start| name.starts_with(start));
+        if !is_shown && !takes_flags {
+            return;
+        }
+        let keywords = call.arguments.keywords.iter().map(|keyword| &keyword.value);
+        for value in call.arguments.args.iter().chain(keywords) {
+            // `str()` of a signal is its number in `CPython` too.
+            let shows_signals = matches!(name, "builtins.repr" | "builtins.ascii");
+            self.value(value, &|constant| {
+                is_shown && (shows_signals || !constant.starts_with("signal."))
             });
         }
+    }
+
+    /// Settle the flags and types in a value. `is_shown` says whether their text
+    /// matters here.
+    fn value(&mut self, value: &'a Expr, is_shown: &dyn Fn(&str) -> bool) {
+        match value {
+            Expr::BinOp(either) if either.op == Operator::BitOr => {
+                self.value(&either.left, is_shown);
+                self.value(&either.right, is_shown);
+                return;
+            }
+            Expr::Subscript(alias) => {
+                self.value(&alias.value, is_shown);
+                return;
+            }
+            // A list shows its elements as `repr()` does.
+            Expr::List(list) => {
+                for element in &list.elts {
+                    self.value(element, &|_| is_shown("re."));
+                }
+                return;
+            }
+            Expr::Tuple(tuple) => {
+                for element in &tuple.elts {
+                    self.value(element, &|_| is_shown("re."));
+                }
+                return;
+            }
+            Expr::Name(_) | Expr::Attribute(_) => {}
+            _ => return,
+        }
+        let Value::Named(name) = self.names.resolve(value, self.scope) else {
+            return;
+        };
+        let differences: Vec<_> = self
+            .depending(&name)
+            .filter(|difference| evidence::shows_in_text(&difference.key))
+            .collect();
+        if is_shown(&name)
+            && let Some(difference) = differences.first()
+        {
+            self.proven(value.range(), &name, difference, true);
+        } else if differences
+            .iter()
+            .any(|difference| !evidence::is_flag(&difference.key))
+        {
+            return;
+        }
+        for difference in differences {
+            self.settled(&name, &difference.key, place(value));
+        }
+    }
+
+    /// Report `re.I.name`, which fails because `re.I` is a plain number.
+    fn enum_member(&mut self, constant: &str, attribute: &'a ruff_python_ast::ExprAttribute) {
+        let member = attribute.attr.as_str();
+        let flags: Vec<_> = self
+            .depending(constant)
+            .filter(|difference| evidence::is_flag(&difference.key))
+            .collect();
+        if flags.is_empty()
+            || self
+                .support
+                .get(&format!("builtins.int.{member}"))
+                .is_some()
+        {
+            return;
+        }
+        self.report(
+            attribute.attr.range,
+            Verdict::Unsupported,
+            Kind::Name,
+            &format!("{constant}.{member}"),
+            format!("{constant} is a plain number in Kipferl, so it has no attribute {member}."),
+        );
+        for difference in flags {
+            self.settled(constant, &difference.key, place(&attribute.value));
+        }
+    }
+
+    /// `for number in (signal.SIGINT, signal.SIGTERM): print(number.name)`.
+    fn flags_in_turn(&mut self, statement: &'a Stmt) {
+        struct Reads<'a>(&'a str, Vec<&'a ruff_python_ast::ExprAttribute>);
+        impl<'a> Visitor<'a> for Reads<'a> {
+            fn visit_expr(&mut self, expression: &'a Expr) {
+                if let Expr::Attribute(attribute) = expression
+                    && matches!(&*attribute.value, Expr::Name(name) if name.id == self.0)
+                {
+                    self.1.push(attribute);
+                }
+                visitor::walk_expr(self, expression);
+            }
+        }
+        let Stmt::For(each) = statement else {
+            return;
+        };
+        let Expr::Name(target) = &*each.target else {
+            return;
+        };
+        let elements = match &*each.iter {
+            Expr::Tuple(tuple) => &tuple.elts,
+            Expr::List(list) => &list.elts,
+            _ => return,
+        };
+        let Some(Value::Named(first)) = elements
+            .first()
+            .map(|element| self.names.resolve(element, self.scope))
+        else {
+            return;
+        };
+        let mut reads = Reads(target.id.as_str(), Vec::new());
+        reads.visit_body(&each.body);
+        for read in reads.1 {
+            self.enum_member(&first, read);
+        }
+    }
+
+    /// Classes in `isinstance`, in comparisons and in annotations are not called.
+    fn only_named(&mut self, expression: &'a Expr) {
+        if let Expr::Tuple(classes) = expression {
+            for class in &classes.elts {
+                self.only_named(class);
+            }
+        } else if let Value::Named(name) = self.names.resolve(expression, self.scope) {
+            let keys = self
+                .depending(&name)
+                .filter(|difference| evidence::needs_a_call(&difference.key));
+            for difference in keys {
+                self.settled(&name, &difference.key, place(expression));
+            }
+        }
+    }
+
+    /// Report what a statement does to `sys.modules` or to a built-in class.
+    fn replaced(&mut self, target: &'a Expr, is_removed: bool) {
+        match target {
+            Expr::Subscript(entry) => self.replaced_module(&entry.value, target, is_removed),
+            Expr::Attribute(attribute) => {
+                let Value::Named(class) = self.names.resolve(&attribute.value, self.scope) else {
+                    return;
+                };
+                let is_builtin = class.starts_with("builtins.") && self.support.is(&class, "class");
+                let difference = self
+                    .support
+                    .get("builtins.int")
+                    .into_iter()
+                    .flat_map(|entry| &entry.reasons)
+                    .find(|known| known.key == evidence::BUILTIN_ATTRIBUTES);
+                if is_builtin && let Some(difference) = difference {
+                    self.proven(target.range(), &class, difference, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn replaced_module(&mut self, modules: &'a Expr, whole: &'a Expr, is_removed: bool) {
+        let name = "sys.modules";
+        if self.names.resolve(modules, self.scope) != Value::Named(name.to_owned()) {
+            return;
+        }
+        let differences: Vec<_> = self
+            .depending(name)
+            .filter(|difference| {
+                if is_removed {
+                    evidence::is_removed_module(&difference.key)
+                } else {
+                    evidence::is_replaced_module(&difference.key)
+                }
+            })
+            .collect();
+        for difference in differences {
+            self.proven(whole.range(), name, difference, false);
+        }
+    }
+
+    /// `sys.modules.setdefault(name, fake)` and `patch.dict(sys.modules, fakes)`.
+    fn changes_modules(&mut self, call: &'a ExprCall) {
+        let Expr::Attribute(method) = &*call.func else {
+            return;
+        };
+        let range = &*call.func;
+        match method.attr.as_str() {
+            "setdefault" | "update" => self.replaced_module(&method.value, range, false),
+            "pop" | "clear" => self.replaced_module(&method.value, range, true),
+            _ => {}
+        }
+        if let Some(first) = call.arguments.args.first() {
+            self.replaced_module(first, first, false);
+        }
+    }
+
+    /// Whether a handler of this file uses the text of an error of `tomllib`.
+    fn shows_toml_errors(&self, body: &'a [Stmt]) -> bool {
+        struct Handlers<'a>(Vec<&'a StmtTry>);
+        impl<'a> Visitor<'a> for Handlers<'a> {
+            fn visit_stmt(&mut self, statement: &'a Stmt) {
+                if let Stmt::Try(attempt) = statement {
+                    self.0.push(attempt);
+                }
+                visitor::walk_stmt(self, statement);
+            }
+        }
+        let mut found = Handlers(Vec::new());
+        found.visit_body(body);
+        let is_toml = |class: &Expr| {
+            self.names.resolve(class, 0) == Value::Named("tomllib.TOMLDecodeError".to_owned())
+        };
+        found
+            .0
+            .iter()
+            .flat_map(|attempt| {
+                let loads = self.loads_toml(&attempt.body);
+                attempt.handlers.iter().map(move |handler| (loads, handler))
+            })
+            .any(|(attempt_loads_toml, ExceptHandler::ExceptHandler(handler))| {
+                let catches = match handler.type_.as_deref() {
+                    Some(Expr::Tuple(classes)) => classes.elts.iter().any(is_toml),
+                    Some(class) => is_toml(class),
+                    None => false,
+                };
+                let is_shown = catches || attempt_loads_toml && matches!(
+                    handler.type_.as_deref().map(|class| self.names.resolve(class, 0)),
+                    Some(Value::Named(class))
+                        if matches!(class.as_str(), "builtins.ValueError" | "builtins.Exception")
+                );
+                is_shown
+                    && handler.name.as_ref().is_some_and(|name| {
+                        handler.body.iter().any(|statement| mentions(statement, name.as_str()))
+                    })
+            })
+    }
+
+    fn loads_toml(&self, body: &[Stmt]) -> bool {
+        struct Loads<'n, 'a>(&'n Names<'a>, bool);
+        impl<'e> Visitor<'e> for Loads<'_, '_> {
+            fn visit_expr(&mut self, expression: &'e Expr) {
+                self.1 |= matches!(self.0.resolve(expression, 0), Value::Named(name)
+                    if matches!(name.as_str(), "tomllib.load" | "tomllib.loads"));
+                visitor::walk_expr(self, expression);
+            }
+        }
+        let mut found = Loads(&self.names, false);
+        found.visit_body(body);
+        found.1
+    }
+
+    /// Ask about whole numbers that grow in a loop, as in `hash = hash * 31 + 7`.
+    fn growing(&mut self, statement: &'a Stmt) {
+        if self.loops == 0 {
+            return;
+        }
+        let grows =
+            |operator| matches!(operator, Operator::Mult | Operator::Pow | Operator::LShift);
+        let is_whole = |name: &str| self.names.holds_whole_number(name, self.scope);
+        let is_growing = match statement {
+            Stmt::AugAssign(change) => {
+                grows(change.op)
+                    && matches!(&*change.target, Expr::Name(name) if is_whole(&name.id))
+            }
+            Stmt::Assign(assignment) => match assignment.targets.as_slice() {
+                [Expr::Name(target)] => {
+                    is_whole(&target.id)
+                        && has_operation(&assignment.value, &|operation| {
+                            grows(operation.op)
+                                && [&operation.left, &operation.right]
+                                    .iter()
+                                    .any(|side| has_name(side, &[&target.id]))
+                        })
+                }
+                // `a, b = b, a + b`
+                [Expr::Tuple(targets)] => {
+                    let names: Vec<_> = targets
+                        .elts
+                        .iter()
+                        .filter_map(|target| Some(target.as_name_expr()?.id.as_str()))
+                        .collect();
+                    has_operation(&assignment.value, &|operation| {
+                        operation.op == Operator::Add
+                            && [&operation.left, &operation.right]
+                                .iter()
+                                .all(|side| side.is_name_expr() && has_name(side, &names))
+                    })
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        let name = "builtins.int";
+        let difference = self
+            .depending(name)
+            .find(|difference| difference.key == evidence::WHOLE_NUMBERS);
+        if is_growing && let Some(difference) = difference {
+            self.difference(statement.range(), Kind::Name, name, "int", difference);
+        }
+    }
+
+    /// Drop each difference that no use in the file can meet, and mark the ones
+    /// that a word in the file hints at.
+    fn settle(self) -> Analysis {
+        let Self {
+            mut result,
+            words,
+            uses,
+            settled,
+            open,
+            doubtful,
+            imported,
+            members,
+            ..
+        } = self;
+        // Another file of the program may have what this one lacks.
+        let is_alone = !result
+            .imports
+            .iter()
+            .any(|module| module.starts_with('.') || (self.origin)(module) != Origin::Elsewhere);
+        let mut counts = BTreeMap::new();
+        for (name, key, _) in &settled {
+            let count: &mut usize = counts.entry((name, key)).or_default();
+            *count = count.saturating_add(1);
+        }
+        result.findings.retain_mut(|finding| {
+            let Some(key) = finding.key.clone() else {
+                return true;
+            };
+            let name = finding.name.clone();
+            let is_settled = if imported.contains(&finding.range) {
+                let all = uses.get(&name).copied().unwrap_or(0);
+                counts.get(&(&name, &key)).copied().unwrap_or(0) >= all
+            } else {
+                settled.contains(&(name.clone(), key.clone(), finding.range))
+            };
+            if evidence::is_reported_elsewhere(&key) || is_settled {
+                return false;
+            }
+            let hints = self
+                .support
+                .get(&name)
+                .into_iter()
+                .flat_map(|entry| entry.reasons.iter().chain(&entry.identity))
+                .find(|known| known.key == key)
+                .map_or(&[][..], |known| known.words.as_slice());
+            let is_hinted = hints.iter().any(|word| words.contains(word.as_str()));
+            let methods = evidence::needed_methods(&key);
+            if is_alone && !methods.is_empty() && !methods.iter().any(|m| members.contains(*m)) {
+                return false;
+            }
+            let question = (name, key.clone());
+            if !hints.is_empty() && !is_hinted && !open.contains(&question) {
+                return false;
+            }
+            if is_hinted || evidence::is_always_met(&key) {
+                finding.doubt = None;
+            } else if doubtful.contains(&question) {
+                finding.doubt = Some(Doubt::Common);
+            }
+            true
+        });
+        result
     }
 
     /// Look at an import statement. Its place alone decides whether the program
@@ -232,7 +857,11 @@ impl<'a> Checker<'a> {
         let need = self.needs.get(&statement.start().to_usize());
         let is_optional = need.is_some_and(|need| need.is_optional());
         let outer = std::mem::replace(&mut self.guards, usize::from(is_optional));
+        let attempts = std::mem::take(&mut self.attempts);
+        self.importing = true;
         walk(self);
+        self.importing = false;
+        self.attempts = attempts;
         self.guards = outer;
     }
 
@@ -298,6 +927,14 @@ impl<'a> Checker<'a> {
                 name,
                 format!("Kipferl does not support {what} yet: {reason}."),
             );
+            self.not_expected();
+        }
+    }
+
+    /// No program expects this gap, so a `try` around it handles another error.
+    fn not_expected(&mut self) {
+        if let Some(finding) = self.result.findings.last_mut() {
+            finding.guarded = self.guards > self.attempts;
         }
     }
 
@@ -319,6 +956,7 @@ impl<'a> Checker<'a> {
                     .to_owned(),
             );
         }
+        self.not_expected();
     }
 
     /// Remember a name that the suite never compared with `CPython`.
@@ -488,6 +1126,7 @@ impl<'a> Checker<'a> {
             return;
         };
         self.dynamic(call, &name);
+        self.evidence(call, &name);
         if self.support.missing_parent(&name).is_some() {
             return;
         }
@@ -520,7 +1159,11 @@ impl<'a> Checker<'a> {
                 .keywords
                 .as_ref()
                 .is_some_and(|keywords| !keywords.iter().any(|known| known == argument.as_str()));
-            if rejected || unlisted {
+            // The suite tries only one value of an option.
+            let is_decided = self
+                .depending(&name)
+                .any(|known| known.words.iter().any(|word| word == argument.as_str()));
+            if (rejected || unlisted) && !is_decided {
                 self.report(
                     TextRange::new(argument.start(), argument.end()),
                     Verdict::Unsupported,
@@ -542,6 +1185,12 @@ impl<'a> Checker<'a> {
         if unbound
             || arguments.iter().any(Expr::is_starred_expr)
             || !entry.missing_counts.contains(&arguments.len())
+            || self.depending(name).any(|known| {
+                known
+                    .words
+                    .iter()
+                    .any(|word| evidence::position_of(name, word) == arguments.len().checked_sub(1))
+            })
         {
             return;
         }
@@ -576,13 +1225,10 @@ impl<'a> Checker<'a> {
             "builtins.isinstance" | "builtins.issubclass" => {
                 if let Some(classes) = argument(1) {
                     self.identity(classes);
+                    self.only_named(classes);
                 }
             }
-            "builtins.int" | "builtins.int.from_bytes"
-                if argument(0).is_some_and(is_whole_digest) =>
-            {
-                self.long_digest(call.range());
-            }
+            "tarfile.open" | "tarfile.TarFile.open" => self.compressed(call),
             "importlib.import_module" | "builtins.__import__" => match text(argument(0)) {
                 Some(module) if (self.origin)(&module) == Origin::Unpacked => unknown(
                     self,
@@ -663,10 +1309,13 @@ impl<'a> Checker<'a> {
                 }
                 class
             }
-            Value::Named(object) => match self.names.object(&object) {
-                Some(class) => class.to_owned(),
-                None => return,
-            },
+            Value::Named(object) => {
+                let Some(class) = self.names.object(&object) else {
+                    self.enum_member(&object, attribute);
+                    return;
+                };
+                class.to_owned()
+            }
             Value::Unknown => {
                 let imports = &self.result.imports;
                 let full = self.support.missing_members(member).iter().find(|full| {
@@ -704,13 +1353,15 @@ impl<'a> Checker<'a> {
                 matches!(&literal.value, Number::Int(value) if value.as_i64().is_none())
             }
             Expr::BinOp(operation) => {
-                match (constant(&operation.left), constant(&operation.right)) {
+                let whole = |side: &Expr| evidence::whole(side, &self.names, self.scope);
+                match (whole(&operation.left), whole(&operation.right)) {
                     (Some(left), Some(right)) => {
-                        calculated(left, operation.op, right) == Some(None)
+                        evidence::calculated(left, operation.op, right) == Some(None)
                     }
                     _ => false,
                 }
             }
+            Expr::Call(call) => self.is_too_large(call),
             _ => false,
         };
         if too_large {
@@ -719,6 +1370,31 @@ impl<'a> Checker<'a> {
                 "whole numbers over 64 bits",
                 expression.range(),
             );
+        }
+    }
+
+    /// Whether `pow(2, 64)`, `round(1e30)` or `math.floor(1e30)` gives a number
+    /// beyond 64 bits.
+    fn is_too_large(&self, call: &'a ExprCall) -> bool {
+        let Value::Named(name) = self.names.resolve(&call.func, self.scope) else {
+            return false;
+        };
+        if !call.arguments.keywords.is_empty() {
+            return false;
+        }
+        let whole = |value: &Expr| evidence::whole(value, &self.names, self.scope);
+        match (name.as_str(), &*call.arguments.args) {
+            ("builtins.pow", [base, exponent]) => match (whole(base), whole(exponent)) {
+                (Some(base), Some(exponent)) => {
+                    evidence::calculated(base, Operator::Pow, exponent) == Some(None)
+                }
+                _ => false,
+            },
+            ("builtins.round" | "math.floor" | "math.ceil" | "math.trunc", [value]) => {
+                evidence::constant(value, &self.names, self.scope)
+                    .is_some_and(|value| value.is_beyond_64_bits())
+            }
+            _ => false,
         }
     }
 
@@ -884,11 +1560,57 @@ impl<'a> Checker<'a> {
         }
         self.syntax(node, range)
     }
+
+    fn function(&mut self, function: &'a StmtFunctionDef, is_supported: bool) {
+        for decorator in &function.decorator_list {
+            self.visit_decorator(decorator);
+        }
+        if let Some(parameters) = &function.type_params {
+            self.visit_type_params(parameters);
+        }
+        self.visit_parameters(&function.parameters);
+        if let Some(returns) = &function.returns {
+            self.visit_annotation(returns);
+        }
+        let around = std::mem::replace(&mut self.body, Body::Function);
+        let loops = std::mem::take(&mut self.loops);
+        let outer = std::mem::replace(&mut self.scope, self.names.scope_of(function.range));
+        let nested = usize::from(function.is_async && !is_supported);
+        self.unsupported_async = self.unsupported_async.saturating_add(nested);
+        self.visit_body(&function.body);
+        self.unsupported_async = self.unsupported_async.saturating_sub(nested);
+        self.scope = outer;
+        self.body = around;
+        self.loops = loops;
+    }
+
+    fn class(&mut self, class: &'a StmtClassDef) {
+        for decorator in &class.decorator_list {
+            self.visit_decorator(decorator);
+        }
+        if let Some(parameters) = &class.type_params {
+            self.visit_type_params(parameters);
+        }
+        if let Some(arguments) = &class.arguments {
+            for base in &arguments.args {
+                self.identity(base);
+            }
+            self.visit_arguments(arguments);
+            self.class_header(class, arguments);
+        }
+        self.ignored_in_class(class);
+        let around = std::mem::replace(&mut self.body, Body::Class);
+        let outer = std::mem::replace(&mut self.scope, self.names.scope_of(class.range));
+        self.visit_body(&class.body);
+        self.scope = outer;
+        self.body = around;
+    }
 }
 
 impl<'a> Visitor<'a> for Checker<'a> {
     fn visit_stmt(&mut self, statement: &'a Stmt) {
         let supported = self.statement_header(statement);
+        self.growing(statement);
         match statement {
             Stmt::Import(import) => {
                 self.import(statement, |checker| {
@@ -900,53 +1622,32 @@ impl<'a> Visitor<'a> for Checker<'a> {
             Stmt::ImportFrom(import) => {
                 self.import(statement, |checker| checker.import_from(import));
             }
-            Stmt::FunctionDef(function) => {
-                for decorator in &function.decorator_list {
-                    self.visit_decorator(decorator);
+            Stmt::Assign(assignment) => {
+                for target in &assignment.targets {
+                    self.replaced(target, false);
                 }
-                if let Some(parameters) = &function.type_params {
-                    self.visit_type_params(parameters);
-                }
-                self.visit_parameters(&function.parameters);
-                if let Some(returns) = &function.returns {
-                    self.visit_annotation(returns);
-                }
-                let around = std::mem::replace(&mut self.in_function, true);
-                let outer = std::mem::replace(&mut self.scope, self.names.scope_of(function.range));
-                let nested = usize::from(function.is_async && !supported);
-                self.unsupported_async = self.unsupported_async.saturating_add(nested);
-                self.visit_body(&function.body);
-                self.unsupported_async = self.unsupported_async.saturating_sub(nested);
-                self.scope = outer;
-                self.in_function = around;
+                visitor::walk_stmt(self, statement);
             }
-            Stmt::ClassDef(class) => {
-                for decorator in &class.decorator_list {
-                    self.visit_decorator(decorator);
-                }
-                if let Some(parameters) = &class.type_params {
-                    self.visit_type_params(parameters);
-                }
-                if let Some(arguments) = &class.arguments {
-                    for base in &arguments.args {
-                        self.identity(base);
-                    }
-                    self.visit_arguments(arguments);
-                    self.class_header(class, arguments);
-                }
-                self.ignored_in_class(class);
-                let around = std::mem::replace(&mut self.in_function, false);
-                let outer = std::mem::replace(&mut self.scope, self.names.scope_of(class.range));
-                self.visit_body(&class.body);
-                self.scope = outer;
-                self.in_function = around;
+            Stmt::For(_) | Stmt::While(_) => {
+                self.flags_in_turn(statement);
+                self.loops = self.loops.saturating_add(1);
+                visitor::walk_stmt(self, statement);
+                self.loops = self.loops.saturating_sub(1);
             }
+            Stmt::Delete(deleted) => {
+                for target in &deleted.targets {
+                    self.replaced(target, true);
+                }
+                visitor::walk_stmt(self, statement);
+            }
+            Stmt::FunctionDef(function) => self.function(function, supported),
+            Stmt::ClassDef(class) => self.class(class),
             Stmt::AnnAssign(assignment) => {
                 if let Some(value) = &assignment.value {
                     self.visit_expr(value);
                 }
                 // Python never looks at the annotation of a local variable.
-                if !self.in_function {
+                if self.body != Body::Function {
                     self.visit_annotation(&assignment.annotation);
                 }
                 self.visit_expr(&assignment.target);
@@ -954,7 +1655,9 @@ impl<'a> Visitor<'a> for Checker<'a> {
             Stmt::If(branch) => self.branches(branch),
             Stmt::Try(attempt) => {
                 if needs::handles_absence(&attempt.handlers, &self.names, self.scope, true) {
+                    self.attempts = self.attempts.saturating_add(1);
                     self.guarded(|checker| checker.visit_body(&attempt.body));
+                    self.attempts = self.attempts.saturating_sub(1);
                 } else {
                     self.visit_body(&attempt.body);
                 }
@@ -971,7 +1674,9 @@ impl<'a> Visitor<'a> for Checker<'a> {
     /// Annotations run when the function or class is defined.
     fn visit_annotation(&mut self, annotation: &'a Expr) {
         if !self.keeps_annotations {
+            self.annotations = self.annotations.saturating_add(1);
             self.visit_expr(annotation);
+            self.annotations = self.annotations.saturating_sub(1);
         }
     }
 
@@ -1015,7 +1720,19 @@ impl<'a> Visitor<'a> for Checker<'a> {
             self.syntax(node, range);
         }
         self.number(expression);
+        if matches!(expression, Expr::Name(name) if matches!(name.ctx, ExprContext::Load))
+            || matches!(expression, Expr::Attribute(attribute)
+                if matches!(attribute.ctx, ExprContext::Load))
+        {
+            self.count(expression);
+        }
         match expression {
+            Expr::Compare(comparison) => {
+                for side in &comparison.operands {
+                    self.only_named(side);
+                }
+                visitor::walk_expr(self, expression);
+            }
             Expr::Name(name) if matches!(name.ctx, ExprContext::Load) => {
                 // Imported names were checked where they were imported.
                 if let Value::Named(full) = self.names.resolve(expression, self.scope)
@@ -1026,14 +1743,18 @@ impl<'a> Visitor<'a> for Checker<'a> {
             }
             Expr::Attribute(attribute) => {
                 self.attribute(attribute);
+                // `int.from_bytes` does not call `int`.
+                self.only_named(&attribute.value);
                 self.visit_expr(&attribute.value);
             }
             Expr::Call(call) => {
                 self.call(call);
+                self.changes_modules(call);
                 visitor::walk_expr(self, expression);
             }
             // The smallest number has no positive counterpart.
-            Expr::UnaryOp(minus) if minus.op == UnaryOp::USub && is_two_to_63(&minus.operand) => {}
+            Expr::UnaryOp(minus)
+                if minus.op == UnaryOp::USub && evidence::is_two_to_63(&minus.operand) => {}
             Expr::Lambda(lambda) => {
                 if let Some(parameters) = &lambda.parameters {
                     self.visit_parameters(parameters);
@@ -1056,6 +1777,11 @@ impl<'a> Visitor<'a> for Checker<'a> {
     fn visit_interpolated_string_element(&mut self, element: &'a InterpolatedStringElement) {
         if let InterpolatedStringElement::Interpolation(field) = element {
             self.syntax("FormattedValue", field.range);
+            let shows_signals =
+                field.debug_text.is_some() || field.conversion == ConversionFlag::Repr;
+            self.value(&field.expression, &|constant| {
+                shows_signals || !constant.starts_with("signal.")
+            });
             if field.debug_text.is_some() {
                 self.behaviour(DEBUG_SPECIFIER, "f\"{name=}\"", field.range);
             }
@@ -1130,74 +1856,53 @@ pub fn is_located(behaviour: &str) -> bool {
     matches!(behaviour, BIG_INTEGERS | DEBUG_SPECIFIER | MAPPING_CAPTURES)
 }
 
-/// Whether this is `digest()` or `hexdigest()` as a whole. The shortest one in
-/// `hashlib` has 128 bits. A slice of it may fit into 64.
-fn is_whole_digest(expression: &Expr) -> bool {
-    matches!(expression, Expr::Call(call)
-        if call.arguments.is_empty()
-            && matches!(&*call.func, Expr::Attribute(method)
-                if matches!(method.attr.as_str(), "digest" | "hexdigest")))
-}
-
-/// The value of a whole number that the source spells out.
-fn constant(expression: &Expr) -> Option<i64> {
-    match expression {
-        Expr::NumberLiteral(literal) => match &literal.value {
-            Number::Int(value) => value.as_i64(),
-            _ => None,
-        },
-        Expr::UnaryOp(operation) => match operation.op {
-            UnaryOp::USub if is_two_to_63(&operation.operand) => Some(i64::MIN),
-            UnaryOp::USub => constant(&operation.operand)?.checked_neg(),
-            UnaryOp::UAdd => constant(&operation.operand),
-            UnaryOp::Invert => constant(&operation.operand).map(|value| !value),
-            UnaryOp::Not => None,
-        },
-        Expr::BinOp(operation) => calculated(
-            constant(&operation.left)?,
-            operation.op,
-            constant(&operation.right)?,
-        )?,
-        _ => None,
-    }
-}
-
-fn is_two_to_63(expression: &Expr) -> bool {
-    matches!(expression, Expr::NumberLiteral(literal)
-        if matches!(&literal.value, Number::Int(value) if value.as_u64() == Some(1 << 63)))
-}
-
-/// The result of an operation, `Some(None)` when it needs more than 64 bits.
-#[expect(
-    clippy::option_option,
-    reason = "An operation without a whole result and one that is too large mean different things"
-)]
-fn calculated(left: i64, operator: Operator, right: i64) -> Option<Option<i64>> {
-    Some(match operator {
-        Operator::Add => left.checked_add(right),
-        Operator::Sub => left.checked_sub(right),
-        Operator::Mult => left.checked_mul(right),
-        // Every larger exponent gives the same answer for these three.
-        Operator::Pow if right >= 0 && (-1..=1).contains(&left) => {
-            left.checked_pow(if right == 0 {
-                0
-            } else if right % 2 == 0 {
-                2
-            } else {
-                1
-            })
+/// Whether an expression has an operation of this kind inside.
+fn has_operation(expression: &Expr, is_met: &dyn Fn(&ExprBinOp) -> bool) -> bool {
+    struct Operations<'m>(&'m dyn Fn(&ExprBinOp) -> bool, bool);
+    impl<'e> Visitor<'e> for Operations<'_> {
+        fn visit_expr(&mut self, expression: &'e Expr) {
+            self.1 |= matches!(expression, Expr::BinOp(operation) if (self.0)(operation));
+            visitor::walk_expr(self, expression);
         }
-        Operator::Pow if right >= 0 => u32::try_from(right)
-            .ok()
-            .and_then(|right| left.checked_pow(right)),
-        Operator::LShift if right >= 0 && left == 0 => Some(0),
-        // More than 63 places never fit, and the wide type holds the others.
-        Operator::LShift if right >= 0 => u32::try_from(right.min(64))
-            .ok()
-            .and_then(|places| i128::from(left).checked_mul(2_i128.checked_pow(places)?))
-            .and_then(|value| i64::try_from(value).ok()),
-        _ => return None,
-    })
+    }
+    let mut found = Operations(is_met, false);
+    found.visit_expr(expression);
+    found.1
+}
+
+/// Whether a statement uses a name.
+fn mentions(statement: &Stmt, name: &str) -> bool {
+    struct Uses<'n>(&'n str, bool);
+    impl<'e> Visitor<'e> for Uses<'_> {
+        fn visit_expr(&mut self, expression: &'e Expr) {
+            self.1 |= has_name(expression, &[self.0]);
+        }
+    }
+    let mut found = Uses(name, false);
+    found.visit_stmt(statement);
+    found.1
+}
+
+/// Whether an expression uses one of these names.
+fn has_name(expression: &Expr, names: &[&str]) -> bool {
+    struct Uses<'n>(&'n [&'n str], bool);
+    impl<'e> Visitor<'e> for Uses<'_> {
+        fn visit_expr(&mut self, expression: &'e Expr) {
+            self.1 |= matches!(expression, Expr::Name(name) if self.0.contains(&name.id.as_str()));
+            visitor::walk_expr(self, expression);
+        }
+    }
+    let mut found = Uses(names, false);
+    found.visit_expr(expression);
+    found.1
+}
+
+/// Where a finding about a name points.
+fn place(expression: &Expr) -> TextRange {
+    match expression {
+        Expr::Attribute(attribute) => attribute.attr.range,
+        other => other.range(),
+    }
 }
 
 /// Whether a pattern gives a value a name.
