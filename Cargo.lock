@@ -1033,6 +1033,7 @@ dependencies = [
  "sha1",
  "sha2",
  "toml",
+ "unicode-width 0.2.2",
  "ureq",
  "yaml_serde",
 ]

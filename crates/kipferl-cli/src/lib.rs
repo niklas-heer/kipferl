@@ -15,6 +15,7 @@ mod build_command;
 mod builtin_modules;
 mod bundle;
 mod check;
+pub mod closed_pipe;
 pub mod color;
 mod completions;
 mod dependencies;
@@ -22,6 +23,7 @@ mod dev_command;
 mod embedded_json;
 mod embedded_runtime;
 mod encoding;
+mod named_error;
 mod package_compat;
 mod project;
 mod project_config;
@@ -220,7 +222,12 @@ fn run_new(
             )?;
             return Ok(1);
         }
-        Err(error) => return Err(with_context(&error, "failed to create project directory")),
+        Err(error) => {
+            return Err(with_context(
+                &named_error::at(&project_directory)(error),
+                "failed to create project directory",
+            ));
+        }
     }
     writeln!(stdout, "{GREEN}+{RESET} Created {sanitized}/")?;
     project::initialize(&project_directory, &options, stdout)?;

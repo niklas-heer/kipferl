@@ -444,7 +444,8 @@ impl TerminalState {
         // SAFETY: the settings were captured from this terminal and remain
         // initialized for the duration of the call.
         unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, &raw const self.0) };
-        eprint!("\x1b[0m\x1b[?25h");
+        // Nobody reads the message if this fails, for example after `| head`.
+        let _ = io::stderr().write_all(b"\x1b[0m\x1b[?25h");
     }
 }
 

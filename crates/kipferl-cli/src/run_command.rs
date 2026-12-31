@@ -11,6 +11,7 @@ use kipferl_loader::CacheEnvironment;
 use kipferl_loader::cache_dir::effective_user;
 
 use crate::embedded_runtime;
+use crate::named_error::at;
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -136,7 +137,7 @@ pub fn prepare_runtime_with_capabilities() -> io::Result<(PathBuf, bool)> {
         let candidate = PathBuf::from(directory)
             .join(format!("pocketpy-kipferl-{}", embedded_runtime_target()));
         if candidate.is_file() {
-            let bytes = fs::read(&candidate)?;
+            let bytes = fs::read(&candidate).map_err(at(&candidate))?;
             if !bytes.is_empty() {
                 let supports_payload = runtime_supports_payload(&bytes);
                 let path = cache_file("pocketpy-kipferl", &bytes, 0o755)?;
@@ -416,7 +417,7 @@ pub fn prepare_cached_file(path: &Path, content: &[u8], mode: u32) -> io::Result
                 && usize::try_from(metadata.len()).ok() == Some(content.len())
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => return Err(error),
+        Err(error) => return Err(at(path)(error)),
     };
     if valid {
         let mut file = match OpenOptions::new()
@@ -428,7 +429,7 @@ pub fn prepare_cached_file(path: &Path, content: &[u8], mode: u32) -> io::Result
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
                 return write_atomically(path, &[content], mode);
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(at(path)(error)),
         };
         let mut buffer = [0_u8; 8192];
         let mut matches = true;
@@ -481,7 +482,8 @@ pub fn write_atomically(destination: &Path, pieces: &[&[u8]], mode: u32) -> io::
         {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
+            // The name of the temporary file would say nothing to the user.
+            Err(error) => return Err(at(destination)(error)),
         };
         let result = (|| {
             for piece in pieces {
@@ -495,7 +497,7 @@ pub fn write_atomically(destination: &Path, pieces: &[&[u8]], mode: u32) -> io::
         if result.is_err() {
             let _ = fs::remove_file(&temporary_path);
         }
-        return result;
+        return result.map_err(at(destination));
     }
 }
 

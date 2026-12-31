@@ -4,41 +4,41 @@ use kipferl_pocketpy_sys as ffi;
 
 use crate::args_core;
 use crate::native::{
-    Arguments, NativeFunction, NativeModule, RootFrame, Value, dict_apply, return_value,
+    Arguments, NativeModule, NativeSignature, RootFrame, Value, dict_apply, return_value,
     runtime_error, type_error,
 };
 
-const FUNCTIONS: &[NativeFunction] = &[
-    NativeFunction {
-        name: c"raw",
+const SIGNATURES: &[NativeSignature] = &[
+    NativeSignature {
+        signature: c"raw()",
         callback: raw,
     },
-    NativeFunction {
-        name: c"get",
+    NativeSignature {
+        signature: c"get(index, default=None)",
         callback: get,
     },
-    NativeFunction {
-        name: c"count",
+    NativeSignature {
+        signature: c"count()",
         callback: count,
     },
-    NativeFunction {
-        name: c"has",
+    NativeSignature {
+        signature: c"has(flag)",
         callback: has,
     },
-    NativeFunction {
-        name: c"value",
+    NativeSignature {
+        signature: c"value(flag, default=None)",
         callback: value,
     },
-    NativeFunction {
-        name: c"int_value",
+    NativeSignature {
+        signature: c"int_value(flag, default=0)",
         callback: int_value,
     },
-    NativeFunction {
-        name: c"positional",
+    NativeSignature {
+        signature: c"positional()",
         callback: positional,
     },
-    NativeFunction {
-        name: c"parse",
+    NativeSignature {
+        signature: c"parse(spec)",
         callback: parse,
     },
 ];
@@ -46,8 +46,8 @@ const FUNCTIONS: &[NativeFunction] = &[
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"args",
     kind: crate::native::NativeModuleKind::Create,
-    functions: FUNCTIONS,
-    signatures: &[],
+    functions: &[],
+    signatures: SIGNATURES,
     int_constants: &[],
     type_aliases: &[],
     initializer: None,
@@ -69,12 +69,7 @@ fn sys_argv() -> Option<Value> {
     }
 }
 
-unsafe extern "C" fn raw(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 0) {
-        return false;
-    }
+unsafe extern "C" fn raw(_argc: c_int, _stack: ffi::py_StackRef) -> bool {
     let Some(stack) = sys_argv() else {
         return runtime_error(c"sys.argv not available");
     };
@@ -84,9 +79,6 @@ unsafe extern "C" fn raw(argc: c_int, stack: ffi::py_StackRef) -> bool {
 unsafe extern "C" fn get(argc: c_int, stack: ffi::py_StackRef) -> bool {
     // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
     let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 2) {
-        return false;
-    }
     let Some(mut index) = arguments.get(0).and_then(Value::integer) else {
         return type_error(c"index must be int");
     };
@@ -116,12 +108,7 @@ unsafe extern "C" fn get(argc: c_int, stack: ffi::py_StackRef) -> bool {
     return_value(none)
 }
 
-unsafe extern "C" fn count(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 0) {
-        return false;
-    }
+unsafe extern "C" fn count(_argc: c_int, _stack: ffi::py_StackRef) -> bool {
     let Some(stack) = sys_argv() else {
         return runtime_error(c"sys.argv not available");
     };
@@ -136,9 +123,6 @@ unsafe extern "C" fn count(argc: c_int, stack: ffi::py_StackRef) -> bool {
 unsafe extern "C" fn has(argc: c_int, stack: ffi::py_StackRef) -> bool {
     // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
     let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
     let Some(flag) = arguments.get(0).and_then(Value::string) else {
         return type_error(c"flag must be a string");
     };
@@ -196,9 +180,6 @@ fn find_value(stack: Value, flag: &str) -> Option<FoundValue> {
 unsafe extern "C" fn value(argc: c_int, stack: ffi::py_StackRef) -> bool {
     // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
     let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 2) {
-        return false;
-    }
     let Some(flag) = arguments.get(0).and_then(Value::string) else {
         return type_error(c"flag must be a string");
     };
@@ -227,9 +208,6 @@ unsafe extern "C" fn value(argc: c_int, stack: ffi::py_StackRef) -> bool {
 unsafe extern "C" fn int_value(argc: c_int, stack: ffi::py_StackRef) -> bool {
     // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
     let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 2) {
-        return false;
-    }
     let Some(flag) = arguments.get(0).and_then(Value::string) else {
         return type_error(c"flag must be a string");
     };
@@ -260,12 +238,7 @@ fn is_flag(value: &str) -> bool {
     clippy::arithmetic_side_effects,
     reason = "Argument indexes are below the VM list length (a signed C int); looking ahead by one fits usize on every supported target."
 )]
-unsafe extern "C" fn positional(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 0) {
-        return false;
-    }
+unsafe extern "C" fn positional(_argc: c_int, _stack: ffi::py_StackRef) -> bool {
     let Some(stack) = sys_argv() else {
         return runtime_error(c"sys.argv not available");
     };
@@ -413,9 +386,6 @@ unsafe extern "C" fn collect_default(
 unsafe extern "C" fn parse(argc: c_int, stack: ffi::py_StackRef) -> bool {
     // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
     let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
     let Some(spec) = arguments.get(0) else {
         return type_error(c"expected 1 argument");
     };

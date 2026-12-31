@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::named_error::at;
 use crate::run_command;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -59,8 +60,8 @@ pub fn check_sources<'a>(
         let parent = path
             .parent()
             .ok_or_else(|| invalid("missing syntax source directory"))?;
-        fs::create_dir_all(parent)?;
-        fs::write(&path, source)?;
+        fs::create_dir_all(parent).map_err(at(parent))?;
+        fs::write(&path, source).map_err(at(&path))?;
         paths.push(path);
     }
     if paths.is_empty() {
@@ -207,7 +208,7 @@ impl Workspace {
             match fs::DirBuilder::new().mode(0o700).create(&path) {
                 Ok(()) => return Ok(Self(path.canonicalize()?)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
+                Err(error) => return Err(at(&path)(error)),
             }
         }
         Err(io::Error::new(

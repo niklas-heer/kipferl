@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::io::{self, Cursor, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+use crate::named_error::at;
+
 use super::{Artifact, invalid};
 
 const MAX_FILES: usize = 1024;
@@ -288,12 +290,13 @@ pub(super) fn extract(wheel: &Wheel, destination: &Path) -> io::Result<()> {
         let parent = path
             .parent()
             .ok_or_else(|| invalid("wheel path has no parent"))?;
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).map_err(at(parent))?;
         let mut output = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(path)?;
-        output.write_all(bytes)?;
+            .open(&path)
+            .map_err(at(&path))?;
+        output.write_all(bytes).map_err(at(&path))?;
     }
     Ok(())
 }
