@@ -420,6 +420,12 @@ sentences = [
 ```
 
 A sentence that offers a module which `status.json` lists as missing fails even with a review. A line that no text needs any more fails too.
+
+The harness and the runtime never change in the same pull request, and `reviewed-claims.toml` belongs to the harness. So a new message of the CLI
+cannot arrive together with its line. Send the line first, in an entry with `until = "0.11.0"`, the version that will have the text. Before that
+version, the lines of such an entry may be needless. From then on they count like all others, so clean them up before the release: keep the lines
+that the text needs without `until`, and remove the rest.
+
 The release workflow checks its generated notes with `run.py claims --file`.
 
 Text that quotes an old number for a good reason, such as a dated blog post, goes into `allowed-claims.toml`:
