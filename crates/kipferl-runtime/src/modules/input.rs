@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_int;
 use std::io::{self, IsTerminal};
+use std::iter;
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Mutex, MutexGuard};
@@ -74,6 +75,8 @@ struct InputState {
     test_position: usize,
     test_initialized: bool,
     pending_keys: VecDeque<u8>,
+    /// Bytes that were read and belong to no key yet.
+    unread: Vec<u8>,
 }
 
 static INPUT_STATE: Mutex<InputState> = Mutex::new(InputState {
@@ -84,6 +87,7 @@ static INPUT_STATE: Mutex<InputState> = Mutex::new(InputState {
     test_position: 0,
     test_initialized: false,
     pending_keys: VecDeque::new(),
+    unread: Vec::new(),
 });
 
 fn input_state() -> MutexGuard<'static, InputState> {
@@ -262,6 +266,9 @@ fn read_raw_character() -> u8 {
     if state.test_keys.is_some() {
         return read_test_token(&mut state, true);
     }
+    if !state.unread.is_empty() {
+        return state.unread.remove(0);
+    }
     let fd = ensure_tty_fd(&mut state);
     let mut byte = 0_u8;
     // SAFETY: `byte` is writable for one byte and `fd` is either /dev/tty or
@@ -276,6 +283,10 @@ fn read_raw_character() -> u8 {
     }
 }
 
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "The mutex keeps the terminal descriptor open throughout the blocking read; shutdown closes it under the same lock."
+)]
 fn read_key() -> u8 {
     let mut state = input_state();
     initialize_test_mode(&mut state);
@@ -287,44 +298,62 @@ fn read_key() -> u8 {
     }
 
     let fd = ensure_tty_fd(&mut state);
-    let mut keys = Vec::new();
+    // SAFETY: isatty only inspects the descriptor and accepts any value.
+    let is_terminal = unsafe { libc::isatty(fd) } == 1;
     loop {
-        let mut buffer = [0_u8; 8];
-        // SAFETY: the buffer is writable for its length and the descriptor is
-        // either /dev/tty or stdin.
-        let count = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
-        if keys.is_empty() && input_ended(fd, count) {
-            return end_of_input_key(false);
+        let unread = &mut state.unread;
+        if let Some(key) = next_key(unread, false) {
+            return key;
         }
-        let received = usize::try_from(count)
-            .ok()
-            .and_then(|count| buffer.get(..count))
-            .unwrap_or_default();
-        keys.extend_from_slice(received);
-        if received.is_empty() || !is_unfinished(&keys) || !arrives(fd) {
-            break;
+        let is_waiting = !unread.is_empty();
+        let mut received = &[][..];
+        let mut buffer = [0_u8; 8];
+        let mut ended = false;
+        if !is_waiting || arrives(fd) {
+            // What this question does not need stays in a pipe for the next
+            // one. A terminal drops it, so take what was typed ahead.
+            let size = if is_terminal { buffer.len() } else { 1 };
+            // SAFETY: the buffer is writable for `size` bytes and the
+            // descriptor is either /dev/tty or stdin.
+            let count = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), size) };
+            ended = input_ended(fd, count);
+            received = usize::try_from(count)
+                .ok()
+                .and_then(|count| buffer.get(..count))
+                .unwrap_or_default();
+        }
+        if !received.is_empty() {
+            unread.extend(received);
+        } else if is_waiting {
+            return next_key(unread, true).unwrap_or(0);
+        } else {
+            return if ended { end_of_input_key(false) } else { 0 };
         }
     }
-    queue_keys(&keys, &mut state.pending_keys);
-    state.pending_keys.pop_front().unwrap_or(0)
 }
 
-fn queue_keys(mut bytes: &[u8], output: &mut VecDeque<u8>) {
-    while !bytes.is_empty() {
-        let (key, length) = decode_key(bytes);
-        bytes = bytes.get(length.max(1)..).unwrap_or_default();
-        output.push_back(match key {
-            DecodedKey::Named("up") | DecodedKey::Text(b"k") => b'u',
-            DecodedKey::Named("down") | DecodedKey::Text(b"j") => b'd',
-            DecodedKey::Named("enter") => b'e',
-            DecodedKey::Named("escape" | "ctrl-c") | DecodedKey::Text(b"q") => b'q',
-            DecodedKey::Named("backspace") => b'b',
-            DecodedKey::Text(b" ") => b's',
-            DecodedKey::Text(&[byte]) => byte,
+/// Take the first key that a question can use. The start of a sequence stays in
+/// `unread` until its rest comes, or until `is_all` says that nothing follows.
+fn next_key(unread: &mut Vec<u8>, is_all: bool) -> Option<u8> {
+    while !unread.is_empty() && (is_all || !is_unfinished(unread)) {
+        let (key, length) = decode_key(unread);
+        let key = match key {
+            DecodedKey::Named("up") | DecodedKey::Text(b"k") => Some(b'u'),
+            DecodedKey::Named("down") | DecodedKey::Text(b"j") => Some(b'd'),
+            DecodedKey::Named("enter") => Some(b'e'),
+            DecodedKey::Named("escape" | "ctrl-c") | DecodedKey::Text(b"q") => Some(b'q'),
+            DecodedKey::Named("backspace") => Some(b'b'),
+            DecodedKey::Text(b" ") => Some(b's'),
+            DecodedKey::Text(&[byte]) => Some(byte),
             // No question here uses the other keys.
-            _ => continue,
-        });
+            _ => None,
+        };
+        unread.drain(..length.clamp(1, unread.len()));
+        if key.is_some() {
+            return key;
+        }
     }
+    None
 }
 
 fn enable_raw_mode() {
@@ -384,7 +413,17 @@ fn disable_raw_mode() {
     if unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &raw const original) } == 0 {
         state.original = None;
         state.raw_fd = None;
+        // Keys that were typed ahead are for the next question. The terminal
+        // dropped the rest of a key that is not complete.
+        let InputState {
+            unread,
+            pending_keys,
+            ..
+        } = &mut *state;
+        pending_keys.extend(iter::from_fn(|| next_key(unread, false)));
+        unread.clear();
     }
+    drop(state);
 }
 
 struct RawModeGuard;
@@ -430,6 +469,7 @@ pub(super) fn shutdown() {
     state.test_position = 0;
     state.test_initialized = false;
     state.pending_keys.clear();
+    state.unread.clear();
 }
 
 fn use_ratatui() -> bool {
@@ -452,18 +492,22 @@ fn text(arguments: &Args, index: usize, name: &str) -> PyResult<String> {
     characters(arguments.get(index)?).ok_or_else(|| type_error(&format!("{name} must be a string")))
 }
 
+/// The text of any value, as `print()` shows it.
+fn shown(value: Obj) -> PyResult<String> {
+    if let Some(text) = characters(value) {
+        return Ok(text);
+    }
+    Ok(characters(value.str()?).unwrap_or_default())
+}
+
 /// The choices as they are shown. A choice can be any value.
 fn choice_texts(choices: Obj) -> PyResult<Vec<String>> {
-    choices
-        .map_items(|choice| {
-            characters(choice).map_or_else(|| Ok(characters(choice.str()?).unwrap_or_default()), Ok)
-        })
-        .ok_or_else(|| {
-            type_error(&format!(
-                "choices must be a list or tuple, not {}",
-                choices.type_name()
-            ))
-        })?
+    choices.map_items(shown).ok_or_else(|| {
+        type_error(&format!(
+            "choices must be a list or tuple, not {}",
+            choices.type_name()
+        ))
+    })?
 }
 
 /// The place of the choice that a script names by its text or its index.
@@ -659,6 +703,7 @@ callback!(select, |arguments| {
     let question = text(arguments, 0, "prompt")?;
     let choices = arguments.get(1)?;
     let texts = choice_texts(choices)?;
+    // Without choices there is no question, and so no place to start at.
     if texts.is_empty() {
         return Ok(Py::None);
     }
@@ -871,16 +916,32 @@ callback!(confirm, |arguments| {
 /// Whether the Escape byte that was just read began the sequence of another
 /// key, such as an arrow. This reads the rest of that sequence.
 fn escape_begins_a_sequence() -> bool {
-    if input_state().test_keys.is_some() || !matches!(read_raw_character(), b'[' | b'O') {
+    let mut state = input_state();
+    if state.test_keys.is_some() {
         return false;
     }
-    loop {
+    let fd = ensure_tty_fd(&mut state);
+    drop(state);
+    let mut sequence = vec![0x1b];
+    while is_unfinished(&sequence) && arrives(fd) {
         match read_raw_character() {
-            // The input ended or the terminal sent nothing more.
-            0 | END_OF_INPUT | 0x40..=0x7e => return true,
-            _ => {}
+            0 | END_OF_INPUT => break,
+            byte => sequence.push(byte),
         }
     }
+    if let [0x1b, rest @ ..] = &*sequence
+        && !matches!(rest, [b'[' | b'O', ..])
+    {
+        // In a pipe, what follows an Escape is for the next question. A
+        // terminal drops it, together with everything else that was typed.
+        let mut state = input_state();
+        if state.raw_fd.is_none() {
+            state.unread.extend(rest);
+        }
+        drop(state);
+        return false;
+    }
+    true
 }
 
 /// The character that starts with `first`, or `None` if it is not UTF-8.
@@ -939,12 +1000,7 @@ fn read_text(echo: bool) -> PyResult<Option<String>> {
 
 callback!(prompt, |arguments| {
     let question = text(arguments, 0, "message")?;
-    let default = arguments
-        .some(1)
-        .map(|default| {
-            characters(default).ok_or_else(|| type_error("default must be a string or None"))
-        })
-        .transpose()?;
+    let default = arguments.some(1).map(shown).transpose()?;
     write_question(&question)?;
     if let Some(default) = default.as_deref() {
         write_style(DIM)?;
@@ -969,8 +1025,9 @@ callback!(password, |arguments| {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::iter;
 
-    use super::{map_key_name, map_raw_key_name, queue_keys};
+    use super::{map_key_name, map_raw_key_name, next_key};
 
     #[test]
     fn injected_tokens_trim_separators_and_stop_at_exhaustion() {
@@ -982,6 +1039,7 @@ mod tests {
             test_position: 0,
             test_initialized: true,
             pending_keys: VecDeque::new(),
+            unread: Vec::new(),
         };
         assert_eq!(super::read_test_token(&mut state, false), b'u');
         assert_eq!(super::read_test_token(&mut state, true), b'\r');
@@ -1008,9 +1066,17 @@ mod tests {
 
     #[test]
     fn queues_batched_terminal_keys_and_arrow_sequences() {
-        let mut keys = VecDeque::new();
-        queue_keys(b"j\r\x1b[A \x1b", &mut keys);
-        assert_eq!(keys.into_iter().collect::<Vec<_>>(), b"deusq");
+        let typed = b"j\r\x1b[A \x1bx\x1b";
+        for split in 0..=typed.len() {
+            let (first, second) = typed.split_at(split);
+            let mut unread = first.to_vec();
+            let mut keys: Vec<u8> = iter::from_fn(|| next_key(&mut unread, false)).collect();
+            unread.extend(second);
+            keys.extend(iter::from_fn(|| next_key(&mut unread, false)));
+            assert_eq!(unread, b"\x1b", "{split}");
+            keys.extend(iter::from_fn(|| next_key(&mut unread, true)));
+            assert_eq!(keys, b"deusqxq", "{split}");
+        }
     }
 
     #[test]
