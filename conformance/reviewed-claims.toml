@@ -22,6 +22,7 @@ sentences = [
 file = "CHANGELOG.md"
 reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
 sentences = [
+    "str.format() reports broken fields like CPython. \"{0:{1}\".format(1, 2) says \"unmatched '{' in format spec\".",
     "Kipferl now follows CPython 3.12 much more closely, and tests check this with every change.",
     "Much more of Python works, and a public list shows what matches CPython, what differs and what nobody has tested yet.",
     "tarfile has the extraction filters of CPython 3.12.",
