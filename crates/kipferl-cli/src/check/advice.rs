@@ -132,7 +132,7 @@ pub fn for_invalid(source: &str, offset: usize) -> Option<&'static str> {
     let line = source.get(start..)?.lines().next()?.trim_start();
     line.strip_prefix("print ")
         .is_some_and(|rest| !rest.trim_start().starts_with(['(', '=']))
-        .then_some("print is a function in Python 3, so it needs parentheses: print(\"text\").")
+        .then_some("print needs parentheses: print(\"text\").")
 }
 
 /// Advice for a name, or for the module it belongs to.

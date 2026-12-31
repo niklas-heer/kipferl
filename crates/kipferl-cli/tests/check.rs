@@ -167,7 +167,7 @@ fn a_syntax_error_shows_its_line_and_what_follows_from_it() {
 app.py:3:11 invalid Simple statements must be separated by newlines or semicolons.
         print 'hello'
               ^
-    print is a function in Python 3, so it needs parentheses: print(\"text\").
+    print needs parentheses: print(\"text\").
     Python stops here, so the rest of the file was not checked.
 
 ✗ 1 file: 1 not valid Python 3.12

@@ -442,7 +442,7 @@ fn write_plan(plan: &Plan, stdout: &mut dyn Write) -> io::Result<()> {
         layout::line(
             stdout,
             &format!("  {name:<width$}  {DIM}"),
-            6,
+            width.saturating_add(4),
             &format!("{description}{RESET}"),
         )?;
     }
