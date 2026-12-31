@@ -112,8 +112,32 @@ checksum = "sha256:6e13aab64def57c3e9030751da0624246236b97e3477c154006797f10a806
 url = "https://github.com/tareqimbasher/cargo-seek/releases/download/v0.2.0/cargo-seek-v0.2.0-linux-arm64.tar.gz"
 url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets/470764886"
 
+[tools."github:tareqimbasher/cargo-seek"."platforms.linux-arm64-musl"]
+checksum = "sha256:6e13aab64def57c3e9030751da0624246236b97e3477c154006797f10a806003"
+checksum_source = "mise-versions"
+url = "https://github.com/tareqimbasher/cargo-seek/releases/download/v0.2.0/cargo-seek-v0.2.0-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets/470764886"
+
 [tools."github:tareqimbasher/cargo-seek"."platforms.linux-x64"]
 checksum = "sha256:6a64951c47f391ddfc576cbafe8e7db14b3df6d922461f8f00ee709d0599a9a6"
+url = "https://github.com/tareqimbasher/cargo-seek/releases/download/v0.2.0/cargo-seek-v0.2.0-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets/470764884"
+
+[tools."github:tareqimbasher/cargo-seek"."platforms.linux-x64-baseline"]
+checksum = "sha256:6a64951c47f391ddfc576cbafe8e7db14b3df6d922461f8f00ee709d0599a9a6"
+checksum_source = "mise-versions"
+url = "https://github.com/tareqimbasher/cargo-seek/releases/download/v0.2.0/cargo-seek-v0.2.0-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets/470764884"
+
+[tools."github:tareqimbasher/cargo-seek"."platforms.linux-x64-musl"]
+checksum = "sha256:6a64951c47f391ddfc576cbafe8e7db14b3df6d922461f8f00ee709d0599a9a6"
+checksum_source = "mise-versions"
+url = "https://github.com/tareqimbasher/cargo-seek/releases/download/v0.2.0/cargo-seek-v0.2.0-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets/470764884"
+
+[tools."github:tareqimbasher/cargo-seek"."platforms.linux-x64-musl-baseline"]
+checksum = "sha256:6a64951c47f391ddfc576cbafe8e7db14b3df6d922461f8f00ee709d0599a9a6"
+checksum_source = "mise-versions"
 url = "https://github.com/tareqimbasher/cargo-seek/releases/download/v0.2.0/cargo-seek-v0.2.0-linux-x86_64.tar.gz"
 url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets/470764884"
 
@@ -124,6 +148,12 @@ url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets
 
 [tools."github:tareqimbasher/cargo-seek"."platforms.macos-x64"]
 checksum = "sha256:b4f800f9cb7eb08d523a16829132b4b4cfa2319e875913d93cbe2bbf98f3b6ed"
+url = "https://github.com/tareqimbasher/cargo-seek/releases/download/v0.2.0/cargo-seek-v0.2.0-macos-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets/470764879"
+
+[tools."github:tareqimbasher/cargo-seek"."platforms.macos-x64-baseline"]
+checksum = "sha256:b4f800f9cb7eb08d523a16829132b4b4cfa2319e875913d93cbe2bbf98f3b6ed"
+checksum_source = "mise-versions"
 url = "https://github.com/tareqimbasher/cargo-seek/releases/download/v0.2.0/cargo-seek-v0.2.0-macos-x86_64.tar.gz"
 url_api = "https://api.github.com/repos/tareqimbasher/cargo-seek/releases/assets/470764879"
 
