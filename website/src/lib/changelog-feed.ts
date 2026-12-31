@@ -12,7 +12,41 @@ function escapeXml(value: string) {
     .replaceAll('"', "&quot;");
 }
 
-function content({ intro, groups }: Release) {
+/** What the feed says about a big release. The page has the rest. */
+function summary({ version, intro, highlights, groups }: Release, url: string) {
+  const changes = groups.flatMap((group) => group.changes);
+  const breaking = changes.filter((change) => change.breaking).length;
+  const warning = breaking ? ` ${breaking} of them can break a script.` : "";
+  return toHtml(
+    toHast({
+      type: "root",
+      children: [
+        ...intro,
+        { type: "list", spread: false, children: highlights },
+        {
+          type: "paragraph",
+          children: [
+            {
+              type: "link",
+              url,
+              children: [
+                {
+                  type: "text",
+                  value: `Read all ${changes.length} changes in Kipferl ${version}`,
+                },
+              ],
+            },
+            { type: "text", value: `.${warning}` },
+          ],
+        },
+      ],
+    }),
+  );
+}
+
+function content(release: Release, url: string) {
+  if (release.highlights.length) return summary(release, url);
+  const { intro, groups } = release;
   return toHtml(
     toHast({
       type: "root",
@@ -47,7 +81,7 @@ export function renderChangelogFeed(releases: Release[]) {
     <link rel="related" type="text/html" href="${release.releaseUrl}"/>
     <published>${release.date}T00:00:00Z</published>
     <updated>${release.date}T00:00:00Z</updated>
-    <content type="html">${escapeXml(content(release))}</content>
+    <content type="html">${escapeXml(content(release, url))}</content>
   </entry>`;
   });
   return `<?xml version="1.0" encoding="utf-8"?>

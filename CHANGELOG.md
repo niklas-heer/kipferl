@@ -4,9 +4,22 @@ All notable user-facing changes are documented here.
 
 ## [0.10.0] - 2026-12-31
 
-Kipferl now follows CPython 3.12 much more closely, and tests that check this
-with every change. Some scripts that worked around the old behaviour need small
-edits. The entries marked "Breaking" name them.
+Kipferl now follows CPython 3.12 much more closely, and tests check this with
+every change. Some scripts that relied on the old behaviour need small edits.
+The breaking changes below name them.
+
+### Highlights
+
+- **Much more of Python works**, and [a public list](conformance/STATUS.md)
+  shows what matches CPython, what differs and what nobody has tested yet.
+- **Apps start faster.** On Linux they start four to nine times as fast as with
+  0.9.7, on a Mac 1.6 to 5 times as fast.
+- **`kipferl check`** lists everything in your program that Kipferl does not
+  support. It does not run the program.
+- **`kipferl release`** builds your app for macOS and Linux, with checksums, an
+  install script and a Homebrew formula.
+- **Security fixes** for key presses, imports, `pickle` and memory. Rebuild your
+  apps to give them these fixes.
 
 ### Security
 
@@ -29,7 +42,92 @@ edits. The entries marked "Breaking" name them.
   the target folder. The only sign is a `DeprecationWarning`, and Python hides
   it when the call is in an imported module.
 
+### Changed
+
+#### Modules and built-ins
+
+- **Breaking: `sqlite3` keeps changes only after `commit()`.** `close()` or the
+  end of the program discards the rest. Add `commit()`, use `with connection:`,
+  or pass `isolation_level=None` for the old behaviour. Errors are
+  `sqlite3.Error` classes instead of `RuntimeError`.
+- **Breaking: `json.load()` and `json.dump()` take an open file.** A file
+  name does not work any more.
+- **Breaking: `csv.reader` and the functions of `itertools` return iterators.**
+  They returned lists. Use `list(...)` where you need a list. `reversed()` returns
+  an iterator too.
+- **Breaking: exceptions have CPython's hierarchy.** `PermissionError` is an
+  `OSError` and `KeyError` is a `LookupError`, so an `except` clause may catch
+  more than before. `struct.error`, `gzip.BadGzipFile` and `zipfile.BadZipFile`
+  are no longer a `ValueError`. `binascii.Error`, `copy.Error` and
+  `signal.ItimerError` are classes of their own, so they do not catch other
+  errors any more. A failed import raises `ModuleNotFoundError`,
+  which is still an `ImportError`.
+- **Breaking: positions in text count characters.** `find()`, `index()`,
+  `count()`, `ljust()` and `rjust()` counted bytes, so text with letters such
+  as "ä" gave other numbers. Remove any correction that you added for this.
+- **Breaking: `pickle` uses CPython's format.** Kipferl and CPython can read each
+  other's pickles of the standard data types. There are limits. Integers over 64
+  bits raise an error. Types such as `list[int]` lose their parameters, and
+  `re.I` and `signal.SIGINT` arrive as plain integers. `pickle.loads()` refuses
+  data that Kipferl 0.9 or older wrote, and the error says so. Load the data with
+  that version and save it as JSON, or create it again.
+- **Breaking: `re` matches like CPython.** It has lookaround, backreferences
+  and atomic groups. Bad patterns raise `re.error`.
+- **Breaking: small differences in built-ins are gone.** `dict.pop(key)` raises
+  `KeyError` for a missing key. `True == 1` is true. `set(None)` raises
+  `TypeError`. `|`, `&`, `-` and `^` of sets accept only sets. `copy.deepcopy()`
+  copies objects and sets. `math.sqrt(-1)` raises `ValueError` instead of
+  returning NaN. A comprehension does not leave its variable behind.
+  Changing a class through its `__dict__` raises `TypeError`.
+- **Breaking: `xml.etree.ElementTree.tostring()` returns bytes.** Pass
+  `encoding="unicode"` for text. `ElementTree.write()` writes bytes too.
+- **Breaking: `xml.etree.ElementTree` puts the namespace into names.** The tag
+  of `<a xmlns="urn:one"/>` is `{urn:one}a`. It was `a`, with no sign that
+  the namespace was gone. Malformed XML raises `ParseError`, a `SyntaxError`
+  with `code` and `position`. It was a `ValueError`.
+- **Breaking: `tomllib` and `toml` return dates and times as objects.** They
+  returned text before. `tomllib.load()` needs a file opened with `"rb"`.
+- **Breaking: `configparser` ignores the case of option names.** It also fills
+  in `%(name)s`. Write `%%` for a percent sign, or pass `interpolation=None`.
+- **Breaking: `random.seed()` gives the numbers of CPython 3.12.** Seeded
+  programs give other numbers than before.
+- **Breaking: a class cannot extend `bytearray`.** `class B(bytearray)` raises
+  `TypeError`, as for `bytes`. It was accepted, but `B()` gave a plain
+  `bytearray` without your methods.
+- **Breaking: the smaller modules follow CPython too.** Look here if a script
+  behaves differently: `argparse`, `array`, `base64`, `binascii`, `collections`,
+  `dataclasses`, `datetime`, `functools`, `glob`, `hmac`, `http.client`, `io`,
+  `logging`, `os`, `pathlib`, `shutil`, `statistics`, `struct`, `subprocess`,
+  `tempfile`, `textwrap`, `time`, `urllib.parse`, `uuid` and `yaml`.
+
+#### Files and imports
+
+- **Breaking: `__file__` in a built app is an absolute path.** It is in the
+  folder of the executable, or in the folder with the unpacked assets. Without
+  assets it was a relative name, so programs that used it looked in the current
+  folder. `sys.path[0]` is the folder of the script or the executable. `sys.path`
+  was empty.
+- **Breaking: a folder that your program puts before its own one wins over
+  packed modules.** After `sys.path.insert(0, "plugins")`, `import config` takes
+  `plugins/config.py`. A packed `config.py` won before.
+
+#### Commands
+
+- `kipferl build` accepts a missing module if the program handles it, for
+  example with `try` and `except ImportError`. If the import is inside a
+  function, the build gives a warning instead of an error.
+- After a build, Kipferl names up to five things in the program that it does
+  not support. `kipferl check` shows all of them.
+- `kipferl build` and `kipferl release` show each `SyntaxWarning` of your own
+  files, for example for the escape in `"\d"`. The finished app does not show it
+  again.
+- `kipferl build`, `kipferl release` and `kipferl check` name each `__del__`
+  method of your own classes, because Kipferl never calls it. `kipferl check`
+  also names `__slots__`, which has no effect.
+
 ### Added
+
+#### Commands and documents
 
 - `kipferl check` reads a program and lists everything in it that Kipferl does
   not support, with file, line and a suggestion where there is one. It runs
@@ -44,6 +142,11 @@ edits. The entries marked "Breaking" name them.
 - [Tests against CPython 3.12](conformance/STATUS.md) for the modules and
   built-ins that Kipferl offers. They run in CI, and the public list of
   supported features and known differences is generated from their results.
+- kipferl.dev has a [changelog](https://www.kipferl.dev/changelog) with an Atom
+  feed.
+
+#### Language and built-ins
+
 - Python syntax: `nonlocal`, `yield from`, every `match` pattern, `type`
   statements, f-strings with `{x=}` and nested fields, default values that are
   expressions, evaluated annotations, and several `*` and `**` arguments in one
@@ -61,11 +164,13 @@ edits. The entries marked "Breaking" name them.
 - `sys.version_info`, `os.stat()`, `time.gmtime()` and similar records are
   tuples, and `isinstance()` knows the abstract classes of `collections.abc`
   that built-in types belong to.
-- `contextlib.redirect_stderr()`.
 - `complex` is a class, so `isinstance(x, (int, float, complex))` works. It
   raised `TypeError` if `x` was, for example, text.
 - `int | str` works in `isinstance()`, and `typing.get_args()` and
   `typing.get_type_hints()` return what you wrote.
+
+#### Modules
+
 - New modules: `abc`, `collections.abc`, `copyreg`, `difflib`, `keyword`, `linecache`,
   `reprlib`, `shlex`, `string`, `types`, `unicodedata`, `warnings` and
   `zoneinfo`. The larger runtime also has `calendar`, `fileinput`, `getopt`,
@@ -75,6 +180,10 @@ edits. The entries marked "Breaking" name them.
   memory.
 - `zipfile`, `tarfile` and `gzip` write archives, and `shutil.make_archive()`
   makes ZIP and tar files.
+- `xml.etree.ElementTree` can search and change documents: `find()`,
+  `findall()` and `findtext()` with paths and namespaces, `iter()`, `get()`,
+  `set()`, `remove()`, slices, `indent()`, `iterparse()`, `register_namespace()`
+  and parsers with your own target.
 - `logging` has handlers, formatters, the logger tree and the place of the call.
   `csv` has dialects and `csv.Sniffer`. `dataclasses` has `field()`, `order`,
   `replace()` and `asdict()`. `enum` has `IntEnum`, `StrEnum`, `Flag` and
@@ -89,12 +198,7 @@ edits. The entries marked "Breaking" name them.
   `random.sample(..., counts=...)`, `hashlib.md5(..., usedforsecurity=False)`
   and `tomllib.loads(..., parse_float=...)`.
   `base64.b64decode(..., validate=True)` refuses every foreign character.
-- kipferl.dev has a [changelog](https://www.kipferl.dev/changelog) with an Atom
-  feed.
-- `xml.etree.ElementTree` can search and change documents: `find()`,
-  `findall()` and `findtext()` with paths and namespaces, `iter()`, `get()`,
-  `set()`, `remove()`, slices, `indent()`, `iterparse()`, `register_namespace()`
-  and parsers with your own target.
+- `contextlib.redirect_stderr()`.
 
 ### Performance
 
@@ -108,82 +212,9 @@ edits. The entries marked "Breaking" name them.
   instead of 1.9 MB. An app that needs the larger runtime has about 5.6 MB, a
   little less than before.
 
-### Changed
-
-- **Breaking: `sqlite3` keeps changes only after `commit()`.** `close()` or the
-  end of the program discards the rest. Add `commit()`, use `with connection:`,
-  or pass `isolation_level=None` for the old behaviour. Errors are
-  `sqlite3.Error` classes instead of `RuntimeError`.
-- **Breaking: `pickle` uses CPython's format.** Kipferl and CPython can read each
-  other's pickles of the standard data types. There are limits. Integers over 64
-  bits raise an error. Types such as `list[int]` lose their parameters, and
-  `re.I` and `signal.SIGINT` arrive as plain integers. `pickle.loads()` refuses
-  data that Kipferl 0.9 or older wrote, and the error says so. Load the data with
-  that version and save it as JSON, or create it again.
-- **Breaking: exceptions have CPython's hierarchy.** `PermissionError` is an
-  `OSError` and `KeyError` is a `LookupError`, so an `except` clause may catch
-  more than before. `struct.error`, `gzip.BadGzipFile` and `zipfile.BadZipFile`
-  are no longer a `ValueError`. `binascii.Error`, `copy.Error` and
-  `signal.ItimerError` are classes of their own, so they do not catch other
-  errors any more. A failed import raises `ModuleNotFoundError`,
-  which is still an `ImportError`.
-- **Breaking: positions in text count characters.** `find()`, `index()`,
-  `count()`, `ljust()` and `rjust()` counted bytes, so text with letters such
-  as "ä" gave other numbers. Remove any correction that you added for this.
-- **Breaking: `re` matches like CPython**, with lookaround, backreferences and
-  atomic groups. Bad patterns raise `re.error`.
-- **Breaking: `json.load()` and `json.dump()` take an open file**, not a file
-  name.
-- **Breaking: `csv.reader` and the functions of `itertools` return iterators**,
-  not lists. Use `list(...)` where you need a list. `reversed()` returns an
-  iterator too.
-- **Breaking: `xml.etree.ElementTree.tostring()` returns bytes.** Pass
-  `encoding="unicode"` for text. `ElementTree.write()` writes bytes too.
-- **Breaking: `xml.etree.ElementTree` puts the namespace into names.** The tag
-  of `<a xmlns="urn:one"/>` is `{urn:one}a`. It was `a`, with no sign that
-  the namespace was gone. Malformed XML raises `ParseError`, a `SyntaxError`
-  with `code` and `position`. It was a `ValueError`.
-- **Breaking: `tomllib` and `toml` return dates and times as objects** instead
-  of text. `tomllib.load()` needs a file opened with `"rb"`.
-- **Breaking: `configparser` ignores the case of option names** and fills in
-  `%(name)s`. Write `%%` for a percent sign, or pass `interpolation=None`.
-- **Breaking: `random.seed()` gives the numbers of CPython 3.12**, so seeded
-  programs give other numbers than before.
-- **Breaking: `__file__` in a built app is an absolute path** in the folder of
-  the executable, or in the folder with the unpacked assets. Without assets it
-  was a relative name, so programs that used it looked in the current folder.
-  `sys.path[0]` is the folder of the script or the executable. `sys.path` was
-  empty.
-- **Breaking: a folder that your program puts before its own one wins over
-  packed modules.** After `sys.path.insert(0, "plugins")`, `import config` takes
-  `plugins/config.py`. A packed `config.py` won before.
-- **Breaking: a class cannot extend `bytearray`.** `class B(bytearray)` raises
-  `TypeError`, as for `bytes`. It was accepted, but `B()` gave a plain
-  `bytearray` without your methods.
-- **Breaking: small differences in built-ins are gone.** `dict.pop(key)` raises
-  `KeyError` for a missing key. `True == 1` is true. `set(None)` raises
-  `TypeError`. `|`, `&`, `-` and `^` of sets accept only sets. `copy.deepcopy()`
-  copies objects and sets. `math.sqrt(-1)` raises `ValueError` instead of
-  returning NaN. A comprehension does not leave its variable behind.
-  Changing a class through its `__dict__` raises `TypeError`.
-- **Breaking: the smaller modules follow CPython too.** Look here if a script
-  behaves differently: `argparse`, `array`, `base64`, `binascii`, `collections`,
-  `dataclasses`, `datetime`, `functools`, `glob`, `hmac`, `http.client`, `io`,
-  `logging`, `os`, `pathlib`, `shutil`, `statistics`, `struct`, `subprocess`,
-  `tempfile`, `textwrap`, `time`, `urllib.parse`, `uuid` and `yaml`.
-- `kipferl build` accepts a missing module if the program handles it, for
-  example with `try` and `except ImportError`. If the import is inside a
-  function, the build gives a warning instead of an error.
-- After a build, Kipferl names up to five things in the program that it does
-  not support. `kipferl check` shows all of them.
-- `kipferl build` and `kipferl release` show each `SyntaxWarning` of your own
-  files, for example for the escape in `"\d"`. The finished app does not show it
-  again.
-- `kipferl build`, `kipferl release` and `kipferl check` name each `__del__`
-  method of your own classes, because Kipferl never calls it. `kipferl check`
-  also names `__slots__`, which has no effect.
-
 ### Fixed
+
+#### Language and built-ins
 
 - Classes can control their attributes. `__setattr__`, `__delattr__`,
   `__getattribute__` and descriptors were ignored without a message, so a class
@@ -193,74 +224,80 @@ edits. The entries marked "Breaking" name them.
   program with a crash.
 - Loops free memory while they run. Building a text of 60,000 characters one by
   one used 2 GB and now uses 70 MB.
-- `contextlib.contextmanager` passes exceptions to the generator, so its
-  `except` and `finally` blocks run.
-- A built-in function that a class keeps stays a function. So
-  `logging.Formatter.converter = time.gmtime` works, the usual way to log in
-  UTC.
-- `cmath` gives the results of CPython. `cmath.log10(-1)`, for example, was
-  wrong, and `cmath.sqrt(4)` returned a float.
-- `operator` follows CPython. `operator.abs()` calls `__abs__`, `countOf()` and
-  `indexOf()` accept every iterable, `concat()` accepts tuples, and
-  `length_hint()` works for sets, dicts, bytes and ranges.
+- An uncaught exception prints only its traceback, and error texts match those
+  of CPython in many more places.
 - A `with` statement raises `TypeError` before its block runs if the object has
   no `__exit__`. `"%.3d" % 5` gives `005`, and `"ß".capitalize()` gives `Ss`.
-- `sys.argv[0]` is the name of the script as you typed it, also with
-  `kipferl run` and `kipferl dev`.
-- `kipferl run -- -- FILE` passes the second `--` on to your program. Only the
-  first one belongs to Kipferl.
-- A file named `json` without an ending no longer breaks `import json`.
-- `kipferl add` accepts packages that need Python 3.12. It counted as 3.11.
-- `kipferl dev` starts a script exactly like `kipferl run`. `sys.path[0]` is the
-  folder of the script.
+- `super()` in a class method passes on the right class. `Child.create()` could
+  make an object of the parent.
+- `dict.keys()`, `values()` and `items()` can be read more than once and show
+  later changes.
+- `list.sort(reverse=True)` keeps the order of equal items, and `vars(obj)`
+  keeps the order of assignment.
 - Text with a NUL character is compared as a whole. `"a\0b" in ["a\0c"]` was
   true. Source code with a NUL raises `SyntaxError`. It was cut there before.
 - Two different NaNs are two keys of a dict.
 - Special methods can be properties, class methods, static methods or other
   descriptors.
-- Attributes with names such as `_items` in your own subclass of `deque` or `set`
-  no longer break the object.
-- `signal.Handlers(0)` gives `signal.SIG_DFL`.
-- Imports follow `sys.modules`. A program can replace a module, remove it to load
-  it again, or block it with `None`. This was ignored without a message. A
-  built-in module cannot load twice, so you get the same one back.
-- `pickle` refuses `os.environ`, code objects and other objects that Python
-  refuses. It can write methods such as `dict.fromkeys`.
-- A subclass of `random.Random` with its own `random()` or `getrandbits()` changes
-  all methods that depend on it.
-- `operator.length_hint()` knows the length of iterators of lists, tuples, text,
-  bytes, ranges and dicts.
-- `types.ModuleType("name")` makes an empty module, so you can put a stand-in into
-  `sys.modules`.
-- `slice.indices()` exists, and `collections.deque.index()` accepts a start and a
-  stop. `io.BytesIO` and `tempfile.SpooledTemporaryFile` have `readinto1()`.
+- `super(Class)`, `exit(code=3)` and `__debug__` work.
+- `dir()` without an argument lists the names of the current scope.
 - `BlockingIOError` has `characters_written`, and `dict.get.__name__` is `get`
   after you give the method another name.
+
+#### Modules
+
+- `contextlib.contextmanager` passes exceptions to the generator, so its
+  `except` and `finally` blocks run.
+- `gzip`, `tarfile` and `zipfile` report damaged data instead of returning a
+  part of it.
+- `toml` and `tomllib` keep the order of keys, and `toml` and `yaml` keep `inf`
+  and `nan`.
 - `typing.NamedTuple("Point", [...])` works, and the class form has `_make()`,
   `index()` and comparisons. The function form always raised an error.
 - A subclass of `date`, `time`, `timedelta` or `ZoneInfo` can have attributes
   such as `_day`. They changed the date itself before.
 - `copy.deepcopy()` and `pickle` raise `RuntimeError` if a dict changes while they
   read it.
-- `super(Class)`, `exit(code=3)` and `__debug__` work.
-- `dir()` without an argument lists the names of the current scope.
-- `os.link()` links a symbolic link itself. It followed the link before.
-- `list.sort(reverse=True)` keeps the order of equal items, and `vars(obj)`
-  keeps the order of assignment.
-- `dict.keys()`, `values()` and `items()` can be read more than once and show
-  later changes.
-- `super()` in a class method passes on the right class. `Child.create()` could
-  make an object of the parent.
+- Attributes with names such as `_items` in your own subclass of `deque` or `set`
+  no longer break the object.
+- `pickle` refuses `os.environ`, code objects and other objects that Python
+  refuses. It can write methods such as `dict.fromkeys`.
+- A subclass of `random.Random` with its own `random()` or `getrandbits()` changes
+  all methods that depend on it.
 - `heapq.nlargest()` and `heapq.nsmallest()` accept more than 256 items.
+- A built-in function that a class keeps stays a function. So
+  `logging.Formatter.converter = time.gmtime` works, the usual way to log in
+  UTC.
 - `self.converter(...)` works in a `logging` formatter of your own.
-- `gzip`, `tarfile` and `zipfile` report damaged data instead of returning a
-  part of it.
-- `toml` and `tomllib` keep the order of keys, and `toml` and `yaml` keep `inf`
-  and `nan`.
-- An uncaught exception prints only its traceback, and error texts match those
-  of CPython in many more places.
+- `cmath` gives the results of CPython. `cmath.log10(-1)`, for example, was
+  wrong, and `cmath.sqrt(4)` returned a float.
+- `operator` follows CPython. `operator.abs()` calls `__abs__`, `countOf()` and
+  `indexOf()` accept every iterable, `concat()` accepts tuples, and
+  `length_hint()` works for sets, dicts, bytes and ranges.
+- `operator.length_hint()` knows the length of iterators of lists, tuples, text,
+  bytes, ranges and dicts.
+- `slice.indices()` exists, and `collections.deque.index()` accepts a start and a
+  stop. `io.BytesIO` and `tempfile.SpooledTemporaryFile` have `readinto1()`.
+- `types.ModuleType("name")` makes an empty module, so you can put a stand-in into
+  `sys.modules`.
+- `signal.Handlers(0)` gives `signal.SIG_DFL`.
+- `os.link()` links a symbolic link itself. It followed the link before.
+
+#### Commands and imports
+
 - Commands no longer take an option as the value of the option before it.
   `kipferl build app.py -o --yes` used to write a file named `--yes`.
+- Imports follow `sys.modules`. A program can replace a module, remove it to load
+  it again, or block it with `None`. This was ignored without a message. A
+  built-in module cannot load twice, so you get the same one back.
+- A file named `json` without an ending no longer breaks `import json`.
+- `sys.argv[0]` is the name of the script as you typed it, also with
+  `kipferl run` and `kipferl dev`.
+- `kipferl dev` starts a script exactly like `kipferl run`. `sys.path[0]` is the
+  folder of the script.
+- `kipferl run -- -- FILE` passes the second `--` on to your program. Only the
+  first one belongs to Kipferl.
+- `kipferl add` accepts packages that need Python 3.12. It counted as 3.11.
 
 ## [0.9.7] - 2026-12-28
 
@@ -352,6 +389,21 @@ they are rebuilt.
   replaces it for that run. `KIPFERL_CACHE_DIR` still selects another location.
 
 ## [0.9.0] - 2026-11-12
+
+Scripts can use much more everyday Python syntax and formatting. An integer that
+does not fit in 64 bits now raises an error, which can break a script.
+
+### Highlights
+
+- **More syntax**: `try` with `else` and `finally`, generator expressions, and
+  unpacking such as `first, *rest = items`.
+- **Formatting of numbers and text** with `f'{n:,}'`, `'%05d'` and
+  `'{name}'.format(name=x)`.
+- **Integer overflow raises `OverflowError`.** It returned wrong numbers before,
+  without a message.
+- **`with` closes files** when `return`, `break` or `continue` leaves the block.
+- **Two crashes are gone**: merging dicts with `{**a, **b}` and
+  `items.extend(items)`.
 
 ### Added
 
@@ -478,6 +530,22 @@ they are rebuilt.
   `unittest`'s `assertRaises` context now also exposes `.exception`.
 
 ## [0.8.0] - 2026-11-11
+
+The embedded PocketPy interpreter moves from 2.1.3 to 2.2.0, and scripts can no
+longer corrupt memory in the ways listed under "Security". Check scripts that
+read tracebacks from stdout or compare printed floats.
+
+### Highlights
+
+- **Tracebacks go to stderr**, so stdout holds only what the program printed.
+- **Floats print with full precision**: `0.1 + 0.2` prints
+  `0.30000000000000004`.
+- **Damaged pickles raise `ValueError`.** Crafted data could forge objects or
+  read past its end.
+- **Kipferl's own output has no colour codes in pipes and files**, and
+  `NO_COLOR` turns colours off.
+- **Prompts finish when their input ends.** They used a full CPU forever, for
+  example in CI or cron.
 
 ### Changed
 
@@ -654,6 +722,18 @@ they are rebuilt.
 
 ## [0.7.0] - 2026-09-05
 
+Kipferl can install pure-Python packages from PyPI and create new projects from
+a template.
+
+### Highlights
+
+- **`kipferl add`** installs packages and locks their exact files.
+  `sync --locked` restores them offline.
+- **`kipferl new --template`** creates a project with tests, editor stubs and a
+  `kipferl.json`.
+- **Builds include your own modules**, and `--asset` adds files and folders.
+- **Errors name your original files and line numbers**.
+
 ### Added
 
 - Native dotted imports with parent initialization, root/alias binding, circular
@@ -753,6 +833,18 @@ they are rebuilt.
 - Document focused runtime checks and the prebuilt CLI asset workflow.
 
 ## [0.6.0] - 2026-08-05
+
+The project has a new name, Kipferl. Its commands, loader and native modules are
+now written in Rust.
+
+### Highlights
+
+- **Small apps**: a build uses a small runtime if the program needs no more. A
+  minimal app for Apple Silicon is about 70% smaller than with the full runtime.
+- **`kipferl dev`** restarts your program when a file changes.
+- **Menus in the terminal** with `input.select` and `input.multiselect`.
+- **YAML, TOML and KDL** files can be read, next to JSON, XML, CSV and INI.
+- **Checksums** come with every release file for macOS and Linux.
 
 ### Added
 

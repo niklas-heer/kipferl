@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { Definition, List, ListItem, Nodes, Root } from "mdast";
+import type {
+  Definition,
+  List,
+  ListItem,
+  Nodes,
+  Paragraph,
+  PhrasingContent,
+  Root,
+  Strong,
+} from "mdast";
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 
@@ -30,7 +39,21 @@ const kinds: Record<string, ChangeKind> = {
   Development: "development",
 };
 
-export type Change = { node: ListItem; breaking: boolean };
+/** The group with the short list at the top of a big release. */
+const highlightsTitle = "Highlights";
+const maxHighlights = 5;
+
+/** A release with more entries than this is long and needs a summary. */
+const longRelease = 12;
+
+export type Change = {
+  node: ListItem;
+  breaking: boolean;
+  /** Fragment of the entry on the page, made from its first words. */
+  anchor: string;
+  /** The "#### " heading that the entry is under. */
+  topic: string | null;
+};
 export type ChangeGroup = {
   title: string;
   kind: ChangeKind;
@@ -51,7 +74,11 @@ export type Release = {
   /** ISO date, `null` for unreleased changes. */
   date: string | null;
   weight: ReleaseWeight;
+  /** More entries than a reader can scan, so the page folds them. */
+  long: boolean;
   intro: Root["children"];
+  /** At most five entries that sum up a big release. */
+  highlights: ListItem[];
   groups: ChangeGroup[];
   releaseUrl: string | null;
   compareUrl: string;
@@ -140,11 +167,67 @@ function prepare<T extends Nodes>(
   return { ...node, children } as Nodes as T;
 }
 
-function isBreaking(item: ListItem) {
+function textOf(node: Nodes): string {
+  if ("value" in node) return node.value;
+  return "children" in node ? node.children.map(textOf).join("") : "";
+}
+
+/** The bold sentence "Breaking: ..." that starts an entry, if there is one. */
+function breakingLead(item: ListItem): Strong | null {
   const first = item.children[0];
   const lead = first?.type === "paragraph" ? first.children[0] : undefined;
-  const text = lead?.type === "strong" ? lead.children[0] : undefined;
-  return text?.type === "text" && /^breaking\b/i.test(text.value);
+  return lead?.type === "strong" && /^breaking\b/i.test(textOf(lead))
+    ? lead
+    : null;
+}
+
+/**
+ * Splits a breaking change into its title, without the word "Breaking", and the
+ * explanation after it.
+ */
+export function splitBreaking(item: ListItem): {
+  title: PhrasingContent[];
+  body: ListItem["children"];
+} {
+  const lead = breakingLead(item);
+  if (!lead) throw new Error("splitBreaking needs a breaking change.");
+  const [first, ...title] = lead.children;
+  if (first.type === "text") {
+    const value = first.value.replace(/^breaking:?\s*/i, "");
+    if (value)
+      title.unshift({
+        ...first,
+        value: value[0].toUpperCase() + value.slice(1),
+      });
+  }
+  const [paragraph, ...blocks] = item.children as [
+    Paragraph,
+    ...ListItem["children"],
+  ];
+  const rest = paragraph.children.slice(1);
+  if (rest[0]?.type === "text")
+    rest[0] = { ...rest[0], value: rest[0].value.trimStart() };
+  const hasText = rest.some((node) => textOf(node));
+  return {
+    title,
+    body: hasText ? [{ ...paragraph, children: rest }, ...blocks] : blocks,
+  };
+}
+
+/** A readable fragment that stays the same when entries change their order. */
+function entryAnchor(release: string, item: ListItem, used: Set<string>) {
+  const words = textOf(breakingLead(item) ?? item.children[0])
+    .replace(/^breaking:?\s*/i, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .slice(0, 8)
+    .join("-");
+  const base = `${release}-${words || "entry"}`;
+  let anchor = base;
+  for (let copy = 2; used.has(anchor); copy++) anchor = `${base}-${copy}`;
+  used.add(anchor);
+  return anchor;
 }
 
 function weigh(
@@ -197,15 +280,51 @@ export function parseChangelog(markdown: string): Release[] {
     if (date && !isDate(date)) fail(line, `"${date}" is not a real date.`);
 
     const ref = version ? `v${version}` : "main";
+    const anchor = version ? `v${version}` : "unreleased";
     const intro: Root["children"] = [];
+    const highlights: ListItem[] = [];
     const groups: ChangeGroup[] = [];
+    // The page uses these fragments itself.
+    const anchors = new Set([`${anchor}-title`, `${anchor}-breaking`]);
+    let summary: Nodes | null = null;
+    let topic: { title: string; node: Nodes; used: boolean } | null = null;
+    const closeTopic = () => {
+      if (topic && !topic.used)
+        fail(lineOf(topic.node), `"${topic.title}" in ${name} has no entries.`);
+      topic = null;
+    };
     for (const node of body) {
       if (node.type === "heading") {
         const groupTitle = sourceOf(node).replace(/^#+\s+/, "");
+        closeTopic();
+        const current = groups.at(-1);
+        if (node.depth === 4 && current) {
+          if (current.changes.some((change) => change.topic === groupTitle))
+            fail(
+              lineOf(node),
+              `"${current.title}" in ${name} has two "${groupTitle}" headings.`,
+            );
+          topic = { title: groupTitle, node, used: false };
+          continue;
+        }
+        if (node.depth === 3 && groupTitle === highlightsTitle) {
+          if (summary || groups.length)
+            fail(
+              lineOf(node),
+              `"${highlightsTitle}" in ${name} must be the first group, and only once.`,
+            );
+          if (intro.length !== 1)
+            fail(
+              lineOf(node),
+              `"${highlightsTitle}" in ${name} needs one paragraph of one or two sentences above it.`,
+            );
+          summary = node;
+          continue;
+        }
         if (node.depth !== 3 || !Object.hasOwn(kinds, groupTitle))
           fail(
             lineOf(node),
-            `Unknown change group "${groupTitle}" in ${name}. Use "### " and one of: ${Object.keys(kinds).join(", ")}.`,
+            `Unknown change group "${groupTitle}" in ${name}. Use "### " and one of: ${[highlightsTitle, ...Object.keys(kinds)].join(", ")}.`,
           );
         if (groups.some((group) => group.title === groupTitle))
           fail(lineOf(node), `${name} has two "${groupTitle}" groups.`);
@@ -218,6 +337,35 @@ export function parseChangelog(markdown: string): Release[] {
       }
       const group = groups.at(-1);
       const prepared = prepare(node, ref, definitions);
+      if (!group && summary) {
+        if (node.type !== "list")
+          fail(
+            lineOf(node),
+            `"${highlightsTitle}" in ${name} must be a bullet list.`,
+          );
+        for (const item of (prepared as List).children) {
+          if (
+            item.children.length !== 1 ||
+            item.children[0].type !== "paragraph"
+          )
+            fail(
+              lineOf(item),
+              `A highlight in ${name} must be one short paragraph.`,
+            );
+          if (breakingLead(item))
+            fail(
+              lineOf(item),
+              `A breaking change in ${name} belongs in a group such as "### Changed", where the page counts it.`,
+            );
+          highlights.push(item);
+        }
+        if (highlights.length > maxHighlights)
+          fail(
+            lineOf(node),
+            `${name} has ${highlights.length} highlights. Keep at most ${maxHighlights}.`,
+          );
+        continue;
+      }
       if (!group) {
         if (node.type !== "paragraph")
           fail(
@@ -236,20 +384,39 @@ export function parseChangelog(markdown: string): Release[] {
         ...(prepared as List).children.map((item) => {
           if (!item.children.length)
             fail(lineOf(item), `Empty entry in ${name}.`);
-          return { node: item, breaking: isBreaking(item) };
+          const lead = breakingLead(item);
+          if (lead && !/^breaking: .*\.$/is.test(textOf(lead)))
+            fail(
+              lineOf(item),
+              `A breaking change in ${name} must start with a full bold sentence: "**Breaking: what changed.** What to do."`,
+            );
+          return {
+            node: item,
+            breaking: Boolean(lead),
+            anchor: entryAnchor(anchor, item, anchors),
+            topic: topic?.title ?? null,
+          };
         }),
       );
+      if (topic) topic.used = true;
     }
+    closeTopic();
+    if (summary && !highlights.length)
+      fail(lineOf(summary), `"${highlightsTitle}" in ${name} has no entries.`);
+    const total = groups.reduce((sum, group) => sum + group.changes.length, 0);
+    const long = total > longRelease;
 
     if (pending) {
       const filled = groups.filter((group) => group.changes.length);
       if (filled.length || intro.length)
         unreleased = {
           version,
-          anchor: "unreleased",
+          anchor,
           date,
           weight: "standard",
+          long,
           intro,
+          highlights,
           groups: filled,
           releaseUrl: null,
         };
@@ -259,6 +426,11 @@ export function parseChangelog(markdown: string): Release[] {
     if (!groups.length) fail(line, `${name} has no change groups.`);
     const empty = groups.find((group) => !group.changes.length);
     if (empty) fail(line, `"${empty.title}" in ${name} has no entries.`);
+    if (long && !summary)
+      fail(
+        line,
+        `${name} has ${total} entries. Start it with one or two sentences and "### ${highlightsTitle}" with at most ${maxHighlights} entries.`,
+      );
 
     const newer = releases.at(-1);
     if (newer?.version && newer.date) {
@@ -282,10 +454,12 @@ export function parseChangelog(markdown: string): Release[] {
       );
     releases.push({
       version,
-      anchor: `v${version}`,
+      anchor,
       date,
       weight: weigh(version, groups, sourceOf(heading, body.at(-1))),
+      long,
       intro,
+      highlights,
       groups,
       releaseUrl: `${repository}/releases/tag/v${version}`,
       compareUrl,
