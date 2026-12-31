@@ -94,7 +94,7 @@ kipferl check draw.py
 {/* docs: output */}
 ```text
 ✓ 1 file: nothing unsupported found
-  int differs from Python if a whole number goes beyond 9,223,372,036,854,775,807, which the source does not show
+  int differs from Python if a whole number goes beyond ±9,223,372,036,854,775,807, which the source does not show
   1 known difference from Python depends on what the source does not show (list with --all)
 ```
 
@@ -110,7 +110,7 @@ kipferl check --all draw.py
 ```text
 Differences that depend on what the source does not show:
   draw.py:5 random.shuffle: random.shuffle() takes only a list. This matters only when the argument is something other than a list.
-  draw.py:6 int: an int has at most 64 bits. A larger one raises OverflowError, also in struct and uuid. This matters only when a whole number goes beyond 9,223,372,036,854,775,807.
+  draw.py:6 int: an int has at most 64 bits. A larger one raises OverflowError, also in struct and uuid. This matters only when a whole number goes beyond ±9,223,372,036,854,775,807.
 
 ✓ 1 file: nothing unsupported found
 ```
