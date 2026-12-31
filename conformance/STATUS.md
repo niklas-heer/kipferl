@@ -6,10 +6,10 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux-x86_64 | raw | core | 0.10.0 | `b1248a078c850b82` | 1190 | 58 | 166 |
-| linux-x86_64 | raw | full | 0.10.0 | `2c56a450d874f202` | 1339 | 74 | 1 |
-| linux-x86_64 | run | full | 0.10.0 | `93b5f73eb4f3cea6` | 1339 | 72 | 3 |
-| linux-x86_64 | built | full | 0.10.0 | `93b5f73eb4f3cea6` | 1310 | 98 | 6 |
+| linux-x86_64 | raw | core | 0.10.0 | `16fb6bd3d418a6f1` | 1190 | 58 | 166 |
+| linux-x86_64 | raw | full | 0.10.0 | `7c0866ea9e486d60` | 1339 | 74 | 1 |
+| linux-x86_64 | run | full | 0.10.0 | `c499ed262ee71b2a` | 1339 | 72 | 3 |
+| linux-x86_64 | built | full | 0.10.0 | `c499ed262ee71b2a` | 1310 | 98 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
@@ -27,7 +27,7 @@ have counts as a difference here.
 - Random expressions with the same result: 2,933 of 3,000.
 
 A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves
-the listed behaviours only. `untested` means that it exists and nobody checked what it does.
+the listed behaviours only. `untested` means that it exists and that no case checks what it does. The [matrix](#the-core-of-the-language) compares 283 of these names with CPython.
 
 ## Gives another result
 
@@ -45,7 +45,7 @@ These raise no error: a program goes on with another value than under CPython. R
 
 | What differs | Names | Case |
 | --- | --- | --- |
-| a constant has another value or type that hardly any script reads | `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more. `tempfile.TMP_MAX` gives `10000` instead of `238328` |  |
+| the constant has another value or type than in CPython | `csv.__doc__`, `os.environb`, `os.path.ALLOW_MISSING` and 2 more. `tempfile.TMP_MAX` gives `10000` instead of `238328` |  |
 | a function stands in for the class, so `type(x)` is something else, and `isinstance(x, zip)` raises TypeError | `abc.abstractclassmethod`, `abc.abstractproperty`, `abc.abstractstaticmethod` and 10 more. `type(map(len, [])) is map` gives `False` instead of `True` |  |
 | `signal.Handlers` is a class of its own and no IntEnum | `signal.Handlers`. `isinstance(signal.SIG_DFL, int)` gives `False` instead of `True` |  |
 | the base classes of io have the names of their private counterparts | `io.BufferedIOBase`, `io.IOBase`, `io.RawIOBase` and 1 more. `repr(io.IOBase)` gives `"<class '_io._IOBase'>"` instead of `"<class 'io.IOBase'>"` |  |
@@ -84,7 +84,7 @@ These raise no error: a program goes on with another value than under CPython. R
 | `tomllib.load()` also takes a path, CPython only an open file | `` stdout line 1: expected "AttributeError 'str' object has no attribute 'read'", got "{'x': 1}" `` | [load_of_a_path](cases/tomllib/load_of_a_path.py) |
 | a built app shows the file name alone, because the path on the computer that built it says nothing on another one (only built) | `` stdout line 5: expected 'True True', got 'True False' `` | [traceback_objects](cases/traceback/traceback_objects.py) |
 | `types.ModuleType` has no text in `__doc__` | `` stdout line 1: expected 'Create a module object.', got 'None' `` | [module_type_text](cases/types/module_type_text.py) |
-| a module without `__name__` still shows its old name | `` stdout line 2: expected "<module '?'>", got "<module 'a'>" `` | [module_without_a_name](cases/types/module_without_a_name.py) |
+| a module without `__name__`, or with one that is not a string, still shows its old name | `` stdout line 2: expected "<module '?'>", got "<module 'a'>" `` | [module_without_a_name](cases/types/module_without_a_name.py) |
 
 ### The core of the language
 
@@ -165,7 +165,7 @@ A program stops here with an error, and everything it printed before is right.
 | `issubclass(5, ())` raises TypeError instead of giving False | `` issubclass(5, ()) `` |  |
 | `pop()` of an empty dict hashes the key, CPython does not | `` {}.pop([], None) `` |  |
 | `except*` and ExceptionGroup are not supported | `` try: raise KeyError(1) ``<br>`` except* KeyError: pass ``<br>`` 'caught' `` |  |
-| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` |  |
+| `'{0[0]}'.format(5)` raises AttributeError instead of TypeError | `` '{0[0]}'.format(0) `` |  |
 | a result that is far too large raises ValueError instead of MemoryError | `` 'a' * 2 ** 62 `` |  |
 | an object with only one of `__setitem__` and `__delitem__` raises TypeError for the other, CPython AttributeError | `` class A: ``<br>``     def __setitem__(self, key, value): pass ``<br>`` a = A() ``<br>`` del a[0] ``<br>`` a `` |  |
 | `type(None)()` raises TypeError | `` type(None)() `` |  |
@@ -264,7 +264,7 @@ compares each combination with CPython. These are the causes of everything that 
 
 | What differs | Example | CPython | Kipferl | Case |
 | --- | --- | --- | --- | --- |
-| '{0[0]}'.format(5) raises AttributeError instead of TypeError | `` '{0[0]}'.format(5) `` | TypeError: `` 'int' object is not subscriptable `` | AttributeError: `` 'int' object has no attribute '__getitem__' `` |  |
+| '{0[0]}'.format(5) raises AttributeError instead of TypeError | `` '{0[0]}'.format(0) `` | TypeError: `` 'int' object is not subscriptable `` | AttributeError: `` 'int' object has no attribute '__getitem__' `` |  |
 | memoryview is missing | `` memoryview(b'ab')[0] `` | `` 97 `` | NameError: `` name 'memoryview' is not defined `` |  |
 | functions and classes have no __type_params__ | `` def f[T](x: T): return x ``<br>`` len(f.__type_params__) `` | `` 1 `` | AttributeError: `` 'function' object has no attribute '__type_params__' `` |  |
 | '__annotations__' is missing if only attributes have an annotation, such as 'point.x: int = 1' | `` class A: pass ``<br>`` A.x: int = 1 ``<br>`` __annotations__ `` | `` dict{} `` | NameError: `` name '__annotations__' is not defined `` |  |

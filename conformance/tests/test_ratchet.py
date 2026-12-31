@@ -1,6 +1,7 @@
 """Lose something between two commits of a small repository, and expect the ratchet to notice."""
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -227,8 +228,54 @@ print(done.stdout if hasattr(done, "stdout") else done["stdout"])
         (self.root / "crates/lib.rs").write_text("// two\n")
         self.commit("both")
         output = self.ratchet()
-        self.assertIn("changes the conformance harness together with the runtime", output)
-        self.assertIn("Send the harness change on its own", output)
+        self.assertIn("changes the conformance harness, or the condition of a known failure, together with the runtime", output)
+        self.assertIn("Send that change on its own", output)
+
+    def test_weaken_a_warning_together_with_the_runtime(self):
+        """#88 gave 49 old differences a condition together with the runtime, and `kipferl check` stopped to name them."""
+        from harness.ratchet import weaker_warnings
+
+        known = "# behaviour: json.loads.reads-numbers\n# known-failure: the numbers of this module are too small\n# known-signature: {}\n{}import json\n"
+        plain, when, words = known.format("E: a", ""), "# known-when: the text has a really large number\n", "# known-words: big\n"
+        with_when, with_both = known.format("E: a", when), known.format("E: a", when + words)
+        full = "# profiles: full\n" + with_when
+        tagged = lambda source, tag: re.sub(r"# (known-\w+):", rf"# \1[{tag}]:", source)
+        built = "# known-failure[built]: a built app has no such numbers\n# known-signature[built]: E: {}\n# known-when[built]: the text has a really large number\nimport"
+        weaker = ["json.loads.reads-numbers"]
+        for name, before, after, expected in (
+            ("a condition comes", plain, with_when, weaker),
+            ("another condition", with_when, with_when.replace("large", "small"), weaker),
+            ("a word comes", with_when, with_both, weaker),
+            ("nothing", with_both, with_both, []),
+            ("the condition goes", with_both, plain, []),
+            ("it fails in another way", plain, known.format("E: b", when), []),
+            ("other runtimes fail in another way", plain, plain.replace("import", built.format("c")), []),
+            ("a tag that says the same", full, tagged(full, "full"), []),
+            ("a word behind a tag that says the same", full, tagged(full, "full").replace("import", "# known-words[full]: big\nimport"), weaker),
+            ("a condition for some runtimes", plain, plain.replace("import", built.format("a")), weaker),
+            ("a condition with a new profile", "# profiles: full\n" + plain, "# profiles: core\n" + with_when, weaker),
+            ("a condition in a tag that never applies", full, full.replace("import", "# known-failure[core]: the numbers of this module are too small\n# known-signature[core]: E: a\n# known-when[core]: something else has to happen first\nimport"), []),
+        ):
+            with self.subTest(name):
+                self.assertEqual(weaker_warnings([before.encode()], [after.encode()]), expected)
+        self.assertEqual((weaker_warnings([None], [with_when.encode()]), weaker_warnings([plain.encode()], [None])), ([], []))
+        self.assertEqual(weaker_warnings([plain.encode(), None], [None, with_when.encode()]), weaker, "the case moved")
+
+        self.write_case("area/json", plain)
+        self.commit("a known failure")
+        self.write_case("area/json", with_when)
+        self.commit("the condition alone")
+        self.assertNotIn("condition of a known failure", self.ratchet())
+        self.write_case("area/json", with_both)
+        (self.root / "crates/lib.rs").write_text("// two\n")
+        self.commit("both")
+        self.assertIn("this branch changes the conformance harness, or the condition of a known failure, and the runtime", self.ratchet())
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        (self.root / "conformance/cases/area/json.py").unlink()
+        self.write_case("area/moved", with_both)
+        (self.root / "crates/lib.rs").write_text("// two\n")
+        self.commit("both, and the case moves")
+        self.assertIn("this branch changes the conformance harness, or the condition of a known failure, and the runtime", self.ratchet())
 
     def test_lose_a_script_or_fuzz_worse(self):
         self.status["corpus"]["hello"]["passes"] = False

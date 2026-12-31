@@ -19,7 +19,7 @@ sys.dont_write_bytecode = True
 if sys.version_info < (3, 12):
     sys.exit("conformance needs Python 3.12 or newer to start. Run: mise exec -- python conformance/run.py")
 
-from harness import calls, claims, corpus, differences, edit, examples, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status, undefined  # noqa: E402
+from harness import calls, claims, corpus, differences, edit, effects, examples, forms, fuzz, hooks, identity, inventory, matrix, matrix_causes, matrix_compare, matrix_status, ratchet, runner, status, undefined  # noqa: E402
 from harness.execute import Program, find_python, pinned_version, prepare_process, python_program  # noqa: E402
 from harness.surface_config import EXCEPTIONS  # noqa: E402
 
@@ -462,6 +462,9 @@ def command_differences(arguments: list[str]) -> int:
     if options.prune or options.cause:
         differences.FILE.write_text(differences.dump(causes))
         if options.status == status.STATUS:
+            measured["causes"] = differences.section(measured, causes)
+            measured["summary"]["differences"] = effects.total(effects.rows(measured, causes))
+            status.STATUS.write_text(status.dump(measured))
             status.PAGE.write_text(status.render(measured, json.loads(inventory.surface_path(runner.target_os()).read_text())))
     problems = differences.problems(found, causes)
     print(*problems, f"{len(found)} names are different or unknown, {len(causes)} causes, {len(problems)} problems", sep="\n")

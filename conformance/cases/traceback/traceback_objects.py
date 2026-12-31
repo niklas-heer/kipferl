@@ -6,6 +6,7 @@
 # known-failure[built]: a built app shows the file name alone, because the path on the computer that built it says nothing on another one
 # known-signature[built]: stdout line 5: expected 'True True', got 'True False'
 # known-about[built]: builtins.BaseException.__traceback__
+# known-when[built]: something needs the full path of the source file
 import os
 import sys
 import traceback

@@ -91,7 +91,7 @@ def run_cases(cases: list, runtimes: list[runner.Runtime], baseline: runner.Base
     for case in cases:
         entry = {"sha256": case.fingerprint(), "behaviours": sorted(case.behaviours)}
         if case.known:
-            entry["known_failures"] = {label(tags): {"reason": known.reason, "fails_as": known.signature, "about": case.blamed(known)} for tags, known in sorted(case.known.items())}
+            entry["known_failures"] = {label(tags): {"reason": known.reason, "fails_as": known.signature, "about": case.blamed(known)} | ({"when": known.when} if known.when else {}) | ({"words": known.words} if known.words else {}) for tags, known in sorted(case.known.items())}
         case_entries[case.name] = entry
         for behaviour in case.behaviours:
             if behaviour in behaviours:
@@ -192,6 +192,11 @@ def build(surface: dict, runtimes: list[runner.Runtime], baseline: runner.Baseli
         "hooks": hooked,
         "matrix": matrix_status.measure(baseline.python, main, raw["core"].binary if "core" in raw and "full" in raw else None, jobs),
     }
+    for name, entry in built["matrix"]["names"].items():
+        if name in symbols:
+            symbols[name]["compared"] = entry
+    del built["matrix"]["names"]
+    built["causes"] = differences.section(built, differences.load())
     built["summary"]["differences"] = effects.total(effects.rows(built, differences.load()))
     return built
 
@@ -244,7 +249,7 @@ def dump(status: dict) -> str:
     """Stable JSON with one line per entry."""
     parts = []
     for key, value in status.items():
-        if key in ("cases", "behaviours", "symbols", "fuzz", "corpus", "only_in_kipferl", "identity", "hooks"):
+        if key in ("cases", "behaviours", "symbols", "fuzz", "corpus", "only_in_kipferl", "identity", "hooks", "causes"):
             lines = [f"    {json.dumps(name)}: {json.dumps(entry, sort_keys=True, ensure_ascii=False)}" for name, entry in sorted(value.items())]
             text = "{\n" + ",\n".join(lines) + "\n  }" if lines else "{}"
         elif key == "matrix":
@@ -307,7 +312,8 @@ def render(status: dict, surface: dict) -> str:
         f"- Random expressions with the same result: {sum(entry['tried'] - entry['different'] for entry in status['fuzz'].values()):,} of {sum(entry['tried'] for entry in status['fuzz'].values()):,}.",
         "",
         "A name is `verified` if it exists, takes the same arguments, passes at least one behaviour and has no known difference. That proves",
-        "the listed behaviours only. `untested` means that it exists and nobody checked what it does.",
+        "the listed behaviours only. `untested` means that it exists and that no case checks what it does. "
+        f"The [matrix](#the-core-of-the-language) compares {sum(entry['status'] == 'untested' and 'compared' in entry for entry in symbols.values()):,} of these names with CPython.",
         "",
         *effects.render(status, differences.load()),
     ]

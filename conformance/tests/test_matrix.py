@@ -132,6 +132,22 @@ class Section(HarnessTest):
             self.assertEqual(sorted(found), sorted(tuple(axis[index] for axis, index in zip(axes, item)) for item in chosen))
         self.assertEqual(matrix_status.cover(set(itertools.product(range(4), repeat=3)), axes), [["*", "*", "*"]])
 
+    def test_names_count_results_and_no_errors(self):
+        """`x + y` calls nothing, and an error that both raise says nothing about abs()."""
+        tables = [matrix.Table("abs(x)", (("-1", "'a'"),), "numbers"), matrix.Table("x + y", (("1",), ("2",)), "numbers")]
+        python = {matrix.Row(0, 0): ["R int: 1", "E TypeError"], matrix.Row(1, 0): ["R int: 3"]}
+        found = matrix_status.names({"builtins.abs": {}}, tables, python, [])
+        self.assertEqual(found, {"builtins.abs": {"same": 1, "differ": 0}})
+        wrong = matrix_compare.Found(matrix.Row(0, 0), 0, "new", None)
+        self.assertEqual(matrix_status.names({"builtins.abs": {}}, tables, python, [wrong]), {"builtins.abs": {"same": 0, "differ": 1}})
+
+    def test_names_count_attributes_that_nobody_calls(self):
+        receivers = tuple(matrix_values.RECEIVERS["int"])
+        tables = [matrix.Table("x.numerator", (receivers,), "methods")]
+        python = {matrix.Row(0, 0): ["R int: 1"] * len(receivers)}
+        found = matrix_status.names({"builtins.int.numerator": {}}, tables, python, [matrix_compare.Found(matrix.Row(0, 0), 0, "new", None)])
+        self.assertEqual(found, {"builtins.int.numerator": {"same": len(receivers) - 1, "differ": 1}})
+
     def test_worse(self):
         tables = [matrix.Table("x + y", (self.AXIS, self.AXIS), "operators"), matrix.Table("bool(x)", (self.AXIS,), "uses")]
         good = self.section(tables)

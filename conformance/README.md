@@ -100,6 +100,8 @@ The header is the block of comment lines at the top of the file. Lines that are 
 | `modes` | `raw` | `raw`, `run`, `built`. The default is all |
 | `known-failure`, `known-signature` | | Written by `--record-known`. `known-failure[core]` limits it to a tag: a mode, a profile, `linux`, `macos` or `musl` (the static Linux release files). The reason has to be a sentence |
 | `known-about` | `builtins.oct, syntax.ClassDef` | The names that the reason is about. The default is the one name that the case claims |
+| `known-when` | `a __hash__ of your own returns -1` | What has to happen before a program meets the difference. `kipferl check` prints it after "This matters only when". Its short output only counts the difference, unless the source shows that the program meets it. Without this line, `kipferl check` shows the difference for every use of the name, so write it for a rare one |
+| `known-words` | `autocommit` | Keywords or attributes that hint at the difference. A program with one of them gets it in the short output too. Needs `known-when` |
 
 How to name the symbol:
 
@@ -202,7 +204,8 @@ What each mode proves:
 | `summary` | The counts of the sections below |
 | `cases` | Per case: `sha256` of its text without the known-failure lines, `behaviours`, and `known_failures` with `reason`, `fails_as`, `about` and the measured `effect` for each tag. `wrong_before` is the first wrong output before an error. See [Causes of differences](#causes-of-differences) |
 | `behaviours` | Per behaviour: `case`, `results` of the raw mode for each profile, `modes` with the results of `run` and `built` (each `pass`, `fail` or `not-applicable`), and `proof`, how the harness showed that the case tests the symbol |
-| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `limits` (errors that name a limit of Kipferl), `passing`, `failing`, `parameters_untested`, `forms` and `forms_unchecked` (see [Forms of a call](#forms-of-a-call)) |
+| `symbols` | Per name: `status`, `kind`, and where they apply `reasons`, `rejected_keywords`, `rejected_counts` (numbers of positional arguments), `not_compared` (arguments that the probe could not decide), `limits` (errors that name a limit of Kipferl), `passing`, `failing`, `parameters_untested`, `forms` and `forms_unchecked` (see [Forms of a call](#forms-of-a-call)), and `compared`: how many results of the [matrix](#matrix) with this name are the `same` as in CPython and how many `differ` |
+| `causes` | The [causes of differences](#causes-of-differences) that a program can meet, with their `names` and the reasons of each. `kipferl check` shows these sentences and never the reasons |
 | `fuzz` | Per symbol: `tried`, `different` and the smallest `example` |
 | `corpus` | Per script, started with `kipferl run`: `passes` and `sha256` |
 | `only_in_kipferl` | Public names that CPython does not have |
@@ -225,7 +228,7 @@ The section `matrix` has these parts:
 A symbol has one of five states:
 
 - `verified`: it exists, takes the same arguments, passes at least one behaviour and has no known difference. This proves those behaviours only.
-- `untested`: it exists and takes the same arguments. Nobody checked what it does.
+- `untested`: it exists and takes the same arguments. No case checks what it does. With `compared`, the matrix compared its results.
 - `different`: a case, the comparison of the arguments or the fuzzer found a difference. A case that fails because of another name does not
   count here. It counts against the names in `about`.
 - `unknown`: the inventory could not decide, for example because it has no instance to look at.
@@ -314,7 +317,8 @@ written down. [differences.toml](differences.toml) groups the names by cause and
 or whose reason text changes, fails the gate. So does a line that is no longer true. A name that is different only because of a known failure
 needs no line, because the case gives the reason. An unknown name with a passing case needs none either.
 
-A cause has `about`, an `effect` and an `example`:
+A cause has `about`, an `effect` and an `example`. `when` and `words` mean the same as `known-when` and `known-words` in the
+[header](#header) of a case. `kipferl check` shows `about` and `when` to people, so write plain sentences.
 
 | Effect | Meaning |
 | --- | --- |
@@ -359,7 +363,9 @@ The command reads `status.json`, so run `status` first. It also updates STATUS.m
    deleted case runs again wherever it ran before. It has to pass where it passed, and take the same way through the program. Where it is a
    known failure, it has to fail as before or get a new reason. A combination of the matrix that matched has to match for ever. If the
    generator of the matrix changed, the old generator runs again on the new runtime. So nobody can weaken a case until it passes. The corpus and the harness may
-   not change together with the runtime.
+   not change together with the runtime. The same goes for `known-when` and `known-words` of a known failure that is there already, because
+   `kipferl check` warns less about a difference with a condition. What counts is the condition that holds in each mode, profile and system,
+   so other tags or another file change nothing. A new known failure may bring its condition along.
 3. **Refused forms.** Kipferl refuses no [form of a call](#forms-of-a-call) without a reason in `REFUSED`.
 4. **Exception classes.** Each one has the bases and the identity of CPython, or a reason in `EXCEPTIONS`.
 5. **Special methods.** Each one is [called](#special-methods), or has a reason in `KNOWN`.
@@ -420,6 +426,13 @@ sentences = [
 ```
 
 A sentence that offers a module which `status.json` lists as missing fails even with a review. A line that no text needs any more fails too.
+
+The harness and the runtime never change in the same pull request, and `reviewed-claims.toml` belongs to the harness. So a new message of the CLI
+cannot arrive together with its line. Send the line first, in an entry with `until = "0.11.0"`, the version that will have the text. Before that
+version, the lines of such an entry may be needless. From then on they count like all others, so clean them up in the pull request that raises the
+version: keep the lines that the text needs without `until`, and remove the rest. That may arrive with the runtime, because it only takes sentences
+away. A new sentence, another reason or a later `until` may not.
+
 The release workflow checks its generated notes with `run.py claims --file`.
 
 Text that quotes an old number for a good reason, such as a dated blog post, goes into `allowed-claims.toml`:

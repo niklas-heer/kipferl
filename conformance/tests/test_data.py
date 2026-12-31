@@ -3,6 +3,7 @@
 import ast
 import json
 import random
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -331,6 +332,23 @@ class Claims(unittest.TestCase):
         excuse = {"file": "README.md", "text": "text that is long gone", "reason": "x"}
         self.assertIn("text that is gone", claims.check_text("README.md", "nothing", STATUS, [excuse])[0])
 
+    def test_a_line_may_wait_for_its_text_until_a_version(self):
+        path = Path(tempfile.mkdtemp()) / "reviewed.toml"
+        self.addCleanup(shutil.rmtree, path.parent)
+        path.write_text('[[reviewed]]\nfile = "a.md"\nreason = "a person has checked this"\nsentences = ["Kipferl follows CPython."]\n[[reviewed]]\nfile = "a.md"\nuntil = "0.11.0"\nreason = "a person has checked this"\nsentences = ["Kipferl differs from CPython."]\n')
+        self.assertEqual(claims.moving("0.10.9", path), {("a.md", "Kipferl differs from CPython.")})
+        self.assertEqual(claims.moving("0.11.0", path), set())
+        self.assertEqual(len(claims.reviewed(path)["a.md"]), 2)
+        known, needless = claims.reviewed(path)["a.md"], {"Kipferl differs from CPython."}
+        check = lambda text, **options: claims.check_sentences("a.md", text, {"symbols": {}}, known, **options)
+        self.assertEqual(check("Kipferl follows CPython.", needless=needless), [])
+        self.assertEqual(check("Kipferl follows CPython. Kipferl differs from CPython.", needless=needless), [])
+        self.assertIn("no longer says this", check("Kipferl follows CPython.")[0])
+        self.assertIn("no longer says this", check("Kipferl differs from CPython.", needless=needless)[0])
+        path.write_text('[[reviewed]]\nfile = "a.md"\nuntil = "soon"\nreason = "a person has checked this"\nsentences = ["Kipferl follows CPython."]\n')
+        with self.assertRaises(SystemExit):
+            claims.moving("0.10.0", path)
+
     def test_a_record_needs_its_correction(self):
         claim, correction = "Kipferl passes 1,669/1,669 compatibility checks.", "These old numbers are wrong, see the status."
         self.assertEqual(claims.check_record("old.md", f"{correction}\n{claim}", correction, STATUS), [])
@@ -443,6 +461,23 @@ class KnownFailures(HarnessTest):
         self.assertIn("# known-about: subprocess.run\n", known.path.read_text())
         edit.promote(parse(known.path.read_bytes(), known.path, "area/known"))
         self.assertNotIn("known-", known.path.read_text())
+
+    def test_recording_again_keeps_when_it_matters_and_promoting_drops_it(self):
+        known, _ = self.recorded()
+        known.path.write_text(known.path.read_text().replace("# known-about: subprocess.run\n", "# known-about: subprocess.run\n# known-when: the program asks for bytes\n# known-words: text, stdout\n"))
+        known = parse(known.path.read_bytes(), known.path, "area/known")
+        edit.record_known(known, "another reason", "x")
+        again = parse(known.path.read_bytes(), known.path, "area/known")
+        self.assertEqual([(entry.when, entry.words) for entry in again.known.values()], [("the program asks for bytes", ["text", "stdout"])])
+        self.assertEqual(again.fingerprint(), known.fingerprint())
+        edit.promote(again)
+        self.assertNotIn("known-", known.path.read_text())
+
+    def test_a_condition_must_end_a_sentence(self):
+        start = "# behaviour: os.path.join.joins-parts\n# known-failure: it joins nothing at all\n# known-signature: x\n"
+        for lines in ("# known-when: often\n", "# known-when: The program joins two parts.\n", "# known-words: sep\n"):
+            with self.subTest(lines), self.assertRaises(CaseError):
+                parse((start + lines).encode(), Path("p.py"), "area/p")
 
     def test_a_reason_is_required(self):
         with self.assertRaises(CaseError):
