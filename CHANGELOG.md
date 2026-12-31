@@ -5,8 +5,8 @@ All notable user-facing changes are documented here.
 ## [0.11.0] - 2026-12-31
 
 This release repairs what new users meet first: `kipferl check`, the terminal
-output, the documentation and the website. Examples in the documentation now run
-in our tests.
+output, the documentation and the website. The examples of the README and of the
+first documentation pages now run in our tests.
 
 ### Highlights
 
@@ -25,9 +25,12 @@ in our tests.
 
 - **Breaking: an unknown border or colour name raises `ValueError`.** It was
   ignored. `ansi` also refuses colour numbers outside 0 to 255.
+- **Breaking: `tui.box` has no `border_style` any more.** It never set the border.
+  Use `border="rounded"` and `border_color="cyan"`.
+- **Breaking: `sys.stdin` and `input()` keep the `\r` of lines that end with
+  `\r\n`.** Use `line.rstrip()` for text that comes from Windows.
 - `tui`, `input`, `ansi`, `term` and `args` take their arguments by the names in
-  the documentation. The old keyword `border_style` of `tui.box`, which never set
-  the border, is gone.
+  the documentation.
 - `input.select` and `input.multiselect` replace the list with one line that shows
   the answer. A default can be a text or an index, and a wrong default raises an
   error.
@@ -55,8 +58,6 @@ in our tests.
   "unmatched '{' in format spec".
 - Errors for a wrong call name the function that you wrote, also with
   `functools.wraps`. They named the wrapper.
-- `sys.stdin` and `input()` keep the `\r` of lines that end with `\r\n`. Use
-  `line.rstrip()` for a file that comes from Windows.
 - `sys.exit()` without a value raises `SystemExit` without arguments, `os.environ`
   refuses names that are not text, and `__abstractmethods__` is a `frozenset`.
 - `kipferl check` shows the line of a syntax error, and it warns about `int()` of a

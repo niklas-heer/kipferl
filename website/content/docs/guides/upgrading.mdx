@@ -21,13 +21,15 @@ Apps from `--mode executable` or `--mode single` use the `pocketpy-kipferl` in
 
 ## Upgrade to 0.11.0
 
-Only scripts that draw with `tui` or `ansi` may need an edit:
+Three changes can break a script:
 
 - **An unknown border or colour name raises `ValueError`.** Earlier versions ignored
   it. `ansi` also refuses colour numbers outside 0 to 255. Correct the name or the
   number.
 - **`tui.box` has no `border_style` any more.** It never set the border. Use
   `border="rounded"` for the border and `border_color="cyan"` for its colour.
+- **`sys.stdin` and `input()` keep the `\r` of lines that end with `\r\n`**, as
+  Python does on Linux and macOS. Use `line.rstrip()` for text that comes from Windows.
 
 ## Upgrade to 0.10.0
 
