@@ -28,7 +28,8 @@ These changes can break a script:
   name or the number.
 - **The keywords of `tui.box` and `tui.rule` set what their names say.** In 0.10,
   `border_color` set the border of a box and `padding` its colour, and `color` set the
-  character of a rule. Use `border`, `border_color` and `char` for them.
+  character of a rule. Use `border`, `border_color` and `char` for them. `align` of
+  `tui.rule` and `width` of `tui.progress` take only a number.
 - **`tui.box` has no `border_style` any more.** It never set the border. Use
   `border="rounded"` for the border and `border_color="cyan"` for its colour.
 - **`sys.stdin` and `input()` keep the `\r` of lines that end with `\r\n`**, as
