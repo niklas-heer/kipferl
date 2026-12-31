@@ -87,8 +87,8 @@ first documentation pages now run in our tests.
 - Errors for a wrong call name the function that you wrote, also with
   `functools.wraps`. They named the wrapper.
 - `kipferl check` shows the line of a syntax error. It reports
-  `int(x.hexdigest(), 16)` if `x` comes from `hashlib` or `hmac`, because the number
-  is too large for Kipferl.
+  `int(x.hexdigest(), 16)` if `x` comes from a function such as `hashlib.sha256()`,
+  because the number is too large for Kipferl.
 - `kipferl check` names a missing module even if the program handles that itself.
 - `kipferl release` breaks its lines between words in a narrow terminal.
 - Generators have `__name__` and `__qualname__`, and `repr()` shows the full name.
