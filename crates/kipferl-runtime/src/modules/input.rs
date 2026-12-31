@@ -1,22 +1,23 @@
 use std::collections::VecDeque;
 use std::ffi::c_int;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Mutex, MutexGuard};
 
-use kipferl_pocketpy_sys as ffi;
-
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
+use super::py_api::{Args, Obj, Py, PyResult, callback, type_error, value_error};
 use super::selection_tui::{self, SelectionView};
+use super::term_core::character_length;
+use super::terminal_output::{columns, flush, show};
+use super::terminal_text::{one_line, plain, width};
 use super::tui_core;
-use crate::input_core::{clamp, wrap_index};
-use crate::native::{
-    Arguments, NativeFunction, NativeModule, NativeSignature, RootFrame, Value, return_string,
-    return_value, type_error,
-};
+use crate::input_core::wrap_index;
+use crate::native::{NativeModule, NativeSignature};
 
+/// The longest text of `prompt` and `password`, in bytes.
+const MAX_TEXT: usize = 64 * 1024;
 const SELECT: &[u8] = "❯ ".as_bytes();
 const CHECKBOX_ON: &[u8] = "◉ ".as_bytes();
 const CHECKBOX_OFF: &[u8] = "○ ".as_bytes();
@@ -27,11 +28,6 @@ const CYAN: &[u8] = b"\x1b[36m";
 const BOLD: &[u8] = b"\x1b[1m";
 const RESET: &[u8] = b"\x1b[0m";
 const DIM: &[u8] = b"\x1b[2m";
-
-const FUNCTIONS: &[NativeFunction] = &[NativeFunction {
-    name: c"password",
-    callback: password,
-}];
 
 const SIGNATURES: &[NativeSignature] = &[
     NativeSignature {
@@ -50,12 +46,16 @@ const SIGNATURES: &[NativeSignature] = &[
         signature: c"prompt(message, default=None)",
         callback: prompt,
     },
+    NativeSignature {
+        signature: c"password(message)",
+        callback: password,
+    },
 ];
 
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"input",
     kind: crate::native::NativeModuleKind::Create,
-    functions: FUNCTIONS,
+    functions: &[],
     signatures: SIGNATURES,
     int_constants: &[],
     type_aliases: &[],
@@ -88,25 +88,45 @@ fn input_state() -> MutexGuard<'static, InputState> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn write_output(bytes: &[u8]) {
-    let mut output = io::stdout().lock();
-    let _ = output.write_all(bytes);
-    let _ = output.flush();
-}
-
 /// Write a style sequence this module adds itself, unless `NO_COLOR` is set.
 fn write_style(bytes: &[u8]) {
     if !tui_core::no_color() {
-        write_output(bytes);
+        show(bytes);
     }
 }
 
 fn write_text(text: &str) {
-    write_output(text.as_bytes());
+    show(text.as_bytes());
 }
 
 fn write_newline() {
-    write_output(b"\n");
+    show(b"\n");
+}
+
+/// Leave the question and its answer where the list was. `None` means that the
+/// user cancelled.
+fn write_answer(question: &str, answer: Option<&str>) -> PyResult<()> {
+    let question = one_line(question, None);
+    write_question(&question)?;
+    show(b" ");
+    write_style(answer.map_or(DIM, |_| CYAN));
+    let used = width(&question).saturating_add(3);
+    let room = columns().map(|columns| columns.saturating_sub(used).max(1));
+    write_text(&one_line(answer.unwrap_or("cancelled"), room));
+    write_style(RESET);
+    write_newline();
+    Ok(())
+}
+
+/// Write the question behind everything that the program printed.
+fn write_question(question: &str) -> PyResult<()> {
+    flush()?;
+    write_style(CYAN);
+    write_style(BOLD);
+    write_text("? ");
+    write_style(RESET);
+    write_text(question);
+    Ok(())
 }
 
 fn ensure_tty_fd(state: &mut InputState) -> c_int {
@@ -410,14 +430,14 @@ struct CursorGuard;
 
 impl CursorGuard {
     fn hide() -> Self {
-        write_output(HIDE_CURSOR);
+        show(HIDE_CURSOR);
         Self
     }
 }
 
 impl Drop for CursorGuard {
     fn drop(&mut self) {
-        write_output(SHOW_CURSOR);
+        show(SHOW_CURSOR);
     }
 }
 
@@ -435,28 +455,6 @@ pub(super) fn shutdown() {
     state.pending_keys.clear();
 }
 
-fn sequence_len(value: Value) -> Option<usize> {
-    value.list_len().or_else(|| value.tuple_len())
-}
-
-fn sequence_item(value: Value, index: usize) -> Option<Value> {
-    value.list_item(index).or_else(|| value.tuple_item(index))
-}
-
-fn display_text(value: Value) -> Option<String> {
-    let mut text = value.string()?;
-    if let Some(nul) = text.find('\0') {
-        text.truncate(nul);
-    }
-    Some(text)
-}
-
-fn return_none() -> bool {
-    let mut roots = RootFrame::new();
-    let none = roots.none();
-    return_value(none)
-}
-
 fn use_ratatui() -> bool {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return false;
@@ -466,14 +464,37 @@ fn use_ratatui() -> bool {
     state.test_keys.is_none()
 }
 
-fn choice_texts(choices: Value, length: usize) -> Vec<String> {
-    (0..length)
-        .map(|index| {
-            sequence_item(choices, index)
-                .and_then(display_text)
-                .unwrap_or_default()
+/// The text of a `str`. A lone surrogate cannot be shown and becomes "�".
+fn characters(value: Obj) -> Option<String> {
+    value
+        .str_bytes()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn text(arguments: &Args, index: usize, name: &str) -> PyResult<String> {
+    characters(arguments.get(index)?).ok_or_else(|| type_error(&format!("{name} must be a string")))
+}
+
+/// The choices as they are shown. A choice can be any value.
+fn choice_texts(choices: Obj) -> PyResult<Vec<String>> {
+    choices
+        .map_items(|choice| {
+            characters(choice).map_or_else(|| Ok(characters(choice.str()?).unwrap_or_default()), Ok)
         })
-        .collect()
+        .ok_or_else(|| {
+            type_error(&format!(
+                "choices must be a list or tuple, not {}",
+                choices.type_name()
+            ))
+        })?
+}
+
+/// The place of the choice that a script names by its text.
+fn named_choice(name: &str, choices: &[String]) -> PyResult<usize> {
+    choices
+        .iter()
+        .position(|choice| choice == name)
+        .ok_or_else(|| value_error(&format!("default {name:?} is not one of the choices")))
 }
 
 fn read_tui_key() -> io::Result<Option<u8>> {
@@ -507,7 +528,7 @@ fn run_ratatui_select(
     terminal.hide_cursor()?;
     let mut cursor = initial;
     let no_color = tui_core::no_color();
-    loop {
+    let result = loop {
         selection_tui::draw_selection(
             &mut terminal,
             &SelectionView {
@@ -530,11 +551,13 @@ fn run_ratatui_select(
                     .checked_sub(1)
                     .unwrap_or_else(|| choices.len().saturating_sub(1));
             }
-            Some(b'e' | b's') => return Ok(Some(cursor)),
-            Some(b'q') => return Ok(None),
+            Some(b'e' | b's') => break Some(cursor),
+            Some(b'q') => break None,
             _ => {}
         }
-    }
+    };
+    selection_tui::close_selection(&mut terminal)?;
+    Ok(result)
 }
 
 fn run_ratatui_multiselect(
@@ -549,7 +572,7 @@ fn run_ratatui_multiselect(
     terminal.hide_cursor()?;
     let mut cursor = 0;
     let no_color = tui_core::no_color();
-    loop {
+    let result = loop {
         selection_tui::draw_selection(
             &mut terminal,
             &SelectionView {
@@ -577,216 +600,224 @@ fn run_ratatui_multiselect(
                     *value = !*value;
                 }
             }
-            Some(b'e') => return Ok(true),
-            Some(b'q') => return Ok(false),
+            Some(b'e') => break true,
+            Some(b'q') => break false,
             _ => {}
         }
-    }
+    };
+    selection_tui::close_selection(&mut terminal)?;
+    Ok(result)
 }
 
-fn render_select(choices: Value, length: usize, selected: i32, clear: bool) {
-    for index in 0..length {
+fn render_select(choices: &[String], selected: usize, clear: bool) {
+    for (index, choice) in choices.iter().enumerate() {
         if clear {
-            write_output(CLEAR_LINE);
+            show(CLEAR_LINE);
         }
-        let Some(choice) = sequence_item(choices, index).and_then(display_text) else {
-            continue;
-        };
-        if i32::try_from(index) == Ok(selected) {
+        if index == selected {
             write_style(CYAN);
-            write_output(b"  ");
-            write_output(SELECT);
-            write_text(&choice);
+            show(b"  ");
+            show(SELECT);
+            write_text(choice);
             write_style(RESET);
         } else {
-            write_output(b"    ");
-            write_text(&choice);
+            show(b"    ");
+            write_text(choice);
         }
         write_newline();
     }
+}
+
+/// The place above or below `current`, from one end of the list to the other.
+fn moved(current: usize, step: i32, count: usize) -> usize {
+    let place = |value: usize| i32::try_from(value).unwrap_or(i32::MAX);
+    let next = wrap_index(place(current).saturating_add(step), place(count));
+    usize::try_from(next).unwrap_or(0)
 }
 
 fn cursor_up(count: usize) {
     write_text(&format!("\x1b[{count}A"));
 }
 
-unsafe extern "C" fn select(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(prompt) = arguments.get(0).and_then(display_text) else {
-        return type_error(c"prompt must be a string");
-    };
-    let Some(choices) = arguments.get(1) else {
-        return type_error(c"choices required");
-    };
-    let Some(length) = sequence_len(choices) else {
-        return return_none();
-    };
-    if length == 0 {
-        return return_none();
+callback!(select, |arguments| {
+    let question = text(arguments, 0, "prompt")?;
+    let choices = arguments.get(1)?;
+    let texts = choice_texts(choices)?;
+    if texts.is_empty() {
+        return Ok(Py::None);
     }
-    let maximum = i32::try_from(length.saturating_sub(1)).unwrap_or(i32::MAX);
-    let requested = arguments
-        .get(2)
-        .and_then(Value::integer)
-        .unwrap_or(0)
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX));
-    let requested = i32::try_from(requested).unwrap_or(0);
-    let mut selected = clamp(requested, 0, maximum);
+    let last = texts.len().saturating_sub(1);
+    let initial = match arguments.some(2) {
+        None => 0,
+        Some(default) => {
+            if let Some(index) = default.value().integer() {
+                usize::try_from(index.max(0)).unwrap_or(last).min(last)
+            } else if let Some(name) = characters(default) {
+                named_choice(&name, &texts)?
+            } else {
+                return Err(type_error("default must be the index or text of a choice"));
+            }
+        }
+    };
+    let chosen = choose(&question, &texts, initial)?;
+    Ok(chosen
+        .and_then(|index| choices.item(index))
+        .map_or(Py::None, Py::Obj))
+});
 
+fn choose(question: &str, choices: &[String], initial: usize) -> PyResult<Option<usize>> {
     if use_ratatui() {
-        let choice_texts = choice_texts(choices, length);
-        if let Ok(result) = run_ratatui_select(
-            &prompt,
-            &choice_texts,
-            usize::try_from(selected).unwrap_or(0),
-        ) {
-            return result
-                .and_then(|index| sequence_item(choices, index))
-                .map_or_else(return_none, return_value);
+        flush()?;
+        let shown: Vec<String> = choices.iter().map(|choice| plain(choice)).collect();
+        if let Ok(result) = run_ratatui_select(&plain(question), &shown, initial) {
+            let answer = result.and_then(|index| shown.get(index));
+            write_answer(question, answer.map(String::as_str))?;
+            return Ok(result);
         }
     }
 
-    write_style(CYAN);
-    write_style(BOLD);
-    write_output(b"? ");
-    write_style(RESET);
-    write_text(&prompt);
+    let choices: Vec<String> = choices
+        .iter()
+        .map(|choice| one_line(choice, None))
+        .collect();
+    write_question(question)?;
     write_newline();
-
     let cursor = CursorGuard::hide();
-    render_select(choices, length, selected, false);
+    let mut selected = initial;
+    render_select(&choices, selected, false);
     let raw = RawModeGuard::enable();
     let result = loop {
         match read_key() {
-            b'd' => selected = wrap_index(selected.saturating_add(1), maximum.saturating_add(1)),
-            b'u' => selected = wrap_index(selected.saturating_sub(1), maximum.saturating_add(1)),
-            b'e' | b's' => break usize::try_from(selected).ok(),
+            b'd' => selected = moved(selected, 1, choices.len()),
+            b'u' => selected = moved(selected, -1, choices.len()),
+            b'e' | b's' => break Some(selected),
             b'q' => break None,
             _ => continue,
         }
-        cursor_up(length);
-        render_select(choices, length, selected, true);
+        cursor_up(choices.len());
+        render_select(&choices, selected, true);
     };
     drop(raw);
     drop(cursor);
-
-    result
-        .and_then(|index| sequence_item(choices, index))
-        .map_or_else(return_none, return_value)
+    Ok(result)
 }
 
-fn render_multiselect(
-    choices: Value,
-    visible_length: usize,
-    cursor: i32,
-    selected: &[bool; 256],
-    clear: bool,
-) {
-    for (index, is_selected) in selected.iter().enumerate().take(visible_length) {
+fn render_multiselect(choices: &[String], cursor: usize, selected: &[bool], clear: bool) {
+    for (index, (choice, is_selected)) in choices.iter().zip(selected).enumerate() {
         if clear {
-            write_output(CLEAR_LINE);
+            show(CLEAR_LINE);
         }
-        let Some(choice) = sequence_item(choices, index).and_then(display_text) else {
-            continue;
-        };
-        if i32::try_from(index) == Ok(cursor) {
+        if index == cursor {
             write_style(CYAN);
         }
-        write_output(b"  ");
-        write_output(if *is_selected {
+        show(b"  ");
+        show(if *is_selected {
             CHECKBOX_ON
         } else {
             CHECKBOX_OFF
         });
-        write_text(&choice);
-        if i32::try_from(index) == Ok(cursor) {
+        write_text(choice);
+        if index == cursor {
             write_style(RESET);
         }
         write_newline();
     }
 }
 
-unsafe extern "C" fn multiselect(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(prompt) = arguments.get(0).and_then(display_text) else {
-        return type_error(c"prompt must be a string");
-    };
-    let Some(choices) = arguments.get(1) else {
-        return type_error(c"choices required");
-    };
-    let length = sequence_len(choices).unwrap_or(0);
-    if length == 0 {
-        let mut roots = RootFrame::new();
-        let result = roots.list();
-        return return_value(result);
-    }
-
-    let visible_length = length.min(256);
-    let mut selected = [false; 256];
-    if let Some(defaults) = arguments.get(2)
-        && let Some(default_length) = defaults.list_len()
-    {
-        for default_index in 0..default_length {
-            let Some(default) = defaults.list_item(default_index).and_then(display_text) else {
-                continue;
-            };
-            for (index, slot) in selected.iter_mut().enumerate().take(visible_length) {
-                if sequence_item(choices, index)
-                    .and_then(display_text)
-                    .is_some_and(|choice| choice == default)
-                {
-                    *slot = true;
-                    break;
-                }
-            }
+/// Mark the choices that `defaults` names by text or by index.
+fn preselect(defaults: Obj, choices: &[String], selected: &mut [bool]) -> PyResult<()> {
+    let defaults = defaults.sequence().ok_or_else(|| {
+        type_error(&format!(
+            "defaults must be a list or tuple, not {}",
+            defaults.type_name()
+        ))
+    })?;
+    for default in defaults {
+        let index = if let Some(name) = characters(default) {
+            named_choice(&name, choices)?
+        } else if let Some(index) = default.value().integer() {
+            usize::try_from(index)
+                .ok()
+                .filter(|index| *index < choices.len())
+                .ok_or_else(|| {
+                    value_error(&format!("default {index} is not the index of a choice"))
+                })?
+        } else {
+            return Err(type_error("defaults must hold texts or indexes of choices"));
+        };
+        if let Some(slot) = selected.get_mut(index) {
+            *slot = true;
         }
     }
+    Ok(())
+}
 
+callback!(multiselect, |arguments| {
+    let question = text(arguments, 0, "prompt")?;
+    let choices = arguments.get(1)?;
+    let texts = choice_texts(choices)?;
+    if texts.is_empty() {
+        return Ok(Py::List(Vec::new()));
+    }
+    let mut selected = vec![false; texts.len()];
+    if let Some(defaults) = arguments.some(2) {
+        preselect(defaults, &texts, &mut selected)?;
+    }
+    if !choose_many(&question, &texts, &mut selected)? {
+        return Ok(Py::List(Vec::new()));
+    }
+    Ok(Py::List(
+        selected
+            .iter()
+            .enumerate()
+            .filter(|(_, selected)| **selected)
+            .filter_map(|(index, _)| choices.item(index).map(Py::Obj))
+            .collect(),
+    ))
+});
+
+/// Let the user change `selected`. False means that they cancelled.
+fn choose_many(question: &str, choices: &[String], selected: &mut [bool]) -> PyResult<bool> {
     if use_ratatui() {
-        let choice_texts = choice_texts(choices, visible_length);
-        if let Ok(confirmed) = run_ratatui_multiselect(
-            &prompt,
-            &choice_texts,
-            selected.get_mut(..visible_length).unwrap_or_default(),
-        ) {
-            return return_selection(choices, &selected, visible_length, confirmed);
+        flush()?;
+        let shown: Vec<String> = choices.iter().map(|choice| plain(choice)).collect();
+        if let Ok(confirmed) = run_ratatui_multiselect(&plain(question), &shown, selected) {
+            let chosen: Vec<&str> = shown
+                .iter()
+                .zip(&*selected)
+                .filter(|(_, selected)| **selected)
+                .map(|(choice, _)| choice.as_str())
+                .collect();
+            let answer = if chosen.is_empty() {
+                "none".to_owned()
+            } else {
+                chosen.join(", ")
+            };
+            write_answer(question, confirmed.then_some(answer.as_str()))?;
+            return Ok(confirmed);
         }
     }
 
-    write_style(CYAN);
-    write_style(BOLD);
-    write_output(b"? ");
-    write_style(RESET);
-    write_text(&prompt);
+    let choices: Vec<String> = choices
+        .iter()
+        .map(|choice| one_line(choice, None))
+        .collect();
+    write_question(question)?;
     write_style(DIM);
-    write_output(b" (space to toggle, enter to confirm)");
+    show(b" (space to toggle, enter to confirm)");
     write_style(RESET);
     write_newline();
 
     let cursor_guard = CursorGuard::hide();
-    let mut cursor = 0_i32;
-    render_multiselect(choices, visible_length, cursor, &selected, false);
+    let mut cursor = 0;
+    render_multiselect(&choices, cursor, selected, false);
     let raw = RawModeGuard::enable();
     let confirmed = loop {
         match read_key() {
-            b'd' => {
-                cursor = wrap_index(
-                    cursor.saturating_add(1),
-                    i32::try_from(length).unwrap_or(i32::MAX),
-                );
-            }
-            b'u' => {
-                cursor = wrap_index(
-                    cursor.saturating_sub(1),
-                    i32::try_from(length).unwrap_or(i32::MAX),
-                );
-            }
+            b'd' => cursor = moved(cursor, 1, choices.len()),
+            b'u' => cursor = moved(cursor, -1, choices.len()),
             b's' => {
-                if let Ok(index) = usize::try_from(cursor)
-                    && let Some(value) = selected.get_mut(index)
-                {
+                if let Some(value) = selected.get_mut(cursor) {
                     *value = !*value;
                 }
             }
@@ -794,33 +825,23 @@ unsafe extern "C" fn multiselect(argc: c_int, stack: ffi::py_StackRef) -> bool {
             b'q' => break false,
             _ => continue,
         }
-        cursor_up(visible_length);
-        render_multiselect(choices, visible_length, cursor, &selected, true);
+        cursor_up(choices.len());
+        render_multiselect(&choices, cursor, selected, true);
     };
     drop(raw);
     drop(cursor_guard);
-
-    return_selection(choices, &selected, visible_length, confirmed)
+    Ok(confirmed)
 }
 
-unsafe extern "C" fn confirm(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(prompt) = arguments.get(0).and_then(display_text) else {
-        return type_error(c"prompt must be a string");
-    };
-    let default = arguments.get(1).and_then(Value::boolean).unwrap_or(true);
-
-    write_style(CYAN);
-    write_style(BOLD);
-    write_output(b"? ");
-    write_style(RESET);
-    write_text(&prompt);
-    write_output(b" ");
+callback!(confirm, |arguments| {
+    let question = text(arguments, 0, "prompt")?;
+    let default = arguments.get(1)?.truthy()?;
+    write_question(&question)?;
+    show(b" ");
     write_style(DIM);
-    write_output(if default { b"(Y/n)" } else { b"(y/N)" });
+    show(if default { b"(Y/n)" } else { b"(y/N)" });
     write_style(RESET);
-    write_output(b" ");
+    show(b" ");
 
     let raw = RawModeGuard::enable();
     let result = loop {
@@ -834,130 +855,105 @@ unsafe extern "C" fn confirm(argc: c_int, stack: ffi::py_StackRef) -> bool {
     drop(raw);
 
     write_style(CYAN);
-    write_output(if result { b"Yes" } else { b"No" });
+    show(if result { b"Yes" } else { b"No" });
     write_style(RESET);
     write_newline();
+    Ok(Py::Bool(result))
+});
 
-    let mut roots = RootFrame::new();
-    let result = roots.boolean(result);
-    return_value(result)
-}
-
-unsafe extern "C" fn prompt(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    let Some(message) = arguments.get(0).and_then(display_text) else {
-        return type_error(c"message must be a string");
-    };
-    let default = arguments.get(1).and_then(|value| {
-        if value.is_none() {
-            None
-        } else {
-            display_text(value)
-        }
-    });
-
-    write_style(CYAN);
-    write_style(BOLD);
-    write_output(b"? ");
-    write_style(RESET);
-    write_text(&message);
-    if let Some(default) = default.as_deref() {
-        write_style(DIM);
-        write_output(b" (");
-        write_text(default);
-        write_output(b")");
-        write_style(RESET);
-    }
-    write_output(b" ");
-
-    let raw = RawModeGuard::enable();
-    let mut input = Vec::with_capacity(1023);
-    while input.len() < 1023 {
-        match read_raw_character() {
-            b'\r' | b'\n' => break,
-            END_OF_INPUT if !input.is_empty() => break,
-            0x1b | 0x03 | END_OF_INPUT => {
-                drop(raw);
-                write_newline();
-                return return_string(default.as_deref().unwrap_or(""));
-            }
-            0x7f | 0x08 if input.pop().is_some() => write_output(b"\x08 \x08"),
-            byte @ 32..=126 => {
-                input.push(byte);
-                write_output(&[byte]);
-            }
-            _ => {}
-        }
-    }
-    drop(raw);
-    write_newline();
-
-    if input.is_empty()
-        && let Some(default) = default
-    {
-        return return_string(&default);
-    }
-    return_string(std::str::from_utf8(&input).unwrap_or(""))
-}
-
-unsafe extern "C" fn password(argc: c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
+/// Whether the Escape byte that was just read began the sequence of another
+/// key, such as an arrow. This reads the rest of that sequence.
+fn escape_begins_a_sequence() -> bool {
+    if input_state().test_keys.is_some() || !matches!(read_raw_character(), b'[' | b'O') {
         return false;
     }
-    let Some(message) = arguments.get(0).and_then(display_text) else {
-        return type_error(c"message must be a string");
-    };
-
-    write_style(CYAN);
-    write_style(BOLD);
-    write_output(b"? ");
-    write_style(RESET);
-    write_text(&message);
-    write_output(b" ");
-
-    let raw = RawModeGuard::enable();
-    let mut input = Vec::with_capacity(1023);
-    while input.len() < 1023 {
+    loop {
         match read_raw_character() {
-            b'\r' | b'\n' => break,
-            END_OF_INPUT if !input.is_empty() => break,
-            0x1b | 0x03 | END_OF_INPUT => {
-                drop(raw);
-                write_newline();
-                return return_string("");
-            }
-            0x7f | 0x08 => {
-                input.pop();
-            }
-            byte @ 32..=126 => input.push(byte),
+            // The input ended or the terminal sent nothing more.
+            0 | END_OF_INPUT | 0x40..=0x7e => return true,
             _ => {}
         }
     }
-    drop(raw);
-    write_newline();
-    return_string(std::str::from_utf8(&input).unwrap_or(""))
 }
 
-fn return_selection(
-    choices: Value,
-    selected: &[bool],
-    visible_length: usize,
-    confirmed: bool,
-) -> bool {
-    let mut roots = RootFrame::new();
-    let result = roots.list();
-    if confirmed {
-        for (index, is_selected) in selected.iter().enumerate().take(visible_length) {
-            if *is_selected && let Some(choice) = sequence_item(choices, index) {
-                result.list_append(choice);
-            }
+/// The character that starts with `first`, or `None` if it is not UTF-8.
+fn read_character(first: u8) -> Option<char> {
+    let mut bytes = vec![first];
+    while bytes.len() < character_length(first) {
+        match read_raw_character() {
+            byte @ 0x80..=0xbf => bytes.push(byte),
+            _ => return None,
         }
     }
-    return_value(result)
+    std::str::from_utf8(&bytes).ok()?.chars().next()
 }
+
+/// Read a line that the user types, or `None` if they cancel. `echo` shows it.
+fn read_text(echo: bool) -> Option<String> {
+    let _raw = RawModeGuard::enable();
+    let mut input = String::new();
+    loop {
+        match read_raw_character() {
+            b'\r' | b'\n' => return Some(input),
+            END_OF_INPUT if !input.is_empty() => return Some(input),
+            0x03 | END_OF_INPUT => return None,
+            0x1b => {
+                if !escape_begins_a_sequence() {
+                    return None;
+                }
+            }
+            0x7f | 0x08 => {
+                if let Some(removed) = input.pop()
+                    && echo
+                {
+                    let columns = width(removed.encode_utf8(&mut [0; 4]));
+                    write_text(&"\x08 \x08".repeat(columns));
+                }
+            }
+            byte @ (b' '..=b'~' | 0x80..) => {
+                // What does not fit is lost, and never answers the next question.
+                if let Some(character) = read_character(byte)
+                    && input.len() < MAX_TEXT
+                {
+                    input.push(character);
+                    if echo {
+                        write_text(character.encode_utf8(&mut [0; 4]));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+callback!(prompt, |arguments| {
+    let question = text(arguments, 0, "message")?;
+    let default = arguments
+        .some(1)
+        .map(|default| {
+            characters(default).ok_or_else(|| type_error("default must be a string or None"))
+        })
+        .transpose()?;
+    write_question(&question)?;
+    if let Some(default) = default.as_deref() {
+        write_style(DIM);
+        write_text(&format!(" ({})", one_line(default, None)));
+        write_style(RESET);
+    }
+    show(b" ");
+    let answer = read_text(true).filter(|answer| !answer.is_empty());
+    write_newline();
+    Ok(answer.or(default).unwrap_or_default().into())
+});
+
+callback!(password, |arguments| {
+    let question = text(arguments, 0, "message")?;
+    write_question(&question)?;
+    show(b" ");
+    let answer = read_text(false);
+    write_newline();
+    Ok(answer.unwrap_or_default().into())
+});
 
 #[cfg(test)]
 mod tests {

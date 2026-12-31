@@ -208,6 +208,78 @@ fn interactions_end_at_end_of_stdin_without_a_terminal() {
     }
 }
 
+#[test]
+fn choices_can_be_any_value_and_defaults_are_texts_or_indexes() {
+    let output = run(
+        "import input\n\
+print(repr(input.select('Pick:', [1, 'two', None], default='two')))\n\
+print(repr(input.select('Pick:', [1, 'two', None])))\n\
+print(repr(input.multiselect('Pick:', (1, 'two', None), defaults=['1', 2])))\n\
+print(len(input.multiselect('Pick:', list(range(300)), defaults=[299])))",
+        "enter,enter,enter,enter",
+    );
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    let shown = text(&output.stdout);
+    for expected in ["h'two'\n", "h1\n", "h[1, None]\n", "◉ 299"] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+}
+
+// Letters outside ASCII were ignored, and an arrow key cancelled the question.
+#[test]
+fn text_prompts_take_every_letter_and_skip_other_keys() {
+    for (typed, expected) in [
+        ("Müller 界🙂\n", "'Müller 界🙂'\n"),
+        ("ab\x1b[D\x1b[1;5Cc\x1bOA\n", "'abc'\n"),
+        ("Zoë\x7f\x7fe\n", "'Ze'\n"),
+    ] {
+        for function in ["prompt", "password"] {
+            let source = format!("import input; print(repr(input.{function}('Name:')))");
+            let (finished, output) = run_without_terminal(&source, typed.as_bytes());
+            assert!(
+                finished && output.status.success(),
+                "{}",
+                diagnostic(&output)
+            );
+            assert!(
+                output.stdout.ends_with(expected.as_bytes()),
+                "{}",
+                diagnostic(&output)
+            );
+        }
+    }
+}
+
+// The rest of a long pasted text answered the next question.
+#[test]
+fn a_long_text_never_answers_the_next_question() {
+    let typed = format!("{}\nn\n", "y".repeat(70_000));
+    let (finished, output) = run_without_terminal(
+        "import input; print(len(input.password('Key:')), input.confirm('Sure?'))",
+        typed.as_bytes(),
+    );
+    assert!(
+        finished && output.status.success(),
+        "{}",
+        diagnostic(&output)
+    );
+    assert!(
+        output.stdout.ends_with(b"65536 False\n"),
+        "{}",
+        diagnostic(&output)
+    );
+}
+
+#[test]
+fn questions_come_after_what_the_program_printed() {
+    let output = run("import input; print('first'); input.confirm('Sure?')", "y");
+    assert!(
+        text(&output.stdout).starts_with("first\n"),
+        "{}",
+        diagnostic(&output)
+    );
+}
+
 // make, git hooks and CI runners pass open descriptors to their children. What
 // they hold must never answer a question.
 #[test]
@@ -395,6 +467,30 @@ fn preserves_binding_and_argument_errors() {
             "TypeError: 'nope' is an invalid keyword argument for select()",
         ),
         (
+            "import input; input.select('x', 'AB')",
+            "TypeError: choices must be a list or tuple, not str",
+        ),
+        (
+            "import input; input.select('x', ['A'], default='B')",
+            "ValueError: default \"B\" is not one of the choices",
+        ),
+        (
+            "import input; input.multiselect('x', ['A'], ['B'])",
+            "ValueError: default \"B\" is not one of the choices",
+        ),
+        (
+            "import input; input.multiselect('x', ['A'], [1])",
+            "ValueError: default 1 is not the index of a choice",
+        ),
+        (
+            "import input; input.multiselect('x', ['A'], 'A')",
+            "TypeError: defaults must be a list or tuple, not str",
+        ),
+        (
+            "import input; input.prompt('x', 1)",
+            "TypeError: default must be a string or None",
+        ),
+        (
             "import input; input.multiselect(1, [])",
             "TypeError: prompt must be a string",
         ),
@@ -412,11 +508,11 @@ fn preserves_binding_and_argument_errors() {
         ),
         (
             "import input; input.password()",
-            "TypeError: too few arguments",
+            "TypeError: password() missing 1 required positional argument: 'message'",
         ),
         (
             "import input; input.password('x', 1)",
-            "TypeError: too many arguments",
+            "TypeError: password() takes 1 positional argument but 2 were given",
         ),
     ] {
         let output = run(source, "enter");
@@ -493,6 +589,15 @@ fn ratatui_select_renders_in_a_real_terminal_and_restores_it() {
     assert!(output.contains('╭') && output.contains('╯'), "{output:?}");
     assert!(output.contains("[Enter] select"), "{output:?}");
     assert!(output.contains("'Test'"), "{output:?}");
+    // The list goes away, and the next output starts where it stood.
+    assert!(
+        output.contains("\x1b[1;1H\x1b[J"),
+        "the list stays: {output:?}"
+    );
+    assert!(
+        output.contains("Choose: \x1b[36mTest\x1b[0m\r\n'Test'"),
+        "{output:?}"
+    );
 }
 
 #[test]
@@ -504,6 +609,10 @@ fn ratatui_multiselect_handles_batched_keys_in_a_real_terminal() {
     );
     assert!(output.contains("[Space] toggle"), "{output:?}");
     assert!(output.contains("['Logging', 'HTTP']"), "{output:?}");
+    assert!(
+        output.contains("Features: \x1b[36mLogging, HTTP\x1b[0m"),
+        "{output:?}"
+    );
 }
 #[expect(
     clippy::expect_used,

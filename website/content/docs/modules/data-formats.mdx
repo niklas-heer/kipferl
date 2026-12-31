@@ -18,8 +18,9 @@ parsed by Rust libraries compiled into the Kipferl runtime.
 | CSV | `import csv` | iterable-based `reader` / `writer` | pass an open file |
 | INI / CFG | `import configparser` | `read_string`, `write` | `read`, `write` |
 
-`load` and `dump` accept either a path or an open file object in Kipferl. The
-string variants never access the filesystem.
+`load` and `dump` of `yaml`, `toml` and `kdl`, and `tomllib.load`, accept either a
+path or an open file object. `json` needs an open file. The string
+variants never access the filesystem.
 
 ## JSON, YAML, and TOML
 
@@ -39,7 +40,8 @@ yaml.dump(settings, "settings.yaml")
 package = tomllib.load("pyproject.toml")
 toml.dump(package, "pyproject.copy.toml")
 
-json.dump({"status": "ready"}, "status.json", indent=2)
+with open("status.json", "w") as stream:
+    json.dump({"status": "ready"}, stream, indent=2)
 ```
 
 `tomllib` deliberately follows CPython and only reads TOML. Use `toml` when an

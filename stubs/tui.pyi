@@ -1,8 +1,11 @@
-"""
-tui - Native UI components module for kipferl
+"""Boxes, tables, rules, messages and progress for people.
+
+Text can hold escape codes, wide characters and several lines. In a terminal,
+boxes, tables, rules and progress lines stay within its width. A color is a name
+such as "red" or "bright_red", or a hex code such as "#ff5500".
 """
 
-from typing import Any, Callable, Iterable, Iterator, List, Optional, TypeVar
+from typing import Any, Optional, Sequence, Union
 
 BORDER_ROUNDED: int
 BORDER_SQUARE: int
@@ -15,7 +18,6 @@ ALIGN_CENTER: int
 
 def style(
     text: str,
-    *,
     fg: Optional[str] = None,
     bg: Optional[str] = None,
     bold: bool = False,
@@ -25,90 +27,109 @@ def style(
     strikethrough: bool = False,
 ) -> str:
     """
-    Apply ANSI styling to text and return the styled string.
+    Return the text with a style. Nothing is printed.
     """
     ...
 
 def box(
     content: str,
-    *,
     title: Optional[str] = None,
-    border: str = "rounded",
+    border: Union[str, int] = "rounded",
     border_color: Optional[str] = None,
     padding: int = 1,
-) -> None: ...
-def rule(
-    title: Optional[str] = None,
-    char: Optional[str] = None,
-    color: Optional[str] = None,
-    width: int = 80,
 ) -> None:
     """
-    Print a horizontal rule with optional centered title.
+    Print text in a box.
+
+    Args:
+        content: The text, which can have several lines
+        title: Text in the top border
+        border: "rounded", "square", "double", "heavy" or "none"
+        border_color: Color of the border
+        padding: Spaces to the left and right of the text
+
+    Example:
+        box("Deploying", title="Release", border="rounded")
+    """
+    ...
+
+def rule(
+    title: Optional[str] = None,
+    char: Optional[str] = "─",
+    color: Optional[str] = None,
+    width: Optional[int] = None,
+) -> None:
+    """
+    Print a horizontal line, with a title in its middle if there is one.
+
+    Args:
+        title: Text in the middle of the line
+        char: What the line is made of
+        color: Color of the line
+        width: Columns of the line, 80 by default
     """
     ...
 
 def progress(
     current: int,
     total: int,
-    *,
     label: Optional[str] = None,
     width: int = 40,
     color: Optional[str] = None,
     elapsed: Optional[float] = None,
 ) -> None:
     """
-    Display an animated progress bar with percentage.
+    Draw a progress bar over the current line. Call progress_done() at the end.
 
     Args:
-        current: Current progress value
-        total: Total value for 100% completion
-        label: Optional label to display before the bar
-        width: Width of the progress bar in characters (default 40)
-        color: Optional color for the progress bar
-        elapsed: Optional elapsed time in seconds to display
+        current: How much is done
+        total: How much there is to do
+        label: Text before the bar
+        width: Columns of the bar
+        color: Color of the bar
+        elapsed: Seconds to show behind the percentage
     """
     ...
 
 def progress_done() -> None:
     """
-    Print a newline after progress/spinner output to complete the line.
+    End the line of progress() or spinner().
     """
     ...
 
-def visible_len(value: Any) -> int:
+def visible_len(text: Any) -> int:
     """
-    Calculate visible length of text, ignoring ANSI escape sequences.
-    """
-    ...
-
-def success(value: Any) -> None:
-    """
-    Print a success message with a green checkmark symbol.
+    Count the columns that text takes in a terminal. Escape codes take none.
     """
     ...
 
-def error(value: Any) -> None:
+def success(message: Any) -> None:
     """
-    Print an error message with a red cross symbol.
-    """
-    ...
-
-def warning(value: Any) -> None:
-    """
-    Print a warning message with a yellow warning symbol.
+    Print a message behind a green check mark.
     """
     ...
 
-def info(value: Any) -> None:
+def error(message: Any) -> None:
     """
-    Print an info message with a blue info symbol.
+    Print a message behind a red cross. It goes to the standard output.
+    """
+    ...
+
+def warning(message: Any) -> None:
+    """
+    Print a message behind a yellow warning sign.
+    """
+    ...
+
+def info(message: Any) -> None:
+    """
+    Print a message behind a blue info sign.
     """
     ...
 
 def spinner_frame(index: int) -> str:
     """
-    Get a spinner animation frame by index (cycles through frames).
+    Return one of the 10 spinner characters. The index can go on forever.
     """
     ...
 
@@ -118,32 +139,31 @@ def spinner(
     color: Optional[str] = None,
 ) -> None:
     """
-    Display a spinner animation frame with optional message.
+    Draw a spinner over the current line. Call progress_done() at the end.
 
     Args:
-        frame: Frame index (cycles through spinner frames)
-        message: Optional message to display after the spinner
-        color: Optional color for the spinner
+        frame: Number of the frame, one more with every call
+        message: Text behind the spinner
+        color: Color of the spinner
     """
     ...
 
 def table(
-    rows: List[List[str]],
-    *,
+    rows: Sequence[Sequence[Any]],
     headers: bool = False,
-    border: str = "square",
+    border: Union[str, int] = "square",
     border_color: Optional[str] = None,
 ) -> None:
     """
-    Display a formatted table with borders.
+    Print rows as a table.
 
     Args:
-        rows: List of rows, where each row is a list of cell values
-        headers: If True, style the first row as headers with a separator
-        border: Border style - "square", "rounded", "double", "heavy", or "none"
-        border_color: Optional color for the border
+        rows: Lists or tuples of cells. A cell can be any value, None is empty
+        headers: Whether the first row holds the names of the columns
+        border: "square", "rounded", "double", "heavy" or "none"
+        border_color: Color of the border
 
     Example:
-        table([["Name", "Age"], ["Alice", "25"]], headers=True)
+        table([["Name", "Age"], ["Alice", 25]], headers=True)
     """
     ...
