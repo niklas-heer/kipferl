@@ -1,0 +1,159 @@
+---
+title: Upgrade notes
+description: What to change in your scripts and projects when you move to a new version of Kipferl
+---
+
+Start at the version that you use today and read every section above it. The newest
+version comes first. The [changelog](/changelog) has all changes.
+
+## For every upgrade
+
+1. Install the new version and look at `kipferl --version`.
+2. If your project uses packages from PyPI, run `kipferl add` again for each
+   requirement in `kipferl.json`. A lock file belongs to one exact runtime. Review and
+   commit the new `kipferl.lock`. Never edit its hashes by hand.
+3. Run `kipferl check` and `kipferl test`.
+4. Build your apps again and share them. An app keeps the runtime that it was built
+   with, so an old app gets no fixes by itself.
+
+Apps from `--mode executable` or `--mode single` use the `pocketpy-kipferl` in
+`PATH`. Install the new runtime on every computer that runs them, and test them there.
+
+## Upgrade to 0.10.0
+
+Version 0.10.0 follows Python 3.12 much more closely, so scripts that worked
+around the old behaviour need small edits. Start with this command. It names what
+Kipferl does not support in your program and does not run it:
+
+```bash
+kipferl check app.py
+```
+
+`kipferl check` does not find changes in behaviour. Look for these first:
+
+- **Save before you upgrade:** pickles that Kipferl 0.9 wrote. The new version
+  refuses them. Load them with the old version and save the data as JSON.
+- **`sqlite3` keeps changes only after `commit()`.** Without it they are gone
+  when the program ends. Use `with connection:` or pass `isolation_level=None`.
+- **`json.load()` and `json.dump()` take an open file**, not a file name.
+- **`csv.reader` and `itertools` return iterators.** Use `list(...)` where you
+  need a list.
+- **Exceptions have the hierarchy of Python.** `struct.error` and
+  `zipfile.BadZipFile`, for example, are no longer a `ValueError`.
+- **Positions in text count characters**, not bytes. Remove corrections that you
+  added for letters such as "ä".
+- **Nothing is imported from the folder where you start the program.** Pack the
+  module into the app or add its folder to `sys.path`.
+
+The [changelog](/changelog) marks every change of this kind with "Breaking".
+
+Rebuild your apps to give them the security fixes of this version.
+
+## Upgrade to 0.9.1
+
+Version 0.9.1 fixes security and data-loss problems in standalone applications
+and `kipferl build`. Two changes can affect existing scripts:
+
+- **`input()` raises `EOFError` when input ends.** It used to return an empty
+  string forever. A script that relied on `''` at end of input needs
+  `except EOFError`.
+- **Cross-builds in scripts and CI need `--yes`** when a target component is
+  not cached. `kipferl build` asks before downloading only on a terminal.
+
+Standalone applications now cache their executables in
+`$XDG_CACHE_HOME/kipferl` or `~/.cache/kipferl`. `KIPFERL_CACHE_DIR` still
+selects another location.
+
+Rebuild your apps to give them these fixes.
+
+## Upgrade to 0.9.0
+
+Version 0.9.0 closes everyday CPython gaps: `try`/`else`/`finally`, generator
+expressions, the format-specification mini-language, in-place operators and
+more. One change breaks existing scripts:
+
+- **Integer overflow raises `OverflowError` instead of wrapping.** Kipferl's
+  integers are 64-bit. `2**63`, `sys.maxsize + 1`, `1 << 64` and
+  `math.factorial(21)` used to return silently wrong numbers and now raise.
+  Code that relied on wrapping, such as a hash function that multiplies
+  freely, must keep every intermediate result within 64 bits, for example by
+  multiplying 32-bit halves. Masking afterwards does not help, because the
+  operation that overflows raises first.
+- Write the limits as `sys.maxsize` and `-sys.maxsize - 1`: `2**63 - 1` and
+  `-2**63` compute `2**63` first and raise. Integer literals beyond 64 bits,
+  such as `0xFFFFFFFFFFFFFFFF`, raise `OverflowError` when the line runs.
+- `int()`, `round()` and `math.floor`/`ceil`/`trunc` raise `OverflowError`
+  instead of `ValueError` for infinities and floats beyond 64 bits.
+  `OverflowError` is not a `ValueError`, so widen handlers that caught
+  `ValueError` for these calls.
+- `round()` rounds halves to even, as in CPython: `round(2.5)` is `2`.
+- Augmented assignment changes lists, dicts and sets in place, so
+  `items += more` inside a function changes the caller's list.
+- `repr()` of a string containing `'` but no `"` uses double quotes, and
+  many argument errors have a new text. Update tests that compare this text.
+
+## Upgrade to 0.8.0
+
+Version 0.8.0 updates the embedded PocketPy interpreter to 2.2.0 and fixes
+memory-safety issues that scripts could trigger. Some output changes for
+existing scripts:
+
+- Floats print with full round-trip precision, as in CPython: `0.1 + 0.2`
+  prints `0.30000000000000004` instead of `0.3`, and `json.dumps` and
+  f-strings follow.
+- `math.floor`, `math.ceil` and `math.trunc` return `int` instead of `float`.
+- Uncaught exceptions print their traceback on stderr instead of stdout. Read
+  stderr, for example with `2>&1`, if you parsed tracebacks from stdout.
+- PocketPy's undocumented `linalg` and `colorcvt` modules are gone.
+
+Rebuild your apps to give them the memory-safety fixes.
+
+## Upgrade to 0.7.4
+
+Version 0.7.4 is a security update of the `zip` and `rustls` libraries. The
+`zipfile` module now decodes member names as UTF-8 whenever they are valid
+UTF-8 and as CP437 otherwise, whatever the entry's UTF-8 flag says. Non-ASCII
+names stored without the flag now read differently when their bytes also form
+valid UTF-8, whether they were mislabelled or genuine CP437; ASCII names are
+unaffected.
+
+Rebuild apps that read zip archives or make HTTPS requests to give them these fixes.
+
+## Upgrade to 0.7.3
+
+Version 0.7.3 adds `kipferl deps verified`, skips optional transitive
+requirements whose markers prove them inactive, and accepts Python octal
+escapes such as `\0` and `\101` in regular expressions.
+
+## Upgrade to 0.7.2
+
+Version 0.7.2 adds `kipferl deps audit`, a report about 1,000 popular packages. It
+needs no changes in your project.
+
+## Upgrade to 0.7.1
+
+Version 0.7.1 completes the product rename. The temporary aliases from 0.6
+are removed from new CLIs, runtimes, release assets, and the Homebrew formula:
+
+| Old spelling | Use in 0.7.1 |
+| --- | --- |
+| `ucharm` command or Homebrew formula | `kipferl` |
+| `from ucharm import ...` | `from kipferl import ...` |
+| `UCHARM_*` environment variables | The matching `KIPFERL_*` variables |
+| `MCHARM_TEST_KEYS` | `KIPFERL_TEST_KEYS` |
+| `ucharm-*` release download filenames | `kipferl-*` filenames from the installation guide |
+
+Change your shell scripts, CI configuration, Python imports and environment
+variables before you upgrade. Native imports such as `import tui` stay as they are.
+Homebrew users of the old formula follow the
+[replacement instructions](/docs/getting-started/installation#stable-homebrew).
+Apps that you built before keep working.
+
+## Upgrade to 0.7.0
+
+Dynamic imports changed: `__import__("http.client")` now returns the root
+`http`, following Python's behavior. If your code previously used that result
+as the child module, replace it with `import http.client as http`, then call
+`http.HTTPConnection(...)`. A nonempty positional fromlist also returns the
+requested child. Relative from-import statements work; nonzero dynamic import
+levels, namespace packages, and custom import finders remain unsupported.

@@ -80,10 +80,15 @@ description = "Verify documentation recipes and isolated standalone binaries"
 depends = ["build"]
 run = "python3 scripts/check_recipes.py --runtime target/release/pocketpy-kipferl --cli target/release/kipferl"
 
+[tasks.docs-commands]
+description = "Run the commands of the README and the first documentation pages, and compare their output"
+depends = ["build"]
+run = "python3 scripts/check_docs_commands.py --kipferl target/release/kipferl"
+
 # Keep full/core Cargo gates and performance measurements sequential.
 [tasks.test]
 description = "Run all project checks, including the website"
-run = [{ task = "check" }, { task = "compat" }, { task = "vision" }, { task = "recipes" }, { task = "website-check" }]
+run = [{ task = "check" }, { task = "compat" }, { task = "vision" }, { task = "recipes" }, { task = "docs-commands" }, { task = "website-check" }]
 
 [tasks.test-e2e]
 description = "Run CLI end-to-end tests"

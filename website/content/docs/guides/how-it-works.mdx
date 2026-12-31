@@ -1,0 +1,73 @@
+---
+title: How Kipferl works
+description: Why apps are small and start fast, what is inside them, and how we test against Python
+---
+
+## What is inside an app
+
+`kipferl build` puts three things into one file:
+
+1. a small loader that starts the app,
+2. a runtime, which is the program that runs Python code,
+3. your program, compiled when possible, with its modules and data files.
+
+The runtime is written in Rust around [PocketPy](https://pocketpy.dev), a small Python
+engine in C that we extend. It is not CPython, the Python from python.org. That is why
+[some programs behave differently](/docs/guides/differences).
+
+When somebody starts the app for the first time, the loader puts the runtime into a
+cache folder: `$XDG_CACHE_HOME/kipferl` or `~/.cache/kipferl`. Set `KIPFERL_CACHE_DIR`
+to use another one.
+
+## Why it starts fast
+
+- If you build for your own system, Kipferl compiles your program during the build. The
+  app doesn't compile it at each start.
+- All built-in modules are inside the runtime. Nothing searches for them on the disk.
+- A module costs time only when your program imports it.
+
+A test in our CI builds small apps and stops a change that makes them start much
+slower. [How we measure](https://github.com/niklas-heer/kipferl/blob/main/benchmarks/README.md)
+has the method and the limits.
+
+## Why it is small
+
+The runtime has only what command-line tools need. There are two of them. If your
+program uses no database, no network and no archives, it gets the smaller one.
+[Runtime profiles](/docs/commands/build#runtime-profiles) has the sizes and the modules
+that need the larger one. The article
+[How builds stay small](/blog/tree-shaken-builds) tells the story behind it.
+
+## How we test against Python
+
+Every change runs many small programs in CPython and in Kipferl. The tests compare
+the output, the errors and the exit status. A second test combines operators, methods
+and built-in functions with values of all built-in types. If a result differs and
+nobody has written down why, the change can't go in.
+
+The numbers on this website and in the README come from these runs. Before 0.10.0 we
+showed a perfect score from our own tests. That was misleading, because those tests
+also accepted wrong results.
+
+A name without a test can still be wrong. The
+[status page](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md)
+shows what is tested, and
+[this description](https://github.com/niklas-heer/kipferl/blob/main/conformance/README.md)
+explains the tests.
+
+## Why PocketPy and not MicroPython
+
+We looked at both. MicroPython is made for microcontrollers. PocketPy is made to be
+built into other programs, and it has a small interface for that. This fits a tool
+that packs one program into one file.
+
+## Why Rust
+
+Kipferl was first written in Zig. [Why we moved to Rust](/blog/rust-migration) explains
+the change.
+
+## Where the name comes from
+
+A Kipferl is a pastry in the shape of a crescent. The name is a nod to Bun, and it fits
+the job: Kipferl bakes a Python program into one file. Before version 0.6 the project
+was called μcharm.

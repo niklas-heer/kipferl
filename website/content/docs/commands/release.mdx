@@ -3,13 +3,24 @@ title: Release an app
 description: Build an app for every platform and share it.
 ---
 
-`kipferl release` builds your app for macOS and Linux and writes the files that
-other people need to install it. It uploads nothing unless you ask for it.
+`kipferl release` builds your app for macOS and Linux and writes the files that other
+people need to install it: archives, checksums, an install script and a Homebrew
+formula. It uploads nothing unless you ask for it.
 
 ## 1. Describe the app
 
-Add these keys to `kipferl.json`:
+For a program `hello.py`, such as
 
+{/* docs: file hello.py */}
+```python
+import sys
+
+print("Hello", *sys.argv[1:])
+```
+
+put these keys into `kipferl.json`:
+
+{/* docs: file kipferl.json */}
 ```json
 {
   "entry": "hello.py",
@@ -25,19 +36,23 @@ Add these keys to `kipferl.json`:
 Only `version` is required. [All keys](/docs/commands/projects#describe-the-app-for-a-release) are listed on the projects page. Each key also exists as an option, such as
 `--version 1.0.0`, and the option wins. A single script needs no `kipferl.json`:
 
+{/* docs: run */}
 ```bash
-kipferl release hello.py --version 1.0.0 --repository ada/hello
+kipferl release hello.py --version 1.0.0 --repository ada/hello --dry-run
 ```
 
 ## 2. Look at the plan
 
+{/* docs: run */}
 ```bash
 kipferl release --dry-run
 ```
 
 This shows the files and builds nothing:
 
+{/* docs: output */}
 ```text
+...
   hello-1.0.0-macos-aarch64.tar.gz  macOS (Apple Silicon)
   hello-1.0.0-macos-x86_64.tar.gz   macOS (Intel)
   hello-1.0.0-linux-aarch64.tar.gz  Linux (ARM64)
@@ -46,6 +61,7 @@ This shows the files and builds nothing:
   hello.rb                          Homebrew formula
   RELEASE_NOTES.md                  text for the release page
   SHA256SUMS                        SHA-256 checksums of the files
+...
 ```
 
 The install script and the Homebrew formula contain the download address. They
@@ -54,17 +70,25 @@ address must start with `https://`.
 
 ## 3. Build the files
 
+{/* docs: skip the runtimes of the other systems need a download */}
 ```bash
 kipferl release
 ```
 
-The files are in `dist/release/1.0.0`. Choose another directory with `--output`,
-or only some platforms with `--target linux-x86_64`. You can repeat `--target`.
-A licence file next to `kipferl.json`, such as `LICENSE`, goes into every
-archive.
+Kipferl brings only the runtime for your own system. It downloads the other three
+once and asks before it does. In scripts and CI there is nobody to ask, so the
+command stops there unless you add `--yes`.
 
-Building for another platform may need a download. Kipferl asks first. In CI,
-add `--yes`.
+To build for some systems only, name them. You can repeat `--target`. For your own
+system this needs no download:
+
+{/* docs: skip the target depends on the computer */}
+```bash
+kipferl release --target linux-x86_64
+```
+
+The files are in `dist/release/1.0.0`. Choose another directory with `--output`. A
+licence file next to `kipferl.json`, such as `LICENSE`, goes into every archive.
 
 ## 4. Publish on GitHub
 
@@ -72,6 +96,7 @@ You can upload the files yourself. Or let Kipferl create the release with the
 [GitHub CLI](https://cli.github.com), `gh`. Log in with `gh auth login` first,
 and push the tag:
 
+{/* docs: skip it publishes a release */}
 ```bash
 git tag v1.0.0
 git push origin v1.0.0
@@ -108,6 +133,7 @@ release without any extra option.
 If a file with the same name is your own, or if you have edited a generated
 file, the release stops and changes nothing:
 
+{/* docs: skip the error needs an edited file */}
 ```text
 Error: a release replaces only files that it created itself. These are in the way:
   dist/release/1.0.0/RELEASE_NOTES.md (changed since the last release)

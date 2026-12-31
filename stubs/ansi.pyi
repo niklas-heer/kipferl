@@ -1,24 +1,36 @@
-"""
-ansi - Native module
+"""Escape codes for colors and styles.
+
+Every function returns the code as text and prints nothing.
 """
 
-from typing import Any, Callable, Iterable, Iterator, List, Optional, TypeVar, Union
+from typing import Union
 
-def reset() -> str: ...
-def fg(value: Union[str, int]) -> str:
+def reset() -> str:
     """
-    color can be: name ("red"), hex ("#ff5500"), or int (0-255)
+    End every color and style.
     """
     ...
 
-def bg(value: Union[str, int]) -> str: ...
-def rgb(r: int, g: int, b: int, bg: bool = False) -> str: ...
-def bold() -> str:
+def fg(color: Union[str, int]) -> str:
     """
-    Style Functions
+    Set the text color: a name ("red", "bright_red"), a hex code ("#ff5500") or
+    a number of the palette (0 to 255).
     """
     ...
 
+def bg(color: Union[str, int]) -> str:
+    """
+    Set the background color. It takes the same values as fg().
+    """
+    ...
+
+def rgb(r: int, g: int, b: int, bg: bool = False) -> str:
+    """
+    Set the text color, or the background with bg=True, from 0 to 255 each.
+    """
+    ...
+
+def bold() -> str: ...
 def dim() -> str: ...
 def italic() -> str: ...
 def underline() -> str: ...

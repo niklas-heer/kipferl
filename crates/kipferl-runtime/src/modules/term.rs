@@ -1,70 +1,70 @@
-use std::io::{self, IsTerminal, Read, Write};
+//! `term`: control of the terminal itself. The signatures here are the ones in
+//! `stubs/term.pyi`. A test compares them.
+
+use std::io::{self, BufRead, IsTerminal, Read as _};
 use std::mem::MaybeUninit;
 use std::sync::{Mutex, MutexGuard};
 
-use kipferl_pocketpy_sys as ffi;
-
+use super::py_api::{Args, Error, Obj, Py, PyResult, callback, raise, type_error};
 use super::term_core::{self, DecodedKey};
-use crate::native::{
-    Arguments, NativeFunction, NativeModule, RootFrame, Value, return_string, return_string_bytes,
-    return_value, runtime_error, type_error,
-};
+use super::terminal_output::{flush, terminal_size, write_directly};
+use crate::native::{NativeModule, NativeSignature};
 
-const FUNCTIONS: &[NativeFunction] = &[
-    NativeFunction {
-        name: c"size",
+const SIGNATURES: &[NativeSignature] = &[
+    NativeSignature {
+        signature: c"size()",
         callback: size,
     },
-    NativeFunction {
-        name: c"raw_mode",
+    NativeSignature {
+        signature: c"raw_mode(enabled)",
         callback: raw_mode,
     },
-    NativeFunction {
-        name: c"read_key",
+    NativeSignature {
+        signature: c"read_key()",
         callback: read_key,
     },
-    NativeFunction {
-        name: c"cursor_pos",
+    NativeSignature {
+        signature: c"cursor_pos(x, y)",
         callback: cursor_pos,
     },
-    NativeFunction {
-        name: c"cursor_up",
+    NativeSignature {
+        signature: c"cursor_up(n=1)",
         callback: cursor_up,
     },
-    NativeFunction {
-        name: c"cursor_down",
+    NativeSignature {
+        signature: c"cursor_down(n=1)",
         callback: cursor_down,
     },
-    NativeFunction {
-        name: c"cursor_left",
+    NativeSignature {
+        signature: c"cursor_left(n=1)",
         callback: cursor_left,
     },
-    NativeFunction {
-        name: c"cursor_right",
+    NativeSignature {
+        signature: c"cursor_right(n=1)",
         callback: cursor_right,
     },
-    NativeFunction {
-        name: c"clear",
+    NativeSignature {
+        signature: c"clear()",
         callback: clear,
     },
-    NativeFunction {
-        name: c"clear_line",
+    NativeSignature {
+        signature: c"clear_line()",
         callback: clear_line,
     },
-    NativeFunction {
-        name: c"hide_cursor",
+    NativeSignature {
+        signature: c"hide_cursor()",
         callback: hide_cursor,
     },
-    NativeFunction {
-        name: c"show_cursor",
+    NativeSignature {
+        signature: c"show_cursor()",
         callback: show_cursor,
     },
-    NativeFunction {
-        name: c"is_tty",
+    NativeSignature {
+        signature: c"is_tty()",
         callback: is_tty,
     },
-    NativeFunction {
-        name: c"write",
+    NativeSignature {
+        signature: c"write(text)",
         callback: write,
     },
 ];
@@ -72,8 +72,8 @@ const FUNCTIONS: &[NativeFunction] = &[
 pub(super) const MODULE: NativeModule = NativeModule {
     name: c"term",
     kind: crate::native::NativeModuleKind::Create,
-    functions: FUNCTIONS,
-    signatures: &[],
+    functions: &[],
+    signatures: SIGNATURES,
     int_constants: &[],
     type_aliases: &[],
     initializer: None,
@@ -150,190 +150,96 @@ pub(super) fn shutdown() {
     restore_raw_mode();
 }
 
-fn write_output(bytes: &[u8]) {
-    let mut output = io::stdout().lock();
-    let _ = output.write_all(bytes);
-    let _ = output.flush();
-}
+callback!(size, |_| {
+    // What most terminals start with stands in for one that is not there.
+    let (columns, rows) = terminal_size().unwrap_or((80, 24));
+    Ok(Py::Tuple(vec![
+        Py::Int(i64::from(columns)),
+        Py::Int(i64::from(rows)),
+    ]))
+});
 
-fn return_none() -> bool {
-    let mut roots = RootFrame::new();
-    let none = roots.none();
-    return_value(none)
-}
-
-fn return_bool(value: bool) -> bool {
-    let mut roots = RootFrame::new();
-    let value = roots.boolean(value);
-    return_value(value)
-}
-
-unsafe extern "C" fn size(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 0) {
-        return false;
-    }
-
-    let mut window = MaybeUninit::<libc::winsize>::uninit();
-    // SAFETY: `window` points to writable storage and stdout is a valid file
-    // descriptor. A successful ioctl initializes the structure.
-    let status = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, window.as_mut_ptr()) };
-    let (columns, rows) = if status == -1 {
-        (80_i64, 24_i64)
-    } else {
-        // SAFETY: the successful ioctl initialized `window`.
-        let window = unsafe { window.assume_init() };
-        if window.ws_col == 0 {
-            (80, 24)
-        } else {
-            (i64::from(window.ws_col), i64::from(window.ws_row))
-        }
-    };
-
-    let mut roots = RootFrame::new();
-    let Some(result) = roots.tuple(2) else {
-        return runtime_error(c"failed to create terminal size");
-    };
-    let columns = roots.integer(columns);
-    let rows = roots.integer(rows);
-    if !result.tuple_set(0, columns) || !result.tuple_set(1, rows) {
-        return runtime_error(c"failed to create terminal size");
-    }
-    return_value(result)
-}
-
-unsafe extern "C" fn raw_mode(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
-    let Some(enable) = arguments.get(0).and_then(Value::boolean) else {
-        return type_error(c"expected bool");
-    };
-    if enable {
-        match enable_raw_mode() {
-            Ok(()) => {}
-            Err(RawModeError::Read) => {
-                return runtime_error(c"failed to read terminal settings");
-            }
-            Err(RawModeError::Enable) => return runtime_error(c"failed to enable raw mode"),
-        }
+callback!(raw_mode, |arguments| {
+    let enabled = arguments
+        .get(0)?
+        .value()
+        .boolean()
+        .ok_or_else(|| type_error("expected bool"))?;
+    if enabled {
+        enable_raw_mode().map_err(|error| {
+            let message = match error {
+                RawModeError::Read => "failed to read terminal settings",
+                RawModeError::Enable => "failed to enable raw mode",
+            };
+            raise(Error::Runtime, message)
+        })?;
     } else {
         restore_raw_mode();
     }
-    return_none()
-}
+    Ok(Py::None)
+});
 
-unsafe extern "C" fn read_key(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 0) {
-        return false;
-    }
-    let mut buffer = [0_u8; 8];
-    let count = io::stdin().read(&mut buffer).unwrap_or(0);
-    match term_core::decode_key(buffer.get(..count).unwrap_or_default()) {
-        DecodedKey::None => return_none(),
-        DecodedKey::Named(name) => return_string(name),
-        DecodedKey::Text(bytes) => return_string_bytes(bytes),
-    }
-}
-
-unsafe extern "C" fn cursor_pos(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(2, 2) {
-        return false;
-    }
-    let Some(x) = arguments.get(0).and_then(Value::integer) else {
-        return type_error(c"x must be int");
+/// Take one key from what arrived. Other keys wait for the next calls.
+fn take_key(input: &mut impl BufRead) -> io::Result<Py> {
+    let (key, length) = term_core::decode_key(input.fill_buf()?);
+    let mut text = match key {
+        DecodedKey::None => return Ok(Py::None),
+        DecodedKey::Named(name) => {
+            input.consume(length);
+            return Ok(Py::from(name));
+        }
+        DecodedKey::Text(text) => text.to_vec(),
     };
-    let Some(y) = arguments.get(1).and_then(Value::integer) else {
-        return type_error(c"y must be int");
-    };
-    let Some(sequence) = term_core::cursor_position(x, y) else {
-        return runtime_error(c"failed to format cursor position");
-    };
-    write_output(sequence.as_bytes());
-    return_none()
+    input.consume(length);
+    let missing = term_core::missing_bytes(&text);
+    input.take(missing).read_to_end(&mut text)?;
+    Ok(Py::from(String::from_utf8_lossy(&text).into_owned()))
 }
 
-fn move_cursor(argc: libc::c_int, stack: ffi::py_StackRef, direction: char) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 1) {
-        return false;
-    }
-    let count = arguments.get(0).and_then(Value::integer).unwrap_or(1);
-    let Some(sequence) = term_core::cursor_move(count, direction) else {
-        return runtime_error(c"failed to format cursor move");
-    };
-    write_output(sequence.as_bytes());
-    return_none()
+callback!(read_key, |_| {
+    flush()?;
+    Ok(take_key(&mut io::stdin().lock()).unwrap_or(Py::None))
+});
+
+fn number(value: Obj, name: &str) -> PyResult<i64> {
+    value
+        .value()
+        .integer()
+        .ok_or_else(|| type_error(&format!("{name} must be int")))
 }
 
-unsafe extern "C" fn cursor_up(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    move_cursor(argc, stack, 'A')
+fn send(bytes: &[u8]) -> PyResult<Py> {
+    write_directly(bytes)?;
+    Ok(Py::None)
 }
 
-unsafe extern "C" fn cursor_down(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    move_cursor(argc, stack, 'B')
+callback!(cursor_pos, |arguments| {
+    let x = number(arguments.get(0)?, "x")?;
+    let y = number(arguments.get(1)?, "y")?;
+    let sequence = term_core::cursor_position(x, y)
+        .ok_or_else(|| raise(Error::Runtime, "failed to format cursor position"))?;
+    send(sequence.as_bytes())
+});
+
+fn move_cursor(arguments: &Args, direction: char) -> PyResult<Py> {
+    let count = number(arguments.get(0)?, "n")?;
+    send(term_core::cursor_move(count, direction).as_bytes())
 }
 
-unsafe extern "C" fn cursor_left(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    move_cursor(argc, stack, 'D')
-}
+callback!(cursor_up, |arguments| move_cursor(arguments, 'A'));
+callback!(cursor_down, |arguments| move_cursor(arguments, 'B'));
+callback!(cursor_left, |arguments| move_cursor(arguments, 'D'));
+callback!(cursor_right, |arguments| move_cursor(arguments, 'C'));
+callback!(clear, |_| send(b"\x1b[2J\x1b[H"));
+callback!(clear_line, |_| send(b"\x1b[2K\r"));
+callback!(hide_cursor, |_| send(b"\x1b[?25l"));
+callback!(show_cursor, |_| send(b"\x1b[?25h"));
+callback!(is_tty, |_| Ok(Py::Bool(io::stdout().is_terminal())));
 
-unsafe extern "C" fn cursor_right(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    move_cursor(argc, stack, 'C')
-}
-
-fn fixed_output(argc: libc::c_int, stack: ffi::py_StackRef, bytes: &'static [u8]) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 0) {
-        return false;
-    }
-    write_output(bytes);
-    return_none()
-}
-
-unsafe extern "C" fn clear(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    fixed_output(argc, stack, b"\x1b[2J\x1b[H")
-}
-
-unsafe extern "C" fn clear_line(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    fixed_output(argc, stack, b"\x1b[2K\r")
-}
-
-unsafe extern "C" fn hide_cursor(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    fixed_output(argc, stack, b"\x1b[?25l")
-}
-
-unsafe extern "C" fn show_cursor(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    fixed_output(argc, stack, b"\x1b[?25h")
-}
-
-unsafe extern "C" fn is_tty(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(0, 0) {
-        return false;
-    }
-    return_bool(io::stdout().is_terminal())
-}
-
-unsafe extern "C" fn write(argc: libc::c_int, stack: ffi::py_StackRef) -> bool {
-    // SAFETY: PocketPy supplies an active callback stack containing `argc` values.
-    let arguments = unsafe { Arguments::from_raw(argc, stack) };
-    if !arguments.require_arity(1, 1) {
-        return false;
-    }
-    let Some(text) = arguments.get(0).and_then(Value::string) else {
-        return type_error(c"text must be a string");
-    };
-    write_output(text.as_bytes());
-    return_none()
-}
+callback!(write, |arguments| {
+    let text = arguments
+        .get(0)?
+        .str_bytes()
+        .ok_or_else(|| type_error("text must be a string"))?;
+    send(&text)
+});

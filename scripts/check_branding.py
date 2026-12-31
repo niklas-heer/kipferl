@@ -52,36 +52,26 @@ ALLOWED_LINES = {
         'temporary `ucharm-*` assets, and installs a deprecated `ucharm` command alias',
         'μcharm/ucharm to Kipferl.',
     },
-    # Completed 0.6 publication checklist, retained as historical evidence.
-    'RELEASE_CHECKLIST.md': {
-        'deprecated `ucharm` alias.',
-    },
     # Historical project name explains the Rust migration.
-    'RUST_MIGRATION.md': {
+    'docs/history/rust-migration.md': {
         'The project formerly known as μcharm migrated its native implementation from',
     },
     # Project history and actionable upgrade/removal instructions.
-    'README.md': {
-        '### From μcharm to Kipferl',
-        'Kipferl is the new name for μcharm beginning with the Rust-based 0.6 release.',
-        'The deprecated `ucharm` command alias ended in 0.7.1. Update scripts to invoke',
-        'The temporary `ucharm` migration aliases introduced in 0.6 end in 0.7.1.',
-        'binary. Before 0.6, the project was called μcharm.',
-        'brew uninstall --force ucharm',
-        'for dependency-lock changes. Users with the old μcharm 0.5 formula should replace',
-    },
     # Explicit old-to-current spelling table for upgrading to 0.7.1.
-    'website/content/docs/guides/packages.mdx': {
+    'website/content/docs/guides/upgrading.mdx': {
         '| `UCHARM_*` environment variables | The matching `KIPFERL_*` variables |',
         '| `MCHARM_TEST_KEYS` | `KIPFERL_TEST_KEYS` |',
         '| `from ucharm import ...` | `from kipferl import ...` |',
         '| `ucharm-*` release download filenames | `kipferl-*` filenames from the installation guide |',
         '| `ucharm` command or Homebrew formula | `kipferl` |',
     },
+    # Where the name comes from.
+    'website/content/docs/guides/how-it-works.mdx': {
+        'was called μcharm.',
+    },
     # Uninstalling the old formula requires its original name.
     'website/content/docs/getting-started/installation.mdx': {
-        'If the old μcharm 0.5 Homebrew formula is installed, replace it once.',
-        'The deprecated `ucharm` command, imports, environment variables, and release',
+        'If the old μcharm 0.5 Homebrew formula is installed, replace it once. Kipferl had',
         'brew uninstall --force ucharm',
     },
     # Published 0.6 history with current removal notice and upgrade commands.

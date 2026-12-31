@@ -4,12 +4,11 @@ description: Reproduce the Rust and website setup, investigate failures, and val
 ---
 
 
-This guide is for changing Kipferl itself. To develop a Python application,
-start with [project commands](/docs/commands/projects) and `kipferl dev`.
-The workflow below changes the source checkout. Application developers can
-[install v0.10.0](/docs/getting-started/installation#stable-release) to use
-the new project and package commands without installing the contributor tools.
-Homebrew tracks stable releases; contributor tooling remains in the repository.
+This page is for people who change Kipferl itself. To write a program with Kipferl,
+you need only the [quick start](/docs/getting-started/quick-start).
+
+The repository has more detail in
+[docs/development.md](https://github.com/niklas-heer/kipferl/blob/main/docs/development.md).
 
 ## Reproduce the setup
 
@@ -46,6 +45,27 @@ SDKs, system libraries, and linkers remain host prerequisites; the pins do not
 make different operating systems identical. Run `mise run doctor` to diagnose
 tool drift. Discover the available tasks with `mise tasks ls`.
 
+To move to newer tools, edit the exact versions in `mise.toml`. Keep Rust equal to
+`rust-toolchain.toml` and Bun equal to `website/package.json`. Then write the lock for
+all systems, review it and run `mise run test`:
+
+```bash
+mise lock --platform macos-arm64,macos-x64,linux-arm64,linux-x64
+```
+
+## Find your way in the repository
+
+| Folder | Content |
+| --- | --- |
+| `crates/kipferl-cli` | The commands |
+| `crates/kipferl-runtime` | The runtime and its modules |
+| `crates/kipferl-loader`, `crates/kipferl-format` | The start of an app and the file format of apps |
+| `crates/pocketpy-sys`, `pocketpy/` | The PocketPy engine, our patches and the only place where Rust calls C |
+| `stubs/` | The names and types that editors show |
+| `conformance/` | The comparison with CPython |
+| `tests/`, `benchmarks/` | Older compatibility tests, and measurements |
+| `examples/`, `website/` | Example programs and this website |
+
 ## Choose a feedback loop
 
 ```bash
@@ -73,7 +93,7 @@ filters:
 mise exec -- cargo nextest run --locked -p kipferl-cli --test diagnostics
 ```
 
-Test retries are disabled. Slow tests are reported, then terminated after the
+Tests are never repeated after a failure. Slow tests are reported, then terminated after the
 configured limit. Nextest also fails tests whose descendants retain inherited
 output streams. These checks complement the CI memory sanitizers; they do not
 replace them. Keep doctests in `mise run test-doc`, because nextest does not
@@ -125,6 +145,15 @@ lockfiles deliberately.
 
 ```bash
 mise run runtime 'import json; print(json.dumps({"ok": True}))'
+```
+
+If you port a module, run its Rust test first. Then compare the matching Python file
+with CPython:
+
+```bash
+mise exec -- cargo test -p kipferl-runtime --test crypto_compression_wave
+mise run build-runtime
+mise exec -- python3 tests/compat_runner.py --runtime target/release/pocketpy-kipferl --module io --verbose
 ```
 
 The public CLI embeds prebuilt, target-specific components from
@@ -222,32 +251,12 @@ Content lives in `website/content/docs/`; navigation is controlled by
 current source behavior from published artifacts. Recipe code blocks are
 checked against `examples/recipes/`; edit both together when changing a recipe.
 
-## Release artifact verification
+Commands on the first pages and in the README carry a mark that readers don't see, such
+as `{/* docs: run */}`. `mise run docs-commands` runs them with the `kipferl` that you
+built and compares the output.
 
-Stable v0.7.0 passed validation on all four native targets, with fresh reviewed
-package evidence against each final runtime binary. Candidate hashes and
-catalog approvals were not reused for different binaries. The release pipeline checks
-component checksums and exact versions before embedding them, then tests package
-installation, locked offline restoration, and standalone execution after removing
-the project and caches. Published package reports state the scope and isolation
-used for each target. macOS reviewed hooks use `sandbox-exec`; Linux release
-hooks require an explicit disposable-CI opt-in and `GITHUB_ACTIONS=true`, which
-is a runner trust decision rather than an OS sandbox. Only the pinned reviewed
-`tzdata` hook runs. Local Linux execution has no silent fallback.
+## Publish a release
 
-Starting with 0.7.2, each native release job reruns the pinned 1,000-package
-source audit against its final runtime. The pipeline reuses release metadata
-pins, never old compilation results. It publishes
-`popularity-audit-<target>.json`, its CSV, and
-`popularity-catalog-<target>.json` with checksums. Before building a CLI,
-verification requires complete coverage, matching runtime and target identities,
-matching ranking and artifact pins, and consistent generated exports. The CLI
-embeds its own platform's report and exact compiler blockers. Compilation
-success never becomes a behavioral approval; dependency closures remain
-unverified.
-
-Contributors can dispatch the Release workflow on a branch to run these gates
-without publishing. Only a matching version tag publishes a release, and release
-candidates leave the stable Homebrew formula and latest stable release unchanged.
-Publishing a stable release updates that channel and its Homebrew formula.
-See the [release preparation reference](https://github.com/niklas-heer/kipferl/blob/main/docs/development.md#prepare-a-release-candidate).
+[docs/releasing.md](https://github.com/niklas-heer/kipferl/blob/main/docs/releasing.md)
+has the steps. Anybody with write access can start the Release workflow on a branch to
+build and test all four targets without publishing.

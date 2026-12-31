@@ -1,93 +1,77 @@
 ---
-title: Debugging and dependencies
-description: Understand error messages and choose libraries the runtime supports
+title: If something fails
+description: Read error messages, and find out why an import, a build or a finished app fails
 ---
 
+## Your program stops with a traceback
 
-## Start with the original source
+The traceback names your file and line, also in a finished app. Start with the last
+line of it. While you search, `kipferl dev` runs the program again after each change.
 
-Run `kipferl run` for one execution, or `kipferl dev` to restart after edits.
-Tracebacks identify the application's original filename and line, so open
-that location in your editor. Generated compatibility code should not shift
-your source line numbers, and Kipferl's own startup frames are left out. Fix
-the first relevant application frame, then rerun the test that exercises the
-failure.
+As in Python, the traceback goes to stderr and the exit status is 1. The output of
+`app > out.json` therefore stays clean. Use `2>&1` if you want both in one file.
 
-As in CPython, an uncaught exception prints its traceback on stderr and exits
-with status 1; stdout holds only what the program printed. Redirecting output,
-as in `app > out.json`, therefore keeps the traceback out of the file. Use
-`2>&1` when you want both in one place. Kipferl 0.7 and earlier printed
-tracebacks on stdout.
+## The program works in Python, but not here
 
-## Colour and NO_COLOR
+Run [`kipferl check`](/docs/commands/check). It names known problems in your program
+without running it. Then look at
+[Differences from CPython](/docs/guides/differences). Three things surprise people most:
 
-Kipferl's own messages are styled only when they go to a terminal. Setting
-`NO_COLOR` to any non-empty value turns styling off, and `CLICOLOR_FORCE`
-(any value except `0`) or `FORCE_COLOR` (any value except `0` and `false`)
-turns it on for pipes and files. `NO_COLOR` wins when both are set, and
-`TERM=dumb` counts as no terminal. Your application's own output follows the
-[module rules](/docs/modules/tui#colors-and-no_color).
+- Integers have 64 bits. A larger result raises `OverflowError`.
+- `__del__` never runs. Use `with` to clean up.
+- `threading`, `asyncio` and `socket` are missing.
 
-If a packaged app behaves differently, rebuild it after changes and run the
-new executable from an unrelated directory. Check that required data files
-are bundled and addressed relative to `__file__`; caller-provided files should
-remain relative to the caller's working directory.
+After `import input`, the name `input` is the module of Kipferl. Then ask with
+`input.prompt("Your name:")`. Without that import, `input("Your name: ")` works as in
+Python.
 
-## An import is unsupported
+## An import fails
 
-Kipferl embeds PocketPy and a curated standard library. Use `kipferl add` for
-compatible pure-Python PyPI wheels; it does not use pip or load CPython C extensions. Modules such as `requests`,
-`httpx`, and `numpy` are not part of the runtime. Use built-in `http.client`
-for HTTP, `csv` and `json` for tabular and structured data, and the documented
-native modules for terminal output and prompts.
+A package in your own Python installation does not exist for Kipferl. Find out what kind
+of module it is:
 
-The build checks static imports, including imports in bundled local modules,
-and reports unsupported dependencies before success. Use `kipferl deps catalog`
-for tested versions and known incompatibilities, or keep compatible pure-Python
-helpers inside the project. See [PyPI packages](/docs/guides/packages). Package availability on your own
-CPython installation does not make that package available in the standalone
-app. `--full-runtime` includes optional built-in capabilities; it does not add
-dependencies or CPython compatibility.
+| Import | What to do |
+| --- | --- |
+| Part of Python, such as `asyncio` | Look at the [module list](/docs/modules). If it's missing, you need another way |
+| `requests` or `httpx` | Use [`http.client`](/docs/modules#fetch-something-over-http) |
+| `numpy`, `pandas` and other packages with native code | They can't work |
+| Another package from PyPI | [Try `kipferl add`](/docs/guides/packages). Many packages don't work yet |
+| Your own file | Keep it next to the script, or see [Packaging an app](/docs/guides/packaging) |
 
-If the program works without the module, put the import in a `try` and catch
-`ImportError`. See [Optional imports](/docs/commands/build#optional-imports).
-[`kipferl check`](/docs/commands/check) lists every problem before you build.
+If your program works without the module, put the import into a `try` and catch
+`ImportError`. `kipferl build` accepts
+[such optional imports](/docs/commands/build#optional-imports).
 
-Dynamic import names cannot always be checked ahead of time. Test every
-application path that computes module names, and use the supported dependency
-list and [packaging guide](/docs/guides/packaging) to make inclusion explicit.
+The build finds imports by reading your files. It can't see a name that your program
+puts together while it runs. Add an
+ordinary `import` for it, [as explained here](/docs/guides/packaging#what-is-included).
+`--full-runtime` adds all built-in modules. It adds no packages.
 
-## Know the compatibility boundaries
+## The finished app behaves differently
 
-Use the [module reference](/docs/modules) and checked-in
-[status page](https://github.com/niklas-heer/kipferl/blob/main/conformance/STATUS.md)
-for current coverage. A familiar module name does not imply its complete
-CPython API is implemented. The [tested recipes](/docs/guides/recipes) provide
-working starting points using the supported surface.
+Build it again after every change. Start it from another folder: this shows whether a
+file is missing. Files that you pack belong next to `__file__`. Files of the user belong
+to the folder where they start the app. [Packaging an app](/docs/guides/packaging)
+explains both.
 
-[`kipferl check`](/docs/commands/check) lists what in your program Kipferl does
-not support. [Differences from CPython](/docs/guides/differences) explains the
-rest. Integers have 64 bits: a larger result raises `OverflowError`.
+If the app starts another program, such as `git`, that program must exist on the other
+computer. Kipferl can't pack it. Show a clear message if it is missing.
 
-For interactive input, use `input.prompt("Your name:")` after `import input`.
-The imported `input` is a module and cannot be called as `input(...)`.
+## `kipferl.json` or the tests fail
 
-## Configuration or test failures
+- JSON needs double quotes. It has no comments and no comma after the last entry.
+- Paths in `kipferl.json` start at the folder of that file.
+- `kipferl test` runs your own `test_*.py` files. `kipferl test --compat` belongs to the
+  development of Kipferl and works only in its source code.
 
-Use JSON syntax in `kipferl.json`: double-quoted keys, no comments, and no
-trailing commas. Check that its entry, tests, and asset paths exist relative to
-the project root. `kipferl test` runs your application test scripts; use
-`--compat` only when developing Kipferl itself.
+## Too much or too little colour [#colour-and-no_color]
 
-If an app launches external commands such as `git`, those commands must exist
-on the recipient's machine. They are separate from the embedded Python runtime
-and are not automatically packaged. Handle a missing command with an actionable
-message, or use built-in filesystem APIs as the repository recipe does.
+Kipferl uses colour only in a terminal. Set `NO_COLOR=1` to switch it off, or
+`FORCE_COLOR=1` to keep it in pipes and files. `NO_COLOR` wins. `CLICOLOR_FORCE=1`
+works like `FORCE_COLOR=1`, and `TERM=dumb` counts as no terminal. For the output of
+your own program, see [the rules of `tui`](/docs/modules/tui#colors-and-no_color).
 
-## A Rust contributor check fails
+## You found a bug
 
-Use [Developing Kipferl](/docs/guides/development) for Bacon, nextest, the full
-restriction audit, and report locations. Python application tracebacks and
-Rust compiler/test diagnostics come from different layers; a native runtime
-change should be tested against the newly compiled runtime before refreshing
-the CLI's embedded components.
+Please [report it](https://github.com/niklas-heer/kipferl/issues) with a small program
+that shows it, and the output of `kipferl --version`.

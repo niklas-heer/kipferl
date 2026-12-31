@@ -151,7 +151,7 @@ for i in range(4000):
     assert styled == '\x1b[1;38;2;170;187;204m界\x1b[0m'
     assert tui.visible_len(styled) == 2
     expected = '\x1b[38;2;' + str(i % 256) + ';' + str((i + 1) % 256) + ';' + str((i + 2) % 256) + 'm'
-    assert ansi.rgb(i, i + 1, i + 2) == expected
+    assert ansi.rgb(i % 256, (i + 1) % 256, (i + 2) % 256) == expected
     assert input.select('', []) is None
     assert input.multiselect('', []) == []
     assert len(term.size()) == 2

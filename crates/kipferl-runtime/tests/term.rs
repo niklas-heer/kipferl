@@ -16,7 +16,7 @@ assert term.is_tty() is False\n\
 assert term.cursor_pos(2, 3) is None\n\
 assert term.cursor_up() is None\n\
 assert term.cursor_down(2) is None\n\
-assert term.cursor_left('defaults-to-one') is None\n\
+assert term.cursor_left(n=1) is None\n\
 assert term.cursor_right(-4) is None\n\
 assert term.clear() is None\n\
 assert term.clear_line() is None\n\
@@ -29,9 +29,18 @@ assert term.write('done') is None",
     assert!(output.status.success(), "{}", diagnostic(&output));
     assert_eq!(
         output.stdout,
-        b"\x1b[4;3H\x1b[1A\x1b[2B\x1b[1D\x1b[-4C\x1b[2J\x1b[H\x1b[2K\r\x1b[?25l\x1b[?25hdone"
+        b"\x1b[4;3H\x1b[1A\x1b[2B\x1b[1D\x1b[2J\x1b[H\x1b[2K\r\x1b[?25l\x1b[?25hdone"
     );
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn output_keeps_its_place_between_prints() {
+    let output = run(
+        "import term; print('1'); term.write('2\\n'); print('3')",
+        b"",
+    );
+    assert_eq!(text(&output.stdout), "1\n2\n3\n");
 }
 
 #[test]
@@ -51,7 +60,7 @@ fn decodes_terminal_keys() {
         (&b"\x7f"[..], "'backspace'\n"),
         (&b"\t"[..], "'tab'\n"),
         (&b"\x03"[..], "'ctrl-c'\n"),
-        (&b"abc"[..], "'abc'\n"),
+        (&b"abc"[..], "'a'\n"),
         ("é".as_bytes(), "'é'\n"),
         (&b"\x1b[Z"[..], "'\\x1b[Z'\n"),
     ] {
@@ -61,6 +70,12 @@ fn decodes_terminal_keys() {
         assert!(output.stderr.is_empty());
     }
 
+    let output = run(
+        "import term\nwhile key := term.read_key(): print(repr(key))",
+        "\x1b[A\x1bOBaé界".as_bytes(),
+    );
+    assert_eq!(text(&output.stdout), "'up'\n'down'\n'a'\n'é'\n'界'\n");
+
     let output = run("import term; print(repr(term.read_key()))", b"");
     assert!(output.status.success(), "{}", diagnostic(&output));
     assert_eq!(text(&output.stdout), "None\n");
@@ -69,10 +84,13 @@ fn decodes_terminal_keys() {
 #[test]
 fn preserves_terminal_argument_and_formatting_errors() {
     for (source, expected) in [
-        ("import term; term.size(1)", "TypeError: too many arguments"),
+        (
+            "import term; term.size(1)",
+            "TypeError: size() takes 0 positional arguments but 1 was given",
+        ),
         (
             "import term; term.raw_mode()",
-            "TypeError: too few arguments",
+            "TypeError: raw_mode() missing 1 required positional argument: 'enabled'",
         ),
         ("import term; term.raw_mode(1)", "TypeError: expected bool"),
         (
@@ -92,8 +110,8 @@ fn preserves_terminal_argument_and_formatting_errors() {
             "RuntimeError: failed to format cursor position",
         ),
         (
-            "import term; term.cursor_up(-9223372036854775807 - 1)",
-            "RuntimeError: failed to format cursor move",
+            "import term; term.cursor_up('x')",
+            "TypeError: n must be int",
         ),
         (
             "import term; term.raw_mode(True)",

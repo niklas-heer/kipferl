@@ -268,6 +268,10 @@ jobs:
           python3 scripts/check_recipes.py
           --runtime target/${{ matrix.target }}/release/pocketpy-kipferl
           --cli target/${{ matrix.target }}/release/kipferl
+      - name: Run the commands of the README and the first documentation pages
+        run: >-
+          python3 scripts/check_docs_commands.py
+          --kipferl target/${{ matrix.target }}/release/kipferl
       - name: Verify package installation, offline sync, and detached application
         run: >-
           python3 scripts/check_release_packages.py

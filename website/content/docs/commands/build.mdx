@@ -4,77 +4,87 @@ description: Package local modules and resources into a standalone executable.
 ---
 
 
-`kipferl build` packages a Python script for macOS or Linux. The default
-`universal` mode produces one executable containing the loader, Rust-hosted
-PocketPy runtime, and transformed application. The target machine does not need
-Kipferl, Python, Rust, or Cargo installed.
+`kipferl build` turns a Python script into one executable for macOS or Linux. The
+computer that runs it needs no Python and no Kipferl.
 
+Save this as `app.py`:
+
+{/* docs: file app.py */}
+```python
+print("Hello from one file")
+```
+
+{/* docs: run */}
 ```bash
 kipferl build app.py -o app
 ./app
 ```
 
-## Project defaults and resources
-
-Inside a project, `kipferl build` uses the entry and output saved in
-`kipferl.json`. An explicit script or `-o` overrides those values. Local Python
-modules are included in the application bundle. Add fixed resources with
-repeatable `--asset` options or the configuration's `assets` list:
-
-```bash
-kipferl build --asset assets --asset templates
+{/* docs: ends */}
+```text
+Hello from one file
 ```
 
-Read bundled resources relative to the module's `__file__`, not the caller's
-working directory. Static imports are checked before build success, including
-imports in bundled local modules. See the [packaging guide](/docs/guides/packaging)
-for inclusion boundaries, a complete resource example, and portability checks.
+In a [project](/docs/commands/projects), `kipferl build` alone is enough. It takes the
+script and the output from `kipferl.json`.
+
+The build packs your own Python modules and the
+[packages from PyPI](/docs/guides/packages) that your program imports. If an import
+can't work, the build stops and says why.
+
+## Data files
+
+Name each file or folder that your program reads, either with `--asset` or in the
+`assets` list of `kipferl.json`. The path must exist and lie inside the project:
+
+{/* docs: skip packaging.mdx builds a complete example */}
+```bash
+kipferl build app.py -o app --asset templates --asset words.txt
+```
+
+Read these files relative to `__file__`. [Portable applications](/docs/guides/packaging)
+has a complete example and the limits.
 
 ## Runtime profiles
 
-Kipferl analyzes static imports and selects one of two prebuilt runtimes. This
-is profile-based tree shaking: optional Rust dependency trees are removed at
-compile time, while users still get a fast build without installing a compiler.
+Kipferl has two prebuilt runtimes. It reads the imports of your program and takes the
+smaller one if that is enough. If it can't tell, it takes the larger one. You never
+need a compiler.
 
-| Profile | Selected for | Hello world on Linux (x86_64) |
+| Profile | Used for | Hello world on Linux (x86_64) |
 |---------|--------------|-----------------------|
-| `core` | Common CLI, filesystem, process, data, and presentation modules | 2.8 MB |
-| `full` | Optional capabilities, dynamic code/imports, or an explicit override | 5.6 MB |
+| `core` | Most command-line tools | 2.8 MB |
+| `full` | Programs that import a module from the next table, and code that Kipferl can't predict | 5.6 MB |
 
 The size also depends on the system and on your own files.
 
-The core profile includes JSON, CSV, XML, INI/configparser, argparse, `re`,
-collections, filesystem/path APIs, subprocess, signals, logging, `tui`, and the
-rest of the dependency-light runtime surface. These imports select the full
-profile:
+JSON, CSV, regular expressions, files, subprocesses and output with `tui` all work in
+the small runtime. These modules need the larger one:
 
 | Capability | Imports |
 |------------|---------|
 | Archives | `gzip`, `tarfile`, `zipfile` |
 | Cryptography | `hashlib`, `hmac` |
 | HTTP and TLS | `http.client` |
-| Interactive Ratatui prompts | `input` |
+| Menus and prompts | `input` |
 | Extended formats | `kdl`, `toml`, `tomllib`, `yaml` |
 | Database | `sqlite3` |
-| Other modules | `calendar`, `cmath`, `getopt`, `optparse`, `pprint` |
+| Other modules | `calendar`, `cmath`, `fileinput`, `getopt`, `grp`, `optparse`, `pprint`, `pwd`, `unicodedata` |
 
-Kipferl chooses the full profile for dynamic code or import operations such as
-`__import__`, `importlib`, `exec`, and `eval`. Relative imports within local
-packages are resolved during bundling, so they do not automatically force the
-full runtime. Projects with installed PyPI dependencies select the full runtime
-used for their compatibility checks. A missing module stops the build unless the
-program can do without it (see [Optional imports](#optional-imports)). A larger
-runtime does not install missing packages. The build output shows the selected
-profile and its reasons.
+`__import__`, `importlib`, `exec` and `eval` also need the larger runtime, because
+Kipferl can't know what they load. So do packages from PyPI, because we test them
+with it. The build says what it took and why:
 
+{/* docs: skip a program with sqlite3 prints this */}
 ```text
 ✓ Runtime profile full (all built-in modules)
   Full runtime: sqlite3 requires the SQLite capability
 ```
 
-Use `--full-runtime` to include every supported built-in capability explicitly.
-It does not discover local files referenced only by dynamic import names:
+`--full-runtime` takes the larger runtime in any case. It adds no packages and no
+files:
 
+{/* docs: run */}
 ```bash
 kipferl build app.py -o app --full-runtime
 ```
@@ -83,6 +93,7 @@ kipferl build app.py -o app --full-runtime
 
 Some programs use a package only if it is installed:
 
+{/* docs: file hello.py */}
 ```python
 import sys
 try:
@@ -94,8 +105,16 @@ except ImportError:
 If `rich` is installed with `kipferl add`, `kipferl build` packs it. If it is
 missing, the build continues and tells you:
 
+{/* docs: run */}
+```bash
+kipferl build hello.py -o hello
+```
+
+{/* docs: output */}
 ```text
+...
 Left out optional modules that are missing here: rich (hello.py:3)
+...
 ```
 
 In the finished app, the import raises `ModuleNotFoundError`, as in Python, so
@@ -113,6 +132,7 @@ The place of the import decides what happens when a module is missing:
 
 The warning looks like this:
 
+{/* docs: skip a program with matplotlib in a function prints this */}
 ```text
 Warning: a module is missing. The app fails if it gets to this import:
   matplotlib (hello.py:8)
@@ -126,8 +146,9 @@ the package or handle the error.
 [`kipferl check`](/docs/commands/check) is stricter here. It reports such an import as `unsupported`
 and exits with 1.
 
-## Targets
+## Build for another system [#targets]
 
+{/* docs: skip the runtimes of other systems need a download */}
 ```bash
 kipferl build app.py -o app-macos --target macos-aarch64
 kipferl build app.py -o app-intel --target macos-x86_64
@@ -135,27 +156,41 @@ kipferl build app.py -o app-linux --target linux-x86_64
 kipferl build app.py -o app-linux-arm --target linux-aarch64
 ```
 
-Cross-builds reuse matching local or cached components. If a component is
-missing, Kipferl offers to download the matching release asset and verifies its
-SHA-256 checksum before packaging. Since 0.9.1 it asks only on a terminal and
-treats closed input as "no"; pass `--yes` in scripts and CI. Linux artifacts are
-statically linked with musl and do not depend on a target system libc.
+Kipferl has the runtimes for your own system inside. For another system it downloads
+them once from the GitHub release and verifies the SHA-256 checksum. It asks first.
+Without a terminal it stops instead, so pass `--yes` in scripts and CI.
+
+A build for Linux needs no C library on the other computer. Try the result on a
+computer with that system before you share it.
 
 ## Other modes
 
-| Mode | Output | Runtime requirement |
-|------|--------|---------------------|
-| `universal` | Native standalone executable | None |
-| `executable` | Shell wrapper | `pocketpy-kipferl` on `PATH` |
-| `single` | Transformed Python source | `pocketpy-kipferl` on `PATH` |
+With two other modes, the runtime is not part of the result:
 
+| Mode | Output | Needs `pocketpy-kipferl` |
+|------|--------|---------------------|
+| `universal` (default) | One executable | No |
+| `executable` | A shell script of a few KB | Yes |
+| `single` | A Python file of a few KB | Yes |
+
+{/* docs: run */}
 ```bash
-kipferl build app.py -o app --mode executable
-kipferl build app.py -o dist/app-bundled.py --mode single
+kipferl build app.py -o app-small --mode executable
+kipferl build app.py -o app-small.py --mode single
 ```
 
-`--full-runtime` only applies to universal builds because the other modes do not
-embed a runtime.
+`pocketpy-kipferl` is the runtime as a program of its own. The Homebrew formula
+installs only `kipferl`. Every computer that runs such a file needs the runtime of
+the same version:
 
-Since 0.9.1, `kipferl build` refuses an `-o` path that names the input script,
-a bundled module or an asset.
+1. Download the file for its system, such as `pocketpy-kipferl-linux-x86_64`, from
+   the [release page](https://github.com/niklas-heer/kipferl/releases).
+2. Verify it with the `.sha256` file next to it.
+3. Make it executable and save it as `pocketpy-kipferl` in a folder of your `PATH`.
+
+Without the runtime, `./app-small` stops with `Error: pocketpy not found`.
+
+## Files that a build replaces
+
+`kipferl build` replaces an older result. It refuses an output path that names your
+script, one of its modules or a data file.

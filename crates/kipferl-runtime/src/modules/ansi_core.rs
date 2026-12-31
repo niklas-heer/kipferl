@@ -20,69 +20,47 @@ const BACKGROUND_CODES: &[&str; 16] = &[
     "106", "107",
 ];
 
-pub(super) fn foreground(value: i64) -> String {
-    match u8::try_from(value) {
-        Ok(index @ 0..=15) => format!(
-            "\x1b[{}m",
-            FOREGROUND_CODES
-                .get(usize::from(index))
-                .copied()
-                .unwrap_or_default()
-        ),
-        Ok(index) => format!("\x1b[38;5;{index}m"),
-        Err(_) => String::new(),
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Color {
+    /// A colour of the palette. The first 16 are the named ones.
+    Index(u8),
+    Rgb(u8, u8, u8),
 }
 
-pub(super) fn background(value: i64) -> String {
-    match u8::try_from(value) {
-        Ok(index @ 0..=15) => format!(
-            "\x1b[{}m",
+impl Color {
+    /// A name such as `red` or `bright_red`, or a hex code such as `#ff5500`.
+    pub fn parse(value: &str) -> Option<Self> {
+        if value.starts_with('#') {
+            return parse_hex(value).map(|(red, green, blue)| Self::Rgb(red, green, blue));
+        }
+        color_index(value).map(Self::Index)
+    }
+
+    /// What stands between `ESC [` and `m`.
+    pub fn code(self, background: bool) -> String {
+        let named = if background {
             BACKGROUND_CODES
+        } else {
+            FOREGROUND_CODES
+        };
+        let channel = if background { 48 } else { 38 };
+        match self {
+            Self::Index(index) => named
                 .get(usize::from(index))
-                .copied()
-                .unwrap_or_default()
-        ),
-        Ok(index) => format!("\x1b[48;5;{index}m"),
-        Err(_) => String::new(),
+                .map_or_else(|| format!("{channel};5;{index}"), ToString::to_string),
+            Self::Rgb(red, green, blue) => format!("{channel};2;{red};{green};{blue}"),
+        }
     }
-}
 
-pub(super) fn named_foreground(value: &str) -> String {
-    match color_index(value) {
-        Some(index @ 0..=15) => foreground(i64::from(index)),
-        _ => String::new(),
+    pub fn sequence(self, background: bool) -> String {
+        format!("\x1b[{}m", self.code(background))
     }
-}
-
-pub(super) fn named_background(value: &str) -> String {
-    match color_index(value) {
-        Some(index @ 0..=15) => background(i64::from(index)),
-        _ => String::new(),
-    }
-}
-
-pub(super) fn hex_foreground(value: &str) -> String {
-    parse_hex(value).map_or_else(String::new, |(red, green, blue)| {
-        rgb(red, green, blue, false)
-    })
-}
-
-pub(super) fn hex_background(value: &str) -> String {
-    parse_hex(value).map_or_else(String::new, |(red, green, blue)| {
-        rgb(red, green, blue, true)
-    })
-}
-
-pub(super) fn rgb(red: u8, green: u8, blue: u8, background: bool) -> String {
-    let channel = if background { 48 } else { 38 };
-    format!("\x1b[{channel};2;{red};{green};{blue}m")
 }
 
 fn color_index(value: &str) -> Option<u8> {
     if let Some(name) = value.strip_prefix("bright_") {
         return STANDARD_COLORS.iter().find_map(|&(candidate, index)| {
-            (candidate == name).then_some(index.saturating_add(8))
+            (candidate == name && index < 8).then_some(index.saturating_add(8))
         });
     }
     STANDARD_COLORS
@@ -90,7 +68,7 @@ fn color_index(value: &str) -> Option<u8> {
         .find_map(|&(candidate, index)| (candidate == value).then_some(index))
 }
 
-pub(super) fn parse_hex(value: &str) -> Option<(u8, u8, u8)> {
+fn parse_hex(value: &str) -> Option<(u8, u8, u8)> {
     let value = value.strip_prefix('#')?;
     match value.as_bytes() {
         [red, green, blue] => Some((
@@ -120,20 +98,27 @@ fn hex_digit(value: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{background, foreground, hex_background, hex_foreground, named_foreground, rgb};
+    use super::Color;
 
     #[test]
-    fn matches_zig_color_vectors() {
-        assert_eq!(named_foreground("red"), "\x1b[31m");
-        assert_eq!(named_foreground("bright_red"), "\x1b[91m");
-        assert_eq!(named_foreground("bright_gray"), "");
-        assert_eq!(named_foreground("purple"), "");
-        assert_eq!(foreground(196), "\x1b[38;5;196m");
-        assert_eq!(foreground(-1), "");
-        assert_eq!(background(255), "\x1b[48;5;255m");
-        assert_eq!(hex_foreground("#ff5500"), "\x1b[38;2;255;85;0m");
-        assert_eq!(hex_background("#f50"), "\x1b[48;2;255;85;0m");
-        assert_eq!(hex_foreground("ff5500"), "");
-        assert_eq!(rgb(1, 2, 3, false), "\x1b[38;2;1;2;3m");
+    fn colours_have_names_hex_codes_and_numbers() {
+        for (name, foreground, background) in [
+            ("black", "30", "40"),
+            ("red", "31", "41"),
+            ("grey", "90", "100"),
+            ("bright_red", "91", "101"),
+            ("bright_white", "97", "107"),
+            ("#ff5500", "38;2;255;85;0", "48;2;255;85;0"),
+            ("#f50", "38;2;255;85;0", "48;2;255;85;0"),
+        ] {
+            let color = Color::parse(name).expect(name);
+            assert_eq!(color.code(false), foreground);
+            assert_eq!(color.code(true), background);
+        }
+        assert_eq!(Color::Index(196).sequence(false), "\x1b[38;5;196m");
+        assert_eq!(Color::Index(255).sequence(true), "\x1b[48;5;255m");
+        for wrong in ["", "purple", "bright_gray", "ff5500", "#ggg", "#12345", "#"] {
+            assert_eq!(Color::parse(wrong), None, "{wrong}");
+        }
     }
 }

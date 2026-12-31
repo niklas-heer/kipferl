@@ -71,15 +71,14 @@ The catalog speeds up dependency checks with reusable evidence. It is an **allow
 
 `tested` means all Python sources compiled and the checked-in behavior hook passed within its stated scope. `incompatible` means this exact artifact has a demonstrated syntax, API, behavior, or native-wheel blocker. `unverified` means evidence is missing or incomplete. Source compilation and successful imports cannot establish compatibility for unexercised paths, dynamic imports, optional extras, or every use of a library. Each dependency is assessed separately before installation; a tested parent never waives a dependency's failures.
 
-## Stable 0.10 release
+## What a release contains
 
 [v0.10.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.10.0)
 provides the package manager and compatibility catalog on macOS/Linux ARM64 and
 x86_64. Use the [stable installation guide](https://kipferl.dev/docs/getting-started/installation#stable-release)
 for Homebrew or a platform download with checksum verification. Read the
 [release story](https://kipferl.dev/blog/kipferl-0-7) and
-[0.7 upgrade notes](https://kipferl.dev/docs/guides/packages#upgrade-to-072)
-before migrating from v0.6 or a release candidate.
+[upgrade notes](https://kipferl.dev/docs/guides/upgrading) before you change versions.
 
 Each platform's release runtime gets fresh reviewed evidence on its native
 runner before the CLI is built. Release verification produces
@@ -190,7 +189,7 @@ Version 0.7 changes dynamic dotted imports: `__import__("http.client")` returns
 `import http.client as client` for the child module, or a nonempty positional
 fromlist with `__import__`. Relative from-import statements work; nonzero dynamic
 import levels, namespace packages, and custom finders remain unsupported. See
-the [0.7 upgrade notes](https://kipferl.dev/docs/guides/packages#upgrade-to-072) before migrating
+the [upgrade notes](https://kipferl.dev/docs/guides/upgrading#upgrade-to-070) before migrating
 code that relied on the earlier leaf-return behavior.
 
 ## Schema
@@ -213,7 +212,7 @@ The next [dotted-import comparison](dotted-import-comparison.md) reuses the same
 
 The two limits are explicit: awscli's wheel exceeded the extraction bound, and ddtrace's release-history JSON exceeded the metadata download bound. A package that contains no `.py` files, such as a stub or dependency-only distribution, remains unverified; it does not acquire a compatibility guarantee from an empty compilation pass. The audit preserves declared dependencies but does not resolve or test the entire dependency closure for each of the 1,000 projects.
 
-Read the [summary](popularity-audit.md), [complete JSON](popularity-audit.json), or [CSV](popularity-audit.csv). The website displays the canonical macOS ARM64 report. Release CLIs embed the independently generated report for their own exact runtime and target; development builds identify when their runtime differs from the one screened. `popularity-catalog.json` contains only the exact, hash-verified syntax failures, and the CLI combines these with the original reviewed catalog while deduplicating identical evidence keys. Metadata-only observations and compilation passes never become a behavioral allowlist entry. All diagnostic and distribution-version claims remain limited to the recorded artifact/runtime/target.
+Read the [summary](popularity-audit.md), [complete JSON](popularity-audit.json), or [CSV](popularity-audit.csv). This report is older than the current release: a CLI has the results for its own runtime, and `kipferl deps audit` shows them. The website displays this macOS ARM64 report. Release CLIs embed the independently generated report for their own exact runtime and target; development builds identify when their runtime differs from the one screened. `popularity-catalog.json` contains only the exact, hash-verified syntax failures, and the CLI combines these with the original reviewed catalog while deduplicating identical evidence keys. Metadata-only observations and compilation passes never become a behavioral allowlist entry. All diagnostic and distribution-version claims remain limited to the recorded artifact/runtime/target.
 
 Run the audit or resume the same snapshot and policy:
 
@@ -224,7 +223,7 @@ mise exec -- python3 scripts/package_popularity_audit.py \
   --workers 4 --limit 1000
 ```
 
-The runner uses up to six workers, official PyPI HTTPS endpoints, SHA-256 verification, safe extraction, a cleared compiler environment, and fail-fast compilation. It does not import package code, run setup scripts or build backends, or execute behavior hooks. Each artifact records how many source files were checked, its total source files, and the remaining files after the first blocker or limit. Requires-Python is interpreted against Kipferl's advertised Python 3.11.0 metadata target, using the pinned development interpreter's bundled pip packaging parser; this does not imply complete Python 3.11 language or library support.
+The runner uses up to six workers, official PyPI HTTPS endpoints, SHA-256 verification, safe extraction, a cleared compiler environment, and fail-fast compilation. It does not import package code, run setup scripts or build backends, or execute behavior hooks. Each artifact records how many source files were checked, its total source files, and the remaining files after the first blocker or limit. The audit reads Requires-Python as Python 3.11.0 (`PYTHON_TARGET` in the script), while `kipferl add` uses 3.12.0 today. A package that needs 3.12 can therefore look worse here than it is. The audit uses the pinned development interpreter's bundled pip packaging parser; this does not imply complete support of that Python version.
 
 Checkpoints and artifact downloads live under ignored `target/package-audit`. A checkpoint identity includes the ranking snapshot hash, runtime binary hash, parser version, advertised Python version, limits, and audit-policy version. Metadata is pinned before artifact work, so resuming does not silently select a newer release. A parser or policy change creates a new checkpoint identity. `--retry-network` retries network failures while retaining metadata already pinned; `--metadata-prefetch PATH` explicitly seeds new pins from previously downloaded raw PyPI JSON instead of making fresh requests. No prefetched metadata is reused implicitly.
 

@@ -530,11 +530,6 @@ impl Value {
         Some(unsafe { slice::from_raw_parts(data, length) }.to_vec())
     }
 
-    pub fn truthy(self) -> bool {
-        // SAFETY: every initialized PocketPy value supports truth conversion.
-        unsafe { ffi::py_tobool(self.raw) }
-    }
-
     pub fn is_type(self, value_type: ffi::py_PredefinedType) -> bool {
         // SAFETY: `self.raw` points to an initialized callback argument, and
         // predefined type identifiers fit PocketPy's `py_Type` representation.
@@ -657,6 +652,7 @@ impl Value {
         })
     }
 
+    #[cfg(any(feature = "http", feature = "sqlite"))]
     pub fn tuple_set(self, index: usize, value: Self) -> bool {
         let Some(length) = self.tuple_len() else {
             return false;
@@ -895,6 +891,7 @@ impl RootFrame {
         root
     }
 
+    #[cfg(any(test, feature = "http", feature = "sqlite"))]
     pub fn tuple(&mut self, length: usize) -> Option<Value> {
         let length = c_int::try_from(length).ok()?;
         let root = self.push();
@@ -973,6 +970,7 @@ pub fn return_value(value: Value) -> bool {
     true
 }
 
+#[cfg(feature = "formats")]
 pub fn return_string(value: &str) -> bool {
     return_string_bytes(value.as_bytes())
 }

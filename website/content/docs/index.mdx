@@ -1,87 +1,87 @@
 ---
 title: Introduction
-description: Build beautiful CLI apps with Python syntax and ship them as compact, standalone binaries.
+description: Write a command-line tool in Python and ship it as one executable file.
 ---
 
+Kipferl turns a command-line script written in Python into one executable file.
+The people who use it need no Python, no `pip` and no virtual environment.
 
-**kipferl** is a CLI toolkit for building beautiful command-line applications with Python syntax, powered by [PocketPy](https://pocketpy.dev).
+A simple app has about 2.8 MB on Linux and starts in under 2 ms on our Linux test
+machine. Your code, your data files and the modules that you use make it larger.
 
-Write a command-line app in Python and ship it as one file for each system. A
-simple app has about 2.8 MB on Linux. Your code, your data files and the
-modules that you use make it larger.
+## Example
 
-[`kipferl check`](/docs/commands/check) tells you what in your program Kipferl
-does not support.
+Save this as `report.py`:
 
-## Why kipferl?
-
-- **Fast startup** - Hello world starts in under 2 ms on our Linux test machine
-- **Standalone binaries** - Recipients need no Python or Kipferl installation; Linux release targets use static musl
-- **Python syntax** - No new language to learn
-- **Beautiful output** - Tables, boxes, progress bars, colors built-in
-- **Interactive prompts** - Select, multiselect, confirm with keyboard navigation
-- **More than 60 modules** - JSON, HTTP, SQLite, regular expressions and more
-
-## From a project to an executable
-
-**Kipferl 0.10.0** includes CLI, API, and interactive
-templates with editor stubs, tests, and project defaults, plus compatibility-checked
-PyPI dependencies. [Install the stable release](/docs/getting-started/installation#stable-release),
-follow the [first-app tutorial](/docs/getting-started/quick-start), then add
-[local modules and assets](/docs/guides/packaging). Read the
-[upgrade notes](/docs/guides/packages#upgrade-to-0100) before you move an existing
-project to this version.
-
-## Quick Example
-
+{/* docs: file report.py */}
 ```python
 import tui
-import input
 
-# Beautiful boxes
-tui.box("Welcome to my app!", title="Hello", border_color="cyan")
-
-# Interactive prompts
-choice = input.select("Pick an option:", ["Deploy", "Test", "Exit"])
-
-# Formatted tables
+tui.box("All systems are up.", title="Status", border_color="green")
 tui.table([
-    ["Status", "Count"],
-    ["Passed", "42"],
-    ["Failed", "0"],
+    ["Server", "Load"],
+    ["web-1", "12%"],
+    ["web-2", "48%"],
 ], headers=True)
-
-tui.success(f"Selected: {choice}")
+tui.success("2 servers checked")
 ```
 
-## What's Different?
+Build it and run it:
 
-Kipferl runs most Python 3.12 code, but not every Python program. It is made for
-command-line apps:
+{/* docs: run */}
+```bash
+kipferl build report.py -o report
+./report
+```
 
-| Capability | Kipferl | CPython |
-| --- | --- | --- |
-| Distribution | Target-specific executable with an embedded runtime | Interpreter plus application; packaging tools are available |
-| Dependencies | Built-ins, local code, and compatible PyPI wheels; external commands remain external | Standard library and pip ecosystem |
-| Python compatibility | Most of Python 3.12, with [known differences](/docs/guides/differences) | Reference Python implementation |
-| Terminal UI | Built-in output and prompt modules | Third-party packages available |
+The last command prints:
 
-## Next Steps
+{/* docs: ends */}
+```text
+╭─ Status ────────────╮
+│ All systems are up. │
+╰─────────────────────╯
+┌────────┬──────┐
+│ Server │ Load │
+├────────┼──────┤
+│ web-1  │ 12%  │
+│ web-2  │ 48%  │
+└────────┴──────┘
+✓ 2 servers checked
+```
+
+The file `report` runs on every computer with the same operating system and
+processor type.
+
+## Does my script work?
+
+Often, but not always. Kipferl runs Python 3.12 code on its own small runtime, not
+on CPython, the standard Python. [`kipferl check`](/docs/commands/check) names
+the known problems in your program without running it.
+[Differences from CPython](/docs/guides/differences) has the whole list.
+
+## What you get
+
+- **Output and prompts.** [Tables, boxes, progress bars](/docs/modules/tui),
+  [menus and questions](/docs/modules/input) are built in.
+- **Many modules.** They include JSON, HTTP, SQLite and regular expressions.
+  See [all modules](/docs/modules).
+- **Pure Python packages.** [`kipferl add`](/docs/guides/packages) installs those
+  that work with Kipferl.
+- **Builds for macOS and Linux**, from either system, without a compiler.
+- **Everything for a release.** [`kipferl release`](/docs/commands/release) writes the
+  archives, checksums, an install script and a Homebrew formula.
+
+If you need numpy, `async` or any package from PyPI, use CPython with a tool such as
+PyInstaller.
+
+## Next steps
 
 <Cards>
   <Card title="Installation" href="/docs/getting-started/installation" />
-  <Card title="Quick Start" href="/docs/getting-started/quick-start" />
-  <Card title="Build standalone apps" href="/docs/commands/build" />
-  <Card title="Development server" href="/docs/commands/dev" />
-  <Card title="Check a program" href="/docs/commands/check" />
-  <Card title="Release an app" href="/docs/commands/release" />
-  <Card title="PyPI packages and compatibility" href="/docs/guides/packages" />
-  <Card title="Modules and limits" href="/docs/modules" />
-  <Card title="Differences from CPython" href="/docs/guides/differences" />
-  <Card title="Developing Kipferl" href="/docs/guides/development" />
-  <Card title="What's new in 0.7" href="/blog/kipferl-0-7" />
-  <Card title="Kipferl 0.6 archive" href="/blog/kipferl-0-6" />
-  <Card title="Why we moved to Rust" href="/blog/rust-migration" />
-  <Card title="How tree-shaken builds work" href="/blog/tree-shaken-builds" />
-  <Card title="Changelog" href="/changelog" />
+  <Card title="Your first app" href="/docs/getting-started/quick-start" />
+  <Card title="Recipes" href="/docs/guides/recipes" />
+  <Card title="Modules" href="/docs/modules" />
+  <Card title="Upgrade to a new version" href="/docs/guides/upgrading" />
+  <Card title="How Kipferl works" href="/docs/guides/how-it-works" />
 </Cards>

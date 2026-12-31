@@ -126,4 +126,6 @@ Do not restore Zig setup or `cargo-zigbuild` to the normal CI or release path.
 Measure the size, speed and math results of Linux files only with
 `mise run build-like-release`, which uses the C compiler of the releases in a
 container. Files built with another compiler give other numbers.
-See `RUST_MIGRATION.md` and issue #13 for the recorded decisions and gates.
+Follow [docs/releasing.md](docs/releasing.md) for a release. [docs/roadmap.md](docs/roadmap.md)
+says what comes next, and [docs/history/rust-migration.md](docs/history/rust-migration.md)
+and issue #13 have the decisions of the move to Rust.

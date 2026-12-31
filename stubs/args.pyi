@@ -1,8 +1,8 @@
 """
-args - Native module
+args - Command-line arguments without a parser
 """
 
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, TypeVar
+from typing import Any, Dict, List, Optional
 
 def raw() -> List[str]: ...
 def get(index: int, default: Optional[Any] = None) -> Optional[str]: ...

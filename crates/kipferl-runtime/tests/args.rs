@@ -115,8 +115,14 @@ fn roots_constructed_values_across_repeated_allocations() {
 #[test]
 fn preserves_argument_errors() {
     for (source, expected) in [
-        ("import args; args.raw(1)", "TypeError: too many arguments"),
-        ("import args; args.get()", "TypeError: too few arguments"),
+        (
+            "import args; args.raw(1)",
+            "TypeError: raw() takes 0 positional arguments but 1 was given",
+        ),
+        (
+            "import args; args.get()",
+            "TypeError: get() missing 1 required positional argument: 'index'",
+        ),
         ("import args; args.get('0')", "TypeError: index must be int"),
         (
             "import args; args.has(1)",

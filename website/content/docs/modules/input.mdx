@@ -20,18 +20,25 @@ see [Colors and NO_COLOR](/docs/modules/tui#colors-and-no_color).
 
 Single-choice selection with arrow key navigation:
 
+{/* keys: down,enter */}
 ```python
 choice = input.select("Choose a color:", ["Red", "Green", "Blue"])
 print(f"You chose: {choice}")
 ```
 
-Output:
+The user sees this list:
+
+{/* screen: select */}
 ```
-? Choose a color:
-  > Red
-    Green
-    Blue
+╭ ? Choose a color: ───────────────────────────────────────╮
+│❯ Red                                                     │
+│  Green                                                   │
+│  Blue                                                    │
+│[↑/k] up  [↓/j] down  [Enter] select  [Esc/q] cancel      │
+╰──────────────────────────────────────────────────────────╯
 ```
+
+After the answer, one line with the question and the answer takes its place.
 
 ### Parameters
 
@@ -39,11 +46,11 @@ Output:
 |-----------|------|---------|-------------|
 | `prompt` | str | required | Question to display |
 | `choices` | list | required | List of options to choose from |
-| `default` | int | 0 | Index of default selection |
+| `default` | int or str | 0 | Index or text of the choice to start at |
 
 ### Returns
 
-- `str` - The selected choice
+- The selected choice
 - `None` - If cancelled (Escape or Ctrl+C)
 
 ### Navigation
@@ -51,29 +58,34 @@ Output:
 - `↑` / `k` - Move up
 - `↓` / `j` - Move down
 - `Enter` - Confirm selection
-- `Escape` - Cancel
+- `Escape` / `q` / `Ctrl+C` - Cancel
 
 ## Multiselect
 
 Multiple-choice selection with space to toggle:
 
+{/* keys: space,down,down,space,enter */}
 ```python
 features = input.multiselect("Select features:", [
     "Logging",
-    "HTTP Client", 
+    "HTTP Client",
     "Database",
     "Config File"
 ])
 print(f"Selected: {features}")
 ```
 
-Output:
+The user sees this list:
+
+{/* screen: multiselect */}
 ```
-? Select features:
-  ◉ Logging
-  ○ HTTP Client
-  ◉ Database
-  ○ Config File
+╭ ? Select features: ──────────────────────────────────────╮
+│  ◉ Logging                                               │
+│  ○ HTTP Client                                           │
+│❯ ◉ Database                                              │
+│  ○ Config File                                           │
+│↑↓ move · Space toggle · Enter done                       │
+╰──────────────────────────────────────────────────────────╯
 ```
 
 ### Parameters
@@ -82,7 +94,7 @@ Output:
 |-----------|------|---------|-------------|
 | `prompt` | str | required | Question to display |
 | `choices` | list | required | List of options |
-| `defaults` | list | None | List of indices to pre-select |
+| `defaults` | list | None | Texts or indexes of the choices that are on at the start |
 
 ### Returns
 
@@ -95,12 +107,13 @@ Output:
 - `↓` / `j` - Move down
 - `Space` - Toggle selection
 - `Enter` - Confirm
-- `Escape` - Cancel
+- `Escape` / `q` / `Ctrl+C` - Cancel
 
 ## Confirm
 
 Yes/No confirmation prompt:
 
+{/* keys: enter */}
 ```python
 if input.confirm("Deploy to production?", default=False):
     print("Deploying...")
@@ -108,9 +121,10 @@ else:
     print("Cancelled")
 ```
 
-Output:
+Output after Enter:
 ```
-? Deploy to production? (y/N) 
+? Deploy to production? (y/N) No
+Cancelled
 ```
 
 ### Parameters
@@ -129,19 +143,22 @@ Output:
 - `y` / `Y` - Yes
 - `n` / `N` - No
 - `Enter` - Use default
+- `Escape` / `q` / `Ctrl+C` - No
 
 ## Prompt
 
 Text input with optional default:
 
+{/* keys: enter */}
 ```python
 name = input.prompt("Project name:", default="my-app")
 print(f"Creating {name}...")
 ```
 
-Output:
+Output after Enter:
 ```
-? Project name: my-app
+? Project name: (my-app)
+Creating my-app...
 ```
 
 ### Parameters
@@ -153,21 +170,25 @@ Output:
 
 ### Returns
 
-- `str` - The entered text
+- `str` - The entered text. Escape and Ctrl+C give the default, or `""` without one
 
 ## Password
 
 Hidden password input:
 
+{/* keys: a,b,c,enter */}
 ```python
 secret = input.password("API Key:")
-# Input is hidden as user types
+print(f"The key has {len(secret)} characters.")
 ```
 
 Output:
 ```
-? API Key: ********
+? API Key:
+The key has 3 characters.
 ```
+
+Nothing appears while the user types, as in other command-line programs.
 
 ### Parameters
 
@@ -177,10 +198,11 @@ Output:
 
 ### Returns
 
-- `str` - The entered password
+- `str` - The entered password. Escape and Ctrl+C give `""`
 
 ## Example: Full Setup Flow
 
+{/* keys: enter,down,enter,down,space,enter,y */}
 ```python
 import input
 import tui
@@ -203,7 +225,7 @@ features = input.multiselect("Features:", [
     "Config file",
     "HTTP client",
     "Database"
-], defaults=["Logging"])  # Pre-select by value
+], defaults=["Logging"])
 
 # Confirmation
 if input.confirm(f"Create '{name}' with {len(features)} features?"):

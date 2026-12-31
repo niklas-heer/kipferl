@@ -1,6 +1,6 @@
 {
   "patchset_id": "kipferl-pocketpy-vendor-patches",
-  "patchset_version": 85,
+  "patchset_version": 86,
   "tracked_files": [
     {
       "path": "pocketpy/vendor/pocketpy.c",
@@ -659,6 +659,10 @@
     {
       "id": "0091-format-fields",
       "file": "pocketpy/patches/0091-format-fields.patch"
+    },
+    {
+      "id": "0092-assigned-function-names",
+      "file": "pocketpy/patches/0092-assigned-function-names.patch"
     }
   ]
 }

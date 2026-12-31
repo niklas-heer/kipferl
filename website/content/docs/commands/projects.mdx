@@ -6,30 +6,36 @@ description: Useful starter templates, project defaults, tests, editor support, 
 
 ## Start with a template
 
+{/* docs: run */}
 ```bash
 kipferl new my-cli --template cli
 kipferl new api-tool --template api
 kipferl new setup-tool --template interactive
 ```
 
-Project directory and script names use lowercase letters and replace spaces
-and hyphens with underscores: `my-cli` creates `my_cli/` and `my_cli.py`.
+| Template | What the program does |
+| --- | --- |
+| `cli` (default) | Has subcommands and prints a table. It shows which programs are installed and which files are the largest |
+| `api` | Asks GitHub about repositories over HTTPS |
+| `interactive` | Asks questions in the terminal and saves a file |
 
-`cli` is the default: a conventional command-line app with argument parsing.
-`api` starts a JSON client; `interactive` starts a guided terminal app. Each
-normal project includes its entry script, README, `kipferl.json`, a starter
-test, and editor configuration with the runtime's type stubs. Follow the
-generated README for that template's arguments and examples. The starters
-print usage errors on stderr and exit with status 2, so redirecting their
-output captures only results.
+The names of the folder and the script use lower-case letters and `_`, so `my-cli`
+gives you `my_cli/my_cli.py`. Each project has a README with its arguments, a first
+test, `kipferl.json`, and autocomplete for your editor.
 
-`kipferl new my-cli --minimal` creates only the script in the current directory.
-Use this for a one-file experiment. For an existing project, `kipferl init`
-adds editor stubs by default; `kipferl init --help` lists optional integrations.
+For a one-file experiment, create only the script in the current folder:
 
-## Save project defaults
+{/* docs: run */}
+```bash
+kipferl new tryout --minimal
+```
 
-Put a `kipferl.json` next to the entry script:
+For a project that you already have, `kipferl init` adds the files for your editor.
+`kipferl init --ai all` also writes instructions for coding agents.
+
+## The project file
+
+`kipferl.json` lies next to the script that starts the program:
 
 ```json
 {
@@ -41,10 +47,18 @@ Put a `kipferl.json` next to the entry script:
 }
 ```
 
-Paths are relative to the project directory. Kipferl looks in the current
-directory and its ancestors for the nearest configuration. You can run these
-commands without repeating the entry script:
+| Key | Meaning |
+| --- | --- |
+| `entry` | The script that `run`, `dev` and `build` use |
+| `output` | The file that `build` writes |
+| `assets` | [Data files and folders](/docs/guides/packaging) to pack into the app |
+| `tests` | Folders or files with tests |
+| `dependencies` | [Packages from PyPI](/docs/guides/packages). `kipferl add` writes this list |
 
+All paths are relative to the folder of `kipferl.json` and must stay inside it. The
+commands find the file from every subfolder, so you don't have to name the script:
+
+{/* docs: skip the quick start runs these commands in a project */}
 ```bash
 kipferl run
 kipferl dev
@@ -52,18 +66,17 @@ kipferl test
 kipferl build
 ```
 
-An explicit script overrides the configured entry; `-o` overrides the build
-output. Pass application arguments after `--`, for example
-`kipferl run -- --help` or `kipferl dev -- --help`. Only the first `--` belongs to
-Kipferl; your program gets every other one. Configuration errors include
-an explanation so you can fix the file before running the application. Unknown
-keys, absolute paths, parent-directory escapes, non-regular files, and
-configurations larger than 64 KiB are rejected.
+If you name a script or pass `-o`, that wins over the file. Put the arguments for
+your program after `--`, for example `kipferl run -- --help`. Only the first `--`
+belongs to Kipferl.
+
+Kipferl stops with an explanation if the file has an unknown key, a path outside the
+project, or more than 64 KiB.
 
 ## Describe the app for a release
 
 [`kipferl release`](/docs/commands/release) reads these keys from `kipferl.json`. All of them are text.
-Other commands ignore them.
+Other commands ignore them. A new project already has `version` and `description`.
 
 | Key | Meaning | Without it |
 | --- | --- | --- |
@@ -74,39 +87,37 @@ Other commands ignore them.
 | `license` | An [SPDX identifier](https://spdx.org/licenses/), such as `MIT` or `MIT OR Apache-2.0` | Left out |
 | `repository` | The GitHub repository, such as `ada/hello` | No install script and no Homebrew formula, unless you pass `--download-url` |
 
-Kipferl 0.9 and older do not know these keys and report them as unknown
-settings. Everyone who works on the project needs Kipferl 0.10.
+Kipferl 0.9 and older report these keys as unknown settings, so everyone who works on
+the project needs 0.10.
 
 ## Add Python dependencies
 
-Use `kipferl add <requirement>` to resolve compatible PyPI wheels. The command
-updates the `dependencies` array and writes `kipferl.lock`; commit both files.
-Restore the installation with `kipferl sync --locked`, inspect it with
-`kipferl deps check`, and browse compatibility evidence with `kipferl deps catalog`.
-See [PyPI packages](/docs/guides/packages) for requirements and current limits.
-
-New editor configurations include `.kipferl/packages` in `extraPaths`. Existing
-projects can add that path to `pyrightconfig.json` to get package completions.
+`kipferl add <requirement>` installs a pure Python package from PyPI and writes
+`kipferl.lock`. Commit both files. `kipferl sync --locked` restores the packages on
+another computer. Many packages don't work yet, so read
+[PyPI packages](/docs/guides/packages) first.
 
 ## Test your application
 
-`kipferl test` recursively discovers `test_*.py` files in the configured `tests`
-paths, or in `tests` when there is no configuration. Each test file runs in an
-isolated process. Top-level assertions are sufficient:
+`kipferl test` runs every file named `test_*.py` in the `tests` folders, also in
+their subfolders. Each file is an ordinary Python script and runs in its own process:
 
 ```python
 assert 2 + 2 == 4
 ```
 
-A failing assertion, syntax error, or nonzero exit makes the test command fail.
-Add tests for inputs, error paths, and the output users depend on. Keep network
-tests local and deterministic. `kipferl test --compat` runs Kipferl's own
-compatibility suite; it is separate from application tests.
+The command fails if an `assert` fails or if a script ends with an error. Test the
+error messages and the output that your users depend on too. Use local files and a
+local server instead of the internet, so that the tests always give the same result.
+
+`kipferl test` uses your source code. Before you share an app,
+[try the finished file](/docs/guides/packaging#verify-the-handoff) as well.
 
 ## Shell completion
 
-Generate completions for your shell:
+`kipferl completions` prints the completions for your shell:
 
+{/* docs: skip it changes the running shell */}
 ```bash
 # Bash: enable for this session
 source <(kipferl completions bash)
@@ -123,6 +134,4 @@ mkdir -p ~/.config/fish/completions
 kipferl completions fish > ~/.config/fish/completions/kipferl.fish
 ```
 
-Add the appropriate Bash or Zsh command to your shell startup file if you want
-completion in future sessions. The generator writes only the completion script
-to standard output, so it can also be redirected to a file.
+To keep them in Bash or Zsh, add the line to the startup file of your shell.

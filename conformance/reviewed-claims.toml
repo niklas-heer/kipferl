@@ -57,63 +57,21 @@ file = "README.md"
 reason = "It says what Kipferl does not do or does not promise"
 sentences = [
     "Kipferl runs Python 3.12 code on its own small runtime, not on CPython, the standard Python.",
-    "See the data-format guide for the KDL data model, file-object usage, and current compatibility boundaries.",
-    "Compatibility and Limitations",
-    "Kipferl does not run every Python program.",
-    "Compatibility is a gate, not a promise.",
 ]
 
 [[reviewed]]
 file = "README.md"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
-    "The same code runs in CPython and in Kipferl, and only an equal result counts:",
-    "The status page lists every module: what works, what differs, and what no test covers yet.",
-    "Every change runs about 840 small programs in CPython and in Kipferl and compares output, errors and exit status.",
-    "The build fails if a result differs and nobody has written down why.",
+    "We run the same code in CPython and in Kipferl, and only an equal result counts:",
+    "Differences from CPython has the whole list, and the status page every module.",
 ]
 
 [[reviewed]]
 file = "README.md"
 reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
 sentences = [
-    "PyPI packages with compatibility checks",
-    "An unknown package stays unverified; --allow-unverified makes that choice explicit without bypassing known incompatibilities.",
-    "The tested tzdata scope covers version constants and four timezone data headers, not timezone conversion or zoneinfo.",
-    "The compatibility guide starts with useful workflows: native CLI tools, HTTP clients, and local data tools.",
-    "See the compatibility priorities for the most common first parser failures and candidates for focused behavior tests.",
     "All of Python and PyPI | Yes | No | No, see above",
-]
-
-[[reviewed]]
-file = "README.md"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
-sentences = [
-    "JSON | json | load, loads | dump, dumps | JSON-compatible values",
-    "YAML 1.2 | yaml | load, loads, safe_load | dump, dumps, safe_dump | JSON-compatible values; native Rust parser",
-    "mise.toml pins Rust (with Clippy, rustfmt, Rust Analyzer, and standard-library sources), Python, Node.js, Bun, Bacon, nextest, and watchexec. mise.lock records downloadable tool artifacts for macOS/Linux ARM64 and x86_64.",
-    "mise run check runs the development/release tooling tests, stub verification, Rust formatting, all-target/all-feature compilation and strict Clippy, and both full and core runtime tests through nextest. mise run test-doc runs public API examples through Cargo because nextest does not execute doctests. mise run test also builds release binaries and runs compatibility, vision, and documented recipe checks, including standalone executables without their sources, and type-checks and builds the website.",
-    "The pinned toolchain includes the server and rust-src for standard-library navigation; run the editor within mise exec --",
-    "The compatibility runner fails on runtime or CPython baseline failures, crashed processes, and missing fixtures. --ci is an explicit report-only mode; omit it when gating changes.",
-]
-
-[[reviewed]]
-file = "README.md"
-reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
-sentences = [
-    "TOML | tomllib, toml | load, loads | toml.dump, toml.dumps | tomllib remains read-only like CPython",
-    "Uncaught exceptions print their traceback on stderr and exit with status 1, as in CPython (since 0.8; 0.7 and earlier used stdout).",
-    "It has grown because it now follows CPython much more closely.",
-    "Nearly all of the syntax of Python 3.12: classes, decorators, generators, match, f-strings, type hints, dataclasses, context managers and more.",
-]
-
-[[reviewed]]
-file = "README.md"
-reason = "A heading or a label of a table, and the text below it is checked by itself"
-sentences = [
-    "Standard Library Support",
-    "Target | General Python 3.x | Embedded/IoT",
-    "Syntax | Python 3 subset with project compatibility tests | Subset of Python 3.4",
 ]
 
 [[reviewed]]
@@ -236,14 +194,6 @@ sentences = [
 ]
 
 [[reviewed]]
-file = "website/content/docs/commands/build.mdx"
-reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
-sentences = [
-    "The core profile includes JSON, CSV, XML, INI/configparser, argparse, re, collections, filesystem/path APIs, subprocess, signals, logging, tui, and the rest of the dependency-light runtime surface.",
-    "Projects with installed PyPI dependencies select the full runtime used for their compatibility checks.",
-]
-
-[[reviewed]]
 file = "website/content/docs/commands/check.mdx"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
@@ -266,21 +216,6 @@ sentences = [
 ]
 
 [[reviewed]]
-file = "website/content/docs/commands/projects.mdx"
-reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
-sentences = [
-    "to resolve compatible PyPI wheels.",
-    "Restore the installation with kipferl sync --locked, inspect it with kipferl deps check, and browse compatibility evidence with kipferl deps catalog.",
-]
-
-[[reviewed]]
-file = "website/content/docs/commands/projects.mdx"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
-sentences = [
-    "Keep network tests local and deterministic. kipferl test --compat runs Kipferl's own compatibility suite; it is separate from application tests.",
-]
-
-[[reviewed]]
 file = "website/content/docs/commands/release.mdx"
 reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
 sentences = [
@@ -288,17 +223,11 @@ sentences = [
 ]
 
 [[reviewed]]
-file = "website/content/docs/getting-started/installation.mdx"
-reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
-sentences = [
-    "Kipferl VERSION supports macOS and Linux, with project templates, local-module bundling, and compatibility-checked PyPI packages.",
-]
-
-[[reviewed]]
 file = "website/content/docs/guides/development.mdx"
 reason = "A heading or a label of a table, and the text below it is checked by itself"
 sentences = [
     "Python | 3.12.14 | Compatibility baseline and repository scripts",
+    "conformance/ | The comparison with CPython",
 ]
 
 [[reviewed]]
@@ -307,7 +236,7 @@ reason = "It describes formats, tools or files of this project and does not comp
 sentences = [
     "Rust Analyzer and standard-library sources are part of the pinned toolchain; launch your editor with mise exec --",
     "mise run test | The check task plus compatibility, vision, recipes, and website validation",
-    "Only a matching version tag publishes a release, and release candidates leave the stable Homebrew formula and latest stable release unchanged.",
+    "tests/, benchmarks/ | Older compatibility tests, and measurements",
 ]
 
 [[reviewed]]
@@ -318,6 +247,13 @@ sentences = [
     "The CLI combines reviewed compatibility/packages/catalog.json records with verified syntax blockers from compatibility/packages/popularity-catalog.json.",
     "Edit compatibility/packages/candidates.json to propose a pinned package and add focused behavior checks under compatibility/packages/smoke/ when useful.",
     "Its canonical JSON, CSV, and Markdown report live under compatibility/packages/.",
+]
+
+[[reviewed]]
+file = "website/content/docs/guides/development.mdx"
+reason = "It says where to find the known differences or how the check for them works"
+sentences = [
+    "Then compare the matching Python file with CPython:",
 ]
 
 [[reviewed]]
@@ -345,24 +281,32 @@ sentences = [
 ]
 
 [[reviewed]]
-file = "website/content/docs/guides/index.mdx"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
+file = "website/content/docs/guides/how-it-works.mdx"
+reason = "It says what Kipferl does not do or does not promise"
 sentences = [
-    "Every Python recipe below is copied directly from examples/recipes/ and checked for drift.",
+    "It is not CPython, the Python from python.org.",
+]
+
+[[reviewed]]
+file = "website/content/docs/guides/how-it-works.mdx"
+reason = "It says where to find the known differences or how the check for them works"
+sentences = [
+    "Every change runs many small programs in CPython and in Kipferl.",
+    "If a result differs and nobody has written down why, the change can't go in.",
 ]
 
 [[reviewed]]
 file = "website/content/docs/guides/index.mdx"
 reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
 sentences = [
-    "PyPI packages and compatibility catalog",
+    "Compatibility guide: which packages work, and why many don't.",
 ]
 
 [[reviewed]]
 file = "website/content/docs/guides/index.mdx"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
-    "Differences from CPython",
+    "Differences from CPython: read this before you move an existing script.",
 ]
 
 [[reviewed]]
@@ -370,35 +314,51 @@ file = "website/content/docs/guides/package-audit.mdx"
 reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
 sentences = [
     "title: Compatibility guide",
-    "These are candidates for focused dependency and behavior tests, not new compatibility approvals.",
-    "Read the before/after report and next compatibility priorities.",
-    "A blocker in the selected release does not establish that older releases, other wheels, or the entire project are incompatible.",
-    "A failed download is missing evidence, not proof that a package is incompatible.",
 ]
 
 [[reviewed]]
 file = "website/content/docs/guides/packages.mdx"
 reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
 sentences = [
-    "description: Install pure-Python dependencies with compatibility evidence and reproducible locks",
-    "The built-in catalog records tested package versions and known incompatibilities.",
-    "Incompatible | A specific blocker was reproduced, such as unsupported syntax or a required native extension.",
-    "The compatibility guide starts with verified workflows, explicit limits, and a ranked list of future support priorities.",
-    "This flag does not bypass known incompatibilities, invalid wheels, hash mismatches, or syntax failures.",
-    "A failed compatibility check leaves the prior configuration and installation intact; downloaded wheels may remain cached for another attempt.",
-    "This is evidence for loading package resources; it does not establish timezone conversion support or provide zoneinfo.",
-    "Many pure-Python libraries still need syntax or CPython APIs that PocketPy does not implement; the catalog also records those concrete blockers.",
-    "' again to resolve the current requirements and repeat compatibility checks.",
-    "Repeat --allow-unverified only when you intentionally accept and test the whole unverified dependency tree; it does not override concrete incompatibilities.",
-    "The PyPI distribution name can differ from the Python import name; consult the package's documentation.",
-    "Packages use the full runtime against which compatibility is checked.",
-    "The single and executable modes use an external runtime, which may differ from the embedded runtime recorded in the lock.",
-    "Kipferl counts as Python 3.12.0.",
-    "Prefer a tested version or a built-in module where appropriate; passing --full-runtime does not install packages or provide CPython extensions.",
+    "incompatible | The test found a problem, such as syntax that Kipferl does not have, or native code",
+    "The compatibility guide helps you to look for a package.",
+    "The name in import can differ from the name on PyPI.",
+    "A package needs a wheel (a ready-made archive) for every Python 3 and every system.",
 ]
 
 [[reviewed]]
-file = "website/content/docs/guides/packages.mdx"
+file = "website/content/docs/guides/troubleshooting.mdx"
+reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
+sentences = [
+    "Without that import, input(\"Your name: \") works as in Python.",
+]
+
+[[reviewed]]
+file = "website/content/docs/guides/troubleshooting.mdx"
+reason = "It says where to find the known differences or how the check for them works"
+sentences = [
+    "Then look at Differences from CPython.",
+]
+
+[[reviewed]]
+file = "website/content/docs/guides/troubleshooting.mdx"
+reason = "A heading or a label of a table, and the text below it is checked by itself"
+sentences = [
+    "The program works in Python, but not here",
+]
+
+[[reviewed]]
+file = "website/content/docs/guides/upgrading.mdx"
+reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
+sentences = [
+    "Version 0.10.0 follows Python 3.12 much more closely, so scripts that worked around the old behaviour need small edits.",
+    "Version 0.9.0 closes everyday CPython gaps: try/else/finally, generator expressions, the format-specification mini-language, in-place operators and more.",
+    "round() rounds halves to even, as in CPython: round(2.5) is 2.",
+    "Floats print with full round-trip precision, as in CPython: 0.1 + 0.2 prints 0.30000000000000004 instead of 0.3, and json.dumps and f-strings follow.",
+]
+
+[[reviewed]]
+file = "website/content/docs/guides/upgrading.mdx"
 reason = "A heading or a label of a table, and the text below it is checked by itself"
 sentences = [
     "Two changes can affect existing scripts:",
@@ -407,108 +367,18 @@ sentences = [
 ]
 
 [[reviewed]]
-file = "website/content/docs/guides/packages.mdx"
-reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
-sentences = [
-    "Version 0.10.0 follows Python 3.12 much more closely, so scripts that worked around the old behaviour need small edits.",
-    "Version 0.9.0 closes everyday CPython gaps: try/else/finally, generator expressions, the format-specification mini-language, in-place operators and more.",
-    "round() rounds halves to even, as in CPython: round(2.5) is 2.",
-    "Floats print with full round-trip precision, as in CPython: 0.1 + 0.2 prints 0.30000000000000004 instead of 0.3, and json.dumps and f-strings follow.",
-    "Relative from-imports, reexports, circular imports, and failed-import retries have regression coverage against CPython.",
-]
-
-[[reviewed]]
-file = "website/content/docs/guides/packaging.mdx"
-reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
-sentences = [
-    "Dependencies select the full runtime used for compatibility checks.",
-]
-
-[[reviewed]]
-file = "website/content/docs/guides/recipes.mdx"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
-sentences = [
-    "The client uses the built-in http.client, so it needs no third-party HTTP library.",
-    "In a scratch directory, create items.json and start a local server with CPython (only the demo server needs Python):",
-]
-
-[[reviewed]]
-file = "website/content/docs/guides/troubleshooting.mdx"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
-sentences = [
-    "Generated compatibility code should not shift your source line numbers, and Kipferl's own startup frames are left out.",
-    "Use built-in http.client for HTTP, csv and json for tabular and structured data, and the documented native modules for terminal output and prompts.",
-    "Python application tracebacks and Rust compiler/test diagnostics come from different layers; a native runtime change should be tested against the newly compiled runtime before refreshing the CLI's embedded components.",
-]
-
-[[reviewed]]
-file = "website/content/docs/guides/troubleshooting.mdx"
-reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
-sentences = [
-    "As in CPython, an uncaught exception prints its traceback on stderr and exits with status 1; stdout holds only what the program printed.",
-]
-
-[[reviewed]]
-file = "website/content/docs/guides/troubleshooting.mdx"
-reason = "It says what Kipferl does not do or does not promise"
-sentences = [
-    "Kipferl embeds PocketPy and a curated standard library.",
-    "Know the compatibility boundaries",
-    "A familiar module name does not imply its complete CPython API is implemented.",
-]
-
-[[reviewed]]
-file = "website/content/docs/guides/troubleshooting.mdx"
-reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
-sentences = [
-    "Use kipferl add for compatible pure-Python PyPI wheels; it does not use pip or load CPython C extensions.",
-    "Use kipferl deps catalog for tested versions and known incompatibilities, or keep compatible pure-Python helpers inside the project.",
-    "Package availability on your own CPython installation does not make that package available in the standalone app. --full-runtime includes optional built-in capabilities; it does not add dependencies or CPython compatibility.",
-]
-
-[[reviewed]]
-file = "website/content/docs/guides/troubleshooting.mdx"
-reason = "It says where to find the known differences or how the check for them works"
-sentences = [
-    "Differences from CPython explains the rest.",
-]
-
-[[reviewed]]
-file = "website/content/docs/index.mdx"
-reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
-sentences = [
-    "More than 60 modules - JSON, HTTP, SQLite, regular expressions and more",
-]
-
-[[reviewed]]
-file = "website/content/docs/index.mdx"
-reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
-sentences = [
-    "Kipferl VERSION includes CLI, API, and interactive templates with editor stubs, tests, and project defaults, plus compatibility-checked PyPI dependencies.",
-    "Dependencies | Built-ins, local code, and compatible PyPI wheels; external commands remain external | Standard library and pip ecosystem",
-    "PyPI packages and compatibility",
-]
-
-[[reviewed]]
 file = "website/content/docs/index.mdx"
 reason = "It says what Kipferl does not do or does not promise"
 sentences = [
-    "Kipferl runs most Python 3.12 code, but not every Python program.",
-]
-
-[[reviewed]]
-file = "website/content/docs/index.mdx"
-reason = "A heading or a label of a table, and the text below it is checked by itself"
-sentences = [
-    "Capability | Kipferl | CPython",
+    "If you need numpy, async or any package from PyPI, use CPython with a tool such as PyInstaller.",
 ]
 
 [[reviewed]]
 file = "website/content/docs/index.mdx"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
-    "Python compatibility | Most of Python 3.12, with known differences | Reference Python implementation",
-    "Differences from CPython",
+    "Kipferl runs Python 3.12 code on its own small runtime, not on CPython, the standard Python. kipferl check names the known problems in your program without running it.",
+    "Differences from CPython has the whole list.",
 ]
 
 [[reviewed]]
@@ -516,49 +386,26 @@ file = "website/content/docs/modules/data-formats.mdx"
 reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
 sentences = [
     "csv has dialects, a delimiter of your choice and records over several lines. configparser has default values and fills in references such as %(home)s.",
-    "tomllib deliberately follows CPython and only reads TOML.",
     "xml.etree.ElementTree reads namespaces, comments, processing instructions and text after an element. find(), findall() and iterfind() take the same path expressions as in CPython.",
-]
-
-[[reviewed]]
-file = "website/content/docs/modules/data-formats.mdx"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
-sentences = [
-    "JSON, YAML, and TOML serialization accepts JSON-compatible values; TOML rejects None because TOML has no null value.",
-    "Kipferl targets KDL 2.0 and does not enable the larger KDL 1 compatibility parser.",
-]
-
-[[reviewed]]
-file = "website/content/docs/modules/data-formats.mdx"
-reason = "It says what Kipferl does not do or does not promise"
-sentences = [
-    "These modules provide focused, CLI-oriented compatibility rather than every CPython dialect or extension hook.",
 ]
 
 [[reviewed]]
 file = "website/content/docs/modules/index.mdx"
 reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
 sentences = [
-    "Kipferl has more than 60 modules.",
     "Most have the names and functions of the Python standard library.",
-]
-
-[[reviewed]]
-file = "website/content/docs/modules/index.mdx"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
-sentences = [
-    "http.client | HTTP/HTTPS client with built-in Rustls certificate verification",
+    "Kipferl has http.client.",
 ]
 
 [[reviewed]]
 file = "website/content/docs/modules/index.mdx"
 reason = "It says what Kipferl does not do or does not promise"
 sentences = [
-    "Data format guide | Complete APIs, examples, and compatibility boundaries",
     "Compatibility and limits",
     "A module in these lists can lack functions of the Python standard library.",
     "Kipferl also has limits that CPython does not have:",
     "http.client | A response can have at most 8 MiB.",
+    "It has no requests and no urllib.request.",
 ]
 
 [[reviewed]]

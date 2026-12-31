@@ -770,6 +770,12 @@ static FrameResult k_call_ex(VM* self, bool star) {
     return VM__vectorcall(self, (uint16_t)count, (uint16_t)keywords, true);
 }
 
+// The qualified name of a function. functools.wraps and dataclasses assign it.
+static const char* k_function_qualname(const Function* fn) {
+    if(fn->extra && !py_isnil(&fn->extra[KFN_QUALNAME])) return py_tostr(&fn->extra[KFN_QUALNAME]);
+    return fn->decl->qualname ? fn->decl->qualname : fn->decl->code.name->data;
+}
+
 // The text that names a callable in an error message: "module.f()"
 static void k_callable_name(py_Ref callable, char* out, size_t size) {
     if(callable->type == tp_boundmethod) callable = py_getslot(callable, 1);
@@ -778,7 +784,7 @@ static void k_callable_name(py_Ref callable, char* out, size_t size) {
     if(callable->type == tp_function) {
         Function* fn = py_touserdata(callable);
         module = fn->module;
-        name = fn->decl->qualname ? fn->decl->qualname : fn->decl->code.name->data;
+        name = k_function_qualname(fn);
     } else if(callable->type == tp_type) {
         const py_TypeInfo* ti = py_touserdata(callable);
         module = ti->module;

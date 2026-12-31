@@ -100,6 +100,8 @@ mod tempfile;
 mod temporary;
 mod term;
 mod term_core;
+mod terminal_output;
+mod terminal_text;
 mod text_methods;
 mod text_stream;
 mod time;

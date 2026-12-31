@@ -39,6 +39,7 @@ sha2 = { version = "0.11", default-features = false, optional = true }
 kipferl-format = { path = "../kipferl-format" }
 kipferl-pocketpy-sys = { path = "../pocketpy-sys" }
 toml = { version = "1.1.4", features = ["preserve_order"], optional = true }
+unicode-width = { version = "0.2.2", default-features = false }
 ureq = { version = "3.3.0", default-features = false, features = ["rustls"], optional = true }
 yaml_serde = { version = "0.10.4", optional = true }
 
@@ -80,6 +81,11 @@ required-features = ["interactive"]
 name = "network_database_wave"
 path = "tests/network_database_wave.rs"
 required-features = ["http", "sqlite"]
+
+[[test]]
+name = "own_modules"
+path = "tests/own_modules.rs"
+required-features = ["formats", "interactive"]
 
 [[test]]
 name = "process_regex_wave"
