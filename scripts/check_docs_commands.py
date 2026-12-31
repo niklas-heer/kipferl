@@ -47,6 +47,7 @@ PAGES = (
     "website/content/docs/getting-started/quick-start.mdx",
     "website/content/docs/commands/projects.mdx",
     "website/content/docs/commands/build.mdx",
+    "website/content/docs/commands/check.mdx",
     "website/content/docs/commands/release.mdx",
     "website/content/docs/guides/packaging.mdx",
 )

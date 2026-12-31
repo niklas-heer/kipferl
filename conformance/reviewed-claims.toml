@@ -100,7 +100,7 @@ sentences = [
 file = "crates/kipferl-cli/src/check/analysis.rs"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
-    "{} differs from Python: {}.",
+    "{what} differs from Python: {}.",
     "{owner} has no public name {member} in Python 3.12.",
 ]
 
@@ -112,16 +112,20 @@ sentences = [
 ]
 
 [[reviewed]]
+file = "crates/kipferl-cli/src/check/text.rs"
+reason = "It says where to find the known differences or how the check for them works"
+sentences = [
+    "Known differences from Python:",
+    "{} not valid Python 3.12",
+    "This build has no conformance data, so only syntax and Kipferl's own modules were checked.{RESET}",
+    "known difference from Python matters",
+    "known differences from Python matter",
+]
+
+[[reviewed]]
 file = "crates/kipferl-cli/src/check.rs"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
-    "{BOLD}Known differences from Python in what this program uses:{RESET}",
-    "differs from Python:",
-    "{} not valid Python 3.12",
-    "use differs",
-    "uses differ",
-    "{DIM}{} here without a test against CPython yet (see --json){RESET}",
-    "{YELLOW}This build has no conformance data, so only syntax and Kipferl's own modules were checked.{RESET}",
     "[directory] Check every Python file in it",
     "--status <file> Use another conformance status file (Kipferl development)",
     "different Works, with a known difference from Python",
@@ -200,19 +204,15 @@ sentences = [
     "# every Python file in a directory",
     "hello.py:2:8 unsupported Kipferl does not support the module asyncio yet.",
     "hello.py:9:12 unsupported The module matplotlib is not part of Kipferl and not a file of this program.",
-    "1 finding that the program handles itself (see --json)",
-    "different | Works, with a known difference from Python",
-    "invalid | Not valid Python 3.12",
-    "The check compares your program with the results of Kipferl's own tests against CPython, the standard Python.",
-    "Differences from CPython has the whole list.",
     "The exit status is 0 if nothing is unsupported or invalid, 1 if something is, and 2 if the check could not run.",
-]
-
-[[reviewed]]
-file = "website/content/docs/commands/check.mdx"
-reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
-sentences = [
-    "A __del__ method never runs, so clean up with a with statement, contextlib.closing or atexit instead. kipferl build and kipferl release warn about each __del__ in your own files too. __slots__ has no effect: an attribute with a mistyped name works.",
+    "invalid | Not valid Python 3.12.",
+    "A program without these can still use something that works a little differently in Kipferl.",
+    "Differences from Python",
+    "Some functions work, with a known difference from CPython, the standard Python.",
+    "The check lists a difference under \"Known differences from Python\" if every use of the function can meet it, or if your file contains the option that leads to it.",
+    "1 known difference",
+    "Differences from CPython has all known differences.",
+    "The check knows the results of our tests, which run the same code in CPython and in Kipferl.",
 ]
 
 [[reviewed]]
