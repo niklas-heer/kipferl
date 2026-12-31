@@ -138,6 +138,8 @@ class Section(HarnessTest):
         python = {matrix.Row(0, 0): ["R int: 1", "E TypeError"], matrix.Row(1, 0): ["R int: 3"]}
         found = matrix_status.names({"builtins.abs": {}}, tables, python, [])
         self.assertEqual(found, {"builtins.abs": {"same": 1, "differ": 0}})
+        wrong = matrix_compare.Found(matrix.Row(0, 0), 0, "new", None)
+        self.assertEqual(matrix_status.names({"builtins.abs": {}}, tables, python, [wrong]), {"builtins.abs": {"same": 0, "differ": 1}})
 
     def test_worse(self):
         tables = [matrix.Table("x + y", (self.AXIS, self.AXIS), "operators"), matrix.Table("bool(x)", (self.AXIS,), "uses")]
