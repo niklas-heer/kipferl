@@ -1,0 +1,116 @@
+.window {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--code);
+  color: #e9f4ec;
+  border: 1px solid var(--code-line);
+  border-radius: 14px;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 50px;
+  padding: 5px 6px 5px 20px;
+  color: #b9cdc3;
+  background: var(--code-bar);
+  border-bottom: 1px solid var(--code-line);
+}
+.bar > span {
+  font: 14px / 1.4 var(--mono);
+}
+.code,
+.output {
+  padding: 20px;
+  font: 14px / 1.65 var(--mono);
+  tab-size: 4;
+}
+.code {
+  overflow-x: auto;
+}
+.code pre {
+  width: max-content;
+}
+.output pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.output pre + pre {
+  margin-top: 20px;
+}
+/* Box drawing characters only meet when the lines are close together. */
+.drawing {
+  line-height: 1.4;
+}
+.output :is(kbd, samp) {
+  display: block;
+}
+.table,
+.drawing {
+  overflow-x: auto;
+}
+:is(.table, .drawing) samp {
+  width: max-content;
+  white-space: pre;
+}
+.window :is(kbd, samp, code) {
+  font: inherit;
+}
+.window kbd {
+  color: #ffffff;
+  font-weight: 600;
+}
+.window kbd > span {
+  display: inline-block;
+}
+.window kbd > [aria-hidden],
+.keyword,
+.yellow {
+  color: #f8c665;
+}
+.string,
+.green {
+  color: #a3deb7;
+}
+.number {
+  color: #f6ac91;
+}
+.comment,
+.dim {
+  color: #9db3a8;
+}
+.red {
+  color: #ff9d8a;
+}
+.blue {
+  color: #9cc7f5;
+}
+.cyan {
+  color: #8fdbd6;
+}
+.bold {
+  font-weight: 700;
+}
+@media (max-width: 720px) {
+  .code,
+  .output {
+    padding: 16px;
+    font-size: 13px;
+  }
+  .bar {
+    padding-left: 16px;
+  }
+}
+@media (max-width: 420px) {
+  .code,
+  .output {
+    padding: 14px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 370px) {
+  .output {
+    font-size: 11.4px;
+  }
+}

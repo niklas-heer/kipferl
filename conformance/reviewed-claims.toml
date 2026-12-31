@@ -432,9 +432,23 @@ sentences = [
 
 [[reviewed]]
 file = "website/src/app/(home)/page.tsx"
-reason = "It is about packages from PyPI. compatibility/packages has the evidence for each"
+reason = "The numbers come from status.json and startup_cpython.json while the site is built, and the limits next to them were run with the published program"
 sentences = [
-    "Install the reviewed tzdata 2025.2 wheel and check the installed files.",
+    "Kipferl runs Python 3.12 code on its own small runtime, not on CPython, the standard Python.",
+    "ordinary scripts run unchanged",
+    "tested behaviours match CPython",
+    "tested behaviours differ",
+    "We run the same code in CPython 0 and in Kipferl on 0 and compare the results.",
+    "Differences from CPython",
+    "We timed the same scripts with CPython and as built apps.",
+]
+
+[[reviewed]]
+file = "website/src/app/(home)/start-times.tsx"
+reason = "It is about time and not about results. The numbers come from startup_cpython.json, which a script measures"
+sentences = [
+    "0 takes 0 in Kipferl and 0 in CPython, so about 0 times as long.",
+    "Kipferl 0 and CPython 0 , 0 .",
 ]
 
 [[reviewed]]

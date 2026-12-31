@@ -1,0 +1,96 @@
+.player {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr);
+  gap: 32px;
+  align-items: center;
+}
+.frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--code-line);
+  background: #111a17;
+}
+.frame video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 5;
+}
+.play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #0a1c1540;
+  transition: background 0.2s;
+}
+.play:hover {
+  background: #0a1c1500;
+}
+.play > span {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  padding-left: 5px;
+  border-radius: 50%;
+  color: #142d2b;
+  background: #f5b83d;
+  box-shadow: 0 6px 28px #04140c80;
+  transition: transform 0.2s;
+}
+.play:hover > span {
+  transform: scale(1.06);
+}
+.error {
+  position: absolute;
+  inset: 0;
+  padding: 30px;
+  display: grid;
+  place-content: center;
+  background: #17251f;
+  color: #edf3ed;
+}
+.error a {
+  text-decoration: underline;
+}
+.chapters li + li {
+  border-top: 1px solid var(--line);
+}
+.chapters button {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  width: 100%;
+  padding: 16px 12px;
+  text-align: left;
+  border-radius: 8px;
+}
+.chapters button:hover,
+.chapters button[aria-current] {
+  background: var(--band);
+}
+.chapters strong {
+  display: block;
+  font-weight: 620;
+}
+.chapters span > span {
+  color: var(--muted);
+  font-size: 16px;
+}
+.time {
+  font: 14px / 1.9 var(--mono);
+  color: var(--accent);
+}
+@media (max-width: 900px) {
+  .player {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+@media (max-width: 720px) {
+  .play > span {
+    width: 64px;
+    height: 64px;
+  }
+}

@@ -2,6 +2,30 @@
 @import "fumadocs-ui/css/neutral.css";
 @import "fumadocs-ui/css/preset.css";
 
+/* The homepage and the changelog share the colours and the margins of their content. */
+#nd-home-layout {
+  --fd-layout-width: 1312px;
+}
 :root:not(.dark) #nd-home-layout {
-  --color-fd-muted-foreground: #626662;
+  --color-fd-background: #f7f8f5;
+  --color-fd-border: #d7e0d7;
+  --color-fd-muted-foreground: #51655e;
+}
+.dark #nd-home-layout {
+  --color-fd-background: #101916;
+  --color-fd-border: #2b3c34;
+  --color-fd-muted-foreground: #a9b9af;
+}
+#nd-home-layout #nd-nav nav {
+  padding-inline: 20px;
+}
+@media (min-width: 721px) {
+  #nd-home-layout #nd-nav nav {
+    padding-inline: 32px;
+  }
+}
+@media (min-width: 1101px) {
+  #nd-home-layout #nd-nav nav {
+    padding-inline: 48px;
+  }
 }

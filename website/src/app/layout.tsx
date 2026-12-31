@@ -6,11 +6,11 @@ import { Inter } from "next/font/google";
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.kipferl.dev"),
   title: {
-    default: "Kipferl | Python-style CLIs, standalone binaries",
+    default: "Kipferl | Turn a Python script into one executable",
     template: "%s | Kipferl",
   },
   description:
-    "Build beautiful command-line applications with Python syntax and ship them as fast, standalone binaries.",
+    "Kipferl packs a Python command-line script and its runtime into one small file that people run on macOS or Linux without installing Python.",
   icons: {
     icon: { url: "/favicon.svg", type: "image/svg+xml", sizes: "any" },
   },
