@@ -103,9 +103,9 @@ kipferl check
 scripts. If an `assert` fails, the command fails too. You don't need pytest.
 
 `kipferl check` looks for Python features that Kipferl does not support. It reads
-your program and doesn't run it. It finds no such problem in this one. It also counts
-differences from Python that matter only in rare cases, and you can ignore them here.
-[The page about `check`](/docs/commands/check) explains them.
+your program and doesn't run it. It finds no such problem in this one. The line about
+`int` names a limit: a whole number in Kipferl has at most 64 bits.
+[The page about `check`](/docs/commands/check) explains the output.
 
 ## Build one executable
 

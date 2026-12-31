@@ -10,9 +10,9 @@ first documentation pages now run in our tests.
 
 ### Highlights
 
-- **`kipferl check` gets to the point.** It lists the differences from Python that
-  your program can meet and only counts the rare ones. `--all` lists those too and
-  says when each one matters.
+- **`kipferl check` gets to the point.** It shows the differences from Python that
+  your source proves and names the questions that only your data can answer. `--all`
+  lists every open difference with its places and its condition.
 - **`tui.box(..., border="rounded")` works.** The README showed it, but it raised
   a `TypeError`. A test now compares Kipferl's own modules with their
   documentation.
@@ -50,9 +50,16 @@ first documentation pages now run in our tests.
 - `input.select` and `input.multiselect` replace the list with one line that shows
   the answer. A default can be a text or an index.
 - `kipferl check` explains each difference in a plain sentence. It no longer names
-  basics such as `if` and `return` as untested. The JSON output has the new fields
-  `condition` and `rare`.
-- `kipferl check --strict` no longer fails because of rare differences.
+  basics such as `if` and `return` as untested.
+- `kipferl check --strict` no longer fails because of a difference that your source
+  leaves open.
+- `kipferl check` reads the arguments of a call. It now reports
+  `int("ffffffffffffffff", 16)`, `struct.unpack(">Q", b"\xff" * 8)` and
+  `re.IGNORECASE.name`, which fail in Kipferl.
+- `kipferl check` names each place of a difference, also in other files.
+- `kipferl check --json` has a new number, `summary.rare`: the differences that your
+  source leaves open. They also count in `summary.different`. Each finding has the
+  new fields `condition` and `rare`.
 - `kipferl deps catalog` shows the results of this machine first, and each result
   once. `--json` still has all records.
 
@@ -75,8 +82,9 @@ first documentation pages now run in our tests.
   "unmatched '{' in format spec".
 - Errors for a wrong call name the function that you wrote, also with
   `functools.wraps`. They named the wrapper.
-- `kipferl check` shows the line of a syntax error, and it warns about `int()` of a
-  whole hash, which is too large for Kipferl's integers.
+- `kipferl check` shows the line of a syntax error. It reports
+  `int(x.hexdigest(), 16)` if `x` comes from `hashlib` or `hmac`, because the number
+  is too large for Kipferl.
 - `kipferl check` names a missing module even if the program handles that itself.
 - `kipferl release` breaks its lines between words in a narrow terminal.
 - Generators have `__name__` and `__qualname__`, and `repr()` shows the full name.

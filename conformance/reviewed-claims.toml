@@ -7,7 +7,6 @@
 file = ".github/release-notes/v0.11.0.md"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
-    "It lists the differences from Python that your program can meet and only counts the rare ones. --all lists those too and says when each one matters.",
     "It shows the differences from Python that your source proves and names the questions that only your data can answer. --all lists every open difference with its places and its condition.",
 ]
 
@@ -30,9 +29,7 @@ sentences = [
 file = "CHANGELOG.md"
 reason = "It says where to find the known differences or how the check for them works"
 sentences = [
-    "It lists the differences from Python that your program can meet and only counts the rare ones. --all lists those too and says when each one matters.",
     "It shows the differences from Python that your source proves and names the questions that only your data can answer. --all lists every open difference with its places and its condition.",
-    "kipferl check --strict no longer fails because of rare differences.",
     "kipferl check --strict no longer fails because of a difference that your source leaves open.",
     "kipferl check names each place of a difference, also in other files.",
     "kipferl check explains each difference in a plain sentence.",
@@ -439,17 +436,9 @@ sentences = [
 ]
 
 [[reviewed]]
-file = "website/content/docs/modules/input.mdx"
-reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
-sentences = [
-    "from kipferl import ... remains a source-transform compatibility path, but new code should use the native module directly.",
-]
-
-[[reviewed]]
 file = "website/content/docs/modules/tui.mdx"
 reason = "It describes formats, tools or files of this project and does not compare Kipferl with CPython"
 sentences = [
-    "from kipferl import ... remains a source-transform compatibility path, but new code should use the native module directly.",
     "When the NO_COLOR environment variable is set to a non-empty value (no-color.org), tui adds no colours or other styling of its own: status messages, boxes, rules, tables, progress bars, and spinners keep their symbols and borders, and tui.style() returns the text unchanged.",
 ]
 
