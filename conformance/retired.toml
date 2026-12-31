@@ -10,3 +10,8 @@
 name = "corpus/validate.py"
 since = "0.10.0"
 reason = "Only the text that explains a failed run changed, and comments. What a run compares is the same"
+
+[[retired]]
+name = "corpus/precommit_requirements_fixer"
+since = "0.12.0"
+reason = "The example requirements.txt names Flask 3.1.3, because 3.0.0 has a known vulnerability. The script and what a run compares are the same"
