@@ -90,7 +90,7 @@ whole list, and [the status page](conformance/STATUS.md) every module.
 
 ## Quick start
 
-Install [Kipferl v0.11.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.11.0)
+Install [Kipferl v0.11.1](https://github.com/niklas-heer/kipferl/releases/tag/v0.11.1)
 with Homebrew on macOS or Linux:
 
 ```bash

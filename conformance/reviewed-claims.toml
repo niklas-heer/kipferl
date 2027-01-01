@@ -4,35 +4,11 @@
 # `until` marks lines whose text comes or goes with that version. They may be needless before it.
 
 [[reviewed]]
-file = ".github/release-notes/v0.11.0.md"
-reason = "It says where to find the known differences or how the check for them works"
-sentences = [
-    "It shows the differences from Python that your source proves and names the questions that only your data can answer. --all lists every open difference with its places and its condition.",
-]
-
-[[reviewed]]
 file = ".github/scripts/generate_release_notes.py"
 reason = "It says what Kipferl does not do or does not promise"
 sentences = [
     "Accuracy: Say nothing about how compatible kipferl is with CPython in general.",
     "Do not invent targets, metrics, compatibility counts, size claims, or installation methods.",
-]
-
-[[reviewed]]
-file = "CHANGELOG.md"
-reason = "The cases in conformance/cases check this against CPython, and status.json lists the names"
-sentences = [
-    "str.format() reports broken fields like CPython. \"{0:{1}\".format(1, 2) says \"unmatched '{' in format spec\".",
-]
-
-[[reviewed]]
-file = "CHANGELOG.md"
-reason = "It says where to find the known differences or how the check for them works"
-sentences = [
-    "It shows the differences from Python that your source proves and names the questions that only your data can answer. --all lists every open difference with its places and its condition.",
-    "kipferl check --strict no longer fails because of a difference that your source leaves open.",
-    "kipferl check names each place of a difference, also in other files.",
-    "kipferl check explains each difference in a plain sentence.",
 ]
 
 [[reviewed]]

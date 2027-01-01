@@ -2,6 +2,16 @@
 
 All notable user-facing changes are documented here.
 
+## [0.11.1] - 2027-01-01
+
+This is a maintenance release. Programs behave the same as with 0.11.0.
+
+### Security
+
+- The website's dependencies use js-yaml 4.3.3, which fixes GHSA-2xrw-5p2q-h55j.
+  Crafted YAML could take too much CPU time or memory. The `kipferl` binary does
+  not contain this library.
+
 ## [0.11.0] - 2026-12-31
 
 This release repairs what new users meet first: `kipferl check`, the terminal
@@ -1019,5 +1029,6 @@ now written in Rust.
 
 [0.9.7]: https://github.com/niklas-heer/kipferl/compare/v0.9.6...v0.9.7
 
+[0.11.1]: https://github.com/niklas-heer/kipferl/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/niklas-heer/kipferl/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/niklas-heer/kipferl/compare/v0.9.7...v0.10.0

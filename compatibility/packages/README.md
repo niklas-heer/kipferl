@@ -73,7 +73,7 @@ The catalog speeds up dependency checks with reusable evidence. It is an **allow
 
 ## What a release contains
 
-[v0.11.0](https://github.com/niklas-heer/kipferl/releases/tag/v0.11.0)
+[v0.11.1](https://github.com/niklas-heer/kipferl/releases/tag/v0.11.1)
 provides the package manager and compatibility catalog on macOS/Linux ARM64 and
 x86_64. Use the [stable installation guide](https://kipferl.dev/docs/getting-started/installation#stable-release)
 for Homebrew or a platform download with checksum verification. Read the

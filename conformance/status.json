@@ -2,10 +2,10 @@
   "schema": 1,
   "python": "3.12.14",
   "evidence": [
-    {"kipferl": "0.11.0", "mode": "raw", "profile": "core", "sha256": "601b713dae7a4ac7a041e0b3889270835180a3670fd342becdf7e3dd801f51e1", "target": "linux-x86_64"},
-    {"kipferl": "0.11.0", "mode": "raw", "profile": "full", "sha256": "db8c3ad7f3a7370452eb37758665d253e15abb6ab64e73e9f4996a43d24cdf93", "target": "linux-x86_64"},
-    {"kipferl": "0.11.0", "mode": "run", "profile": "full", "sha256": "01b450603c1dcd319bea7469fc8d7f44d912d2040710ee247b001d9d42fffeb6", "target": "linux-x86_64"},
-    {"kipferl": "0.11.0", "mode": "built", "profile": "full", "sha256": "01b450603c1dcd319bea7469fc8d7f44d912d2040710ee247b001d9d42fffeb6", "target": "linux-x86_64"}
+    {"kipferl": "0.11.1", "mode": "raw", "profile": "core", "sha256": "1a9d555c5fbd69775c569b24028ac4827255f568f42ff302a8c49b2a4ccb383d", "target": "linux-x86_64"},
+    {"kipferl": "0.11.1", "mode": "raw", "profile": "full", "sha256": "8cf46d95b9466d3f530e6bcda04b3b5daee088ed56c2243e9391cbd13f345345", "target": "linux-x86_64"},
+    {"kipferl": "0.11.1", "mode": "run", "profile": "full", "sha256": "185caa2d72306e2938eeca22f2c7ce8efcdbb2b0fd0bacaacea90cb6f12a942a", "target": "linux-x86_64"},
+    {"kipferl": "0.11.1", "mode": "built", "profile": "full", "sha256": "185caa2d72306e2938eeca22f2c7ce8efcdbb2b0fd0bacaacea90cb6f12a942a", "target": "linux-x86_64"}
   ],
   "surface_sha256": "68bc06cef959409cd87ba930449c28b3ea5c8e14027bc5b47fbae7220a543e79",
   "summary": {"behaviours": {"failing": 102, "passing": 1519}, "corpus": {"passing": 37, "scripts": 50}, "differences": {"error": 55, "message": 11, "result": 42}, "forms": {"refused": 68, "tested": 1145, "unchecked": 37, "untested": 6591}, "hooks": {"called": 106, "different": 3, "refused": 16}, "identity": {"exceptions": 2, "others": 127}, "modes": {"built full": {"failing": 100, "not_run": 6, "passing": 1515}, "raw core": {"failing": 60, "not_run": 183, "passing": 1378}, "raw full": {"failing": 76, "not_run": 1, "passing": 1544}, "run full": {"failing": 74, "not_run": 3, "passing": 1544}}, "symbols": {"different": 410, "missing": 3557, "unknown": 184, "untested": 5276, "verified": 846}},

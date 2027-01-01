@@ -6,10 +6,10 @@ The reference is CPython 3.12.14. Tested on:
 
 | Target | Mode | Profile | Kipferl | Program SHA-256 | Match | Differ | Not run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux-x86_64 | raw | core | 0.11.0 | `601b713dae7a4ac7` | 1378 | 60 | 183 |
-| linux-x86_64 | raw | full | 0.11.0 | `db8c3ad7f3a73704` | 1544 | 76 | 1 |
-| linux-x86_64 | run | full | 0.11.0 | `01b450603c1dcd31` | 1544 | 74 | 3 |
-| linux-x86_64 | built | full | 0.11.0 | `01b450603c1dcd31` | 1515 | 100 | 6 |
+| linux-x86_64 | raw | core | 0.11.1 | `1a9d555c5fbd6977` | 1378 | 60 | 183 |
+| linux-x86_64 | raw | full | 0.11.1 | `8cf46d95b9466d3f` | 1544 | 76 | 1 |
+| linux-x86_64 | run | full | 0.11.1 | `185caa2d72306e29` | 1544 | 74 | 3 |
+| linux-x86_64 | built | full | 0.11.1 | `185caa2d72306e29` | 1515 | 100 | 6 |
 
 `raw` starts the runtime itself. There the harness also checks the way through the program and the kind of value that a function
 returns. `run` is `kipferl run` and `built` is an app from `kipferl build`. Both check the output, the exit status and the files.
